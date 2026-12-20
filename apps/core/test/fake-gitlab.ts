@@ -38,6 +38,8 @@ export class FakeGitLab {
   readonly mergeRequests = new Map<number, (FakeMergeRequest & { target_branch: string; remove_source_branch: boolean; sha?: string })[]>()
   /** Branches that exist (were pushed), by project; MRs can only be opened from these. */
   readonly branches = new Map<number, Set<string>>()
+  /** Branches deleted through the API (`<projectId>/<branch>`), in order. */
+  readonly deletedBranches: string[] = []
   /** Environments by project, each with its last deployment (`GET …/environments[/:id]`). */
   readonly environments = new Map<number, FakeEnvironment[]>()
   /** A commit graph for `repository/merge_base`: each commit → the commits it contains (itself implied). */
@@ -97,6 +99,10 @@ export class FakeGitLab {
     return full
   }
   /** Makes a branch exist in the project, as a runner's push would. */
+  /** A branch's head: set by a test (`branchShas`), else a stable stand-in per project and branch. */
+  branchSha(projectId: number, branch: string): string {
+    return this.branchShas.get(branch) ?? createHash('sha1').update(`${projectId}:${branch}`).digest('hex')
+  }
   pushBranch(projectId: number, branch: string) {
     this.branches.set(projectId, (this.branches.get(projectId) ?? new Set()).add(branch))
   }
@@ -125,8 +131,9 @@ export class FakeGitLab {
     if (method === 'GET') {
       const params = new URL(rawUrl, 'http://x').searchParams
       const branch = params.get('source_branch')
+      const target = params.get('target_branch')
       const state = params.get('state')
-      return send(200, list.filter((m) => (branch === null || m.source_branch === branch) && (state === null || state === 'all' || m.state === state)))
+      return send(200, list.filter((m) => (branch === null || m.source_branch === branch) && (target === null || m.target_branch === target) && (state === null || state === 'all' || m.state === state)))
     }
     if (method !== 'POST') return send(404, { message: '404 Not Found' })
     const b = (body ?? {}) as { source_branch?: string; target_branch?: string; title?: string; description?: string; remove_source_branch?: boolean }
@@ -149,7 +156,7 @@ export class FakeGitLab {
       // Opened from a branch of the same project (the fake models no forks).
       source_project_id: project.id,
       // GitLab answers with the source branch's head; the fake has no git, so a stable stand-in per branch.
-      sha: this.branchShas.get(b.source_branch) ?? createHash('sha1').update(`${project.id}:${b.source_branch}`).digest('hex'),
+      sha: this.branchSha(project.id, b.source_branch),
     }
     this.mergeRequests.set(project.id, [...list, mr])
     return send(201, mr)
@@ -196,6 +203,27 @@ export class FakeGitLab {
     if (!project) return send(404, { message: '404 Project Not Found' })
     if (parts.length === 2 && method === 'GET') return send(200, project)
     if (parts[2] === 'merge_requests' && parts.length === 3) return this.handleMergeRequests(project, method, rawUrl, body, send)
+    // 1.110.0: closing an MR opened through the fake (`state_event: close`).
+    if (parts[2] === 'merge_requests' && parts.length === 4 && method === 'PUT' && (body as { state_event?: string } | undefined)?.state_event === 'close') {
+      const mr = this.mergeRequests.get(project.id)?.find((m) => String(m.iid) === parts[3])
+      if (!mr) return send(404, { message: '404 Not found' })
+      if (mr.state === 'merged') return send(405, { message: '405 Method Not Allowed' })
+      mr.state = 'closed'
+      return send(200, mr)
+    }
+    // 1.110.0: a pushed branch (`repository/branches/:name`): read (head, protected, default) and delete.
+    if (parts[2] === 'repository' && parts[3] === 'branches' && parts.length === 5 && (method === 'GET' || method === 'DELETE')) {
+      const name = decodeURIComponent(parts[4]!)
+      if (!this.branches.get(project.id)?.has(name)) return send(404, { message: '404 Branch Not Found' })
+      const isProtected = this.protectedBranches.has(`${project.id}/${name}`) || name === project.default_branch
+      if (method === 'DELETE') {
+        if (isProtected) return send(403, { message: '403 Forbidden' })
+        this.branches.get(project.id)!.delete(name)
+        this.deletedBranches.push(`${project.id}/${name}`)
+        return send(204)
+      }
+      return send(200, { name, protected: isProtected, default: name === project.default_branch, commit: { id: this.branchSha(project.id, name), author_name: 'Yoda Runner' } })
+    }
     if (parts[2] === 'merge_requests' && parts.length >= 4) {
       const k = `${project.id}/${parts[3]}`
       const head = this.mrHeads.get(k)

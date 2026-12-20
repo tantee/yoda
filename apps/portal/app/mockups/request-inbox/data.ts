@@ -25,7 +25,7 @@ const base = (n: number, o: Partial<InboxRequest>): InboxRequest => ({
   labelIds: [], streamId: null, impact: null, urgency: null, priorityOverride: null, aiSuggestion: null, links: [], ...o,
 } as InboxRequest)
 
-/** Phase B (1.109.0): the department's and the project's labels. */
+/** Phase B (1.111.0): the department's and the project's labels. */
 const lid = (n: number) => `ab5b8f3d-1e6a-4b7c-8dcf-${String(n).padStart(12, '0')}`
 export const labels: RequestLabel[] = [
   { id: lid(1), projectId: null, name: { th: 'รายงาน', en: 'Report' }, color: 'sky', archived: false },
@@ -117,7 +117,7 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/me\/answers$/, () => []],
   [/^\/me\/actions$/, () => []],
   [/^\/projects$/, () => [{ id: IDS.project, name: PROJECT, status: 'active' }]],
-  // Phase B (1.109.0): labels and the department's thresholds.
+  // Phase B (1.111.0): labels and the department's thresholds.
   [/^\/projects\/[^/]+\/request-labels$/, (_m, method) => (method === 'GET' ? labels.filter(l => l.projectId) : undefined)],
   [/^\/request-labels$/, () => labels.filter(l => !l.projectId)],
   [/^\/admin\/request-triage$/, () => ({ similarity: { likely: 0.88, similar: 0.78 } })],

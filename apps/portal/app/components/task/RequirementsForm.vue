@@ -111,7 +111,7 @@ const removeLine = (key: ListKey, i: number) => set({ [key]: props.modelValue[ke
 .rf__hint { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), .72); margin: 0 0 10px; }
 .rf__story { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; padding: 8px 12px 10px; margin-bottom: 12px; }
 .rf__story-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; }
-.rf__story-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; }
+.rf__story-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--field-gap) 12px; }
 .rf__id { font-size: .75rem; font-weight: 600; padding: 1px 8px; border-radius: 4px; background: rgb(var(--v-theme-primary-soft)); color: rgb(var(--v-theme-on-primary-soft)); }
 .rf__id--ac { flex: none; min-width: 56px; text-align: center; background: rgb(var(--v-theme-neutral-soft)); color: rgb(var(--v-theme-neutral)); }
 .rf__ac { padding: 4px 0 0 12px; border-left: 2px solid rgb(var(--v-theme-success-dot)); }

@@ -1,3 +1,4 @@
+import { recordYodaBranchUpdate } from '../work/cleanup.js'
 import { createHash } from 'node:crypto'
 import type { CoordinatorMergeOrder, CoordinatorReleasePlan, MergeStep, ReleaseGroup } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm'
@@ -344,6 +345,8 @@ export async function mergeTick(deps: ActDeps, item: WorkItemRow, now: Date): Pr
       } catch (err) {
         error = err instanceof Error ? err.message.slice(0, 100) : 'unavailable'
       }
+      // 1.110.0: the merge commit is Yoda's: a recorded branch Yoda made follows it (work/cleanup.ts).
+      if (out.updated) await recordYodaBranchUpdate(deps, repo, { workItemId: childId, branch: mr.sourceBranch, before: mr.headSha, after: out.sha })
       // The host was called: always recorded, even when a pause or the kill switch came meanwhile.
       return runWork(deps, SYSTEM, async (ctx) => {
         await lockParent(ctx.tx, item.id)

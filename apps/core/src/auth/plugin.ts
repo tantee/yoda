@@ -107,6 +107,8 @@ export class HttpError extends Error {
       repos?: string[]
       /** 1.98.0: who holds a screen in the hand editor (`screen_locked`). */
       holder?: string
+      /** 1.109.0: the work items a refused dependency would wait on in a circle (`dependency_cycle`), by title. */
+      items?: string[]
       /** 1.105.0: the password-policy rules a temporary password broke (`account_failed` reason `password_policy`). */
       rules?: string[]
       /** Keycloak's own reason for a refusal (never a credential). */

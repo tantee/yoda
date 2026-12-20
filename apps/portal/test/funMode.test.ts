@@ -260,6 +260,9 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/workflows/report.vue workflow-report-forbidden': 'none',
       'app/pages/workflows/report.vue workflow-report-empty': 'none',
       'app/components/workflow/MoveDialog.vue workflow-move-empty': 'none',
+      // 1.109.0: the requests tab's incoming and outgoing panels stay plain.
+      "app/components/xp/Panels.vue t('xp.panels.incomingEmpty')": 'none',
+      "app/components/xp/Panels.vue t('xp.panels.outgoingEmpty')": 'none',
       "app/pages/agenda-items/[id]/deck.vue t('deck.empty')": 'none',
       'app/components/meetings/CalendarView.vue cal-empty': 'none',
       'app/components/timesheet/ProjectTab.vue project-timesheet-empty': 'none',
@@ -414,6 +417,8 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/infra/vault.vue SkeletonList #2': 'quiet',
       'app/pages/work-items/[id].vue SkeletonList #2': 'quiet',
       'app/components/workflow/MoveDialog.vue SkeletonList': 'quiet',
+      'app/components/xp/DeliveredCard.vue SkeletonList': 'quiet',
+      'app/components/xp/Panels.vue SkeletonList': 'quiet',
       'app/components/project/StreamsTab.vue SkeletonDetail': 'quiet',
       'app/components/project/ReleasesTab.vue SkeletonDetail': 'quiet',
       'app/components/project/TrainsCard.vue SkeletonDetail': 'quiet',

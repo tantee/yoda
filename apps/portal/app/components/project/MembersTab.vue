@@ -351,7 +351,7 @@ async function remove() {
             <TriageSettings :project-id="project.id" :triage="project.triage" :can-manage="canManage" :auto-assign="autoProject" @changed="emit('changed')" />
           </template>
           <div class="text-body-2 font-weight-medium">{{ t('projects.web.label') }}</div>
-          <div data-testid="web-setting">
+          <div class="field-stack" data-testid="web-setting">
             <template v-if="canManage">
               <v-switch
                 :model-value="project.webEnabled"

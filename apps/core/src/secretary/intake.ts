@@ -421,7 +421,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
     }
   }
 
-  // --- Phase B (1.109.0): the AI's triage of the summary and the me-too question (§8.2) ---
+  // --- Phase B (1.111.0): the AI's triage of the summary and the me-too question (§8.2) ---
   const choicesFor = async (projectId: string | null) => {
     const o = await triageOptions(db, projectId)
     // Streams are the team's internal names: a requester's intake never lists them.

@@ -14,6 +14,7 @@ import {
   RequestLabelCreate,
   RequestLabelPatch,
   RequestTriageSettings,
+  UnitFilterQuery,
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
@@ -21,6 +22,7 @@ import { z } from 'zod'
 import { eq, sql } from 'drizzle-orm'
 import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { departmentSettings, people, projects, requests } from '../db/schema.js'
+import { projectsOfUnit } from '../projects/owner-unit.js'
 import { createLabel, departmentLabels, patchLabel, projectLabels } from '../requests/labels.js'
 import { dismissLink, similaritySettings } from '../requests/similar.js'
 import { canSeeProject } from '../work/queries.js'
@@ -106,7 +108,11 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
   /** Requests waiting to be triaged in the projects `me` triages (the to-do page's card). */
   app.get('/me/inbox-waiting', async (request) => {
     requireStaff(request)
-    return InboxWaiting.parse(await waitingCounts(db(), request.me))
+    // 1.108.0: `?unit=` keeps the inboxes of projects owned by that unit or one of its sub-units.
+    const { unit } = UnitFilterQuery.parse(request.query ?? {})
+    const list = await waitingCounts(db(), request.me)
+    const keep = unit ? await projectsOfUnit(db(), unit) : null
+    return InboxWaiting.parse(keep ? list.filter((r) => keep.has(r.projectId)) : list)
   })
 
   app.get('/requests/:id', async (request) => {
@@ -161,7 +167,7 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
   })
 
   // -------------------------------------------------------------------------------------------------------------
-  // Phase B (1.109.0): similar requests, agreement, labels, the department's thresholds
+  // Phase B (1.111.0): similar requests, agreement, labels, the department's thresholds
 
   /** "ไม่ใช่เรื่องเดียวกัน" (§8.1): a person who triages the request dismisses one of its possible duplicates. */
   app.post('/request-links/:id/dismiss', async (request, reply) => {

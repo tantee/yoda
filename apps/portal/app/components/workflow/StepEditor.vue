@@ -62,7 +62,7 @@ function setRules(optional: boolean, rules: SkipRule[]) {
 </script>
 
 <template>
-  <div data-testid="step-editor">
+  <div class="field-stack" data-testid="step-editor">
     <v-alert v-for="(p, i) in problems" :key="i" :type="p.severity === 'error' ? 'error' : 'warning'" variant="tonal" density="compact" class="mb-3">
       {{ problemText(p, t) }}
     </v-alert>

@@ -190,7 +190,7 @@ export function fenced(text: string): string {
   return `<<<\n${text.replace(/<{3,}|>{3,}/g, ' ')}\n>>>`
 }
 
-/** The embedding column's size (migration 0117); a model of another size is skipped, not written. */
+/** The embedding column's size (migration 0119); a model of another size is skipped, not written. */
 export const EMBED_DIM = 1024
 
 const AiCheck = z.object({

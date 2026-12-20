@@ -153,7 +153,7 @@ const swatchItems = computed(() => LABEL_COLORS.map(c => ({ title: t(`triage.col
 .triage-settings__rules { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
 .triage-labels { display: flex; flex-direction: column; gap: 4px; }
 .triage-labels__row { display: flex; align-items: center; gap: 6px; }
-.triage-labels__form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 8px; align-items: center; }
+.triage-labels__form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 12px 8px; align-items: center; }
 @media (max-width: 599px) {
   .triage-settings__rules, .triage-labels__form { grid-template-columns: minmax(0, 1fr); }
 }

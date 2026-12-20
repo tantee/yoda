@@ -64,6 +64,9 @@ describe('workTask', () => {
     const mr = fake.named('open_merge_request')
     expect(mr).toHaveLength(1)
     expect(mr[0]!.args).toMatchObject({ repoId: REPO_ID, sourceBranch: BRANCH, title: 'Demo item' })
+    // 1.110.0: the commit pushed and that the push made the branch (core records it as Yoda's), after core's check.
+    expect(mr[0]!.args).toMatchObject({ commit: git(origin, 'rev-parse', BRANCH), created: true })
+    expect(fake.named('check_push').map((c) => c.args)).toEqual([{ runId: expect.any(String), repoId: REPO_ID, branch: BRANCH }])
     const submit = fake.named('submit_result')
     expect(submit).toHaveLength(1)
     expect(submit[0]!.args.text).toContain('Added change.txt.')

@@ -352,7 +352,7 @@ function switchLocale(l: 'th' | 'en') {
 
 <style>
 /* Shared by the step components (they render inside .wz). */
-.wz .setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 20px; align-items: start; }
+.wz .setup-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 20px; align-items: start; }
 .wz .setup-grid__full { grid-column: 1 / -1; }
 .wz .setup-label { display: block; font-size: .8125rem; font-weight: 500; margin-bottom: 6px; }
 .wz .setup-help { font-size: .75rem; line-height: 1.5; margin-top: 6px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }

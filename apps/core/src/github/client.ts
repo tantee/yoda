@@ -156,9 +156,10 @@ export class GitHubClient {
 
   /**
    * One API call. `as`: `app` (the App's JWT) or an installation id (its token); ignored for token connections.
-   * GET/PATCH/PUT are retried on 429 and 5xx (with `Retry-After`), POST only on 429 (never processed).
+   * GET/PATCH/PUT are retried on 429 and 5xx (with `Retry-After`); POST and DELETE only on 429 (never processed): a
+   * DELETE answered 5xx may have been done, and a blind retry could delete a branch recreated meanwhile (1.110.0).
    */
-  async request<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT', path: string, body?: unknown, opts: { as?: GitHubAs; accept?: string } = {}): Promise<GitHubResponse<T>> {
+  async request<T>(method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', path: string, body?: unknown, opts: { as?: GitHubAs; accept?: string } = {}): Promise<GitHubResponse<T>> {
     const url = `${this.apiUrl}${path}`
     let token = await this.bearer(opts.as)
     let renewed = false
@@ -202,7 +203,7 @@ export class GitHubClient {
         continue
       }
       const code = status === null ? 'unavailable' : codeFor(status)
-      const retryable = method === 'POST' ? status === 429 : code === 'unavailable'
+      const retryable = method === 'POST' || method === 'DELETE' ? status === 429 : code === 'unavailable'
       if (retryable && attempt < MAX_RETRIES) {
         const after = Number(res?.headers.get('retry-after'))
         const wait = Number.isFinite(after) && after >= 0 && res?.headers.get('retry-after') ? Math.min(after * 1000, MAX_RETRY_AFTER_MS) : this.retryBaseMs * 2 ** attempt

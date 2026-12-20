@@ -14,7 +14,7 @@ import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 /**
- * Request triage phase B (1.109.0, docs/design/request-triage.md §5–§8, §11): labels, impact × urgency, the AI's
+ * Request triage phase B (1.111.0, docs/design/request-triage.md §5–§8, §11): labels, impact × urgency, the AI's
  * suggestions with agreement, embeddings and the duplicate search with the AI check. Every model is a mock.
  */
 let app: FastifyInstance

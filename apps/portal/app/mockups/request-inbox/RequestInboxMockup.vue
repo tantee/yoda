@@ -5,7 +5,7 @@ import { IDS, inbox, items, me, mockApi, nurseMe, templates } from './data'
 
 /**
  * 1.90 screenshots (request triage phase A): the real Requests tab (`inbox`), the to-do card (`todo`) and a
- * requester's My requests (`mine`), with invented sample data. 1.109.0 (phase B): the inbox with labels, the AI's
+ * requester's My requests (`mine`), with invented sample data. 1.111.0 (phase B): the inbox with labels, the AI's
  * suggestion and possible duplicates (`inbox`, request R-1047 selected), the matrix (`matrix`), and the triage
  * settings (`settings`). Registered by `nuxt dev` only (nuxt.config.ts):
  * /_mockups/request-inbox/<view>. The page answers the API calls itself (utils/devMockApi).

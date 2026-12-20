@@ -185,7 +185,7 @@ const removeEdge = (i: number) => setDiagram({ ...diagram.value, edges: diagram.
 .ds__grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr); gap: 16px; }
 .ds__sub { font-size: .8125rem; font-weight: 600; margin-bottom: 6px; }
 .ds__id { flex: none; min-width: 32px; font-size: .75rem; font-weight: 600; text-align: center; padding: 1px 6px; border-radius: 4px; background: rgb(var(--v-theme-neutral-soft)); color: rgb(var(--v-theme-neutral)); }
-.ds__edge { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-bottom: 6px; }
+.ds__edge { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1fr) auto; align-items: center; gap: var(--field-gap) 6px; margin-bottom: var(--field-gap); }
 @media (max-width: 767px) {
   .ds { grid-template-columns: minmax(0, 1fr); }
   .ds__nav { flex-direction: row; overflow-x: auto; }

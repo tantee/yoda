@@ -97,6 +97,7 @@ import { blockingDefectCount, foundDefects } from '../test-env/defects.js'
 import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
 import { agentTaskSkipped, queueWorkflowAgentTask, skippedResult } from '../agent-tasks/workflow.js'
 import { blockingRepos } from './repo-plan.js'
+import { queueCleanup, stopItemRuns } from './cleanup.js'
 import { cancelPhases, finishPhaseItem, maybeDecideRepos, maybeStartPlanning, phasedStepComplete, phaseItemPassed, phaseTurn, redoPhases } from './phases.js'
 
 const ACTIVE_STATES: readonly TaskState[] = ACTIVE_TASK_STATES
@@ -254,7 +255,7 @@ export async function createWorkItem(
     request?: { id: string; triagedBy: string | null }
     requestSource?: RequestSource
     /**
-     * Request triage phase B (1.109.0): the AI's triage from the chat intake. When the request skips triage its values
+     * Request triage phase B (1.111.0): the AI's triage from the chat intake. When the request skips triage its values
      * apply (§7): the labels go on the item, impact and urgency on the request recorded as converted.
      */
     requestTriage?: IntakeTriage | null
@@ -1716,6 +1717,8 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
   if (!ownerStillMember && !(await isPmOrAdmin(tx, me, item.projectId))) throw forbidden()
   if (item.state !== 'active') throw invalidState()
   await withdrawItemDiscussions(ctx, workItemId, 'work_item_cancelled')
+  // 1.110.0: a runner still working one of its tasks stops first (nothing more is pushed to the branch it will delete).
+  await stopItemRuns(ctx, workItemId, 'work_item_cancelled')
 
   const rejected = await tx
     .update(tasks)
@@ -1736,6 +1739,8 @@ export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): 
   await recordEvent(ctx, { type: 'work_item.cancelled', projectId: item.projectId, workItemId, taskId: null })
   // Development phases: an item's phases go with it.
   await cancelPhases(ctx, item)
+  // 1.110.0: after commit, its open merge requests (and its phases') are closed and Yoda's branches deleted (work-cleanup).
+  await queueCleanup(ctx, workItemId)
   await notifyRequestEnded(ctx, item, 'cancelled')
   // Nothing left to decide for a cancelled item (work item lock held, so proposals are locked after it).
   await supersedePending(ctx, workItemId)

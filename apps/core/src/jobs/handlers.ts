@@ -1,12 +1,14 @@
 import { runRequestSuggest } from '../requests/suggest.js'
 import { embedWorkItems } from '../requests/similar.js'
 import { resumeStepRun } from '../ai/step-jobs.js'
+import { checkProviderDependencies, dailyDependencies } from '../relations/xp.js'
 import { draftWorkspace } from '../workspace/turn.js'
 import { autoSubmit } from '../staff/assessment.js'
 import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
 import { runPhasePlan, runPhaseSync, runRepoScope, sweepUndecidedRepos } from '../work/phases.js'
+import { runWorkCleanup, sweepWorkCleanup } from '../work/cleanup.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
@@ -143,7 +145,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     const n = await notifyOverdueActions(deps)
     if (n) console.info(`topic-actions-overdue: ${n} overdue action(s)`)
   })
-  // Request triage phase B (1.109.0): the AI's suggestion, embedding and duplicate search of a filed request; the
+  // Request triage phase B (1.111.0): the AI's suggestion, embedding and duplicate search of a filed request; the
   // embeddings of work items for that search.
   await deps.jobs.work('request-suggest', (run) => runRequestSuggest(deps, run))
   await deps.jobs.work('work-item-embed', async () => {
@@ -163,6 +165,15 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   })
   await deps.jobs.work('relations-refresh', async () => {
     await refreshSuggestions(deps)
+  })
+  // Work across projects phase B (1.109.0): waits on a provider project looked at again after its events; daily sweep.
+  await deps.jobs.work('xp-deps-check', async (run) => {
+    const n = await checkProviderDependencies(deps, run.id)
+    if (n) console.info(`xp-deps-check: ${n} wait(s) met`)
+  })
+  await deps.jobs.work('xp-deps-daily', async () => {
+    const r = await dailyDependencies(deps)
+    if (r.late) console.info(`xp-deps-daily: ${r.late} wait(s) past their needed-by date`)
   })
   await deps.jobs.work('relations-weekly', async () => {
     const rows = await deps.db.select({ id: projects.id }).from(projects).where(and(eq(projects.status, 'active'), eq(projects.kind, 'project')))
@@ -207,6 +218,11 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('phase-plan', (run) => runPhasePlan(deps, run))
   await deps.jobs.work('repo-scope', (run) => runRepoScope(deps, run))
   await deps.jobs.work('phase-sync', (run) => runPhaseSync(deps, run))
+  // 1.110.0: a cancelled work item's merge requests closed and Yoda's branches deleted on the code host.
+  await deps.jobs.work('work-cleanup', (run) => runWorkCleanup(deps, run))
+  await deps.jobs.work('work-cleanup-sweep', async () => {
+    await sweepWorkCleanup(deps)
+  })
   // The phase coordinator, phase A (watch): a tick per item after a phase changes, a sweep every 10 minutes, the digest.
   await deps.jobs.work('coordinator-tick', async (run) => {
     // The job's signal ends a re-plan working step by step when the job expires or the worker stops (1.65.0).

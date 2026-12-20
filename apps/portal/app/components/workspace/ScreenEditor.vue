@@ -553,7 +553,7 @@ defineExpose({ add, move, remove, select, undo, redo, save })
       </div>
 
       <aside class="ws-ed__side" :aria-label="t('workspace.handEdit.panel')">
-        <div v-if="info && selected" class="ws-ed__props" data-testid="ws-hand-props">
+        <div v-if="info && selected" class="ws-ed__props field-stack" data-testid="ws-hand-props">
           <div class="ws-ed__props-head">
             <span class="ws-ed__props-tag">{{ tagName(info.tag) }}</span>
             <v-spacer />
@@ -682,7 +682,7 @@ defineExpose({ add, move, remove, select, undo, redo, save })
 .ws-ed__props { padding: 10px; border: 1px solid rgb(var(--v-theme-on-surface), 0.12); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
 .ws-ed__props-head { display: flex; align-items: center; gap: 2px; margin-bottom: 8px; }
 .ws-ed__props-tag { font-size: 12px; font-weight: 600; color: #0B2545; background: rgba(31, 95, 191, 0.1); padding: 1px 8px; border-radius: 999px; }
-.ws-ed__row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ws-ed__row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 8px; }
 .ws-ed__moves { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .ws-ed__moves > span { margin-right: 4px; }
 .ws-ed__empty { padding: 10px; border: 1px dashed rgb(var(--v-theme-on-surface), 0.18); border-radius: 8px; margin: 0; }

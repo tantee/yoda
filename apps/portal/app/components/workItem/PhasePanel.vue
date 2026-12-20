@@ -10,7 +10,7 @@ import { moveRow, removeRow, splitRow } from '~/utils/phases'
  * the AI for a plan, confirm or change it (add, split, reorder, cancel, with a reason once confirmed) or run the step as
  * one. Hidden when the workflow has no step that repeats per phase.
  */
-const props = defineProps<{ workItemId: string; active: boolean }>()
+const props = defineProps<{ workItemId: string; active: boolean; projectId?: string; itemTitle?: string }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const { t, locale } = useI18n()
@@ -39,6 +39,9 @@ const live = computed(() => (view.value?.phases ?? []).filter(p => p.state !== '
 const shown = computed(() => !!view.value?.stepKey && (!!plan.value || view.value.canPlan))
 const done = computed(() => live.value.filter(p => p.state === 'done').length)
 const canPlan = computed(() => !!view.value?.canPlan && props.active)
+// Work across projects (1.109.0): a phase that waits on another project, and asking one for this phase.
+const xpFor = ref<{ id: string; title: string } | null>(null)
+const xpKey = ref(0)
 const started = computed(() => (view.value?.phases ?? []).some(p => !!p.child))
 const confirmed = computed(() => plan.value?.state === 'confirmed')
 const numberOf = (p: PhaseView) => live.value.indexOf(p) + 1
@@ -225,6 +228,7 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
                 <div v-if="p.wait" class="text-caption text-medium-emphasis mt-1" data-testid="phase-wait">
                   {{ t(`phases.wait.${p.wait}`, { phases: p.dependsOn.map(titleOf).join(', ') }) }}
                 </div>
+                <XpDependencies :key="`${p.id}:${xpKey}`" :work-item-id="workItemId" :phase-id="p.id" class="mt-1" @changed="load" />
                 <div v-if="p.cancelReason" class="text-caption text-medium-emphasis mt-1">{{ t('phases.cancelReason', { reason: p.cancelReason === 'work_item_cancelled' ? t('phases.itemCancelled') : p.cancelReason }) }}</div>
                 <div v-if="p.scope" class="text-body-2 text-medium-emphasis mt-1 ph-pre">{{ p.scope }}</div>
 
@@ -247,6 +251,7 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
                 </div>
               </div>
               <div v-if="canPlan && confirmed && p.state !== 'done' && p.state !== 'cancelled'" class="ph-actions">
+                <v-btn size="small" variant="text" prepend-icon="mdi-transit-connection-variant" :disabled="busy" data-testid="phase-xp" @click="xpFor = { id: p.id, title: p.title }">{{ t('xp.send.open') }}</v-btn>
                 <v-btn size="small" variant="text" color="error" :disabled="busy" data-testid="phase-cancel" @click="askReason({ kind: 'cancel', phase: p })">{{ t('phases.cancel') }}</v-btn>
               </div>
             </li>
@@ -341,6 +346,14 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
         </v-btn>
       </template>
     </AppDialog>
+    <XpRequestDialog
+      v-if="projectId"
+      :model-value="!!xpFor"
+      :from-project-id="projectId"
+      :blocks="xpFor ? { workItemId, phaseId: xpFor.id, title: itemTitle ?? '', phaseTitle: xpFor.title } : null"
+      @update:model-value="v => { if (!v) xpFor = null }"
+      @sent="xpKey++; load()"
+    />
   </section>
 </template>
 

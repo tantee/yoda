@@ -1212,7 +1212,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             defaultBranch: repo.defaultBranch,
             imported: isImported,
             lock: (fn) => withRepoLock(lockKey, fn),
-            ...(isImported ? { beforePush: () => core.checkPush({ runId, repoId: repo.repoId, branch }).then(() => undefined) } : {}),
+            // 1.110.0: before every push (not only to an imported branch): a stopped run pushes nothing more.
+            beforePush: () => core.checkPush({ runId, repoId: repo.repoId, branch }).then(() => undefined),
             pushed: (p) => core.recordAgentPush({ runId, repoId: repo.repoId, branch, ...p }).then(() => undefined),
             // (A pull may rebase: HEAD's own commits are replayed too.)
             incomingLinks: (rev) => incomingLinksOut(dir, roots, [rev], { both: true }).links,
@@ -1417,12 +1418,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (await hasNewCommits(ws, base)) {
         // A push that fails on the network is retried like a core call (pushing the same commits again is harmless).
         // 1.47.0: never over someone else's push: when origin moved since the fetch, a person decides (nothing pushed).
+        // 1.110.0: no branch on the server when the run fetched (and none pushed by the agent since): this push creates it.
+        const creates = !isImported && ws.fetchedHead === null
         try {
           await retry(() =>
             withRepoLock(lockKey, async () => {
               // 1.47.0: right before each push to an imported branch, core confirms the run may still push it (still
               // live, the branch still imported into the item, the repo still on the project's agent-write list).
-              if (isImported) await core.checkPush({ runId, repoId: repo.repoId, branch: pack.code.branch })
+              // 1.110.0: and to its own branch: a run stopped because its work item was cancelled pushes nothing more
+              // (core deletes the branch Yoda made).
+              await core.checkPush({ runId, repoId: repo.repoId, branch: pack.code.branch })
               await pushBranch(ws, pack.code.branch, repo.defaultBranch!, { imported: isImported, expect: ws.fetchedHead ?? null })
             }),
           )
@@ -1460,11 +1465,14 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
         log(`run ${runId}: pushed ${pack.code.branch}`)
         const evidenceText = tests ? evidenceSection(tests) : ''
+        // 1.110.0: the commit pushed, and whether the push made the branch (core records Yoda's branches with it).
+        const pushedCommit = await headCommit(ws).catch(() => null)
         const mr = await onRun(() =>
           core.openMergeRequest({
             runId,
             repoId: repo.repoId,
             sourceBranch: pack.code.branch,
+            ...(pushedCommit && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(pushedCommit) ? { commit: pushedCommit, created: creates } : {}),
             title: mrTitle(pack.text, result.summary),
             description: `${result.summary.slice(0, 20000 - evidenceText.length - 2)}${evidenceText ? `\n\n${evidenceText}` : ''}`,
             // D12: failing checks open a draft, which does not complete the task.

@@ -32,6 +32,9 @@ import {
   type RelationEvidence,
   type RelationWhat,
   RelationKind,
+  XpCondition,
+  XpDependencyState,
+  type XpRequestDetails,
   RelationState,
   type ProjectLanguage,
   type ProjectTriage,
@@ -371,6 +374,11 @@ export const projects = pgTable(
     /** 1.84.0 language settings: the project's working, team and commit language; each null or missing = the department's. */
     language: jsonb('language').$type<ProjectLanguage>().notNull().default(sql`'{}'::jsonb`),
     coordinator: jsonb('coordinator').$type<ProjectCoordinator>().notNull().default(sql`'{"enabled":false,"capUsd":null,"capRunnerMinutes":null}'::jsonb`),
+    /**
+     * 1.108.0: the unit (`org_units`) that owns the project: on creation the creator's staff unit, then set by a PM or
+     * an admin (event `project.owner_unit_changed`). A closed unit stays for history; a deleted one leaves it empty.
+     */
+    ownerUnitId: uuid('owner_unit_id').references((): AnyPgColumn => orgUnits.id, { onDelete: 'set null' }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -382,6 +390,7 @@ export const projects = pgTable(
     check('projects_autonomy_check', sql`${t.autonomy} in ('propose', 'auto-assign')`),
     check('projects_knowledge_review_days_check', sql`${t.knowledgeReviewDays} between 7 and 730`),
     check('projects_infra_ai_detail_check', sql`${t.infraAiDetail} in (${list(InfraAiDetail.options)})`),
+    index('projects_owner_unit_idx').on(t.ownerUnitId),
   ],
 )
 
@@ -517,11 +526,19 @@ export const workItems = pgTable(
     /** Request triage (1.90.0): the request this item was made from, and who triaged it (D15: its intake step counts as done by them). */
     requestId: uuid('request_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     triagedBy: uuid('triaged_by').references(() => people.id, { onDelete: 'set null' }),
-    /** Request triage phase B (1.109.0, §6): the labels its request carried (request_labels ids). */
+    /** Request triage phase B (1.111.0, §6): the labels its request carried (request_labels ids). */
     labels: uuid('labels').array().notNull().default(sql`'{}'::uuid[]`),
     /** §8.1: title and description embedded for the duplicate search (refreshed by `work-item-embed` after an edit). */
     embedding: vector('embedding', { dimensions: 1024 }),
     embeddedAt: timestamp('embedded_at', { withTimezone: true }),
+    /**
+     * 1.110.0: the item (or one of its phases) was cancelled and its code host is not cleaned up yet: open merge
+     * requests to close, Yoda's branches to delete (job `work-cleanup`; the hourly `work-cleanup-sweep` tries again).
+     * Cleared once nothing is left that a host could not be reached for.
+     */
+    cleanupPendingAt: timestamp('cleanup_pending_at', { withTimezone: true }),
+    /** 1.110.0: when the `work-cleanup` job last tried (the sweep takes the least recently tried first). */
+    cleanupTriedAt: timestamp('cleanup_tried_at', { withTimezone: true }),
     createdBy: uuid('created_by').references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -1303,6 +1320,8 @@ export const requests = pgTable(
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     source: text('source').notNull(),
     sourceRef: jsonb('source_ref').$type<RequestSourceRef>().notNull().default(sql`'{}'::jsonb`),
+    /** Work across projects phase B (1.109.0): what a request from another project carries (source `project`). */
+    crossProject: jsonb('cross_project').$type<XpRequestDetails>(),
     state: text('state').notNull().default('new'),
     /** To the requester: required to reject, defer or park. */
     stateReason: text('state_reason'),
@@ -1317,7 +1336,7 @@ export const requests = pgTable(
     /** Phase C (merge and split); unused until then. */
     mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     splitFromId: uuid('split_from_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
-    /** Phase B (1.109.0, §6): labels (request_labels ids, the department's and the project's) and the stream. */
+    /** Phase B (1.111.0, §6): labels (request_labels ids, the department's and the project's) and the stream. */
     labelIds: uuid('label_ids').array().notNull().default(sql`'{}'::uuid[]`),
     streamId: uuid('stream_id').references((): AnyPgColumn => streams.id, { onDelete: 'set null' }),
     /** §7: impact and urgency, 1..3; the priority follows the matrix unless a PM pinned it (`priority_override`). */
@@ -1348,6 +1367,8 @@ export const requests = pgTable(
     check('requests_urgency_check', sql`${t.urgency} is null or ${t.urgency} between 1 and 3`),
     index('requests_embedding_hnsw_idx').using('hnsw', t.embedding.op('vector_cosine_ops')),
     index('requests_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
+    // Review N3: a project's requests to others (the daily limit and the outgoing panel).
+    index('requests_from_project_idx').on(sql`(${t.sourceRef}->>'fromProjectId')`).where(sql`${t.source} = 'project'`),
   ],
 )
 
@@ -1791,7 +1812,7 @@ export const departmentSettings = pgTable(
     officeHours: jsonb('office_hours').$type<OfficeHours>(),
     /** บุคลากรและสมรรถนะ (staff directory, admins): off by default (D2); every /hr route answers 404 while off. */
     staffModule: boolean('staff_module').notNull().default(false),
-    /** Request triage phase B (1.109.0, §8.1): the similarity thresholds; `{}` reads as the defaults. */
+    /** Request triage phase B (1.111.0, §8.1): the similarity thresholds; `{}` reads as the defaults. */
     requestSimilarity: jsonb('request_similarity').$type<Partial<RequestSimilarity>>().notNull().default(sql`'{}'::jsonb`),
     /** HR AI (1.74.0, §7.3): off hides every HR AI feature; the module works fully by hand. */
     hrAi: boolean('hr_ai').notNull().default(false),
@@ -2000,6 +2021,40 @@ export const mergeRequests = pgTable(
     index('merge_requests_work_item_idx').on(t.workItemId),
     check('merge_requests_state_check', sql`${t.state} in (${list(MergeRequestState.options)})`),
     check('merge_requests_pipeline_check', sql`${t.pipeline} in (${list(PipelineStatus.options)})`),
+  ],
+)
+
+/**
+ * 1.110.0: a branch Yoda created on a code host for a work item (a runner's push made it), with the last commit Yoda
+ * pushed to it. Cancelling the work deletes it only while its head is still that commit (nobody's later commits are
+ * lost), never a protected or default branch; otherwise it is kept and why is recorded. A branch with no row here
+ * (an imported branch, one pushed before 1.110.0) is never deleted. `state`: `live`, `deleted`, `kept` (why in
+ * `keptReason`) or `gone` (already deleted on the host).
+ */
+export const workItemBranches = pgTable(
+  'work_item_branches',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id')
+      .notNull()
+      .references(() => projectRepos.id, { onDelete: 'cascade' }),
+    branch: text('branch').notNull(),
+    /** The run whose push created it (null once the run is gone). */
+    runId: uuid('run_id').references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
+    lastPushedSha: text('last_pushed_sha').notNull(),
+    pushedAt: timestamp('pushed_at', { withTimezone: true }).notNull().defaultNow(),
+    state: text('state').notNull().default('live'),
+    keptReason: text('kept_reason'),
+    cleanedAt: timestamp('cleaned_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('work_item_branches_item_repo_branch_unique').on(t.workItemId, t.repoId, t.branch),
+    index('work_item_branches_repo_branch_idx').on(t.repoId, t.branch),
+    check('work_item_branches_state_check', sql`${t.state} in ('live', 'deleted', 'kept', 'gone')`),
   ],
 )
 
@@ -3681,7 +3736,7 @@ export const intakeSessions = pgTable(
     workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
     proposalId: uuid('proposal_id').references(() => proposals.id, { onDelete: 'set null' }),
     /**
-     * Request triage phase B (1.109.0): the AI's triage of the summary (folded into intake_summary, §14.5), the closest
+     * Request triage phase B (1.111.0): the AI's triage of the summary (folded into intake_summary, §14.5), the closest
      * open request or work item found, and the person's me-too answer (§8.2). Never shown to the requester.
      */
     triage: jsonb('triage').$type<IntakeTriage>(),
@@ -6695,3 +6750,65 @@ export const projectSurfaces = pgTable('project_surfaces', {
   scannedAt: timestamp('scanned_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 })
+
+/**
+ * Work across projects phase B (docs/design/2026-12-19-cross-project.md §6, 1.109.0): A's work item (or one of its
+ * phases) waits on a request in another project (B). It follows the request to B's work item and B's release until
+ * its condition is met; a waiting phase is held (`waiting_on_project`), a waiting item without phases is not offered
+ * to runners.
+ */
+export const crossDependencies = pgTable(
+  'cross_dependencies',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    waitingProjectId: uuid('waiting_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    waitingWorkItemId: uuid('waiting_work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    waitingPhaseId: uuid('waiting_phase_id').references(() => workItemPhases.id, { onDelete: 'set null' }),
+    /**
+     * The wait names a phase (review L5): once that phase is removed by a re-plan (`waiting_phase_id` set null) it is
+     * dropped as `phase_removed`, never widened to the whole item.
+     */
+    phaseScoped: boolean('phase_scoped').notNull().default(false),
+    providerProjectId: uuid('provider_project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    requestId: uuid('request_id')
+      .notNull()
+      .references(() => requests.id, { onDelete: 'cascade' }),
+    condition: text('condition').notNull(),
+    /** For `released`: at least this version (`>= 2.4.0`); null: any release with the work. */
+    versionRange: text('version_range'),
+    neededBy: date('needed_by', { mode: 'string' }),
+    state: text('state').notNull().default('waiting'),
+    /** Why it is blocked (B's reason), and the version B said already has it. */
+    blockedReason: text('blocked_reason'),
+    availableIn: text('available_in'),
+    /** What met it: the release, or null (a merge, done, by hand). */
+    metReleaseId: uuid('met_release_id').references(() => releases.id, { onDelete: 'set null' }),
+    metAt: timestamp('met_at', { withTimezone: true }),
+    /** Null: Yoda found it met. */
+    metBy: uuid('met_by').references(() => people.id, { onDelete: 'set null' }),
+    metReason: text('met_reason'),
+    /** Reminders sent once (§6.4): the needed-by date passed; B's plan is later than the needed-by date (that date). */
+    lateNotifiedAt: timestamp('late_notified_at', { withTimezone: true }),
+    planLateFor: text('plan_late_for'),
+    createdBy: uuid('created_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('cross_dependencies_condition_check', sql`${t.condition} in (${list(XpCondition.options)})`),
+    check('cross_dependencies_state_check', sql`${t.state} in (${list(XpDependencyState.options)})`),
+    check('cross_dependencies_two_projects_check', sql`${t.waitingProjectId} <> ${t.providerProjectId}`),
+    index('cross_dependencies_request_idx').on(t.requestId),
+    index('cross_dependencies_waiting_idx').on(t.waitingWorkItemId),
+    index('cross_dependencies_provider_open_idx').on(t.providerProjectId).where(sql`${t.state} in ('waiting', 'blocked')`),
+    // Review N3: phase holds and phase starts look waits up by phase.
+    index('cross_dependencies_phase_open_idx').on(t.waitingPhaseId).where(sql`${t.state} in ('waiting', 'blocked')`),
+  ],
+)
+

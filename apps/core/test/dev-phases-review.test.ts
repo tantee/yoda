@@ -4,10 +4,11 @@ import { PIPELINE_GRACE_MS, workflowProblems, type WorkflowTemplateDef } from '@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { and, desc, eq, inArray, isNull } from 'drizzle-orm'
-import { defectReports, mergeRequests, phasePlans, projectRepos, projects, proposals, releaseTrains, tasks, workflowTemplates, workItemPhases, workItems } from '../src/db/schema.js'
+import { defectReports, events, mergeRequests, phasePlans, projectRepos, projects, proposals, releaseTrains, tasks, workflowTemplates, workItemBranches, workItemPhases, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
-import { closeCancelledPhaseMrs, pastReleaseApprovals, phaseBaseBranch, runPhasePlan, shipsWithParent } from '../src/work/phases.js'
+import { pastReleaseApprovals, phaseBaseBranch, runPhasePlan, shipsWithParent } from '../src/work/phases.js'
 import { progressWorkItem } from '../src/work/engine.js'
+import { cleanUpCancelledWork } from '../src/work/cleanup.js'
 import { runWork } from '../src/work/context.js'
 import { afterMrChange } from '../src/work/repo-order.js'
 import { sensitiveDefectIds } from '../src/defects/ai-view.js'
@@ -410,6 +411,8 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     const c1 = v.phases[0]!.child!.id
     const [repo] = await db.insert(projectRepos).values({ projectId, externalId: 9, pathWithNamespace: 'fin/pay', webUrl: 'https://git.example.invalid/fin/pay', defaultBranch: 'main' }).returning()
     const [mr] = await db.insert(mergeRequests).values({ repoId: repo!.id, mrIid: 7, workItemId: c1, title: 'phase 1', url: 'https://git.example.invalid/fin/pay/-/merge_requests/7', state: 'opened', sourceBranch: 'yoda/abc-phase-1' }).returning()
+    // Yoda opened it (a runner's run asked core): only those are closed when the work is cancelled (1.110.0).
+    await db.insert(events).values({ projectId, workItemId: c1, type: 'code.mr_requested', actorKind: 'ai', payload: { mergeRequestId: mr!.id, mrIid: 7 } })
     await finishPhase(c1)
     expect((await detail(c1)).state).toBe('done')
     // The item goes back to design: phase 1 (done) is held; the planner then cancels it.
@@ -419,15 +422,31 @@ describe('development phases: review fixes', { timeout: 90_000 }, () => {
     expect(res.statusCode, res.body).toBe(200)
     expect((await detail(c1)).state).toBe('cancelled')
     expect((await shipsWithParent(db, [c1])).get(c1)).toMatchObject({ parentApproved: false })
-    // Its open merge request is closed on the host (phase-sync).
+    // Its open merge request is closed on the host (1.110.0: work-cleanup; this app has no code host, so it is run here).
+    await drain()
+    // A branch a runner made for the phase (recorded as Yoda's, still at the commit it pushed) goes too.
+    const own = `yoda/${c1.slice(0, 8)}-phase-1-api`
+    await db.insert(workItemBranches).values({ workItemId: c1, repoId: repo!.id, branch: own, lastPushedSha: 'c'.repeat(40) })
     const closedOn: number[] = []
-    const gitlab = { closeMergeRequest: async (_p: number, iid: number) => void closedOn.push(iid) }
-    expect(await closeCancelledPhaseMrs({ ...deps(), gitlab: gitlab as never }, id)).toBe(1)
+    const deleted: string[] = []
+    const gitlab = {
+      closeMergeRequest: async (_p: number, iid: number) => void closedOn.push(iid),
+      branchDetail: async (_p: number, name: string) => ({ name, protected: false, commit: { id: 'c'.repeat(40) } }),
+      deleteBranch: async (_p: number, name: string) => void deleted.push(name),
+      openMergeRequestsOn: async () => [],
+    }
+    expect(await cleanUpCancelledWork({ ...deps(), gitlab: gitlab as never }, id)).toBe(0)
     expect(closedOn).toEqual([7])
+    expect(deleted).toEqual([own])
     expect((await db.select().from(mergeRequests).where(eq(mergeRequests.id, mr!.id)))[0]!.state).toBe('closed')
-    expect((await timelineOf(app, pm, id)).map((e) => e.type)).toContain('work_item.phase_mr_closed')
+    const timeline = await timelineOf(app, pm, id)
+    expect(timeline.find((e) => e.type === 'work_item.mr_closed')).toMatchObject({ reason: 'phase_cancelled', payload: { mrIid: 7, childId: c1 } })
+    // Not a branch Yoda recorded creating: kept, and said so once.
+    expect(timeline.filter((e) => e.type === 'work_item.branch_kept').map((e) => e.payload)).toEqual([expect.objectContaining({ branch: 'yoda/abc-phase-1', why: 'not_created_by_yoda' })])
     // Nothing left to close.
-    expect(await closeCancelledPhaseMrs({ ...deps(), gitlab: gitlab as never }, id)).toBe(0)
+    expect(await cleanUpCancelledWork({ ...deps(), gitlab: gitlab as never }, id)).toBe(0)
+    expect(closedOn).toEqual([7])
+    expect(deleted).toEqual([own])
   })
 
   it('re-review #2: a separate phase sent back from its own QC never touches the work item', async () => {

@@ -432,6 +432,11 @@ export class GitHubHost implements CodeHost {
     }
   }
 
+  /** 1.110.0: deletes `refs/heads/<branch>` (GitHub refuses the default branch and, with rules, a protected one). */
+  async deleteBranch(repo: HostRepoRef, branch: string): Promise<void> {
+    await this.client.request('DELETE', `/repos/${enc(repo.path)}/git/refs/heads/${branch.split('/').map(encodeURIComponent).join('/')}`, undefined, { as: this.asWrite(repo) })
+  }
+
   async createTag(repo: HostRepoRef, tag: string, ref: string): Promise<{ sha: string | null }> {
     const sha = await this.refSha(repo, ref)
     await this.client.request('POST', `/repos/${enc(repo.path)}/git/refs`, { ref: `refs/tags/${tag}`, sha }, { as: this.asWrite(repo) })
@@ -489,6 +494,14 @@ export class GitHubHost implements CodeHost {
     const own = list.filter((p) => p.head.ref === branch && (p.head.repo?.id ?? null) === repo.externalId)
     const pick = own.find((p) => p.state === 'open') ?? own[0]
     return pick ? changeRequestOf(pick) : null
+  }
+
+  /** Open pull requests from the branch (this repo's, `head=owner:branch`) or into it (`base`); a fork's into it too. */
+  async openChangeRequestsOn(repo: HostRepoRef, branch: string): Promise<number[]> {
+    const owner = repo.path.split('/')[0]!
+    const list = async (q: string) => (await this.client.request<{ number: number }[]>('GET', `/repos/${enc(repo.path)}/pulls?state=open&${q}&per_page=100`, undefined, { as: this.as(repo) })).data
+    const [from, into] = await Promise.all([list(`head=${encodeURIComponent(`${owner}:${branch}`)}`), list(`base=${encodeURIComponent(branch)}`)])
+    return [...new Set([...from, ...into].map((p) => p.number))]
   }
 
   async branchInfo(repo: HostRepoRef, branch: string): Promise<HostBranch> {

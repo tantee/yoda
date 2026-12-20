@@ -244,6 +244,18 @@ development, testing, close), and each step holds tasks for people and AI.
 - **Timeline** shows the key events, or everything.
 - The **⋯** menu changes the due date, switches the workflow or cancels the work item; **Raise discussion** asks
   the team to decide something.
+- **Cancelling cleans up the code host** (since 1.110). A runner still working the item's tasks is stopped first. Then
+  Yoda closes the merge requests (GitLab) or pull requests (GitHub) that Yoda itself opened for the item and its phases
+  and that are still open, and deletes the branches Yoda made for the work (`yoda/…`), but only while the branch is
+  still at the commit Yoda last pushed. A merge request a person opened (one that mentions the item's issue, or one
+  from a branch you imported) is left open for its author (*Merge request left open after cancelling*). A branch
+  someone pushed to afterwards, a branch you imported, a protected or default branch, one another open merge request
+  still uses, and a branch made before 1.110 are kept. The timeline says what was closed, deleted or kept and why
+  (*Branch kept after cancelling: someone pushed to it after Yoda …*). Delete a kept branch yourself on the code host
+  when you no longer need it. If the code host cannot be reached, Yoda tries again (every hour for two weeks; then the
+  timeline says it gave up, and you clean up by hand). One limit: the code hosts cannot delete a branch only while it
+  is still at a given commit, so a push that lands in the split second between Yoda's last check and the deletion is
+  lost with the branch. Do not push to a work item's `yoda/…` branch while you cancel it.
 
 **Projects** lists the projects you can see. A project page has tabs for **Status**, **Work items**, **Members
 & settings**, **Repository**, **Knowledge** and **AI budget**.
@@ -774,7 +786,8 @@ screen"), Yoda runs each phase as its own line of development instead of one big
   started, and cancel any phase that is not done (its work item is cancelled; phases waiting for it go on). Once the plan
   is confirmed every change needs a reason and is recorded on the item's timeline with what changed, asking the AI for a
   new plan too. Cancelling a phase whose work was done (on hold after the item went back) cancels that work: it never
-  goes into a release and its open merge request is closed. A phase's work item is cancelled only this way, not with **ยกเลิก** on the phase item itself, and it
+  goes into a release, its open merge request is closed and the branch Yoda made for it is deleted (the same rules as
+  cancelling a work item, above). A phase's work item is cancelled only this way, not with **ยกเลิก** on the phase item itself, and it
   cannot be moved to another project or workflow (nor can its item once a phase started).
 - **Back to design, back to development.** Someone working a phase can send it back (ส่งกลับ) to the requirements or the
   design: the item itself goes back. Whenever the item goes back to development or before it (a send-back from QC, a
@@ -1144,7 +1157,9 @@ then only watches and reports.
   - **Send back to the design:** the item goes back to its design step, with your note as the reason
   - **Split the phase in two:** the phase is replaced by two smaller phases drafted by the AI. This is a re-plan, so only
     a PM, SA or the stream lead can choose it, and at most 2 per item. Each half keeps how the phase ships (its flag and
-    branch) and takes its share of the acceptance and test cases from the AI's draft.
+    branch) and takes its share of the acceptance and test cases from the AI's draft. The stuck phase is cancelled:
+    since 1.110 its merge request is closed and the `yoda/…` branch its runs made is deleted (unless someone pushed to
+    it), so the halves start fresh. Keep anything you want from it before you choose this.
 
   The recommendation fits the situation: **wait** after runner moves, **try again** after re-queues, **send back** or
   **split** after rounds of changes, and **a person takes it over** only after 6 rounds or 4 failed checks. A late
@@ -1372,7 +1387,7 @@ asks which project. Only admins and PMs see it, as with the proposals that match
 shared space's coordinators decide, and the PM of another active project triages and can make a request work in their
 own project.
 
-### Request triage: labels, impact × urgency, AI suggestions and duplicates (1.109)
+### Request triage: labels, impact × urgency, AI suggestions and duplicates (1.111)
 
 With request triage on, the AI helps sort what lands in the inbox. Everything it proposes is a suggestion until
 someone on the team confirms it.
@@ -1478,8 +1493,84 @@ members and admins, and Yoda stops suggesting it to other projects.
 in its repository, its PM added it by hand, or the address is one of its app URLs). When two projects claim the same
 package or address, the suggestion and the directory card say so. Check with both before linking.
 
-Coming in later releases: sending a requirement to another project and waiting on it, asking another project's
-team, and plans that span projects.
+### Requests to another project and waiting on them (1.108)
+
+When your work needs something another project builds (a new prop in a shared component library, a field in another
+team's API), ask that project in Yoda instead of a chat message that gets lost.
+
+**Send a request.** Use **Request from another project** in a work item's **⋯** menu, on a phase card, on a project's
+card in the directory, next to a relation in the Relations tab, or in your project's **Requests** tab. Fill in:
+
+- **To project**: search the directory by name, package or API.
+- **What you need**, and **why you need it** (required). The other team reads this, so write it for people outside your
+  project.
+- **When it counts as done**, a **proposed interface** (component props, GraphQL, REST, events), and a **needed-by
+  date**. All of these are optional.
+- **Counts as delivered when**: released in a version (at least `>= 2.4`), merged, work done, or on the test server
+  (you confirm that one yourself). By default Yoda uses the relation between the projects: a library you use means
+  "released", an API you call means "merged".
+
+The request lands in the other project's inbox, marked **From project …**, and their team triages it like any
+request. They see only what the request says and the titles of the work waiting on it. A project can send at most 50
+requests a day.
+
+**Make your work wait (PM, SA or DEV).** Sent from a work item or a phase, the work can wait on the request. A
+waiting phase is **held**: no runner takes it and a planned phase does not start (*Waiting on another project's
+delivery*). A whole work item can wait the same way. The coordinator never lifts this hold, and you cannot resume it
+by hand: it ends when the wait does. A chip on the item and on the phase reads *Waiting on nuxt-commons · R-12 ·
+Considering*. Click it to see their answer and plan (the step, the target release or date), the history, and what
+you can do.
+
+**While you wait:**
+
+- **They ask a question.** You are told, and any PM, SA or DEV of your project answers in **Requests → Outgoing**.
+- **They defer past your date.** You are told once.
+- **They reject it**, perhaps because it already exists in a version. The wait is **blocked** and the hold stays. Then
+  you can **Mark delivered** (for example after upgrading to that version), **Send a new request**, or **Stop waiting**.
+- **Your needed-by date passes, or their plan is later than your date.** Both projects' PMs are told once.
+- **A circle.** Yoda refuses a wait that would make work wait on itself (your item waits on their work, which already
+  waits on yours). The message names both work items.
+
+**Delivered.** When the condition is met, you, your PMs and the phase's owner are told. The person who sent the
+request also gets a **delivered card** in their chat with the version and its release notes. If the coordinator is on,
+the phase goes on at once. If it is off, the phase stays held until you press **Resume the phase**, after checking that
+you use the delivered version.
+
+**Other actions on a wait** (PM, SA or DEV): **Mark delivered** with a reason (you got it another way, or it is on
+the test server), and **Stop waiting**, optionally also withdrawing the request if they have not decided yet. If you
+cancel the waiting work, the wait is dropped, and Yoda asks whether to withdraw the request. Their incoming panel then
+shows *No longer needed by the requester*.
+
+**Incoming and outgoing.** The **Requests** tab has three views: **Inbox**, **Incoming** and **Outgoing**.
+
+- **Incoming** lists requests from other projects, those with work waiting first. Open one to triage it in the
+  inbox. Rejecting one lets you add **Already in version**.
+- **Outgoing** lists what your project asked of others, with their answer and plan.
+
+**In chat.** Ask the assistant: "ขอให้ nuxt-commons เพิ่ม prop disabledDates ใน FormDate ให้งานหน้านัดหมายรอ". It
+finds the project and drafts a **send card**. Nothing is sent until you press **Send request**. **Edit** opens the form
+filled in, and **Cancel** drops the draft.
+
+Coming in later releases: asking another project's team (cross talk), and plans that span projects.
+
+### The unit that owns a project (1.108)
+
+Each project names the **unit that owns it** (*หน่วยงานเจ้าของ*), from the department's unit tree that HR admins keep
+(Admin → People → *หน่วยงาน*). It shows as a chip with a building icon on the project list, in the project page header
+(the shared space too), and on project directory cards. A closed unit still shows, marked *ปิดแล้ว* (closed), so old
+projects keep their history.
+
+- **On a new project** it is the unit of whoever creates it (their staff record's unit), when they have one. An admin
+  creating a project can pick another unit in the create dialog.
+- **A PM of the project or an admin changes it**: click the chip in the project header (or **ระบุหน่วยงานเจ้าของ**,
+  set the owning unit, while none is set) and pick an open unit. The change is recorded in the project's history.
+  Other members only see it.
+- **No unit yet?** PMs and admins see a yellow note on the project page until one is set.
+
+**Filter by unit.** The project list, the project directory and the to-do list (with its *คำขอรอคัดแยก* card) have a
+**หน่วยงาน** (unit) filter. Picking a unit also shows its sub-units' projects, for example *IT* includes *IT-DEV* and
+*IT-OPS*. The filter never shows more than you could see before: unlisted projects stay with their members and admins.
+Yoda remembers your last choice per page on this browser. In the directory you can also search by a unit's name or code.
 
 ## Chat and the AI secretary
 

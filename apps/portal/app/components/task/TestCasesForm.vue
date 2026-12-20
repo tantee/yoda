@@ -90,8 +90,8 @@ const priorityItems = computed(() => TEST_PRIORITIES.map(p => ({ value: p, title
 .tcf__head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .tcf__head > .v-input { flex: 1; min-width: 0; }
 .tcf__id { flex: none; font-size: .75rem; font-weight: 600; padding: 1px 8px; border-radius: 4px; background: rgb(var(--v-theme-primary-soft)); color: rgb(var(--v-theme-on-primary-soft)); }
-.tcf__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; }
-.tcf__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tcf__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 8px; margin-bottom: var(--field-gap); }
+.tcf__meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) 8px; }
 .tcf__prio { flex: 0 0 140px; }
 .tcf__ac { flex: 1 1 220px; min-width: 0; }
 @media (max-width: 767px) { .tcf__grid { grid-template-columns: minmax(0, 1fr); } }

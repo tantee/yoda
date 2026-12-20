@@ -123,7 +123,7 @@ function saveRollback() {
 .dp__at { flex: none; font-size: .75rem; color: rgba(var(--v-theme-on-surface), .72); }
 .dp__links { list-style: none; margin: 0 0 8px; padding: 0; }
 .dp__links li { display: flex; align-items: center; gap: 6px; font-size: .875rem; overflow-wrap: anywhere; }
-.dp__add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: 8px; align-items: start; }
+.dp__add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto; gap: var(--field-gap) 8px; align-items: start; }
 @media (max-width: 767px) {
   .dp__add { grid-template-columns: minmax(0, 1fr); }
   .dp__at { display: none; }

@@ -159,7 +159,7 @@ watch(() => props.modelValue, (open) => { if (open) void load() }, { immediate: 
 
       <p v-if="!actions.length && draft && !applied" class="text-body-2 text-medium-emphasis" data-testid="agent-apply-empty">{{ t('agentTasks.apply.nothing') }}</p>
 
-      <section v-for="(a, i) in actions" :key="keyOf(a, i)" class="agent-apply__item" :class="{ 'agent-apply__item--off': !a.include }" data-testid="agent-apply-action" :data-kind="a.kind">
+      <section v-for="(a, i) in actions" :key="keyOf(a, i)" class="agent-apply__item field-stack" :class="{ 'agent-apply__item--off': !a.include }" data-testid="agent-apply-action" :data-kind="a.kind">
         <div class="agent-apply__item-head">
           <v-checkbox-btn
             :model-value="a.include"

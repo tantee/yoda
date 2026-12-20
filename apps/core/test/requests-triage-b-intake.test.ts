@@ -13,7 +13,7 @@ import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 /**
- * Request triage phase B in the chat (1.109.0, §5, §8.2, §14.5): the intake's summary call carries the AI's triage, the
+ * Request triage phase B in the chat (1.111.0, §5, §8.2, §14.5): the intake's summary call carries the AI's triage, the
  * me-too question, and the rules a request in an auto-assign project must pass to skip triage. No embedding model is
  * configured, so the duplicate search matches titles (no model call).
  */

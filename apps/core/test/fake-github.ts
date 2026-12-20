@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net'
 
 export type FakeRepo = { id: number; full_name: string; default_branch: string; size: number; pushed_at: string; installation?: number }
 export type FakeIssue = { number: number; title: string; body: string; login: string; pull?: boolean }
-export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[] }
+export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[]; base?: string }
 
 export class FakeGitHub {
   url = ''
@@ -25,6 +25,9 @@ export class FakeGitHub {
   readonly timeline = new Map<string, unknown[]>()
   readonly checkRuns = new Map<string, { status: string; conclusion: string | null; name?: string; html_url?: string; output?: { title?: string; summary?: string; text?: string } }[]>()
   readonly statuses = new Map<string, { state: string }[]>()
+  /** 1.110.0: pushed branches and their heads, by `<repoId>/<branch>`; and the ones deleted through the API, in order. */
+  readonly branchHeads = new Map<string, string>()
+  readonly deletedBranches: string[] = []
   /** Branch protection (`GET …/branches/:b/protection`) and environment protection rules (`GET …/environments/:name`), by `<repoId>/<name>`. */
   readonly branchProtection = new Map<string, { allow_force_pushes: { enabled: boolean } }>()
   readonly environmentRules = new Map<string, { type: string; reviewers?: unknown[] }[]>()
@@ -116,7 +119,7 @@ export class FakeGitHub {
       merged_at: p.merged ? '2026-12-01T00:00:00Z' : null,
       draft: p.draft,
       head: { ref: p.head, sha: p.sha, repo: p.headRepo === null ? null : { id: p.headRepo } },
-      base: { ref: repo.default_branch, repo: { id: repo.id } },
+      base: { ref: p.base ?? repo.default_branch, repo: { id: repo.id } },
     }
   }
 
@@ -245,14 +248,20 @@ export class FakeGitHub {
       if (rest.length === 1 && method === 'POST') {
         const b = body as { title: string; body: string; head: string; base: string }
         if (pulls.some((x) => x.head === b.head && x.state === 'open')) return send(422, { message: 'Validation Failed', errors: [{ message: `A pull request already exists for ${repo.full_name.split('/')[0]}:${b.head}.` }] })
-        const pull = this.addPull(repo.id, { title: b.title, body: b.body, state: 'open', merged: false, draft: false, head: b.head, sha: 'a'.repeat(40), headRepo: repo.id })
+        const pull = this.addPull(repo.id, { title: b.title, body: b.body, state: 'open', merged: false, draft: false, head: b.head, sha: 'a'.repeat(40), headRepo: repo.id, base: b.base })
         return send(201, this.pullJson(repo, pull))
       }
       if (rest.length === 1 && method === 'GET') {
         const head = q.get('head')?.split(':')[1]
-        return send(200, pulls.filter((x) => (!head || x.head === head) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
+        const base = q.get('base')
+        return send(200, pulls.filter((x) => (!head || x.head === head) && (!base || (x.base ?? repo!.default_branch) === base) && (q.get('state') !== 'open' || x.state === 'open')).map((x) => this.pullJson(repo!, x)))
       }
       const pull = pulls.find((x) => x.number === Number(rest[1]))
+      // 1.110.0: closing a pull request (`PATCH …/pulls/:n` with `state: closed`).
+      if (pull && rest.length === 2 && method === 'PATCH' && (body as { state?: string } | undefined)?.state === 'closed') {
+        if (!pull.merged) pull.state = 'closed'
+        return send(200, this.pullJson(repo, pull))
+      }
       if (pull && rest[2] === 'files' && method === 'GET') {
         const page = Number(q.get('page') ?? 1)
         return send(200, (pull.files ?? []).slice((page - 1) * 100, page * 100).map((filename) => ({ filename })))
@@ -286,6 +295,18 @@ export class FakeGitHub {
       if (!base || !head || !this.commits.has(base) || !this.commits.has(head)) return send(404, { message: 'Not Found' })
       const has = (h: string, c: string) => h === c || this.commits.get(h)!.has(c)
       return send(200, { status: base === head ? 'identical' : has(head, base) ? 'ahead' : has(base, head) ? 'behind' : 'diverged' })
+    }
+    // 1.110.0: pushed branches (`branchHeads`): read one (a name with slashes too) and delete its ref.
+    if (rest[0] === 'branches' && method === 'GET' && this.branchHeads.has(`${repo.id}/${rest.slice(1).join('/')}`)) {
+      const name = rest.slice(1).join('/')
+      return send(200, { name, protected: name === repo.default_branch || this.branchProtection.has(`${repo.id}/${name}`), commit: { sha: this.branchHeads.get(`${repo.id}/${name}`), author: { login: 'yoda-bot-gh' } } })
+    }
+    if (rest[0] === 'git' && rest[1] === 'refs' && rest[2] === 'heads' && method === 'DELETE') {
+      const name = rest.slice(3).join('/')
+      if (name === repo.default_branch) return send(422, { message: 'Reference cannot be deleted' })
+      if (!this.branchHeads.delete(`${repo.id}/${name}`)) return send(422, { message: 'Reference does not exist' })
+      this.deletedBranches.push(`${repo.id}/${name}`)
+      return send(204)
     }
     if (rest[0] === 'branches') return send(200, { name: rest[1], protected: rest[1] === repo.default_branch })
     return send(404, { message: 'Not Found' })

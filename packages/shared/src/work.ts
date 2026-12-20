@@ -914,11 +914,23 @@ export const EventType = z.enum([
    * an auto-assign project) confirmed it, a person changed it (payload `{ ops }`, the reason as the event reason), ran
    * the step as one phase, a phase started (its own work item, payload `{ phaseId, childId, position }`), finished,
    * was put on hold (its parent went back to an earlier step), resumed, or was cancelled (the reason as event reason);
-   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`).
+   * a cancelled phase's open merge request was closed (payload `{ phaseId, childId, mrIid, repoPath }`; before 1.110.0).
    */
   'work_item.phase_plan_proposed', 'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single',
   'work_item.phase_started', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_resumed', 'work_item.phase_cancelled',
   'work_item.phase_mr_closed',
+  /**
+   * 1.110.0, a cancelled work item or phase cleaned up on its code host (recorded on the work item, the reason
+   * `work_item_cancelled` or `phase_cancelled`): an open merge request it opened was closed (payload `{ mergeRequestId,
+   * repoId, repoPath, mrIid, url, childId? }`), or could not be (`mr_close_failed`, the host's refusal code in
+   * `payload.error`); a branch Yoda created was deleted (payload `{ repoId, repoPath, branch, sha, childId? }`), or kept
+   * (`branch_kept`, why in `payload.why`: `not_created_by_yoda`, `imported`, `moved`, `protected`, `default_branch`,
+   * `in_use`, `refused`; `moved` with the commit Yoda pushed and the one found). Only merge requests Yoda opened are
+   * closed: another one linked to the item is left open (`mr_left_open`, why in `payload.why`: `not_opened_by_yoda`,
+   * `imported`). `cleanup_abandoned`: a host could not be reached for `payload.days` days, nothing more is tried.
+   */
+  'work_item.mr_closed', 'work_item.mr_close_failed', 'work_item.branch_deleted', 'work_item.branch_kept',
+  'work_item.mr_left_open', 'work_item.cleanup_abandoned',
   /**
    * Work across repositories (1.67.0): a repository's scope was decided (payload `{ repoId, path, scope, via }`, the
    * reason as the event reason: why it needs no change); the phases finished without a merge request in a repository
@@ -1092,6 +1104,8 @@ export const EventType = z.enum([
    */
   'agent_task.write_requested', 'agent_task.write_approved', 'agent_task.write_declined', 'agent_task.merge_request',
   'agent_task.write_refused', 'agent_task.pushed', 'project.agent_write_changed', 'project.infra_policy_changed',
+  /** 1.108.0: a PM or an admin changed the unit that owns the project (payload `{ from, to }`, unit ids or null). */
+  'project.owner_unit_changed',
   /**
    * Project bots (1.72.0): a PM or admin changed the bot's settings (payload `{ before, after }`, never a credential),
    * its LINE OA credentials (payload `{ secret, token }`: set / cleared / kept), or a LINE group was bound or unbound
@@ -1166,7 +1180,7 @@ export const EventType = z.enum([
    * edited (`{ requestId, fields }`), changed state (`{ requestId, from, to }`, the reason to the requester as the event
    * reason), the team asked its requester (`request.asked`) or they answered (`request.answered`), it was converted to
    * work (`{ requestId, workItemId, mode }`, on the work item too), and the work item's intake step counted as done by the
-   * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`). Phase B (1.109.0): the AI suggested its
+   * triage (`work_item.intake_by_triage`, payload `{ requestId, triagedBy }`). Phase B (1.111.0): the AI suggested its
    * category, labels, impact and urgency (`request.suggested`, `{ requestId, links }`), a person joined it from the chat
    * (`request.joined`, `{ requestId, personId }`), a possible duplicate was dismissed (`request.link_dismissed`), and a
    * project label was added or changed (`request.label_changed`, `{ labelId }`).
@@ -1180,7 +1194,7 @@ export const EventType = z.enum([
    * (`activated`) or declined it, either side ended it, the provider's PM changed its contacts. `surface.updated`: a
    * PM changed what the project publishes or its directory settings (payload `{ fields }`).
    */
-  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
+  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'xp_request.sent', 'dependency.created', 'dependency.met', 'dependency.blocked', 'dependency.dropped', 'dependency.resumed', 'dependency.late', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
   'surface.updated',
 ])
 export type EventType = z.infer<typeof EventType>
@@ -1195,6 +1209,7 @@ export const KEY_EVENT_TYPES = [
   'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
   'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled', 'work_item.phase_mr_closed',
+  'work_item.mr_closed', 'work_item.branch_deleted', 'work_item.branch_kept', 'work_item.mr_left_open', 'work_item.cleanup_abandoned',
   'work_item.repo_scope', 'work_item.phase_added_for_repo', 'work_item.repos_planned', 'work_item.repos_plan_failed', 'work_item.repos_replan',
   'work_item.code_reopened_for_repos',
   'work_item.coordinator_paused', 'work_item.coordinator_resumed',
