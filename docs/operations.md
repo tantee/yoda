@@ -1416,6 +1416,12 @@ Pipelines, filter by tag); it pins that version in `release.env` again. Migratio
 forward: an older release usually runs on a newer schema, but if the changelog says a release changed data in a
 way the older one cannot read, restore the backup taken in step 2 of the upgrade instead (section 6).
 
+**Rolling back below 1.106.0.** Migration 0114 moves the workspace teammates of 1.98.0 onto their tasks' teams and
+drops `workspace_members` and `workspaces.owner_id`, which 1.98.0 to 1.105.x read: an older release fails on the
+workspace pages afterwards. Roll back by restoring the backup taken in step 2 of the upgrade (section 6), not by
+redeploying the older release alone. Teammates of a workspace whose task was deleted are not carried over (the
+migration logs how many; the [changelog](../CHANGELOG.md#11060--2026-12-20) has the query to count them first).
+
 **Rolling back below 1.96.0 after pages were edited by hand.** 1.96.0 adds a kind of mock screen round, `hand`
 (migration 0108 admits it in `workspace_screens.source`). Releases before 1.96.0 know only `sketch` and `runner`,
 so a workspace holding a hand-edited round would fail to show its screens. Before such a rollback, keep the pages

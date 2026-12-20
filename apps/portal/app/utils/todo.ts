@@ -1,13 +1,14 @@
-import { Priority, type LocalizedText, type Proposal, type ProposalKind, type TaskWithContext, type Todo, type TodoWorkItem, type WorkItem } from '@yoda/shared'
+import { Priority, type LocalizedText, type Proposal, type ProposalKind, type TaskWithContext, type Todo, type TodoTeamInfo, type TodoWorkItem, type WorkItem } from '@yoda/shared'
 import { waitingFor } from './runners'
 
-export type TodoTab = 'all' | 'decisions' | 'confirmations' | 'mine'
-export const TODO_TABS: TodoTab[] = ['all', 'decisions', 'confirmations', 'mine']
+export type TodoTab = 'all' | 'decisions' | 'confirmations' | 'mine' | 'team'
+/** 1.106.0: `team`, the tasks I work on with others ("ทำร่วมกับคนอื่น"). */
+export const TODO_TABS: TodoTab[] = ['all', 'decisions', 'confirmations', 'mine', 'team']
 
 /** A card in "waiting for your decision": an item whose finished step waits to be advanced, or a proposal. */
 export type Decision = { type: 'advance'; item: WorkItem } | { type: 'proposal'; proposal: Proposal }
 
-export type TodoView = { decisions: Decision[]; confirmations: TaskWithContext[]; mine: TaskWithContext[] }
+export type TodoView = { decisions: Decision[]; confirmations: TaskWithContext[]; mine: TaskWithContext[]; team: TaskWithContext[] }
 
 const inProject = (projectId: string | null) => (rowProject: string | null) => !projectId || rowProject === projectId
 
@@ -20,6 +21,7 @@ function sections(todo: Todo, projectId: string | null): TodoView {
     ],
     confirmations: todo.confirmations.filter(t => keep(t.projectId)),
     mine: todo.tasks.filter(t => keep(t.projectId)),
+    team: (todo.withOthers ?? []).filter(t => keep(t.projectId)),
   }
 }
 
@@ -30,6 +32,7 @@ export function filterTodo(todo: Todo, f: { tab: TodoTab; projectId: string | nu
     decisions: f.tab === 'all' || f.tab === 'decisions' ? all.decisions : [],
     confirmations: f.tab === 'all' || f.tab === 'confirmations' ? all.confirmations : [],
     mine: f.tab === 'all' || f.tab === 'mine' ? all.mine : [],
+    team: f.tab === 'all' || f.tab === 'team' ? all.team : [],
   }
 }
 
@@ -39,7 +42,8 @@ export function todoCounts(todo: Todo, projectId: string | null): Record<TodoTab
   const decisions = s.decisions.length
   const confirmations = s.confirmations.length
   const mine = s.mine.length
-  return { all: decisions + confirmations + mine, decisions, confirmations, mine }
+  const team = s.team.length
+  return { all: decisions + confirmations + mine + team, decisions, confirmations, mine, team }
 }
 
 const RANK: Record<Priority, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
@@ -88,7 +92,7 @@ export function priorityChange(p: Proposal, item: TodoWorkItem | undefined): { f
 /** The projects the page's rows belong to, for the project filter, sorted by name. */
 export function todoProjects(todo: Todo): { id: string; name: string }[] {
   const names = new Map<string, string>()
-  for (const t of [...todo.tasks, ...todo.confirmations]) {
+  for (const t of [...todo.tasks, ...todo.confirmations, ...(todo.withOthers ?? [])]) {
     if (!t.viewerIsRequester) names.set(t.projectId, t.projectName)
   }
   for (const [id, name] of Object.entries(todo.projectNames)) names.set(id, name)
@@ -183,4 +187,19 @@ export function groupRows(rows: TaskWithContext[], by: TodoGroupBy): TodoGroup[]
 /** A stored grouping choice, or `none` for anything else. */
 export function parseGroupBy(v: unknown): TodoGroupBy {
   return TODO_GROUPS.includes(v as TodoGroupBy) ? (v as TodoGroupBy) : 'none'
+}
+
+/**
+ * 1.106.0: what is new on a task I help with since I last looked, in one short line (null: nothing new). Events and
+ * workspace versions by other people; the names of who made them.
+ */
+export function teamNews(info: TodoTeamInfo | undefined, t: (key: string, p?: Record<string, unknown>) => string): string | null {
+  if (!info) return null
+  const { events, versions, names } = info.news
+  if (!events && !versions) return null
+  const bits: string[] = []
+  if (events) bits.push(t('todo.team.newEvents', { n: events }))
+  if (versions) bits.push(t('todo.team.newVersions', { n: versions }))
+  const who = names.length ? ` · ${t('todo.team.by', { names: names.slice(0, 3).join(', ') })}` : ''
+  return bits.join(' · ') + who
 }
