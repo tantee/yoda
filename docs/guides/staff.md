@@ -1401,8 +1401,65 @@ members and admins, and Yoda stops suggesting it to other projects.
 in its repository, its PM added it by hand, or the address is one of its app URLs). When two projects claim the same
 package or address, the suggestion and the directory card say so. Check with both before linking.
 
-Coming in later releases: sending a requirement to another project and waiting on it, asking another project's
-team, and plans that span projects.
+### Requests to another project and waiting on them (1.108)
+
+When your work needs something another project builds (a new prop in a shared component library, a field in another
+team's API), ask that project in Yoda instead of a chat message that gets lost.
+
+**Send a request.** Use **Request from another project** in a work item's **⋯** menu, on a phase card, on a project's
+card in the directory, next to a relation in the Relations tab, or in your project's **Requests** tab. Fill in:
+
+- **To project**: search the directory by name, package or API.
+- **What you need**, and **why you need it** (required). The other team reads this, so write it for people outside your
+  project.
+- **When it counts as done**, a **proposed interface** (component props, GraphQL, REST, events), and a **needed-by
+  date**. All of these are optional.
+- **Counts as delivered when**: released in a version (at least `>= 2.4`), merged, work done, or on the test server
+  (you confirm that one yourself). By default Yoda uses the relation between the projects: a library you use means
+  "released", an API you call means "merged".
+
+The request lands in the other project's inbox, marked **From project …**, and their team triages it like any
+request. They see only what the request says and the titles of the work waiting on it. A project can send at most 50
+requests a day.
+
+**Make your work wait (PM, SA or DEV).** Sent from a work item or a phase, the work can wait on the request. A
+waiting phase is **held**: no runner takes it and a planned phase does not start (*Waiting on another project's
+delivery*). A whole work item can wait the same way. The coordinator never lifts this hold, and you cannot resume it
+by hand: it ends when the wait does. A chip on the item and on the phase reads *Waiting on nuxt-commons · R-12 ·
+Considering*. Click it to see their answer and plan (the step, the target release or date), the history, and what
+you can do.
+
+**While you wait:**
+
+- **They ask a question.** You are told, and any PM, SA or DEV of your project answers in **Requests → Outgoing**.
+- **They defer past your date.** You are told once.
+- **They reject it**, perhaps because it already exists in a version. The wait is **blocked** and the hold stays. Then
+  you can **Mark delivered** (for example after upgrading to that version), **Send a new request**, or **Stop waiting**.
+- **Your needed-by date passes, or their plan is later than your date.** Both projects' PMs are told once.
+- **A circle.** Yoda refuses a wait that would make work wait on itself (your item waits on their work, which already
+  waits on yours). The message names both work items.
+
+**Delivered.** When the condition is met, you, your PMs and the phase's owner are told. The person who sent the
+request also gets a **delivered card** in their chat with the version and its release notes. If the coordinator is on,
+the phase goes on at once. If it is off, the phase stays held until you press **Resume the phase**, after checking that
+you use the delivered version.
+
+**Other actions on a wait** (PM, SA or DEV): **Mark delivered** with a reason (you got it another way, or it is on
+the test server), and **Stop waiting**, optionally also withdrawing the request if they have not decided yet. If you
+cancel the waiting work, the wait is dropped, and Yoda asks whether to withdraw the request. Their incoming panel then
+shows *No longer needed by the requester*.
+
+**Incoming and outgoing.** The **Requests** tab has three views: **Inbox**, **Incoming** and **Outgoing**.
+
+- **Incoming** lists requests from other projects, those with work waiting first. Open one to triage it in the
+  inbox. Rejecting one lets you add **Already in version**.
+- **Outgoing** lists what your project asked of others, with their answer and plan.
+
+**In chat.** Ask the assistant: "ขอให้ nuxt-commons เพิ่ม prop disabledDates ใน FormDate ให้งานหน้านัดหมายรอ". It
+finds the project and drafts a **send card**. Nothing is sent until you press **Send request**. **Edit** opens the form
+filled in, and **Cancel** drops the draft.
+
+Coming in later releases: asking another project's team (cross talk), and plans that span projects.
 
 ## Chat and the AI secretary
 

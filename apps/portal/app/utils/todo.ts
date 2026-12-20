@@ -138,6 +138,7 @@ export const DECISION_KINDS = {
   create_project: { icon: 'mdi-folder-plus-outline', label: 'todo.kind.newProject', confirm: 'todo.verb.createProject', dismiss: 'todo.verb.reject' },
   switch_workflow: { icon: 'mdi-swap-horizontal', label: 'todo.kind.switchWorkflow', confirm: 'todo.verb.switch', dismiss: 'todo.verb.reject' },
   adapt_steps: { icon: 'mdi-debug-step-over', label: 'todo.kind.adaptSteps', confirm: 'todo.verb.skipStep', dismiss: 'todo.verb.keepStep' },
+  xp_request: { icon: 'mdi-transit-connection-variant', label: 'todo.kind.xpRequest', confirm: 'todo.verb.send', dismiss: 'todo.verb.cancelDraft' },
 } as const satisfies Record<ProposalKind | 'advance', { icon: string; label: string; confirm: string; dismiss: string }>
 
 /** 1.102.0: how the To-do task tables group their rows: not at all, by project, or by work item. */

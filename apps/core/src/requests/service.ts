@@ -20,6 +20,7 @@ import {
   type RequestPatch,
   type RequestSource,
   type RequestStateFilter,
+  type XpRequestDetails,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
@@ -31,6 +32,7 @@ import { linkIntakeUploads } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { createWorkItem, isPmOrAdmin, lockItem, memberRoles } from '../work/engine.js'
 import { settleChoice } from '../workflow/select.js'
+import { inboxDetails, mayAnswerForProject, requireNoCycleOnConvert } from '../relations/xp.js'
 
 /**
  * Request triage, phase A (docs/design/request-triage.md, 1.90.0). A request (คำขอ) waits in its project's inbox until
@@ -134,6 +136,8 @@ export type FileRequestInput = {
   filedBy?: string | null
   /** To the team (for example why the AI did not take it on itself). */
   stateNote?: string | null
+  /** Work across projects (1.108.0): what a request from another project carries (`source: project`). */
+  crossProject?: XpRequestDetails | null
 }
 
 const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s)
@@ -158,6 +162,7 @@ async function insertRequest(
       sourceRef: RequestSourceRef.parse(input.sourceRef ?? {}),
       state: state.state,
       stateNote: input.stateNote ?? null,
+      crossProject: input.crossProject ?? null,
       filedBy: input.filedBy && input.filedBy !== input.requesterId ? input.filedBy : null,
       ...(state.state === 'converted' ? { workItemId: state.workItemId, convertedBy: state.convertedBy } : {}),
     })
@@ -281,6 +286,7 @@ async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => b
   const items = itemIds.length ? await db.select({ id: workItems.id, title: workItems.title }).from(workItems).where(inArray(workItems.id, itemIds)) : []
   const fileIds = [...new Set(rows.flatMap((r) => r.attachmentIds))]
   const files = fileIds.length ? await db.select({ id: attachments.id, fileName: attachments.fileName }).from(attachments).where(inArray(attachments.id, fileIds)) : []
+  const xp = await inboxDetails(db, rows)
   return rows.map((r) =>
     InboxRequest.parse({
       id: r.id,
@@ -312,6 +318,7 @@ async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => b
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       stateChangedAt: r.stateChangedAt.toISOString(),
+      crossProject: xp.get(r.id) ?? null,
     }),
   )
 }
@@ -533,12 +540,14 @@ export async function parkRequest(ctx: WorkCtx, me: Me, id: string, v: { reason:
 }
 
 /** The team will not do it: the requester reads the reason; the note stays with the team (D4: PM). */
-export async function rejectRequest(ctx: WorkCtx, me: Me, id: string, v: { reason: string; note?: string }): Promise<void> {
+export async function rejectRequest(ctx: WorkCtx, me: Me, id: string, v: { reason: string; note?: string; availableIn?: string }): Promise<void> {
   const r = await lockRequest(ctx.tx, id)
   await requireAccess(ctx.tx, me, r, 'decide')
   if (!UNDECIDED.includes(r.state)) throw invalidState()
+  // A request from another project (1.108.0) may be rejected as already there: the version that has it.
+  if (r.crossProject) await ctx.tx.update(requests).set({ crossProject: { ...r.crossProject, availableIn: v.availableIn ?? null } }).where(eq(requests.id, r.id))
   await setState(ctx, r, 'rejected', { deferUntil: null, stateReason: v.reason, stateNote: v.note ?? r.stateNote }, v.reason)
-  await notifyRequesters(ctx, r, 'ทีมไม่ดำเนินการตามคำขอของคุณ', `เหตุผล: ${v.reason}`)
+  await notifyRequesters(ctx, r, 'ทีมไม่ดำเนินการตามคำขอของคุณ', [r.crossProject && v.availableIn ? `มีอยู่แล้วในรุ่น ${v.availableIn}` : '', `เหตุผล: ${v.reason}`].filter(Boolean).join('\n'))
 }
 
 /** Back to triage: a deferred or parked request, or one rejected in the last 30 days (D17; D4: PM). */
@@ -585,6 +594,8 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
     const item = await lockItem(tx, input.workItemId)
     if (item.state !== 'active') throw invalidState()
     if (r.projectId ? item.projectId !== r.projectId : !(await requestAccess(tx, me, item.projectId)).decide) throw new HttpError(422, { error: 'invalid_state', reason: 'other_project' })
+    // Work across projects (§6.4): the item must not itself wait, directly or not, on the work waiting on this request.
+    await requireNoCycleOnConvert(tx, r.id, item.id)
     await setState(ctx, r, 'converted', { workItemId: item.id, convertedBy: 'person', projectId: item.projectId })
     await recordEvent(ctx, {
       type: 'request.converted',
@@ -657,7 +668,8 @@ async function lockOwnRequest(tx: Tx, me: Me, id: string): Promise<RequestRow> {
 
 /** The requester answers the team's question; the request goes back to triage and the asker is told. */
 export async function answerRequest(ctx: WorkCtx, me: Me, id: string, text: string): Promise<void> {
-  const r = await lockOwnRequest(ctx.tx, me, id)
+  // A request from another project (1.108.0): any PM, SA or DEV of that project answers for it (§5.3).
+  const r = await lockRequest(ctx.tx, id).then(async (row) => ((await mayAnswerForProject(ctx.tx, me, row)) ? row : lockOwnRequest(ctx.tx, me, id)))
   if (r.state !== 'needs_info') throw invalidState()
   await ctx.tx.insert(requestMessages).values({ requestId: r.id, kind: 'answer', text, authorId: me.id })
   await setState(ctx, r, 'triaging')

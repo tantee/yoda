@@ -1166,7 +1166,7 @@ export const EventType = z.enum([
    * (`activated`) or declined it, either side ended it, the provider's PM changed its contacts. `surface.updated`: a
    * PM changed what the project publishes or its directory settings (payload `{ fields }`).
    */
-  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
+  'relation.suggested', 'relation.dismissed', 'relation.proposed', 'relation.activated', 'xp_request.sent', 'dependency.created', 'dependency.met', 'dependency.blocked', 'dependency.dropped', 'dependency.resumed', 'dependency.late', 'relation.declined', 'relation.ended', 'relation.contacts_changed',
   'surface.updated',
 ])
 export type EventType = z.infer<typeof EventType>

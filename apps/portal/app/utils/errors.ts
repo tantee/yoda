@@ -22,6 +22,14 @@ const CODES: Record<string, string> = {
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
 const REASONS: Record<string, string> = {
+  // Work across projects phase B (1.108.0).
+  dependency_cycle: 'xp.errors.cycle',
+  xp_requests_per_day: 'xp.errors.perDay',
+  same_project: 'xp.errors.sameProject',
+  waiting_on_project: 'xp.errors.waitingOnProject',
+  dependency_closed: 'xp.errors.closed',
+  nothing_held: 'xp.errors.nothingHeld',
+  item_not_active: 'xp.errors.itemNotActive',
   // A project's own deep model (1.91.0): its provider is not listed, or is switched off or not set up.
   unknown_provider: 'ai.deepModel.unknownProvider',
   provider_unusable: 'ai.deepModel.providerUnusable',
@@ -154,12 +162,15 @@ export function errorKey(e: unknown): string {
 
 /** Named values an error message needs (the policy tags a workflow lacks), translated with `t`. */
 export function errorParams(e: unknown, t: (key: string) => string): Record<string, string> {
-  const data = (e as { data?: { missing?: unknown; repos?: unknown } })?.data
+  const data = (e as { data?: { missing?: unknown; repos?: unknown; items?: unknown } })?.data
   const missing = data?.missing
+  // 1.108.0: the two work items a dependency circle would join (dependency_cycle).
+  const items = Array.isArray(data?.items) ? data.items.map(String) : null
   // 1.67.0: the repositories still waiting (repos_pending, repo_not_covered).
   const repos = data?.repos
   return {
     tags: Array.isArray(missing) ? missing.map(m => t(`policyTag.${String(m)}`)).join(', ') : '',
     ...(Array.isArray(repos) ? { repos: repos.map(String).join(', ') } : {}),
+    ...(items ? { a: items[0] ?? '', b: items[1] ?? '' } : {}),
   }
 }

@@ -29,6 +29,20 @@ const loadError = ref<unknown>(null)
 const filter = ref<RequestStateFilter>('open')
 const q = ref('')
 const selectedId = ref<string | null>((route.query.request as string) || null)
+// Work across projects (1.108.0): the inbox, or the incoming / outgoing panels of requests between projects.
+const view = ref<'inbox' | 'incoming' | 'outgoing'>(route.query.xp === 'out' ? 'outgoing' : route.query.xp === 'in' ? 'incoming' : 'inbox')
+const xpCounts = ref<{ incoming: number; outgoing: number } | null>(null)
+watch(view, (v) => {
+  router.replace({ query: { ...route.query, xp: v === 'inbox' ? undefined : v === 'incoming' ? 'in' : 'out' } })
+})
+function openFromPanel(requestId: string) {
+  if (!inbox.value?.requests.some((r) => r.id === requestId)) filter.value = 'all'
+  view.value = 'inbox'
+  selectedId.value = requestId
+  if (stacked.value) panelOpen.value = true
+}
+const sendOpen = ref(false)
+const xpPanel = ref<{ load: () => Promise<void> } | null>(null)
 const panelOpen = ref(false)
 
 let seq = 0
@@ -142,19 +156,27 @@ const decide = ref<Decide | null>(null)
 const decideText = ref('')
 const decideNote = ref('')
 const deferUntil = ref('')
+const availableIn = ref('')
+const VERSION = /^\d{1,6}(\.\d{1,6}){0,2}(-[0-9A-Za-z.-]{1,40})?$/
 function startDecide(k: Decide) {
   decide.value = k
   decideText.value = ''
   decideNote.value = ''
   deferUntil.value = ''
+  availableIn.value = ''
   actionError.value = ''
 }
-const decideReady = computed(() => !!decideText.value.trim() && (decide.value !== 'defer' || !!deferUntil.value))
+const decideReady = computed(() => !!decideText.value.trim() && (decide.value !== 'defer' || !!deferUntil.value) && (!availableIn.value.trim() || VERSION.test(availableIn.value.trim())))
 async function submitDecide() {
   if (!decide.value || !decideReady.value) return
   const body: Record<string, unknown> = decide.value === 'ask'
     ? { question: decideText.value.trim() }
-    : { reason: decideText.value.trim(), ...(decideNote.value.trim() ? { note: decideNote.value.trim() } : {}), ...(decide.value === 'defer' ? { until: deferUntil.value } : {}) }
+    : {
+        reason: decideText.value.trim(),
+        ...(decideNote.value.trim() ? { note: decideNote.value.trim() } : {}),
+        ...(decide.value === 'defer' ? { until: deferUntil.value } : {}),
+        ...(decide.value === 'reject' && selected.value?.crossProject && availableIn.value.trim() ? { availableIn: availableIn.value.trim() } : {}),
+      }
   if (await act(decide.value, body)) decide.value = null
 }
 
@@ -216,6 +238,17 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
     <ErrorState v-if="loadError && !inbox" :error="loadError" class="mb-4" data-testid="inbox-error" @retry="load" />
     <v-card v-else-if="!inbox"><SkeletonList :rows="5" quiet /></v-card>
     <template v-else>
+      <div class="inbox-views mb-3">
+        <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" divided color="primary" data-testid="inbox-view">
+          <v-btn value="inbox" data-testid="inbox-view-inbox">{{ t('xp.panels.inbox') }}</v-btn>
+          <v-btn value="incoming" data-testid="inbox-view-incoming">{{ t('xp.panels.incoming') }}<span v-if="xpCounts" class="ml-1 tabular-nums">({{ xpCounts.incoming }})</span></v-btn>
+          <v-btn value="outgoing" data-testid="inbox-view-outgoing">{{ t('xp.panels.outgoing') }}<span v-if="xpCounts" class="ml-1 tabular-nums">({{ xpCounts.outgoing }})</span></v-btn>
+        </v-btn-toggle>
+        <v-spacer />
+        <v-btn variant="outlined" prepend-icon="mdi-send-outline" data-testid="xp-send-open" @click="sendOpen = true">{{ t('xp.send.open') }}</v-btn>
+      </div>
+      <XpPanels v-if="view !== 'inbox'" ref="xpPanel" :key="view" :project-id="projectId" :side="view" @open="openFromPanel" @counts="c => (xpCounts = c)" />
+      <template v-else>
       <v-alert v-if="!inbox.triage.enabled" type="info" variant="tonal" density="compact" class="mb-3" data-testid="inbox-off">{{ t('inbox.off') }}</v-alert>
       <div class="inbox-kpis mb-3" data-testid="inbox-kpis">
         <div class="inbox-kpi"><div class="inbox-kpi__v tabular-nums">{{ n('new') }}</div><div class="inbox-kpi__l">{{ t('chip.inbox.new') }}</div></div>
@@ -264,6 +297,10 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
           >
             <div class="inbox-row__main">
               <div class="inbox-row__title">{{ r.title }}</div>
+              <div v-if="r.crossProject" class="text-caption text-primary" data-testid="inbox-row-xp">
+                <v-icon icon="mdi-transit-connection-variant" size="13" aria-hidden="true" /> {{ t('inbox.xp.from', { name: r.crossProject.fromProject.name }) }}
+                <span v-if="r.crossProject.blocks.length" class="text-warning"> · {{ t('xp.panels.blocks', { titles: r.crossProject.blocks.map(b => b.title).join(', ') }) }}</span>
+              </div>
               <div class="inbox-row__meta text-caption">
                 <span class="tabular-nums">{{ requestLabel(r.number) }}</span>
                 <span v-if="!r.projectId">· {{ t('inbox.unassigned') }}</span>
@@ -299,6 +336,20 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
             </div>
             <div v-if="selected.stateNote" class="inbox-note text-body-2" data-testid="inbox-note">
               <v-icon icon="mdi-note-text-outline" size="16" aria-hidden="true" /> {{ selected.stateNote }}
+            </div>
+            <div v-if="selected.crossProject" class="inbox-xp text-body-2" data-testid="inbox-xp">
+              <div class="font-weight-medium"><v-icon icon="mdi-transit-connection-variant" size="16" aria-hidden="true" /> {{ t('inbox.xp.from', { name: selected.crossProject.fromProject.name }) }}</div>
+              <dl class="inbox-facts">
+                <dt>{{ t('inbox.xp.reason') }}</dt><dd style="white-space: pre-wrap">{{ selected.crossProject.reason }}</dd>
+                <template v-if="selected.crossProject.neededBy"><dt>{{ t('inbox.xp.neededBy') }}</dt><dd>{{ date(selected.crossProject.neededBy) }}</dd></template>
+                <dt>{{ t('inbox.xp.condition') }}</dt><dd>{{ t(`xp.condition.${selected.crossProject.condition}`) }}<span v-if="selected.crossProject.versionRange"> ({{ selected.crossProject.versionRange }})</span></dd>
+                <template v-if="selected.crossProject.blocks.length">
+                  <dt>{{ t('inbox.xp.blocks') }}</dt>
+                  <dd data-testid="inbox-xp-blocks">
+                    <div v-for="(b, i) in selected.crossProject.blocks" :key="i">{{ b.title }}<span v-if="b.neededBy || b.targetDate" class="text-medium-emphasis"> · {{ date(b.neededBy ?? b.targetDate!) }}</span></div>
+                  </dd>
+                </template>
+              </dl>
             </div>
             <div class="inbox-summary text-body-2" data-testid="inbox-summary">
               <MarkdownView v-if="selected.summary" :source="selected.summary" />
@@ -345,7 +396,9 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
           </v-card>
         </component>
       </div>
+      </template>
     </template>
+    <XpRequestDialog v-model="sendOpen" :from-project-id="projectId" @sent="() => { view = 'outgoing'; xpPanel?.load() }" />
 
     <AppDialog v-model="editOpen" :title="t('inbox.editTitle')" :busy="busy" data-testid="inbox-edit-dialog">
       <div class="inbox-form">
@@ -368,6 +421,15 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
         <p class="text-body-2 text-medium-emphasis mb-0">{{ decide ? t(`inbox.decide.${decide}.help`) : '' }}</p>
         <v-text-field v-if="decide === 'defer'" v-model="deferUntil" type="date" :min="minDefer" :max="maxDefer" :label="t('inbox.deferUntil')" data-testid="inbox-defer-date" />
         <v-textarea v-model="decideText" :label="decide ? t(`inbox.decide.${decide}.label`) : ''" rows="3" auto-grow autofocus data-testid="inbox-decide-text" />
+        <v-text-field
+          v-if="decide === 'reject' && selected?.crossProject"
+          v-model="availableIn"
+          :label="t('inbox.xp.availableIn')"
+          :hint="t('inbox.xp.availableHint')"
+          persistent-hint
+          placeholder="2.3.0"
+          data-testid="inbox-available-in"
+        />
         <v-textarea v-if="decide && decide !== 'ask'" v-model="decideNote" :label="t('inbox.internalNote')" rows="2" auto-grow data-testid="inbox-decide-note" />
       </div>
       <template #actions>
@@ -432,6 +494,8 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
 .inbox-kpi__l { font-size: .75rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .inbox-kpi--warn .inbox-kpi__v { color: rgb(var(--v-theme-warning)); }
 .inbox-kpi--ok .inbox-kpi__v { color: rgb(var(--v-theme-success)); }
+.inbox-views { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inbox-xp { border: 1px solid rgb(var(--v-theme-primary)); background: rgb(var(--v-theme-primary-soft)); border-radius: 6px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
 .inbox-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .inbox-filters__search { flex: 1 1 220px; max-width: 320px; min-width: 180px; }
 .inbox-split { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 12px; align-items: start; }

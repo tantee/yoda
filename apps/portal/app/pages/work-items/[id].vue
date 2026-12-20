@@ -83,7 +83,10 @@ function onMoved(_r: MoveWorkItemsResult) {
   switchNotice.value = t('move.done', { n: 1 })
   void load()
 }
-const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value || canMove.value)
+// Work across projects (1.108.0): any member asks another project; making the item wait needs PM, SA or DEV (server).
+const canAskProject = computed(() => isActive.value && !isPhaseItem.value && !!me.value?.isStaff && project.value?.kind !== 'shared' && (isMember.value || canManage.value))
+const xpOpen = ref(false)
+const hasMenu = computed(() => reopenSteps.value.length > 0 || canCancel.value || canSwitch.value || canMove.value || canAskProject.value)
 const switchOpen = ref(false)
 /**
  * Send back (ส่งกลับ, D14): along the workflow's send-back edges, with a reason. PM/admin, or someone working on
@@ -376,6 +379,7 @@ useLiveEvents((e) => {
                 data-testid="switch-workflow-btn"
                 @click="switchOpen = true"
               />
+              <v-list-item v-if="canAskProject" prepend-icon="mdi-transit-connection-variant" :title="t('xp.send.open')" data-testid="xp-ask-btn" @click="xpOpen = true" />
               <v-list-item v-if="canMove" prepend-icon="mdi-folder-move-outline" :title="t('move.action')" data-testid="move-item-btn" @click="moveOpen = true" />
               <template v-if="canCancel">
                 <v-divider v-if="reopenSteps.length || canSwitch || canMove" class="my-1" />
@@ -406,6 +410,8 @@ useLiveEvents((e) => {
       </PageHeader>
 
       <StepTrack :steps="item.steps" :show-names="!smAndDown" class="mb-4" data-testid="stepper" />
+      <XpDependencies v-if="me?.isStaff && !isPhaseItem" :work-item-id="item.id" :phase-id="item.repeatStepKey ? null : undefined" class="mb-4" @changed="load" />
+      <XpRequestDialog v-if="canAskProject" v-model="xpOpen" :from-project-id="item.projectId" :blocks="{ workItemId: item.id, title: item.title }" @sent="load" />
 
       <v-alert v-if="error && !cancelOpen && !reopenOpen && !sendBackOpen" type="error" variant="tonal" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
 
@@ -456,7 +462,7 @@ useLiveEvents((e) => {
         <div class="wi-main">
           <WorkItemDefectCard v-if="item.defect" :work-item-id="item.id" :project-id="item.projectId" :defect="item.defect" :me-id="me?.id ?? ''" :can-manage="canManage" />
           <WorkItemCoordinatorPanel v-if="me?.isStaff && item.repeatStepKey && !item.parentId" :work-item-id="item.id" />
-          <WorkItemPhasePanel v-if="me?.isStaff && item.repeatStepKey" ref="phasePanel" :work-item-id="item.id" :active="isActive" @changed="load" />
+          <WorkItemPhasePanel v-if="me?.isStaff && item.repeatStepKey" ref="phasePanel" :work-item-id="item.id" :active="isActive" :project-id="item.projectId" :item-title="item.title" @changed="load" />
           <section class="mb-6" :aria-labelledby="'wi-tasks-title'">
             <h2 id="wi-tasks-title" class="text-subtitle-1 wi-section-title">
               {{ t('workItems.tasks') }} <span class="wi-count tabular-nums">{{ item.tasks.length }}</span>

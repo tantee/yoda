@@ -45,6 +45,13 @@ onMounted(load)
 const groups = computed(() => (q.value.trim() ? null : directoryGroups(cards.value ?? [])))
 const openCard = ref<DirectoryCard | null>(null)
 const cardOpen = computed({ get: () => !!openCard.value, set: (v) => { if (!v) openCard.value = null } })
+// Work across projects (1.108.0): ส่งคำขอ from a directory card, from one of the person's projects.
+const xpTo = ref<{ id: string; name: string } | null>(null)
+const xpSent = ref('')
+function askProject(c: DirectoryCard) {
+  xpTo.value = { id: c.id, name: c.name }
+  openCard.value = null
+}
 </script>
 
 <template>
@@ -133,10 +140,18 @@ const cardOpen = computed({ get: () => !!openCard.value, set: (v) => { if (!v) o
       </template>
       <template #actions>
         <v-btn v-if="openCard?.member" variant="text" color="primary" :to="`/projects/${openCard.id}?tab=relations`">{{ t('xp.directory.openProject') }}</v-btn>
+        <v-btn v-if="openCard" variant="text" color="primary" prepend-icon="mdi-send-outline" data-testid="dir-card-ask" @click="askProject(openCard)">{{ t('xp.send.open') }}</v-btn>
         <v-spacer />
         <v-btn variant="flat" color="primary" @click="openCard = null">{{ t('common.close') }}</v-btn>
       </template>
     </AppDialog>
+    <XpRequestDialog
+      :model-value="!!xpTo"
+      :draft="xpTo ? { toProjectId: xpTo.id, toProjectName: xpTo.name } : null"
+      @update:model-value="v => { if (!v) xpTo = null }"
+      @sent="r => (xpSent = t('xp.send.sent', { number: `R-${r.number}`, project: r.toProjectName }))"
+    />
+    <v-snackbar :model-value="!!xpSent" color="success" timeout="4000" @update:model-value="v => { if (!v) xpSent = '' }">{{ xpSent }}</v-snackbar>
   </div>
 </template>
 

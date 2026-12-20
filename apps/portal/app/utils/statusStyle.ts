@@ -125,6 +125,8 @@ const LOOKS = {
     rejected: icon('error', 'mdi-close-circle-outline'),
     withdrawn: dot('neutral'),
   },
+  // Work across projects (1.108.0): a wait on another project's delivery.
+  xpDependency: { waiting: icon('warning', 'mdi-pause-circle-outline'), met: icon('success', 'mdi-check-circle-outline'), blocked: icon('error', 'mdi-alert-circle-outline'), dropped: dot('neutral') },
   knowledge: { draft: dot('neutral'), confirmed: dot('success') },
   project: { active: dot('info'), archived: dot('neutral') },
   yesNo: { yes: dot('success'), no: dot('neutral') },

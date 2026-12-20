@@ -105,6 +105,8 @@ export class HttpError extends Error {
       repos?: string[]
       /** 1.98.0: who holds a screen in the hand editor (`screen_locked`). */
       holder?: string
+      /** 1.108.0: the work items a refused dependency would wait on in a circle (`dependency_cycle`), by title. */
+      items?: string[]
     },
   ) {
     super(body.error)

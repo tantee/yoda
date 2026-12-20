@@ -8,6 +8,7 @@ import {
   Proposal,
   WorkItemCreate,
   WorkItemIntake,
+  XpSendCard,
   type Me,
   type ProposalDecision,
   type ProposalKind,
@@ -21,6 +22,7 @@ import { attachments, conversations, discussions, people, projectMembers, projec
 import { createDiscussion, decideDiscussion } from '../discussions/service.js'
 import { notifyProposalPending } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
+import { sendXpRequest } from '../relations/xp.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import {
   applyStepAdvance,
@@ -155,7 +157,7 @@ async function requireCanDecide(tx: Tx, me: Me, p: ProposalRow, target: string |
     throw notFound()
   }
   if (me.isAdmin) return
-  if ((p.kind === 'create_work_item' || p.kind === 'raise_discussion') && p.onBehalfOf === me.id) return
+  if ((p.kind === 'create_work_item' || p.kind === 'raise_discussion' || p.kind === 'xp_request') && p.onBehalfOf === me.id) return
   if (target && (await isPmOrAdmin(tx, me, target))) return
   const sees = p.projectId ? (await memberRoles(tx, p.projectId, me.id)) !== null : await isPmAnywhere(tx, me.id)
   if (!sees) throw notFound()
@@ -364,6 +366,15 @@ async function decideProposalInner(ctx: WorkCtx, me: Me, id: string, decision: P
       await setState(ctx, p, 'accepted', me, note)
       return { superseded: false }
     }
+    case 'xp_request': {
+      // The chat's send card (1.108.0, D8): ส่งคำขอ sends it as the person pressing it (their own rights apply).
+      if (!p.projectId) throw invalidState()
+      const card = XpSendCard.parse(payload)
+      const { toProjectId, toProjectName: _n, blocksTitle: _b, phaseTitle: _p, ...send } = card
+      const sent = await sendXpRequest(ctx, me, toProjectId, { ...send, fromProjectId: p.projectId })
+      await setState(ctx, p, 'accepted', me, note, { payload: { ...payload, ...sent } })
+      return { superseded: false }
+    }
     case 'record_decision': {
       // A decision meeting minutes found (D14): recorded on its discussion by the deciding PM, as they would by hand.
       const discussionId = typeof payload.discussionId === 'string' ? payload.discussionId : null
@@ -502,7 +513,7 @@ export async function pendingForDecider(db: Conn, me: Me): Promise<Proposal[]> {
       eq(proposals.state, 'pending'),
       or(
         projectScope,
-        and(inArray(proposals.kind, ['create_work_item', 'raise_discussion']), eq(proposals.onBehalfOf, me.id)),
+        and(inArray(proposals.kind, ['create_work_item', 'raise_discussion', 'xp_request']), eq(proposals.onBehalfOf, me.id)),
         decideProjectless
           ? and(
               isNull(proposals.projectId),
@@ -523,4 +534,13 @@ export async function pendingForDecider(db: Conn, me: Me): Promise<Proposal[]> {
     ),
   )
   return rows.reverse()
+}
+
+/** The form sent what the chat's send card drafted (แก้ไข then ส่ง, 1.108.0): the card is settled as accepted. */
+export async function acceptXpSendCard(ctx: WorkCtx, me: Me, proposalId: string, fromProjectId: string, sent: Record<string, unknown>): Promise<void> {
+  const [p] = await ctx.tx.select().from(proposals).where(eq(proposals.id, proposalId)).for('update')
+  if (!p || p.kind !== 'xp_request' || p.projectId !== fromProjectId) throw notFound()
+  await requireCanDecide(ctx.tx, me, p, p.projectId)
+  if (p.state !== 'pending') throw invalidState()
+  await setState(ctx, p, 'accepted', me, null, { payload: { ...((p.payload ?? {}) as Record<string, unknown>), ...sent } })
 }

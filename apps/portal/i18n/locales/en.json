@@ -407,7 +407,8 @@
       "recordDecision": "Record a decision",
       "newProject": "New project request",
       "switchWorkflow": "Switch workflow",
-      "adaptSteps": "Change steps"
+      "adaptSteps": "Change steps",
+      "xpRequest": "Request to another project"
     },
     "verb": {
       "advance": "Move to next step",
@@ -420,7 +421,9 @@
       "createProject": "Create project",
       "switch": "Switch",
       "skipStep": "Skip the step",
-      "keepStep": "Keep it"
+      "keepStep": "Keep it",
+      "send": "Send request",
+      "cancelDraft": "Cancel"
     },
     "aiProposed": "AI proposal",
     "allTasksDone": "Every task of this step is done",
@@ -1073,6 +1076,17 @@
     },
     "surface": {
       "updated": "Published surface changed"
+    },
+    "xp_request": {
+      "sent": "Request sent to another project"
+    },
+    "dependency": {
+      "created": "Work waits on another project",
+      "met": "Another project delivered",
+      "blocked": "Another project will not do the request",
+      "dropped": "Stopped waiting on another project",
+      "resumed": "Phase resumed after the delivery",
+      "late": "A cross-project request passed its needed-by date"
     }
   },
   "knowledge": {
@@ -2539,6 +2553,12 @@
       "started": "Started",
       "rejected": "Not taken on",
       "withdrawn": "Withdrawn"
+    },
+    "xpDependency": {
+      "waiting": "Waiting on a project",
+      "met": "Delivered",
+      "blocked": "Blocked",
+      "dropped": "Stopped waiting"
     }
   },
   "stateView": {
@@ -8272,7 +8292,8 @@
       "parent_away": "On hold while the work item is at another step",
       "depends_on": "Waits for {phases}",
       "merge": "Waits for {phases} to merge",
-      "upstream": "Waits until the merge requests of {phases} are ready (no conflict, pipeline green)"
+      "upstream": "Waits until the merge requests of {phases} are ready (no conflict, pipeline green)",
+      "project": "Waiting on another project's delivery"
     },
     "replanHint": "The confirmed plan is replaced by a new one from the AI, which a PM or SA confirms again. Give a reason: it is recorded on the timeline.",
     "fieldRepo": "Repository this phase works",
@@ -12453,7 +12474,8 @@
       "agent": "AI follow-up",
       "gitlab": "GitLab issue",
       "manual": "Entered by hand",
-      "migrated": "Earlier proposal"
+      "migrated": "Earlier proposal",
+      "project": "Another project"
     },
     "sourceIcon": {
       "chat": "message-text-outline",
@@ -12466,7 +12488,8 @@
       "agent": "robot-outline",
       "gitlab": "gitlab",
       "manual": "pencil-outline",
-      "migrated": "swap-horizontal"
+      "migrated": "swap-horizontal",
+      "project": "transit-connection-variant"
     },
     "errors": {
       "triageRequired": "In this project, requests go to the inbox first. Send it as a request.",
@@ -12507,6 +12530,17 @@
       },
       "filedBy": "Filed for you by {name}",
       "filedFor": "You filed this for {name}"
+    },
+    "xp": {
+      "from": "From project {name}",
+      "reason": "Why they need it",
+      "acceptance": "When it counts as done",
+      "interface": "Proposed interface",
+      "neededBy": "Needed by",
+      "condition": "Counts as delivered when",
+      "blocks": "Work waiting on this request",
+      "availableIn": "Already in version (optional)",
+      "availableHint": "If it already exists, give the version that has it: the requesting project upgrades and goes on."
     }
   },
   "askPage": {
@@ -12560,7 +12594,14 @@
     "endTitle": "End the relation",
     "endText": "The relation with {name} ends; both sides are told, with the reason.",
     "errors": {
-      "exists": "This relation exists already or is waiting for confirmation."
+      "exists": "This relation exists already or is waiting for confirmation.",
+      "cycle": "The work would wait in a circle: {a} and {b} already wait on each other. This request cannot be sent.",
+      "perDay": "This project has sent 50 requests to other projects in the last 24 hours. Try again later.",
+      "sameProject": "Choose another project: a project cannot request from itself.",
+      "waitingOnProject": "This phase waits on another project's delivery. It goes on once that arrives, or when the wait is stopped.",
+      "closed": "This wait has already ended.",
+      "nothingHeld": "No phase is held for this any more.",
+      "itemNotActive": "This work item is no longer active."
     },
     "kind": {
       "uses_library": "Uses a library",
@@ -12658,6 +12699,125 @@
       "app_host": "the address is one of its app URLs or environments"
     },
     "claimedBecause": "Suggested because {how}",
-    "alsoClaimedBy": "Also claimed by {names}: check before linking"
+    "alsoClaimedBy": "Also claimed by {names}: check before linking",
+    "send": {
+      "open": "Request from another project",
+      "title": "Request from another project",
+      "editTitle": "Edit the request before sending",
+      "from": "From project",
+      "to": "To project",
+      "toHint": "Search the project directory: name, package or API",
+      "titleLabel": "What you need",
+      "summary": "Details",
+      "reason": "Why you need it",
+      "reasonHint": "The other team reads this: write it for people outside your project",
+      "acceptance": "When it counts as done (optional)",
+      "interface": "Proposed interface (optional)",
+      "addInterface": "Add",
+      "ifKind": "Kind",
+      "ifName": "Name",
+      "ifDetail": "Detail",
+      "remove": "Remove",
+      "neededBy": "Needed by (optional)",
+      "blocks": "Work that waits",
+      "blocksPhase": "{title} · {phase}",
+      "blocksHint": "This work is held (no runner takes it) until the other project delivers or the wait is stopped",
+      "noBlock": "Nothing waits (a request only)",
+      "condition": "Counts as delivered when",
+      "conditionDefault": "By the relation between the projects",
+      "versionRange": "At least version (optional)",
+      "versionHint": "e.g. >= 2.4",
+      "submit": "Send request",
+      "sent": "Request {number} sent to {project}",
+      "private": "The other team sees only what this request says and the titles of the work waiting, nothing else of this project",
+      "edit": "Edit"
+    },
+    "condition": {
+      "released": "Released",
+      "merged": "Merged",
+      "deployed": "On the test server (confirmed by hand)",
+      "done": "Work done"
+    },
+    "ifKind": {
+      "component_prop": "Component prop",
+      "graphql": "GraphQL",
+      "rest": "REST",
+      "event": "Event",
+      "other": "Other"
+    },
+    "panels": {
+      "inbox": "Inbox",
+      "incoming": "Incoming",
+      "outgoing": "Outgoing",
+      "incomingHint": "Requests from other projects, those with work waiting first. Triage them in the inbox.",
+      "outgoingHint": "Requests this project sent to other projects, and the work waiting on them",
+      "incomingEmpty": "No requests from other projects yet",
+      "outgoingEmpty": "This project has not requested anything from another project",
+      "from": "From {name}",
+      "to": "To {name}",
+      "blocks": "Waiting: {titles}",
+      "waitingProjects": "{n} project(s) waiting",
+      "neededBy": "Needed by {date}",
+      "noLongerNeeded": "No longer needed by the requester",
+      "answer": "Answer",
+      "answerTitle": "Answer {name}'s question",
+      "answerLabel": "Answer",
+      "withdraw": "Withdraw",
+      "withdrawTitle": "Withdraw the request",
+      "withdrawText": "{name} sees the request withdrawn, and the work waiting on it no longer waits.",
+      "question": "{name} asks",
+      "targetRelease": "Planned for {version}",
+      "targetDate": "Due {date}",
+      "step": "Step: {step}",
+      "openInInbox": "Open in the inbox"
+    },
+    "dep": {
+      "chip": "Waiting on {project}",
+      "chipMet": "{project} delivered",
+      "chipBlocked": "{project} will not do it",
+      "chipLate": "Past the needed-by date",
+      "state": {
+        "waiting": "Waiting",
+        "met": "Delivered",
+        "blocked": "Blocked",
+        "dropped": "Stopped waiting"
+      },
+      "title": "Waiting on {project}",
+      "waits": "What waits",
+      "whole": "The whole work item",
+      "request": "Request",
+      "condition": "Counts as delivered when",
+      "neededBy": "Needed by",
+      "theirWork": "At {project}",
+      "notStarted": "Not work yet",
+      "history": "Progress",
+      "availableIn": "Already in version {v}",
+      "blockedReason": "Reason: {r}",
+      "deferUntil": "Deferred until {date}",
+      "delivered": "Delivered",
+      "deliveredIn": "Delivered in {v}",
+      "metBy": "Marked delivered by {name}: {reason}",
+      "markMet": "Mark delivered",
+      "markMetTitle": "Mark as delivered",
+      "markMetHelp": "For example: you got it another way, upgraded to the version that has it, or it is on the test server. A held phase goes on.",
+      "reason": "Reason",
+      "drop": "Stop waiting",
+      "dropTitle": "Stop waiting",
+      "dropHelp": "This work no longer waits and a held phase goes on. The request stays with the other project unless you withdraw it.",
+      "dropWithdraw": "Also withdraw the request at {project} (if not decided yet)",
+      "resume": "Resume the phase",
+      "resumeHelp": "The coordinator is off, so the phase is still held. Check that you use the delivered version, then resume.",
+      "sendAgain": "Send a new request",
+      "answer": "Answer the question"
+    },
+    "delivered": {
+      "kind": "Delivered as requested",
+      "title": "{project} delivered: {title}",
+      "version": "Version {v}",
+      "notes": "Release notes",
+      "waiting": "Waiting: {title}",
+      "open": "Open the work item",
+      "resumed": "The phase goes on"
+    }
   }
 }

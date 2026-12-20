@@ -24,7 +24,9 @@ import { jsonValues } from '../ai/json-output.js'
 import { decideStep, recordFallback, runStep, type StepDeps, type StepEnd, type StepProfile } from '../ai/steps.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
+import { WAITING_ON_PROJECT } from '../coordinator/hold.js'
 import {
+  crossDependencies,
   agentRuns,
   defectReports,
   events,
@@ -515,6 +517,10 @@ async function modeAfter(db: Conn, p: PhaseRow, dep: PhaseRow, plan: PlanRow, pa
 
 /** Why a planned phase may not start now (null: it may). */
 async function startWait(tx: Conn, p: PhaseRow, byId: Map<string, PhaseRow>, plan: PlanRow, parent: { id: string; projectId: string; streamId: string | null }): Promise<PhaseWait | null> {
+  // Work across projects (1.108.0): it waits on another project's delivery (held until met, dropped or resumed).
+  if (p.holdReason === WAITING_ON_PROJECT) return 'project'
+  const [xd] = await tx.select({ id: crossDependencies.id }).from(crossDependencies).where(and(eq(crossDependencies.waitingPhaseId, p.id), inArray(crossDependencies.state, ['waiting', 'blocked']))).limit(1)
+  if (xd) return 'project'
   for (const id of p.dependsOn) {
     const dep = byId.get(id)
     // A cancelled (or removed) phase no longer holds anything back.

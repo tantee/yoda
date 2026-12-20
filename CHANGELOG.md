@@ -4,6 +4,61 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.108.0 — 2026-12-20
+
+**Work across projects, phase B: requests to another project, and work that waits on it**
+([design](docs/design/2026-12-19-cross-project.md) §5, §6, §10.2–10.4). Migration `0116_cross_project_requests` (a new
+table `cross_dependencies`, `requests.cross_project`, request source `project`, proposal kind `xp_request`); no runner
+change. Cross talk (phase C) and plans across projects (phase D) come later.
+
+- **ขอจากโครงการอื่น: a request to another project.** From a work item (its menu), a phase (on the phase card), the
+  project directory card, the relations tab or the requests tab, a member of project A fills one form: the other
+  project (searched in the directory), what A needs, **why** (required, written for people outside A), when it counts as
+  done, a proposed interface (component props, GraphQL, REST, events), a needed-by date and when the wait counts as
+  delivered. It lands in B's request inbox like any request (`source: project`, B's triage, notifications and AI
+  suggestions apply), marked *จากโครงการ A* with A's reason, the work waiting on it and the needed-by date. B sees only
+  what the request says and the titles of A's waiting work, nothing else of A. At most 50 requests a day leave one
+  project (429 after that); an unlisted project is a 404 to anyone outside it.
+- **Work that waits (D4).** A PM, SA or DEV of A may make A's work wait on the request: the whole work item (no runner
+  takes its tasks) or one phase (the phase is **held** with reason `waiting_on_project`; a planned one does not start,
+  shown as *รอโครงการอื่นส่งมอบ*). The coordinator never clears this hold (stand down, tidy, take over), and a planner
+  cannot resume it by hand: it ends when the wait does. A chip on the work item (and on the phase card) reads *รอ
+  nuxt-commons · R-12 · กำลังพิจารณา*; it opens the wait's panel: B's answer and plan in plain words (step, target
+  release or date), the history, and the actions.
+- **When a wait counts as delivered (§6.2).** Four conditions, defaulting from the relation between the projects:
+  **released** (uses a library; B's work is in a released B release whose version meets A's range, e.g. `>= 2.4`; the
+  release notes come along), **merged** (calls an API; B's merge requests merged with none open, or the work done),
+  **done** (related or none) and **deployed** (marked by a person in A: there is no record of A's test environment
+  yet). B's events (request decided or converted, merge request merged, work done, cancelled or reopened, release
+  released) queue a check of the waits on B (`xp-deps-check`); every wait is looked at again each morning.
+- **What happens on B's answers.** Asked back (*ต้องการข้อมูลเพิ่ม*): A's PMs and the sender are told, and any PM, SA or
+  DEV of A answers from the outgoing panel. Deferred past the needed-by date: they are told once. Rejected (optionally
+  *มีอยู่แล้วในรุ่น 2.3.0*: a new field on reject for requests from another project): the wait is **blocked**, the hold
+  stays, and A marks it delivered after upgrading, sends a new request (it replaces the blocked wait) or stops
+  waiting. Reopened by B: waiting again. B's work cancelled: blocked. Withdrawn: dropped.
+- **Delivered.** The sender, A's PMs and the waiting phase's owner are told, and the sender's chat gets the **delivered
+  card** (what was delivered, the version and its release notes). With the coordinator on for A the phase goes on at
+  once; with it off the hold stays and *เริ่มเฟสต่อ* (on the card and in the panel) resumes it, after A checked it
+  uses the delivered version.
+- **A's actions on a wait** (PM, SA or DEV of A): *ถือว่าได้แล้ว* with a reason (delivered another way, upgraded,
+  deployed), *ยกเลิกการรอ* (optionally withdrawing the request while B has not decided), *ส่งคำขอใหม่*. A's waiting
+  work cancelled (the item or the phase): the wait is dropped and the sender asked whether to withdraw the request; B's
+  incoming panel shows *ผู้ขอไม่ต้องการแล้ว*.
+- **Incoming and outgoing panels.** The requests tab has *กล่องคำขอ · ขาเข้า · ขาออก*. Incoming: requests from other
+  projects, those with work waiting first, with the waiting work's titles and needed-by dates. Outgoing: what A asked
+  of others, B's answer, question and plan, the waiting work, answer and withdraw.
+- **Reminders and the cycle check (§6.4).** A needed-by date passed: both projects' PMs are told once (`xp-deps-daily`,
+  08:00). B's plan (target release or date) later than A's needed-by date: told once per planned date. A wait that
+  would close a circle (A's item waits on B's work that already waits, directly or not, on that item) is refused at the
+  send, and when B attaches a request to work that waits on A (409 `dependency_cycle`, naming both items).
+- **In chat: `propose_xp_request`.** The assistant drafts a request to a project it found with `find_projects` as a
+  **send card**: *ส่งคำขอ* sends it as the person pressing it (their rights apply), *แก้ไข* opens the form filled in,
+  *ยกเลิก* drops it. Nothing reaches the other project before that (D8). Staff threads only, never a project bot's.
+- API: `GET|POST /projects/:id/xp-requests` (panels; send to `:id`), `POST /xp-requests/:id/answer|withdraw`, `GET
+  /work-items/:id/dependencies`, `GET /xp-dependencies/:id`, `POST /xp-dependencies/:id/met|drop|resume`; `POST
+  /requests/:id/reject` takes `availableIn`. Jobs `xp-deps-check` (per provider project) and `xp-deps-daily` (08:00).
+  Events `xp_request.sent`, `dependency.created|met|blocked|dropped|resumed|late` (on both projects' timelines).
+
 ## 1.104.0 — 2026-12-20
 
 **Work across projects, phase A: relations between projects, what a project publishes, and the project directory**

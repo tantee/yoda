@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { ProjectTriage } from './projects.js'
 import { Priority } from './work.js'
+import { XpInboxDetails } from './xp-base.js'
 
 const uuid = z.string().uuid()
 
@@ -20,7 +21,7 @@ export const OPEN_REQUEST_STATES = ['new', 'triaging', 'needs_info', 'ready'] as
 export const CLOSED_REQUEST_STATES = ['merged', 'split', 'converted', 'rejected', 'withdrawn'] as const satisfies readonly RequestState[]
 
 /** Where a request came from (filters and reports). `migrated`: a pending create_work_item proposal moved in by 1.90.0. */
-export const RequestSource = z.enum(['chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated'])
+export const RequestSource = z.enum(['chat', 'line', 'telegram', 'bot', 'tester', 'discussion', 'meeting', 'agent', 'gitlab', 'manual', 'migrated', 'project'])
 export type RequestSource = z.infer<typeof RequestSource>
 
 /** D17: a rejected request may be reopened for 30 days; a deferral is at most 6 months ahead. */
@@ -38,6 +39,10 @@ export const RequestSourceRef = z.object({
   discussionId: uuid.optional(),
   agentTaskId: uuid.optional(),
   fromWorkItemId: uuid.optional(),
+  /** Work across projects phase B (1.108.0): the project that asked (source `project`), its waiting phase, the relation. */
+  fromProjectId: uuid.optional(),
+  fromPhaseId: uuid.optional(),
+  relationId: uuid.optional(),
   /** The workflow choice recorded at intake (workflow library §7.4), settled when the request is converted. */
   choiceId: uuid.optional(),
 })
@@ -86,6 +91,8 @@ export const InboxRequest = z.object({
   /** Converted without a person (an incident, a Tester defect, the AI in an auto-assign project). */
   convertedBy: z.enum(['person', 'auto']).nullable(),
   messages: z.array(RequestMessage),
+  /** Work across projects phase B (1.108.0): a request from another project (source `project`). */
+  crossProject: XpInboxDetails.nullable().default(null),
   createdAt: z.string(),
   updatedAt: z.string(),
   stateChangedAt: z.string(),
@@ -133,7 +140,12 @@ const isoDate = z
   }, 'invalid date')
 export const RequestDefer = z.object({ until: isoDate, reason, note })
 export type RequestDefer = z.infer<typeof RequestDefer>
-export const RequestClose = z.object({ reason, note })
+export const RequestClose = z.object({
+  reason,
+  note,
+  /** A request from another project (1.108.0): it already exists in this version ("มีอยู่แล้วในรุ่น 2.3.0"). */
+  availableIn: z.string().trim().regex(/^\d{1,6}(\.\d{1,6}){0,2}(-[0-9A-Za-z.-]{1,40})?$/).optional(),
+})
 export type RequestClose = z.infer<typeof RequestClose>
 export const RequestAnswer = z.object({ text: z.string().trim().min(1).max(8000) })
 export type RequestAnswer = z.infer<typeof RequestAnswer>
