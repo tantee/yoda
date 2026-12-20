@@ -119,10 +119,10 @@ function setExample(lang: 'th' | 'en', v: string) {
 .tve__title { display: flex; align-items: center; gap: 6px; font-size: .875rem; font-weight: 600; margin-bottom: 10px; }
 .tve__sub { font-size: .8125rem; font-weight: 600; }
 .tve__hint { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .72); margin: 0 0 6px; }
-.tve__item { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.tve__item { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--field-gap) 6px; align-items: center; margin-bottom: var(--field-gap); }
 .tve__no { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .72); text-align: end; }
 .tve__btns { display: flex; }
-.tve__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.tve__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 8px; }
 @media (max-width: 599px) {
   .tve__item { grid-template-columns: 20px minmax(0, 1fr) auto; }
   .tve__item > :nth-child(3) { grid-column: 2; }

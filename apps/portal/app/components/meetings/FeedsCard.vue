@@ -107,7 +107,7 @@ const feedLabel = (f: CalendarFeed) => (f.scope === 'project' ? t('calendar.feed
 </template>
 
 <style scoped>
-.feeds-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.feeds-form { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; }
 .feeds-list { list-style: none; margin: 0; padding: 0; }
 .feeds-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .feeds-row__main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

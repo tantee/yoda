@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.108.1 — 2026-12-20
+
+**Stacked form fields keep a gap.** In the add-teammate dialog (1.106.0) the "their part" label sat on the person
+field above it, and the browser floated an old entry ("10") over the dialog. The same gap was missing across the
+portal wherever fields stand one under another. The fix is in shared styles and defaults, not one-off margins. No
+migration, no runner change. Notes, screens checked and before/after shots:
+[docs/design/field-spacing.md](docs/design/field-spacing.md).
+
+- **Why.** An outlined field's floating label rises about 10px above its box (more with Thai tone marks), and fields
+  hide their empty details row (`hideDetails: 'auto'`), so two fields with no gap put the lower label on the upper
+  field.
+- **One gap, `--field-gap` (16px, `main.css`).** A dialog body, card text or body, tab, panel or any block marked
+  `.field-stack` puts it between fields placed one after another (8px after a field that shows a hint, counter or
+  error, 12px between text and a labelled field). This also covers a row or grid of fields that follows a field. A
+  wrapping `d-flex flex-wrap` row of fields keeps it between its lines. About 30 component grids and repeated rows
+  whose row gap was 0 to 8px (meeting, free time, away, time entry, asset, change window, workflow and task editors,
+  requirements and test case forms, filters, recovery and setup forms) now use it.
+- **No stray browser suggestions.** Text fields, selects, autocompletes and comboboxes default to
+  `autocomplete="off"`. Vuetify names inputs by a generated id, so Chrome's form history matched unrelated fields.
+  Sign-in, password and one-time-code fields still name their own `autocomplete`.
+- **Smaller fixes.** The meeting dialog's "find a time" row no longer overlaps the end time. The infra source kind
+  hint is the select's own hint, and the key fingerprint line sits under its field instead of on it. The runner
+  queue and AI error searches have a short label with the detail as the placeholder, so the label is no longer cut
+  off.
+- **Test.** `apps/portal/test/fieldSpacing.test.ts` reads every template and fails when two neighbouring fields have
+  no gap from `main.css`, from their container's row gap (12px+ for a labelled field) or from their own margin. It
+  also checks the autocomplete default and that every password field names its `autocomplete`.
+
 ## 1.108.0 — 2026-12-20
 
 **Each project names the unit that owns it.** Projects now carry an owning unit from the department's unit tree

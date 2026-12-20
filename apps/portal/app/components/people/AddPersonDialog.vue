@@ -286,7 +286,7 @@ async function copyPassword() {
 .account-section { font-size: .8125rem; font-weight: 600; letter-spacing: .02em; color: rgb(var(--v-theme-secondary)); margin: 16px 0 8px; text-transform: none; }
 .account-section:first-of-type { margin-top: 0; }
 .account-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
-.account-hr { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.account-hr { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; }
 .account-hr > :last-child { grid-column: 1 / -1; }
 @media (max-width: 599px) { .account-row, .account-hr { grid-template-columns: 1fr; } }
 .account-rules { list-style: none; margin: 0; padding: 0; font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }

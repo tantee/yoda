@@ -116,5 +116,5 @@ function setLine(i: number, v: string) {
 .cr__files li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 0; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .cr__files code { font-size: .75rem; overflow-wrap: anywhere; min-width: 0; }
 .cr__comment { border-left: 3px solid rgb(var(--v-theme-warning)); padding: 4px 0 8px 10px; margin-bottom: 10px; }
-.cr__where { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto; gap: 8px; align-items: center; margin-bottom: 6px; }
+.cr__where { display: grid; grid-template-columns: minmax(0, 1fr) 96px auto; gap: var(--field-gap) 8px; align-items: center; margin-bottom: var(--field-gap); }
 </style>

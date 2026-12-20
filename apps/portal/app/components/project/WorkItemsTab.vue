@@ -179,7 +179,7 @@ const steps = (w: WorkItem) => itemSteps(props.templates, w)
 </template>
 
 <style scoped>
-.items-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.items-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) 8px; }
 .items-filters__search { flex: 1 1 220px; max-width: 320px; min-width: 180px; }
 .items-filters__select { flex: 0 1 160px; min-width: 140px; }
 @media (max-width: 599px) {

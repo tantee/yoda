@@ -7164,7 +7164,8 @@
       "waiting": "Waiting",
       "running": "Running"
     },
-    "search": "Search (project, task, repo, requester)",
+    "search": "Search",
+    "searchPlaceholder": "Project, task, repo or requester",
     "empty": "Nothing in the queue",
     "emptyText": "Runner work that waits or runs shows here",
     "state": {
@@ -7232,7 +7233,8 @@
   "aiErrors": {
     "title": "AI error log",
     "meta": "Failed or refused AI calls and unexpected server (API) errors, kept {days} days. Messages have keys and secrets redacted; nothing sent to the AI is stored.",
-    "search": "Search (message, model, project or request id)",
+    "search": "Search",
+    "searchPlaceholder": "Message, model, project or request id",
     "empty": "No errors",
     "emptyText": "No failed AI calls match these filters",
     "col": {
