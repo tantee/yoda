@@ -6133,7 +6133,7 @@
     "ops": {
       "list": {
         "title": "Server operations",
-        "intro": "Plans of typed steps the chat proposed, their dry runs, approvals and runs. Phase 2: non-production servers only.",
+        "intro": "Plans the chat proposes as catalogue steps, with their dry run, approvals and runs. Production and shared servers run inside their maintenance window.",
         "empty": "No plans yet",
         "emptyHint": "Ask in the chat, for example \"update packages on the dev servers of project X\"."
       },
@@ -6148,7 +6148,12 @@
         "expires": "Approve and start before {when}",
         "blastAck": "I checked which {n} server(s) and services this touches",
         "rejectReason": "Why not",
-        "readLogFirst": "Approving is possible once the dry run log below has loaded."
+        "readLogFirst": "Approving is possible once the dry run log below has loaded.",
+        "maxFail": "Goes on while at most {n}% of hosts fail",
+        "serials": "Type the serial of the disk to format ({n})",
+        "serialsHint": "From the disk itself or the console, not copied from the plan: formatting erases it.",
+        "urgentIntro": "This starts the plan now, outside the hosts' maintenance window. Only for an urgent fix; the reason is kept with the run and in the audit log.",
+        "urgentReason": "Why it cannot wait for the window (at least 10 characters)"
       },
       "risk": {
         "read": "Read only",
@@ -6207,7 +6212,8 @@
         "stopped": "Stopped",
         "skipped": "Skipped",
         "base_changed": "File changed since the dry run",
-        "not_back": "Did not come back after reboot"
+        "not_back": "Did not come back after reboot",
+        "locked_out": "Locked out"
       },
       "stepStatus": {
         "ok": "OK",
@@ -6242,7 +6248,9 @@
         "resume": "Continue",
         "stop": "Stop",
         "summarise": "Summarise again",
-        "review": "Review and approve"
+        "review": "Review and approve",
+        "startInWindow": "Start in the window",
+        "startUrgent": "Start now (urgent)"
       },
       "run": {
         "title": "Run",
@@ -6254,7 +6262,9 @@
         "canary": "Canary (first server)",
         "batchN": "Batch {n}",
         "summary": "AI summary of the masked log",
-        "summaryPending": "Summary not written yet."
+        "summaryPending": "Summary not written yet.",
+        "waitingWindow": "Waiting for the maintenance window: starts {when}",
+        "urgent": "Started outside the window as urgent by {name}: {reason}"
       },
       "runStatus": {
         "queued": "Queued",
@@ -6274,7 +6284,10 @@
         "credential_replaced": "Stopped: a credential it needs was replaced.",
         "plan_context_changed": "Stopped: a server no longer fits the approved plan.",
         "dry_run_changed": "Stopped: the dry run’s log no longer matches what was approved.",
-        "log_redacted": "Stopped: a row of the dry run’s log was hidden."
+        "log_redacted": "Stopped: a row of the dry run’s log was hidden.",
+        "max_fail_exceeded": "Stopped: more hosts failed than the plan allows",
+        "some_hosts_failed": "Done; some hosts failed (within the plan's limit)",
+        "no_window_ahead": "Stopped: no maintenance window ahead"
       },
       "hostStatus": {
         "waiting": "Waiting",
@@ -6330,7 +6343,13 @@
         "plan_context_changed": "A server changed since the plan was approved (environment, patient data, sharing or tags). Dry run again.",
         "not_requester_or_approver": "Only the requester, an approver or an admin may continue this run.",
         "log_not_seen": "Load the whole dry run log on this page before approving (it changed or did not load).",
-        "config_directive_not_allowed": "The config names a log, pid or served folder outside the web server’s own folders."
+        "config_directive_not_allowed": "The config names a log, pid or served folder outside the web server’s own folders.",
+        "no_change_window": "A host needs a maintenance window and none is set.",
+        "no_window_ahead": "The hosts' maintenance windows do not meet in the next 14 days.",
+        "window_after_expiry": "The next window opens after this plan expires: run a new dry run nearer the window.",
+        "urgent_pm_only": "Only a PM of the hosts' projects or an admin can start outside the window.",
+        "serials_mismatch": "The serials typed do not match the disks in the plan.",
+        "max_fail_not_for_high": "A high-risk plan always stops on the first failure."
       },
       "detail": {
         "aiWords": "AI:",
@@ -6350,7 +6369,60 @@
         "commandRoot": "Command, as root:",
         "commandUser": "Command, as the login user:",
         "manualRollback": "Undone by hand if it goes wrong",
-        "verify": "Checks after:"
+        "verify": "Checks after:",
+        "composeFile": "Compose file",
+        "services": "services {list}",
+        "image": "Image of {service}:",
+        "healthWait": "Waits up to {n} s for the containers to be healthy",
+        "previousImages": "puts the previous images back if not healthy",
+        "bind": "Binds into {service}:",
+        "dump": "Dumps the {engine} database of {service} into the backup folder on the host (never to Yoda)",
+        "snapshot": "Snapshots the VM in Proxmox before the change",
+        "mount": "Mounts",
+        "credentialsFile": "credentials",
+        "mountSafe": "Adds an fstab line (nofail) and tests a write; moves and deletes nothing.",
+        "format": "Formats as {fstype}",
+        "serial": "serial",
+        "formatSafe": "Only an empty disk with no partitions, filesystem or signature; approvers type the serial.",
+        "sshConfig": "sshd drop-in \"{marker}\":",
+        "guard": "Under the lock-out guard: put back by the host itself if a new login fails.",
+        "dcm4chee": "Adds archive storage {id} to {device} at",
+        "writeStorage": "new studies of {ae} go there",
+        "dcm4cheeSafe": "Existing storage and studies stay as they are; checked by C-ECHO and the version only."
+      },
+      "window": {
+        "title": "Maintenance windows",
+        "intro": "Plans on production and shared hosts (and on hosts a window names) run only inside their window, Bangkok time. A group window replaces the environment window for the hosts with that tag.",
+        "add": "Add a window",
+        "remove": "Remove window",
+        "none": "No window yet: plans on production and shared hosts are refused until one is set.",
+        "scope": "Applies to",
+        "days": "Days",
+        "time": "Time",
+        "note": "Note",
+        "everyDay": "Every day",
+        "day": {
+          "1": "Mon",
+          "2": "Tue",
+          "3": "Wed",
+          "4": "Thu",
+          "5": "Fri",
+          "6": "Sat",
+          "7": "Sun"
+        },
+        "byEnvironment": "Environment",
+        "byGroup": "Group (tag)",
+        "environment": "Environment",
+        "tag": "Host scope tag",
+        "tagHint": "For example group:pacs; replaces the environment windows of those hosts",
+        "start": "Start",
+        "end": "End",
+        "bangkok": "Bangkok time (UTC+7). A window cannot cross midnight: add two.",
+        "missing": "No maintenance window for {hosts}: set one before this plan can run.",
+        "openNow": "Inside the maintenance window now (closes {closes}).",
+        "closedNow": "Outside the maintenance window: a start waits until {opens}.",
+        "noneAhead": "The hosts' windows do not meet in the next 14 days.",
+        "see": "Windows"
       }
     },
     "vault": {

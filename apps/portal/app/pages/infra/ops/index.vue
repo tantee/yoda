@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { planStatusColor, riskColor, runStatusColor } from '~/utils/infraOps'
 
-/** งานบนเครื่อง (server operations phase 2, 1.103.0): the recent plans the person may see, newest first. */
+/** งานบนเครื่อง (server operations, 1.103.0; maintenance windows 1.107.0): the windows, then the recent plans the person may see, newest first. */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.ops.list.title' }] })
 type Row = { id: string; goalTh: string; status: string; risk: string; hosts: number; requestedByName: string | null; runId: string | null; runStatus: string | null; createdAt: string }
 const { t } = useI18n()
@@ -25,6 +25,7 @@ onMounted(load)
     <PageHeader :title="t('infra.ops.list.title')">
       <template #meta>{{ t('infra.ops.list.intro') }}</template>
     </PageHeader>
+    <InfraOpsWindows />
     <ErrorState v-if="loadError && !rows" :error="loadError" @retry="load" />
     <SkeletonList v-else-if="!rows" :rows="3" />
     <EmptyState v-else-if="!rows.length" icon="mdi-clipboard-list-outline" :title="t('infra.ops.list.empty')" :text="t('infra.ops.list.emptyHint')" data-testid="infra-ops-empty" />

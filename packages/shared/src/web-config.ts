@@ -310,6 +310,8 @@ export function newConfigDirectiveProblem(before: string, after: string, path: s
 
 /** Files a plan may not write at all, whatever the content (R2: Caddy JSON config is not read by the filter). */
 export function configPathProblem(path: string): string | null {
+  // Shell, not config: every apachectl (and the server's start) sources envvars as root (security review of #214, B1).
+  if (/^\/etc\/apache2\/(envvars|magic)$/.test(path)) return `${path}: a shell or data file of Apache, not config, is not written by plans`
   if (path.startsWith('/etc/caddy/') && /\.json$/i.test(path)) return `${path}: Caddy JSON config is not written by plans (Caddyfiles only)`
   return null
 }

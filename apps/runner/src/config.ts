@@ -284,6 +284,18 @@ export const InfraConfig = z
      * core cannot add a recipient. Empty: this runner seals only to itself.
      */
     sshPeers: z.array(z.string().regex(/^SHA256:[A-Za-z0-9+/]{43}$/, 'a runner key fingerprint (SHA256:…)')).max(20).default([]),
+    /**
+     * Server operations phase 3 (core 1.107+, O10): the Proxmox VE cluster a `vm.snapshot` step snapshots a VM in before
+     * a compose upgrade. `credential` names an API token in `infra.credentials` (pinned to the cluster's host) with
+     * VM.Snapshot on the VMs; this runner never deletes or rolls back a snapshot. Absent: plans with a snapshot fail
+     * that step.
+     */
+    proxmoxSnapshot: z
+      .object({ url: z.string().url().startsWith('https://'), credential: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/), verifyTls: z.boolean().default(true) })
+      .strict()
+      .optional(),
+    /** The runner-side log of server operations (30 days, 0600). Default: next to the SSH key, per instance. */
+    opsLogDir: localPath.optional(),
   })
   .strict()
 export type InfraConfig = z.infer<typeof InfraConfig>

@@ -47,6 +47,7 @@ import { infraReminders } from '../infra/alerts.js'
 import { prunePreviousFacts } from '../infra/ssh/facts.js'
 import { credentialReminders } from '../infra/ssh/reminders.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
+import { startDueRuns } from '../infra/ssh/ops.js'
 import { maintainConversation } from '../secretary/memory.js'
 import { postAgentResult } from '../secretary/agent-result.js'
 import { suggestSteps } from '../workflow/adaptive.js'
@@ -195,6 +196,9 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     // Automatic applies of runner results whose undo window has passed (1.50.0).
     const n = await applyDueResults(deps)
     if (n) console.info(`runner-lease-sweep: applied ${n} runner result(s) to their work items`)
+    // Server operations phase 3 (1.107.0): runs waiting for their maintenance window whose time has come.
+    const due = await startDueRuns(deps)
+    if (due) console.info(`runner-lease-sweep: ${due} server run(s) reached their window`)
   })
   await deps.jobs.work('weekly-summary', () => fanOutWeeklySummaries(deps))
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))

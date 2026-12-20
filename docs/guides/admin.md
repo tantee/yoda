@@ -928,9 +928,9 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
 
 ### Server plans and runs
 
-From 1.103.0 the assistant can change non-production servers (dev, test, preview) through a plan people approve
-([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners to 1.103.1
-first. In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
+From 1.103.0 the assistant can change servers through a plan people approve, production and shared servers too
+from 1.107.0 ([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners
+to 1.107.0 first (1.103.1 still runs plans without the phase 3 steps). In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
 the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
 
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
@@ -949,6 +949,17 @@ the servers, reads fresh facts and proposes a plan card with the steps, their ri
   audited.
 - **งานบนเครื่อง** (`/infra/ops`) lists plans; a run's page has the log of every step per server and the AI summary.
   Config files are backed up on the server under `/var/backups/yoda/` before they change.
+- **Production and shared servers (1.107.0):** set **ช่วงเวลาบำรุงรักษา** on `/infra/ops` first (per environment, or
+  per group tag such as `group:pacs`, Bangkok time); without one their plans are refused. A start outside the window
+  waits for it. A PM of the servers' projects or an admin can **เริ่มทันที (เร่งด่วน)** with a reason, which is kept
+  and audited. Plans on these servers always need two approvers; on a shared server infra operators count as OPS, and
+  the PMs of every project on it are told.
+- **New steps (1.107.0):** docker compose upgrades with pinned images (a database dump, and a VM snapshot on Proxmox,
+  first; the previous images back if the new ones are not healthy), mounting NFS/SMB/disk storage, formatting an empty
+  disk (approvers type its serial), sshd and firewall changes under a lock-out guard that puts them back by itself if
+  a new login fails, and adding dcm4chee archive storage. On patient-data servers only health, C-ECHO and version
+  checks run, and nothing reads or moves studies. For VM snapshots give the infra runner a Proxmox token with
+  `VM.Snapshot` (`infra.proxmoxSnapshot`, runbook 8l).
 
 ### Infrastructure changes
 
