@@ -752,7 +752,7 @@ export async function oaPerson(db: Conn, projectId: string, externalId: string, 
     .from(channelLinks)
     .where(and(eq(channelLinks.channel, channel), eq(channelLinks.externalId, externalId))))[0]?.personId ?? null)
   if (!id) return null
-  // Never a person whose account is turned off in Admin → People (1.104.0 re-review R1).
+  // Never a person whose account is turned off in Admin → People (1.105.0 re-review R1).
   const [p] = await db.select({ off: people.accountDisabledAt }).from(people).where(eq(people.id, id))
   return p && !p.off ? id : null
 }

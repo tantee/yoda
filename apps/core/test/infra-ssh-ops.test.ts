@@ -293,7 +293,7 @@ describe('dry run and approvals (§7.1 steps 4–5, O7)', () => {
     expect(v.approvals).toMatchObject([{ personName: 'ops', decision: 'approve' }])
   })
 
-  it('1.104.0 R4: someone whose sign-in an administrator set within 7 days approves no plan yet', async () => {
+  it('1.105.0 R4: someone whose sign-in an administrator set within 7 days approves no plan yet', async () => {
     const a = await host('test-web-01')
     await ranBefore([a])
     const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))
@@ -308,7 +308,7 @@ describe('dry run and approvals (§7.1 steps 4–5, O7)', () => {
     expect(await approveAs(ops, planId)).toMatchObject({ status: 'approved' })
   })
 
-  it('1.104.0 re-review 2, N2: a one-approver plan is not approved by whoever set the requester\'s sign-in within 7 days', async () => {
+  it('1.105.0 re-review 2, N2: a one-approver plan is not approved by whoever set the requester\'s sign-in within 7 days', async () => {
     const a = await host('test-web-01')
     await ranBefore([a])
     const planId = await as(dev, (ctx) => proposePlan(ctx, dev, aptPlan([a])))

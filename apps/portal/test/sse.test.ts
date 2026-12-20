@@ -33,7 +33,7 @@ describe('streamStep', () => {
     expect(streamStep({ tokenOk: true, status: 401, retriedAuth: true, online: true })).toBe('login')
     expect(streamStep({ tokenOk: true, status: 401, retriedAuth: true, online: false })).toBe('reconnect')
   })
-  it('stops on a 401 for an account turned off in Yoda: signing in again would not help (1.104.0 R10)', () => {
+  it('stops on a 401 for an account turned off in Yoda: signing in again would not help (1.105.0 R10)', () => {
     expect(streamStep({ tokenOk: true, status: 401, retriedAuth: false, reason: 'account_disabled' })).toBe('stop')
     expect(streamStep({ tokenOk: true, status: 401, retriedAuth: true, reason: 'account_disabled' })).toBe('stop')
   })

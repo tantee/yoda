@@ -432,7 +432,7 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     await refused(db.update(certifications).set({ selfVerified: false }).where(eq(certifications.id, cert.id)), /append-only/)
     await refused(db.update(certifications).set({ createdBy: viewer.id }).where(eq(certifications.id, cert.id)), /append-only/)
     // With a second HR admin, four eyes: the one who recorded it never verifies it; the other does, unmarked.
-    // 1.104.0 re-review 2, N1: an account whose sign-in an administrator set within 7 days (Admin → People) is not
+    // 1.105.0 re-review 2, N1: an account whose sign-in an administrator set within 7 days (Admin → People) is not
     // made HR admin, nor the second pair of eyes; it could be the administrator's own puppet.
     const [vp] = await db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, viewer.id))
     const [cool] = await db.insert(accountCredentialSets).values({ keycloakSub: vp!.sub, username: 'viewer', kind: 'created', setBy: hr.id }).returning()
@@ -519,7 +519,7 @@ describe('team plans, expectations, goals and IDPs (phase 3)', () => {
     // Nor by who verified it the first time (1.76.0): a third HR admin looks again.
     await fails(viewer, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 403, 'four_eyes')
     await ok(hr, 'POST', '/hr/grants', { personId: sup2.id, grant: 'hr_admin' }, 201)
-    // 1.104.0 re-review 2, N1: not while an administrator typed sup2's password within 7 days.
+    // 1.105.0 re-review 2, N1: not while an administrator typed sup2's password within 7 days.
     const [s2] = await db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, sup2.id))
     const [typed] = await db.insert(accountCredentialSets).values({ keycloakSub: s2!.sub, username: 'sup2', kind: 'password', setBy: hr.id }).returning()
     await fails(sup2, 'POST', `/hr/certifications/${c1.id}/reverify`, { reason: 'ตรวจเอกสารผลสอบอีกครั้ง' }, 403, 'credential_cooling')

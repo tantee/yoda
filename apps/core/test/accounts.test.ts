@@ -14,7 +14,7 @@ import { fakeKeycloak, type FakeKeycloak } from './fake-keycloak.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 import { signToken } from './jwt.js'
 
-// Admin → People → เพิ่มบุคลากร (1.104.0): accounts in the built-in Keycloak through core's service account, against
+// Admin → People → เพิ่มบุคลากร (1.105.0): accounts in the built-in Keycloak through core's service account, against
 // the in-memory Keycloak (test/fake-keycloak.ts). Placeholder names and passwords only.
 
 const KEY: MasterKeyLoad = { status: 'ok', key: masterKey(Buffer.alloc(32, 0x5a)) }
@@ -360,7 +360,7 @@ describe('turning accounts off and on, and passwords', () => {
   })
 })
 
-describe('security review of 1.104.0', () => {
+describe('security review of 1.105.0', () => {
   const enable = (personId: string, enabled: boolean, who: Who = boss) =>
     app.inject({ method: 'POST', url: `/admin/accounts/${personId}/enabled`, headers: h(who), payload: { enabled } })
   const password = (personId: string, payload: object, who: Who = boss) =>
@@ -512,7 +512,7 @@ describe('security review of 1.104.0', () => {
   })
 })
 
-describe('security re-review of 1.104.0', () => {
+describe('security re-review of 1.105.0', () => {
   const enable = (personId: string, enabled: boolean, who: Who = boss) =>
     app.inject({ method: 'POST', url: `/admin/accounts/${personId}/enabled`, headers: h(who), payload: { enabled } })
   const password = (personId: string, payload: object, who: Who = boss) =>
@@ -601,7 +601,7 @@ describe('security re-review of 1.104.0', () => {
   })
 })
 
-describe('security re-review 2 of 1.104.0', () => {
+describe('security re-review 2 of 1.105.0', () => {
   const password = (personId: string, payload: object, who: Who = boss) =>
     app.inject({ method: 'POST', url: `/admin/accounts/${personId}/password`, headers: h(who), payload })
 

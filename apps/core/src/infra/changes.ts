@@ -449,7 +449,7 @@ export async function reviewInfraChange(deps: WorkDeps, me: Me, id: string, note
     if (!me.isAdmin && !(await rolesOf(ctx.tx, me, c.projectId)).includes('PM')) throw forbidden()
     if (c.requestedBy === me.id || c.revisedBy.includes(me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'self_review' })
     // The only second look an emergency or unapproved change gets: not by someone whose sign-in an administrator set
-    // within 7 days (1.104.0 re-review 2, N3).
+    // within 7 days (1.105.0 re-review 2, N3).
     if (await credentialCooling(ctx.tx, me.id)) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
     // Nor by whoever set the recorder's (or a reviser's) sign-in within 7 days (re-review 3, F1): the two could be one.
     if (await setRecorderSignIn(ctx.tx, me.id, c)) throw new HttpError(403, { error: 'forbidden', reason: 'credential_set_by_you' })

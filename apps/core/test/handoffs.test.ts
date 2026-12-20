@@ -402,7 +402,7 @@ describe('security review (1.85.0)', () => {
     expect(limits.allFailuresAlert.take('all').ok).toBe(true)
   })
 
-  it('1.104.0 R1: an account turned off in Admin → People loses its token, and its live handoffs end at once', async () => {
+  it('1.105.0 R1: an account turned off in Admin → People loses its token, and its live handoffs end at once', async () => {
     const { token, handoffId } = await started()
     const db = await testDb()
     // Turned off behind the handoff's back (the flag only): the next use is refused and revokes it.

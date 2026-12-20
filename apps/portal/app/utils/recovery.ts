@@ -68,7 +68,7 @@ export function recoveryError(e: unknown): { key: string; named?: Record<string,
     const hit = issues.map((i) => ISSUES[i.key ?? '']).find(Boolean)
     return { key: hit ?? 'recovery.error.validation' }
   }
-  // 1.104.0 re-review 2, N5: Admin → People added it, or typed its password, within the cooling.
+  // 1.105.0 re-review 2, N5: Admin → People added it, or typed its password, within the cooling.
   if (code === 'invalid_state' && data?.reason === 'account_set_recently') return { key: 'recovery.error.accountSetRecently' }
   if (code && ERRORS[code]) return { key: ERRORS[code]! }
   return { key: 'recovery.error.generic' }

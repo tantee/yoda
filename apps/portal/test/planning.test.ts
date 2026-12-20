@@ -49,7 +49,7 @@ describe('plan helpers', () => {
       }
     }
   })
-  it('names the 7-day cooling of an account an administrator set (1.104.0 re-review 2, N1)', () => {
+  it('names the 7-day cooling of an account an administrator set (1.105.0 re-review 2, N1)', () => {
     expect(hrErrorKey({ data: { error: 'four_eyes', reason: 'credential_cooling' } })).toBe('staff.err.credentialCooling')
     expect(hrErrorKey({ data: { error: 'forbidden', reason: 'credential_cooling' } })).toBe('staff.err.credentialCooling')
   })

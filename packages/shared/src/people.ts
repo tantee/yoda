@@ -19,7 +19,7 @@ export const Person = Me.extend({
   keycloakId: z.string().optional(),
   /**
    * Signed in to Yoda at least once. False for a person an admin added with a Yoda record before their first sign-in
-   * (Admin → People → เพิ่มบุคลากร, 1.104.0).
+   * (Admin → People → เพิ่มบุคลากร, 1.105.0).
    */
   signedIn: z.boolean().default(true),
 })

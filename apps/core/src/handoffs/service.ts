@@ -157,7 +157,7 @@ async function endHandoff(
 }
 
 /**
- * Ends every live handoff of the person (their account turned off in Admin → People, 1.104.0 security re-review R1):
+ * Ends every live handoff of the person (their account turned off in Admin → People, 1.105.0 security re-review R1):
  * the `yoda_ht_` token stops working at once, not only at its next use. The count, for the audit.
  */
 export async function revokePersonHandoffs(ctx: WorkCtx, personId: string, reason: string, by: string | null): Promise<number> {
@@ -460,7 +460,7 @@ async function stillHolds(tx: Tx | Db, h: HandoffRow): Promise<boolean> {
   // Someone who is no longer staff loses the token at once, even while still a project member (security review L9).
   const [person] = await tx.select().from(people).where(eq(people.id, h.personId))
   if (!person || !meFromPerson(person).isStaff) return false
-  // Turned off in Admin → People (1.104.0 re-review R1): the token is revoked even if the disable missed it.
+  // Turned off in Admin → People (1.105.0 re-review R1): the token is revoked even if the disable missed it.
   if (person.accountDisabledAt) return false
   return !!(await memberRoles(tx, task.projectId, h.personId))
 }

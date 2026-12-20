@@ -430,7 +430,7 @@ export function recoveryRoutes(app: FastifyInstance): void {
     const preGrant = s.store.recoveryWritable('oidc.bootstrapAdmins')
     const [known] = await app.deps.db.select({ id: people.id }).from(people).where(eq(people.username, username)).limit(1)
     if (!known && !preGrant) throw new HttpError(409, { error: 'setting_locked', key: 'oidc.bootstrapAdmins', reason: 'env', envName: 'BOOTSTRAP_ADMINS' })
-    // No pre-grant for a username Admin → People added, or typed a password for, within the cooling (1.104.0 re-review
+    // No pre-grant for a username Admin → People added, or typed a password for, within the cooling (1.105.0 re-review
     // 2, N5): its first sign-in would use the pre-grant up, and that sign-in is whoever knows the typed password. The
     // person signs in and sets their own password first; then the grant goes to their row at once. Also when a
     // person with the username exists already: the pre-grant still waits for the next new subject with it.

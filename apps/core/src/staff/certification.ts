@@ -251,7 +251,7 @@ export async function verifyCertification(tx: Tx, me: Me, id: string, reason: st
   const [staff] = await tx.select().from(staffProfiles).where(eq(staffProfiles.id, row.staffId))
   if (!staff || (await aboutMe(tx, me, staff, row))) throw selfCertification()
   if (row.verified) throw invalidState('already_verified')
-  // Not the second pair of eyes while an administrator set this sign-in within 7 days (1.104.0 re-review 2, N1): the
+  // Not the second pair of eyes while an administrator set this sign-in within 7 days (1.105.0 re-review 2, N1): the
   // administrator who typed the password could be verifying their own entry.
   if (await credentialCooling(tx, me.id)) throw new HttpError(403, { error: 'four_eyes', reason: 'credential_cooling' })
   const selfVerified = row.createdBy === me.id

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { failedPasswordRules, parsePasswordPolicy } from '@yoda/shared'
 import { accountFailure, consoleReach, generatePassword, recentSignIn, usernameProblem } from '../app/utils/accounts'
 
-// Admin → People → เพิ่มบุคลากร (1.104.0): the page's helpers.
+// Admin → People → เพิ่มบุคลากร (1.105.0): the page's helpers.
 
 describe('accounts helpers', () => {
   it('asks for re-authentication a little before core would', () => {
@@ -40,10 +40,10 @@ describe('accounts helpers', () => {
     expect(accountFailure({ status: 429, data: { error: 'rate_limited', retryAfter: 120 } })).toMatchObject({ key: 'people.account.error.rateLimited', retryAfter: 120 })
     expect(accountFailure({ status: 400, data: { error: 'validation', issues: [{ path: ['email'], message: 'email_required' }] } }).key).toBe('people.account.error.email_required')
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'self' } }).key).toBe('people.account.error.self')
-    // Security review of 1.104.0: guarded accounts, pre-grants, Yoda rows with the username, a directory turned off.
+    // Security review of 1.105.0: guarded accounts, pre-grants, Yoda rows with the username, a directory turned off.
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'admin_account' } }).key).toBe('people.account.error.admin_account')
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'hr_rights' } }).key).toBe('people.account.error.hr_rights')
-    // 1.104.0 re-review R7, R2.
+    // 1.105.0 re-review R7, R2.
     expect(accountFailure({ status: 403, data: { error: 'forbidden', reason: 'off_elsewhere' } }).key).toBe('people.account.error.off_elsewhere')
     expect(accountFailure({ status: 502, data: { error: 'account_failed', reason: 'keycloak_partial' } }).key).toBe('people.account.error.keycloak_partial')
     expect(accountFailure({ status: 422, data: { error: 'account_failed', reason: 'pregrant_pending' } }).key).toBe('people.account.error.pregrant_pending')

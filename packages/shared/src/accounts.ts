@@ -1,7 +1,7 @@
 import { z } from 'zod'
 
 /**
- * Accounts in the built-in Keycloak, managed from Admin → People (1.104.0; docs/operations.md, section 4c): add a
+ * Accounts in the built-in Keycloak, managed from Admin → People (1.105.0; docs/operations.md, section 4c): add a
  * person, turn an account off or on, give a temporary password or an email to set one. Core does it through the
  * `yoda` realm's service account (never the master realm), so it works from anywhere the portal opens, unlike the
  * Keycloak admin console (private addresses only, YODA_KEYCLOAK_ADMIN_ALLOW).
@@ -13,14 +13,14 @@ import { z } from 'zod'
 /**
  * Yoda's rule for a new username, inside Keycloak's own (3 to 255 characters, no spaces or symbols beyond `. _ - @`;
  * Keycloak keeps usernames in lower case): lower-case letters, digits and `. _ -`, starting with a letter or a digit,
- * 3 to 64 characters. An employee-ID style name such as `014281` is fine. No `@` (1.104.0 security review L3): a
+ * 3 to 64 characters. An employee-ID style name such as `014281` is fine. No `@` (1.105.0 security review L3): a
  * username that reads as somebody else's email would be a look-alike in Yoda's lists, mentions and search.
  */
 export const USERNAME_RE = /^[a-z0-9][a-z0-9._-]{2,63}$/
 
 /**
  * Days an account whose sign-in an administrator set from Admin → People (added, or its password reset or emailed) is
- * not counted as a production approver (1.104.0 security re-review R4, infra D7): otherwise one administrator could
+ * not counted as a production approver (1.105.0 security re-review R4, infra D7): otherwise one administrator could
  * reset a second DEV/PM's password, or add a sock puppet, and be both of the two people a production change needs.
  */
 export const ACCOUNT_SET_COOLING_DAYS = 7
@@ -273,7 +273,7 @@ export const AccountsView = z.object({
   /** Keycloak user id → its state, for the accounts that are off or come from the directory (others: on, local). */
   accounts: z.record(AccountState),
   /**
-   * Yoda person id → why this administrator may not turn the account off or type a password for it (1.104.0 security
+   * Yoda person id → why this administrator may not turn the account off or type a password for it (1.105.0 security
    * review B1): `admin`, another Yoda administrator. The email to set a password (to the person's own address) stays
    * possible. A person with HR rights is refused by the action itself (403 `hr_rights`) and not listed here (re-review
    * R5: the list would tell every administrator who holds HR rights).

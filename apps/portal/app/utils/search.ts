@@ -33,6 +33,7 @@ export const NOTIFICATION_ICONS: Record<NotificationKind, string> = {
   hr_review: 'mdi-clipboard-text-search-outline',
   hr_result: 'mdi-certificate-outline',
   workspace_team: 'mdi-account-multiple-plus-outline',
+  project_relation: 'mdi-link-variant',
 }
 
 /** True for a ⌘K / Ctrl K press (the search shortcut). */

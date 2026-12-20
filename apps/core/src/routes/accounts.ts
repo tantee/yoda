@@ -24,7 +24,7 @@ import { actorOf, recentlyAuthenticated } from './admin-settings.js'
 
 /**
  * Admin → People: add people to the built-in Keycloak, turn accounts off and on, give a temporary password or the
- * email to set one (1.104.0; docs/operations.md, section 4c). The Keycloak admin console answers only from the
+ * email to set one (1.105.0; docs/operations.md, section 4c). The Keycloak admin console answers only from the
  * addresses in YODA_KEYCLOAK_ADMIN_ALLOW; this works wherever the portal does, through core's service account in the
  * `yoda` realm (never the master realm).
  *
@@ -155,7 +155,7 @@ export function accountRoutes(app: FastifyInstance): void {
   }
 
   /**
-   * A typed password is never for another HR admin, whatever the actor holds (1.104.0 re-review 2, N1): two HR admins
+   * A typed password is never for another HR admin, whatever the actor holds (1.105.0 re-review 2, N1): two HR admins
    * are the HR four eyes (1.75.0), and an HR admin who typed the other's password could be both. The email stays.
    */
   async function refuseHrAdminPassword(request: FastifyRequest, target: { id: string }): Promise<void> {

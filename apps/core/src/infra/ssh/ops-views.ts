@@ -67,7 +67,7 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const q = await approverRoles(db, me, p.plan)
   const mine = approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)
   const approver = approvals.some((a) => a.personId === me.id && a.decision !== 'reject')
-  // 1.104.0 re-review R4: someone whose sign-in an administrator set within 7 days approves nothing yet.
+  // 1.105.0 re-review R4: someone whose sign-in an administrator set within 7 days approves nothing yet.
   const deciding = status === 'awaiting_approval' && p.plan.rule !== 'confirm' && !requester
   const blocked = !deciding
     ? null

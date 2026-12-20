@@ -2,7 +2,7 @@ import { parsePasswordPolicy, passwordRuleOfKeycloak, type AccountAccess, type A
 import { KeycloakError, PORTAL_CLIENT_ID, type KeycloakAdmin } from './admin.js'
 
 /**
- * People's accounts in the built-in Keycloak, for Admin → People (1.104.0; docs/operations.md, section 4c): what the
+ * People's accounts in the built-in Keycloak, for Admin → People (1.105.0; docs/operations.md, section 4c): what the
  * realm allows (password policy, email, directory), adding a person, turning an account off or on, a temporary
  * password or the email to set one. Through core's `yoda-core` service account in the `yoda` realm only, never the
  * master realm (keycloak/admin.ts).

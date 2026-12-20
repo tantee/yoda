@@ -758,7 +758,7 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     await expect(approve(owner, other)).rejects.toMatchObject({ body: { reason: 'self_approval' } })
   })
 
-  it('1.104.0 R4: an account whose sign-in an administrator set within 7 days is not counted as an approver', async () => {
+  it('1.105.0 R4: an account whose sign-in an administrator set within 7 days is not counted as an approver', async () => {
     await prodPolicy()
     const a = await prodAsset()
     const id = await prodPlanned([a])
@@ -843,13 +843,13 @@ describe('production as code (phase D: D5, D7, D9, D12, D14)', () => {
     expect((await getInfraChange(deps.db, pm, id))).toMatchObject({ needs: ['emergency_review'], can: { review: true }, review: null })
     await expect(reviewInfraChange(deps, owner, id, 'looks fine')).rejects.toMatchObject({ statusCode: 403 })
     await expect(reviewInfraChange(deps, pm, id, `token ${FAKE_GITLAB_TOKEN}`)).rejects.toMatchObject({ body: { reason: 'secret_value' } })
-    // 1.104.0 re-review 2, N3: not a PM whose sign-in an administrator set within 7 days.
+    // 1.105.0 re-review 2, N3: not a PM whose sign-in an administrator set within 7 days.
     const [pmRow] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, pm.id))
     const [cool] = await deps.db.insert(accountCredentialSets).values({ keycloakSub: pmRow!.sub, username: 'pm', kind: 'password', setBy: admin.id }).returning()
     expect((await getInfraChange(deps.db, pm, id)).can.review).toBe(false)
     await expect(reviewInfraChange(deps, pm, id, 'ตรวจแล้ว')).rejects.toMatchObject({ statusCode: 403, body: { reason: 'credential_cooling' } })
     await deps.db.delete(accountCredentialSets).where(eq(accountCredentialSets.id, cool!.id))
-    // 1.104.0 re-review 3, F1: not whoever set the recorder's sign-in within 7 days.
+    // 1.105.0 re-review 3, F1: not whoever set the recorder's sign-in within 7 days.
     const [qcRow] = await deps.db.select({ sub: people.keycloakSub }).from(people).where(eq(people.id, qc.id))
     const [setQc] = await deps.db.insert(accountCredentialSets).values({ keycloakSub: qcRow!.sub, username: 'qc', kind: 'password', setBy: pm.id }).returning()
     expect((await getInfraChange(deps.db, pm, id)).can.review).toBe(false)

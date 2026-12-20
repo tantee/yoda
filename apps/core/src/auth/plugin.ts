@@ -77,7 +77,7 @@ export class HttpError extends Error {
         | 'vault_refused'
         | 'host_refused'
         | 'credential_exists'
-        // 1.104.0: accounts from Admin → People
+        // 1.105.0: accounts from Admin → People
         | 'account_failed'
         // 1.103.0: server operations phase 2 (plans and runs)
         | 'plan_refused'
@@ -107,7 +107,7 @@ export class HttpError extends Error {
       repos?: string[]
       /** 1.98.0: who holds a screen in the hand editor (`screen_locked`). */
       holder?: string
-      /** 1.104.0: the password-policy rules a temporary password broke (`account_failed` reason `password_policy`). */
+      /** 1.105.0: the password-policy rules a temporary password broke (`account_failed` reason `password_policy`). */
       rules?: string[]
       /** Keycloak's own reason for a refusal (never a credential). */
       detail?: string
@@ -207,7 +207,7 @@ export function registerAuth(app: FastifyInstance): void {
     const claims = await verifyRequest(request, { jwks: deps.jwks }, config)
     if (!claims) throw unauthorized()
     const person = await personOf(deps, claims, config)
-    // Turned off from Admin → People (1.104.0): Keycloak refuses the sign-in, and a token issued before is refused
+    // Turned off from Admin → People (1.105.0): Keycloak refuses the sign-in, and a token issued before is refused
     // here for the minutes it has left. With its reason (re-review R10): the portal says so instead of signing in again.
     if (person.accountDisabledAt) throw new HttpError(401, { error: 'unauthorized', reason: 'account_disabled' })
     request.tokenExp = claims.exp * 1000

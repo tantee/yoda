@@ -181,7 +181,7 @@ async function setState(
 
 /**
  * A person as `Me` (staff from the override or the last seen token), e.g. whom a proposal was made for. Null for a
- * person whose account is turned off in Admin → People (1.104.0 re-review R1): nothing acts as them, from chat, a
+ * person whose account is turned off in Admin → People (1.105.0 re-review R1): nothing acts as them, from chat, a
  * proposal, a run they started or the coordinator.
  */
 export async function personAsMe(tx: Conn, id: string): Promise<Me | null> {

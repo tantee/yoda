@@ -405,7 +405,7 @@ describe('e2e: another identity provider with the same usernames', () => {
   })
 })
 
-describe('e2e: no pre-grant for a username Admin → People just added (1.104.0 re-review 2, N5)', () => {
+describe('e2e: no pre-grant for a username Admin → People just added (1.105.0 re-review 2, N5)', () => {
   it('refuses while the add or a typed password is within 7 days; the person signs in first', async () => {
     await wizard()
     const db = await testDb()

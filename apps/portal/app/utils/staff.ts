@@ -132,7 +132,7 @@ const HR_CODES: Record<string, string> = {
 
 export function hrErrorKey(e: unknown): string {
   const data = (e as { data?: { error?: string; reason?: string } })?.data
-  // 1.104.0 re-review 2, N1: an administrator set this sign-in within 7 days.
+  // 1.105.0 re-review 2, N1: an administrator set this sign-in within 7 days.
   if (data?.reason === 'credential_cooling') return 'staff.err.credentialCooling'
   if (data?.error && HR_CODES[data.error]) return HR_CODES[data.error]!
   if (data?.reason && HR_REASONS[data.reason]) return HR_REASONS[data.reason]!

@@ -4,12 +4,12 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.104.0 — 2026-12-20
+## 1.105.0 — 2026-12-20
 
 **Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
 answers only from private addresses (`YODA_KEYCLOAK_ADMIN_ALLOW`), so from outside an administrator got "Keycloak's
 admin console is not reachable from this address". The People page now does the everyday account work itself,
-through core's service account in the `yoda` realm (never the master realm). Migration `0112_people_added_accounts`
+through core's service account in the `yoda` realm (never the master realm). Migration `0113_people_added_accounts`
 (three columns on `people`, a new table `account_credential_sets`, and a new Yoda Reporter revoke reason); no runner
 change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
 
@@ -56,6 +56,93 @@ change. Runbook: [section 4c](docs/operations.md#4c-built-in-keycloak).
   organisation's own Keycloak the page shows a short note and the console link as before.
 - **Edit in Keycloak** links show only when the console answers from the administrator's address; otherwise the page
   says why.
+
+## 1.104.0 — 2026-12-20
+
+**Work across projects, phase A: relations between projects, what a project publishes, and the project directory**
+([design](docs/design/2026-12-19-cross-project.md), owner decisions D1–D14 as recommended). Migration
+`0112_cross_project_relations` (two new tables, one notification kind); no runner change. Requests to another
+project, waiting on it (phase B), cross talk (phase C) and plans across projects (phase D) come later.
+
+- **Relations (ความเชื่อมโยง).** A new tab on the project page lists the projects this one **uses** (ใช้ไลบรารี: it
+  builds with another project's package; เรียก API: it calls another project's API, shown as a frontend–backend pair),
+  the projects that **use** it, and loose **related** links. A project's PM declares one (*เพิ่มความเชื่อมโยง*); the
+  other project's PM accepts or declines with a reason (D2). A library marked **open to consumers** is linked at once.
+  Either side's PM ends a relation with a reason. Every step is on both projects' timelines, and the other side's PMs
+  are told (notification kind `project_relation`, in Yoda only by default). A relation grants nothing yet: no
+  membership, no repository rights; phase C uses it to let the consumer's AI read what the provider publishes.
+- **Yoda suggests relations from the repositories (D3), with plain code, no AI.** When a repository is linked or
+  unlinked, when a push to the default branch changes a manifest or contract file, every Sunday morning, and when a
+  PM presses *ตรวจ repository อีกครั้ง*, Yoda walks the repository (bounded: depth 5, 80 folders, 60 files; never
+  `node_modules`, build output, tests or docs) and reads `package.json` with its lock file (pnpm, npm, yarn),
+  `pom.xml`, `build.gradle(.kts)`, GraphQL codegen and OpenAPI/buf generator configs, `nuxt.config.*`,
+  `application*.yml|properties`, the committed `.env` example files and contract files (`*.graphql(s)`, OpenAPI,
+  `.proto`). It keeps only names, versions, addresses and GraphQL type and operation names; secret-looking files are
+  never read, and of the `.env` example files only the host of an address-like key is kept (no path, no query, no
+  value of any other key). It then suggests `uses_library` (a dependency another project publishes), `calls_api` (a
+  codegen schema or API address that names another project's repository, application URL, test environment or
+  deployment) and `related` (one repository linked by two projects), each with the file and line as evidence. Only the
+  consumer's PM sees a suggestion; *เชื่อมโยง* declares it, *ไม่ใช่* dismisses it until the evidence changes.
+- **Versions in use against the latest release.** A library relation shows the version each repository's lock file
+  resolves and the provider's latest Yoda release ("ใช้ 2.1.0 · ล่าสุด 2.4.0"), marked when behind.
+- **What a project publishes (ส่วนที่เปิดให้โครงการอื่น).** On the same tab: the packages found in its repositories
+  (its PM hides internal ones or adds others by hand), its API kinds and the number of GraphQL names, the default
+  contacts for other projects' questions, *เปิดให้โครงการอื่นใช้* (D2) and *ไม่แสดงในทำเนียบ* (D5: members and admins
+  only, never suggested). The provider's PM also names contacts per relation.
+- **ทำเนียบโครงการ (project directory, D5).** A new staff page (`/directory`, in the side rail under โครงการ) shows every
+  active project's card: description, PMs and contacts, published packages, API kinds, latest release and active
+  relations, my projects first. Search covers names, aliases, package names and GraphQL type and operation names
+  ("PatientAllergy"). It is the one place where staff see a project they are not in, and it shows only the card.
+  Requesters never see it.
+- **In chat: `find_projects`.** The assistant looks a project up in the directory by name, package or API name
+  ("โครงการไหนดูแล GraphQL type PatientAllergy"), with directory cards only; "do not send to AI" projects never, and
+  never in a thread a requester or an outsider reads.
+- **Limits on what a repository can do to Yoda** (security review of PR #211). The manifest and contract parsers are
+  linear in their input (no backtracking patterns; element and block bodies found by position), and they run in a
+  worker thread with a 256 MB heap and a time limit (2 s a file, at most 20 s a repository; then the repository shows
+  *อ่านไฟล์ไม่ทันเวลา* and the look goes on), so a crafted `pom.xml`, `build.gradle` or `.graphql` pushed to a linked
+  repository never stalls core. A look reads at most 16 MB and 90 s per repository, 10 lock files and 15 GraphQL files,
+  and keeps 2,000 dependencies per manifest. A look after a push waits 10 minutes, so a burst of pushes (a dependency
+  bot) is one look; archived projects are not looked at, and unchanged suggestions are not rewritten.
+- **What a repository says is data.** Only names that are npm package names or Maven `groupId:artifactId`s are kept,
+  versions only when they are plain version strings, and ranges, paths and addresses are clipped. `find_projects`
+  hands the model its cards fenced as untrusted data, never names a "do not send to AI" project, not even as the other
+  side of another card's relation, and in a team thread leaves out unlisted projects other than the thread's own.
+- **Who publishes a package is a claim.** A suggestion says why it names the provider (the package is in its
+  repository, its PM added it by hand, the address is its repository or one of its app URLs or environments) and
+  warns when another project claims the same package or address; directory cards show the same for each package.
+- **Notifications between projects are limited** to one per pair, kind and event a day (declaring, ending and
+  declaring again does not flood the other side's PMs). A project made unlisted is no longer suggested to others
+  (dismissed suggestions too), and a dismissed suggestion cannot be confirmed towards a project that is now unlisted;
+  its own suggestions as a user of others, and what it dismissed, stay.
+- **An unlisted project stays out of sight** (re-review of PR #211). It is never named as "also claimed by" a package
+  or address to anyone outside it, neither when suggestions are worked out nor when they are shown. Saving its
+  settings again changes nothing; suggestions are worked out again in a job (`relations-refresh`), and only when the
+  listing or the published packages changed.
+- **Large lock files cost only versions.** A `pnpm-lock.yaml` is read without its package sections and once for all
+  its apps; when a lock file still cannot be read in time or memory, the packages published and used are kept without
+  their versions (*lock file ใหญ่หรือช้าเกินไป*). A look that runs past its job's time stops reading, parsing and
+  writing; a look a PM asks for (or a newly linked repository) is not folded into a push's delayed look. One look per
+  project runs at a time across instances (a lock per project); a look that finds another one running waits for it.
+- **Upgrade note: every active project appears in the directory once this release runs** (D5): its name,
+  description, aliases, PMs and published packages, to all staff. Before or right after upgrading, PMs (or an admin)
+  of sensitive projects mark them *ไม่แสดงในทำเนียบ* in the relations tab; see the staff guide.
+- API: `GET /directory[?q=]`, `GET /directory/:id`; `GET|POST /projects/:id/relations`, `POST
+  /projects/:id/relations/scan`; `GET|PATCH /projects/:id/surface`; `POST /relations/:id/confirm|dismiss|decide|end`,
+  `PUT /relations/:id/contacts`. Jobs `relations-scan` (per project), `relations-refresh` and `relations-weekly` (Sunday 05:30).
+
+## 1.103.2 — 2026-12-20
+
+**Server operations: a dry run no longer hides its simulated upgrade command as a secret.** No migration. Infra
+runners need no update for plans to run (1.103.1 is still the minimum); update them to see the command every time.
+
+- The dry run's private copy of the apt lists was made with `mktemp`, whose mixed-case letters and digits looked
+  like a key to the output masking about half the time, so the whole `apt-get -s` command (it names the folder) was
+  shown as `[hidden: looks like a secret]`. The runner now names the folder itself in lowercase hex
+  (`/var/tmp/yoda-apt-<16 hex>`, made with `mkdir -m 700`, which refuses a name that exists, a symlink included),
+  which the masking never takes for a key. The masking itself is unchanged.
+- Tests: 20,000 generated names pass the masking untouched, and 200 dry runs show the command with the folder. The
+  `infra-sshd` CI check, flaky on this, is deterministic again.
 
 ## 1.103.1 — 2026-12-20
 

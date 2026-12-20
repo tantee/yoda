@@ -1071,13 +1071,13 @@ meetings appear only in the links of the people in them, even for an admin.
 
 **System → People** lists everyone who has signed in, and the people an admin added here (marked *not signed in
 yet* until their first sign-in). Names and usernames come from Keycloak; here you edit skills, staff status and the
-admin right, and, with the built-in Keycloak, add people and manage their accounts (1.104, below).
+admin right, and, with the built-in Keycloak, add people and manage their accounts (1.105, below).
 
 ![People: staff, requesters and admins](../images/admin-people.webp)
 
 - **Skills** help the AI propose the right assignee.
 - **Admin**: grant or remove the admin right. Keep at least two admins.
-- **Add a person (built-in Keycloak, 1.104).** **Add person** (เพิ่มบุคลากร, top right) opens a form: username
+- **Add a person (built-in Keycloak, 1.105).** **Add person** (เพิ่มบุคลากร, top right) opens a form: username
   (lower-case letters, digits and `. _ -`; an employee ID such as `014281` is fine), first and last name, optional
   email, **IT staff** or **Requester**, and the first password: a **temporary password** you type or **Generate**
   (each rule of the realm's password policy turns green as it is met), or an **invite email** when Keycloak's email
@@ -1477,7 +1477,7 @@ short:
 - **Sign in to the admin console** with a master-realm administrator. The first one, `yoda-admin`, has a generated
   password the host administrator reads on the server; replace it with personal admin accounts (with an
   authenticator app) and delete it. Keep master-realm accounts for Keycloak administrators only.
-- **Add a user:** **People → Add person** (1.104; from anywhere, no admin console needed), or in the console realm
+- **Add a user:** **People → Add person** (1.105; from anywhere, no admin console needed), or in the console realm
   **yoda** → **Users → Add user**, then **Credentials → Set password** (temporary, so they choose their own). New
   users join the staff group by themselves; choose **Requester** (or take someone out of the group in the console) if
   they should only file requests. Make people Yoda admins here in **People**, as usual.
