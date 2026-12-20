@@ -27,8 +27,8 @@ branches can be cleaned up).
   recorded (the runner says so and sends the commit it pushed with `open_merge_request`; an agent's own push through
   the runner with `record_agent_push`), and every later push by Yoda keeps the recorded commit current. Only the runner's
   own report counts: without `commit` (an older runner, a retry) nothing is recorded or moved. Yoda's own "update from
-  main" moves it to the merge commit GitLab reports (GitHub updates in the background: the branch is then kept as
-  moved). The job deletes a branch (new `deleteBranch` on GitLab and GitHub) only when Yoda recorded making it, its
+  main" moves it to the merge commit GitLab reports, when that commit's first parent is the head the update was made
+  from (GitHub updates in the background: the branch is then kept as moved). The job deletes a branch (new `deleteBranch` on GitLab and GitHub) only when Yoda recorded making it, its
   merge requests are closed, the host has no other open merge request from or into it, and the host says it is still
   at the commit Yoda last pushed. Neither host deletes conditionally: a push in the one round trip between that check
   and the deletion is lost. It keeps, and records why: a branch someone

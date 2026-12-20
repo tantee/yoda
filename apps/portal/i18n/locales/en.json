@@ -1048,7 +1048,8 @@
         "bad_request": "the code host refused (already merged?)",
         "not_connected": "the repository's code host is not connected",
         "unsupported": "this code host cannot do it",
-        "internal": "an unexpected error in Yoda (see the server log)"
+        "internal": "an unexpected error in Yoda (see the server log)",
+        "outbound": "Yoda's outbound rules do not allow the code host's address"
       }
     },
     "ai": {

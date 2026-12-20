@@ -1048,7 +1048,8 @@
         "bad_request": "code host ปฏิเสธ (อาจ merge ไปแล้ว)",
         "not_connected": "ยังไม่ได้เชื่อม code host ของ repository นี้",
         "unsupported": "code host นี้ทำไม่ได้",
-        "internal": "เกิดข้อผิดพลาดที่ไม่คาดคิดใน Yoda (ดู log ของเซิร์ฟเวอร์)"
+        "internal": "เกิดข้อผิดพลาดที่ไม่คาดคิดใน Yoda (ดู log ของเซิร์ฟเวอร์)",
+        "outbound": "กฎการเชื่อมต่อออกของ Yoda ไม่อนุญาตที่อยู่ของ code host"
       }
     },
     "ai": {

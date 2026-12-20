@@ -32,7 +32,8 @@ export const CLEANUP_RETRY_DAYS = 14
 export async function queueCleanup(ctx: WorkCtx, topId: string): Promise<void> {
   await ctx.tx
     .update(workItems)
-    .set({ cleanupPendingAt: sql`coalesce(${workItems.cleanupPendingAt}, now())` })
+    // Marked now: the two weeks of retries count from the latest work added (a phase cancelled later gets its own).
+    .set({ cleanupPendingAt: sql`now()` })
     .where(eq(workItems.id, topId))
   if (!ctx.jobs.some((j) => j.name === 'work-cleanup' && j.id === topId)) ctx.jobs.push({ name: 'work-cleanup', id: topId })
 }
@@ -102,7 +103,7 @@ export async function recordYodaBranchUpdate(
   repo: Repo,
   input: { workItemId: string; branch: string; before: string | null; after: string | null | undefined },
 ): Promise<void> {
-  if (!input.before || !input.after || !/^[0-9a-f]{40}$/i.test(input.after)) return
+  if (!input.before || !input.after || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(input.after)) return
   const before = input.before.toLowerCase()
   const [row] = await deps.db
     .update(workItemBranches)
@@ -181,9 +182,12 @@ type Repo = typeof projectRepos.$inferSelect
 type Scope = { childId: string | null; reason: 'work_item_cancelled' | 'phase_cancelled' }
 
 /** A host that could not be reached (retried later). Anything else, a bug included, is recorded as refused: never retried for days. */
-const isUnavailable = (err: unknown) => (err instanceof HostError && err.code === 'unavailable') || err instanceof OutboundError
+const isUnavailable = (err: unknown) =>
+  (err instanceof HostError && err.code === 'unavailable') || (err instanceof OutboundError && ['timeout', 'connect_failed', 'dns_failed'].includes(err.code))
 const hostCode = (err: unknown) => {
   if (err instanceof HostError) return err.code
+  // Refused by the outbound rules (an address that is not allowed): permanent, never retried.
+  if (err instanceof OutboundError) return 'outbound'
   console.error('work-cleanup: unexpected error', err)
   return 'internal'
 }
@@ -251,7 +255,7 @@ export async function cleanUpCancelledWork(deps: CleanupDeps, topId: string): Pr
     ? await deps.db
         .select({ id: sql<string>`${events.payload}->>'mergeRequestId'` })
         .from(events)
-        .where(and(eq(events.type, 'code.mr_requested'), inArray(sql`${events.payload}->>'mergeRequestId'`, linked.map((l) => l.mr.id))))
+        .where(and(inArray(events.workItemId, ids), eq(events.type, 'code.mr_requested'), inArray(sql`${events.payload}->>'mergeRequestId'`, linked.map((l) => l.mr.id))))
     : []
   const opened = new Set(requested.map((r) => r.id))
   const open = linked.filter(({ mr }) => opened.has(mr.id) || hasMark(mr.workItemId!, mr.repoId, mr.sourceBranch))

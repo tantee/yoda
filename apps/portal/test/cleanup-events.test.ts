@@ -24,7 +24,7 @@ describe('the timeline line of a cancelled item\'s clean-up (1.108.0)', () => {
       const c = load(f).events.cleanup
       for (const type of ['mr_closed', 'mr_close_failed', 'mr_left_open', 'branch_deleted', 'branch_kept', 'cleanup_abandoned']) expect(typeof load(f).events.work_item[type], `${f} ${type}`).toBe('string')
       for (const why of ['not_created_by_yoda', 'not_opened_by_yoda', 'imported', 'moved', 'protected', 'default_branch', 'in_use', 'refused']) expect(typeof c.why[why], `${f} ${why}`).toBe('string')
-      for (const code of ['forbidden', 'not_found', 'bad_request', 'not_connected', 'unsupported', 'internal']) expect(typeof c.error[code], `${f} ${code}`).toBe('string')
+      for (const code of ['forbidden', 'not_found', 'bad_request', 'not_connected', 'unsupported', 'internal', 'outbound']) expect(typeof c.error[code], `${f} ${code}`).toBe('string')
     }
   })
 })

@@ -44,8 +44,8 @@ describe('GitLabHost', () => {
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'ABC123' } },
       { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: {} },
     )
-    // 1.108.0: with the merge commit it made (the branch's new head, Yoda's own commit).
-    expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false, sha: 'abc123' })
+    // 1.108.0: without the head it was made from, the merge commit is not reported as Yoda's.
+    expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: true, conflicts: false, sha: null })
     expect(calls('POST', '/api/v4/projects/42/merge_requests')[0]!.body).toMatchObject({ source_branch: 'main', target_branch: 'yoda/x', remove_source_branch: false })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')[0]!.body).toMatchObject({ should_remove_source_branch: false, squash: false })
 
@@ -53,6 +53,22 @@ describe('GitLabHost', () => {
     expect(await host.updateChangeRequestBranch(repo, 5, { sourceBranch: 'yoda/x', targetBranch: 'main' })).toEqual({ updated: false, conflicts: true })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90')[0]!.body).toEqual({ state_event: 'close' })
     expect(calls('PUT', '/api/v4/projects/42/merge_requests/90/merge')).toHaveLength(1)
+  })
+
+  it('reports the merge commit only when its first parent is the head the update was made from (1.108.0)', async () => {
+    let parents = ['abc', 'f00']
+    fake.stubs.push(
+      { method: 'GET', path: '/api/v4/projects/42/merge_requests/5', status: 200, body: mr({ sha: 'abc' }) },
+      { method: 'POST', path: '/api/v4/projects/42/merge_requests', status: 201, body: { iid: 90 } },
+      { method: 'GET', path: '/api/v4/projects/42/merge_requests/90', status: 200, body: mr({ iid: 90, diverged_commits_count: 0 }) },
+      { method: 'PUT', path: '/api/v4/projects/42/merge_requests/90/merge', status: 200, body: { state: 'merged', merge_commit_sha: 'M1' } },
+      { method: 'GET', path: '/api/v4/projects/42/repository/commits/m1', status: 200, body: () => ({ id: 'm1', parent_ids: parents }) },
+    )
+    const input = { sourceBranch: 'yoda/x', targetBranch: 'main', headSha: 'ABC' }
+    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: true, conflicts: false, sha: 'm1' })
+    // A person pushed in the round trip before the merge: it merged on top of their commit, so it is not Yoda's alone.
+    parents = ['person', 'f00']
+    expect(await host.updateChangeRequestBranch(repo, 5, input)).toEqual({ updated: true, conflicts: false, sha: null })
   })
 
   it('with the head it read: nothing opens when the branch moved, and nothing merges when it moves meanwhile', async () => {

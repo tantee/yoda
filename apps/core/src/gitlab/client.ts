@@ -460,6 +460,12 @@ export class GitLabClient {
   }
 
   /** A branch with its protection (wildcard rules included) and its head commit. */
+  /** 1.108.0: a commit's parents, first parent first. */
+  async commitParents(projectId: number, sha: string): Promise<string[]> {
+    const c = await this.request<{ parent_ids?: string[] | null }>('GET', `/projects/${this.proj(projectId)}/repository/commits/${encodeURIComponent(sha)}`)
+    return (c.parent_ids ?? []).map((p) => p.toLowerCase())
+  }
+
   /** 1.108.0: the iids of the open merge requests from (`source`) or into (`target`) a branch, at most 100. */
   async openMergeRequestsOn(projectId: number, branch: string, side: 'source' | 'target'): Promise<number[]> {
     const rows = await this.request<{ iid: number }[]>('GET', `/projects/${this.proj(projectId)}/merge_requests?state=opened&${side}_branch=${encodeURIComponent(branch)}&per_page=100`)

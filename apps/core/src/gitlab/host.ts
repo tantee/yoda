@@ -140,8 +140,12 @@ export class GitLabHost implements CodeHost {
         return { updated: false, conflicts: false, moved: true }
       }
       const merged = await this.client.mergeMergeRequest(repo.externalId, tmp.iid, { removeSource: false })
-      // The merge commit is the branch's new head (no fast-forward: a fast-forward made no commit of Yoda's).
-      return { updated: true, conflicts: false, sha: merged.merge_commit_sha?.toLowerCase() ?? null }
+      // The merge commit is the branch's new head (no fast-forward: a fast-forward made no commit of Yoda's). It is
+      // reported as Yoda's only when its first parent is the head the update was made from: a person's push in the round
+      // trip since the last check is under it otherwise (and the branch is then kept as moved, never deleted with it).
+      const sha = merged.merge_commit_sha?.toLowerCase() ?? null
+      const parent = sha && expected ? await this.client.commitParents(repo.externalId, sha).then((p) => p[0] ?? null, () => null) : null
+      return { updated: true, conflicts: false, sha: sha && expected && parent === expected ? sha : null }
     } catch (err) {
       await this.client.closeMergeRequest(repo.externalId, tmp.iid).catch(() => undefined)
       throw err
