@@ -187,11 +187,11 @@ const addSecret = () => secrets.value.push({ name: '', where: 'vault', ref: '', 
 </template>
 
 <style scoped>
-.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 16px; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 16px; }
 @media (max-width: 599px) { .form-grid { grid-template-columns: minmax(0, 1fr); } }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
-.fact-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
-.secret-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 3fr) auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+.fact-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: var(--field-gap) 8px; align-items: center; margin-bottom: var(--field-gap); }
+.secret-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) minmax(0, 3fr) auto; gap: var(--field-gap) 8px; align-items: center; margin-bottom: var(--field-gap); }
 @media (max-width: 599px) {
   .fact-row { grid-template-columns: minmax(0, 1fr) auto; }
   .fact-row > :nth-child(2) { grid-column: 1; }

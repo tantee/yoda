@@ -174,8 +174,7 @@ async function remove() {
 
     <AppDialog v-model="dialogOpen" :title="editing ? t('infra.sources.editTitle') : t('infra.sources.add')" size="form" :busy="busy" :dirty="!!label.trim()" data-testid="infra-source-dialog">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4">{{ error }}</v-alert>
-      <v-select v-model="kind" :items="kindItems" :label="t('infra.sources.kind')" :disabled="!!editing" />
-      <p class="text-caption text-medium-emphasis mt-n2 mb-4">{{ t(`infra.sources.kindHint.${kind}`) }}</p>
+      <v-select v-model="kind" :items="kindItems" :label="t('infra.sources.kind')" :hint="t(`infra.sources.kindHint.${kind}`)" persistent-hint :disabled="!!editing" />
       <v-text-field v-model="label" :label="t('infra.sources.label')" maxlength="120" autofocus />
       <v-autocomplete v-model="projectId" :items="projectItems" :label="t('infra.sources.project')" :hint="t('infra.sources.projectHint')" persistent-hint clearable class="mb-2" />
       <v-select v-if="isRunnerKind" v-model="runnerId" :items="runnerItems" :label="t('infra.sources.runnerLabel')" :hint="runnerItems.length ? '' : t('infra.sources.noRunner')" persistent-hint class="mb-2" />

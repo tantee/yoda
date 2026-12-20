@@ -65,6 +65,24 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .setting-meta { margin: 4px 0 0; font-size: .75rem; line-height: 1.5; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); overflow-wrap: anywhere; }
 .setting-meta code, .setting-code { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; padding: 0 4px; border-radius: 4px; background: rgb(var(--v-theme-neutral-soft)); }
 
+/* Stacked fields (1.106.1). An outlined field's floating label rises about 10px above its box (more with Thai tone marks),
+   and a field shows no details row unless it has a message or counter (hideDetails 'auto'), so a field stacked right
+   under another field (or under text) put its label on what is above it. --field-gap is the one vertical gap between
+   stacked fields. A block body (dialog, card text or body, tab, panel, or any block marked .field-stack) adds it
+   between fields placed one after another, and 12px between text and a labelled field under it (margins collapse,
+   so a larger mb-* on the text still wins); a wrapping flex row of fields keeps it between its lines; grids and
+   flex columns that hold fields use it as their row gap. test/fieldSpacing.test.ts checks every template. */
+:root { --field-gap: 16px; }
+/* "A field" below is a field, or a row or grid of fields (a block that starts with one). */
+:where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
+  > * + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)):has(.v-field-label) { margin-top: 12px; }
+:where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
+  > .v-input + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: var(--field-gap); }
+/* After a field that shows its details row (a counter, hint or error), that row already holds most of the gap. */
+:where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
+  > .v-input:has(> .v-input__details) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: 8px; }
+.d-flex.flex-wrap:has(> .v-text-field, > .v-file-input) { row-gap: var(--field-gap) !important; }
+
 /* Task views forms (phase C): a section's heading and hint, and a row of one field with its buttons. */
 .vf__h { font-size: .9375rem; font-weight: 600; margin: 0 0 2px; }
 .vf__hint { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), .72); margin: 0 0 10px; }

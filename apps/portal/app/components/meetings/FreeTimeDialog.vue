@@ -117,7 +117,7 @@ const slotLabel = (s: FreeSlot) => {
 </template>
 
 <style scoped>
-.ft-opts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0 12px; }
+.ft-opts { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--field-gap) 12px; }
 .ft-slots { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .ft-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; width: 100%; padding: 8px 10px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: none; color: inherit; text-align: left; cursor: pointer; }
 .ft-slot:hover, .ft-slot:focus-visible { background: rgba(var(--v-theme-primary), .06); }

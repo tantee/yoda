@@ -112,7 +112,7 @@ const workspaceItems = computed(() => [
 </script>
 
 <template>
-  <div class="task-editor" data-testid="task-editor">
+  <div class="task-editor field-stack" data-testid="task-editor">
     <v-alert v-for="(p, i) in problems" :key="i" :type="p.severity === 'error' ? 'error' : 'warning'" variant="tonal" density="compact" class="mb-3">
       {{ problemText(p, t) }}
     </v-alert>
@@ -294,6 +294,6 @@ const workspaceItems = computed(() => [
 </template>
 
 <style scoped>
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 12px; }
 @media (max-width: 599px) { .grid-2 { grid-template-columns: minmax(0, 1fr); } }
 </style>

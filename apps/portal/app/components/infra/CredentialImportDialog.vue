@@ -238,8 +238,8 @@ async function submit() {
       data-testid="infra-import-secret"
     />
     <v-text-field v-else v-model="secret" type="password" autocomplete="new-password" :label="kind === 'sudo' ? t('infra.vault.import.sudoPassword') : t('infra.vault.import.password')" data-testid="infra-import-secret" />
-    <p v-if="keyInfo?.problem" class="text-caption text-error mt-n2" data-testid="infra-import-problem">{{ t(`infra.vault.import.problem.${keyInfo.problem}`) }}</p>
-    <p v-else-if="keyInfo?.fingerprint" class="text-caption text-medium-emphasis mt-n2">{{ t('infra.vault.import.keyFingerprint', { fp: keyInfo.fingerprint }) }}</p>
+    <p v-if="keyInfo?.problem" class="text-caption text-error mt-1" data-testid="infra-import-problem">{{ t(`infra.vault.import.problem.${keyInfo.problem}`) }}</p>
+    <p v-else-if="keyInfo?.fingerprint" class="text-caption text-medium-emphasis mt-1">{{ t('infra.vault.import.keyFingerprint', { fp: keyInfo.fingerprint }) }}</p>
     <p v-if="!replacing && kind === 'password'" class="text-caption text-warning">{{ t('infra.vault.import.passwordNote') }}</p>
     <p v-if="!replacing && kind !== 'ssh_key'" class="text-caption text-medium-emphasis" data-testid="infra-import-targets-note">{{ t('infra.vault.import.importTargetsNote') }}</p>
     <template #actions>
