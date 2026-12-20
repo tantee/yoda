@@ -27,6 +27,10 @@ export const SURFACE_FILES_PER_REPO = 60
 export const SURFACE_RUNNER_FILES = 40
 export const SURFACE_RUNNER_FILE_BYTES = 256 * 1024
 export const SURFACE_RUNNER_TOTAL_BYTES = 1024 * 1024
+/** Contract files a person reads on the surface page (review L1): each is a call on the other project's code host. */
+export const SURFACE_FILE_READS_PER_MINUTE = 30
+export const SURFACE_FILE_READS_PER_DAY = 400
+
 /** Released versions whose notes the surface shows. */
 export const SURFACE_RELEASES = 10
 
@@ -35,7 +39,10 @@ export const SURFACE_RELEASES = 10
  * never cross to another project (§7.3, restricted content).
  */
 export function hasThaiNationalId(text: string): boolean {
-  for (const m of text.matchAll(/(?<!\d)(\d[-\s]?){12}\d(?!\d)/g)) {
+  // Thai (๐–๙) and full-width (０–９) digits count as digits (review L5); up to three separators (space, dot, dash, slash)
+  // between digits.
+  const norm = text.replace(/[\u0E50-\u0E59]/g, (c) => String(c.charCodeAt(0) - 0x0e50)).replace(/[\uFF10-\uFF19]/g, (c) => String(c.charCodeAt(0) - 0xff10))
+  for (const m of norm.matchAll(/(?<!\d)(?:\d[\s.\-\u2013\u2014/]{0,3}){12}\d(?!\d)/g)) {
     const d = m[0].replace(/\D/g, '')
     if (d.length !== 13) continue
     let sum = 0
@@ -186,6 +193,8 @@ export const XpQuestionView = z.object({
   /** What the reader may do on it. */
   canAnswer: z.boolean(),
   canWithdraw: z.boolean(),
+  /** Saving an answer as knowledge shares it with related projects only for B's PM or an admin (D11). */
+  canShareAnswer: z.boolean(),
 })
 export type XpQuestionView = z.infer<typeof XpQuestionView>
 

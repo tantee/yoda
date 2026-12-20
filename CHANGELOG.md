@@ -45,6 +45,16 @@ by itself; a person sends.
   bounded (40 files, 256 KB a file, 1 MB in all), and sends them in the pack; the runner writes them read-only under
   `xp-contracts/` beside the worktree and names them in the prompt. A runner never gets B's repository (D7's full read
   is not built).
+- **Security review of the phase (PR #222).** An answer kept as knowledge holds only B's answer, never A's question,
+  and is "do not send to AI" when A or B is; only B's PM (or an admin) shares it with related projects, anyone else
+  keeps it for B and B's PMs are asked. Patient data (a national ID, now also in Thai or full-width digits and with
+  dots, slashes or several separators) is refused when sharing knowledge, in a later version of shared knowledge, in the
+  knowledge title, in a request made from a question and in the title of a work item named to B. Another team's text
+  reaches the AI inside a fence with a random marker it cannot close; once read, the answer's `fetch_url` reads only
+  pages its searches returned; README and other free text reach another team's AI or runner only when B's PM listed
+  the contract files; the runner prompt calls the contract files data from another team. Contract files open at most
+  30 a minute and 400 a day per person; shared drafts never reach another project's search; the reminder skips archived
+  projects and takes the oldest first; each contract folder on the runner is numbered and written clean.
 
 ## 1.111.0 — 2026-12-21
 

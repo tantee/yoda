@@ -37,6 +37,7 @@ const REASONS: Record<string, string> = {
   xp_restricted: 'xp.errors.restricted',
   xp_questions_per_day: 'xp.errors.questionsPerDay',
   xp_question_closed: 'xp.errors.questionClosed',
+  surface_reads: 'xp.errors.surfaceReads',
   surface_refused: 'xp.errors.surfaceRefused',
   not_project_entry: 'xp.errors.notProjectEntry',
   // 1.105.0 re-review R10: the account is turned off in Yoda (Admin → People); signing in again would not help.

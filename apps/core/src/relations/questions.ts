@@ -10,7 +10,7 @@ import {
   type XpQuestionPanels,
   type XpQuestionView,
 } from '@yoda/shared'
-import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { ensurePersonalConversation, postMessage } from '../chat/service.js'
 import type { Db, Tx } from '../db/client.js'
@@ -103,6 +103,8 @@ export async function askProject(ctx: WorkCtx, me: Me, toProjectId: string, inpu
   if (input.workItemId) {
     const [w] = await tx.select({ id: workItems.id, title: workItems.title, projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, input.workItemId))
     if (!w || w.projectId !== from.id) throw notFound()
+    // Its title is shown to B with the question (review L7): never one that holds patient data.
+    if (restrictedReason(w.title)) throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
     workItem = { id: w.id, title: w.title }
   }
   let conversationId: string | null = null
@@ -211,19 +213,42 @@ export async function answerQuestion(ctx: WorkCtx, me: Me, id: string, input: Xp
   await requireSees(tx, me, q)
   if (!(await mayAnswer(tx, me, q))) throw forbidden()
   if (q.state !== 'open') throw invalidState('xp_question_closed')
-  if (restrictedReason(input.answer)) throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
+  if (restrictedReason(input.answer) || (input.knowledgeTitle && restrictedReason(input.knowledgeTitle))) {
+    throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
+  }
   let savedEntryId: string | null = null
+  let savedShared = false
   if (input.saveAsKnowledge) {
-    const title = input.knowledgeTitle ?? clip(q.question.replace(/\s+/g, ' '), 200)
+    // The entry is B's answer only, never A's question (review B1, M1): A addressed it to B alone, and a "do not send
+    // to AI" A's text must never reach an AI. Its title is the one the answerer wrote, else the answer's first line.
+    const to = await ordinaryProject(tx, q.toProjectId)
+    const title = input.knowledgeTitle ?? clip(input.answer.split('\n').find((l) => l.trim())!.trim(), 200)
+    // D11: sharing with related projects is B's PM's (or an admin's) call; anyone else saves it for B, and B's PMs are
+    // asked to share it.
+    savedShared = me.isAdmin || ((await memberRoles(tx, q.toProjectId, me.id)) ?? []).includes('PM')
     savedEntryId = await createEntry(ctx, me, {
       scope: 'project',
       projectId: q.toProjectId,
       type: 'fact',
       title,
-      body: `${input.answer}\n\n— ตอบคำถามจากโครงการอื่น: ${clip(q.question, 1000)}`,
-      noAi: false,
-      share: 'related',
+      body: input.answer,
+      // An answer to a "do not send to AI" project (or in one) stays away from AI, like the question.
+      noAi: q.noAi || !!to?.noAi,
+      share: savedShared ? 'related' : 'none',
     })
+    if (!savedShared) {
+      for (const personId of await pmsOf(tx, q.toProjectId)) {
+        if (personId === me.id) continue
+        await notify(ctx, {
+          personId,
+          kind: 'project_relation',
+          title: 'คำตอบถึงโครงการอื่นถูกบันทึกเป็นความรู้ รอ PM ตัดสินใจแชร์',
+          body: clip(title, 300),
+          link: `/projects/${q.toProjectId}/knowledge/${savedEntryId}`,
+          dedupeKey: `xp-question-saved:${q.id}`,
+        })
+      }
+    }
   }
   await tx
     .update(xpQuestions)
@@ -266,6 +291,8 @@ export async function convertQuestion(ctx: WorkCtx, me: Me, id: string, input: X
   await requireSees(tx, me, q)
   if (!(await mayAnswer(tx, me, q))) throw forbidden()
   if (q.state !== 'open') throw invalidState('xp_question_closed')
+  // The request is read by A's asker (its requester): no patient data in what B adds (review M2).
+  if (restrictedReason(input.title) || restrictedReason(input.note)) throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
   const from = await ordinaryProject(tx, q.fromProjectId)
   if (!from) throw invalidState('project_gone')
   const relation = await relationBetween(tx, q.fromProjectId, q.toProjectId)
@@ -360,6 +387,7 @@ async function toViews(db: Conn, me: Me, rows: QuestionRow[], side: 'from' | 'to
       noAi: r.noAi,
       createdAt: r.createdAt.toISOString(),
       canAnswer: r.state === 'open' && side !== 'from' && (me.isAdmin || toRoles !== null),
+      canShareAnswer: me.isAdmin || (toRoles ?? []).includes('PM'),
       canWithdraw: r.state === 'open' && side !== 'to' && (me.isAdmin || (fromRoles !== null && (r.askedBy === me.id || fromRoles.includes('PM')))),
     }
   })
@@ -427,7 +455,17 @@ export async function remindOpenQuestions(deps: WorkDeps, now = new Date()): Pro
   const rows = await deps.db
     .select()
     .from(xpQuestions)
-    .where(and(eq(xpQuestions.state, 'open'), isNull(xpQuestions.remindedAt), lt(xpQuestions.createdAt, new Date(now.getTime() - 3 * DAY))))
+    .where(
+      and(
+        eq(xpQuestions.state, 'open'),
+        isNull(xpQuestions.remindedAt),
+        lt(xpQuestions.createdAt, new Date(now.getTime() - 3 * DAY)),
+        // Review L3: never for a project archived since; the oldest first, so newer ones never starve due ones.
+        sql`exists (select 1 from projects p where p.id = ${xpQuestions.toProjectId} and p.status = 'active')`,
+        sql`exists (select 1 from projects p where p.id = ${xpQuestions.fromProjectId} and p.status = 'active')`,
+      ),
+    )
+    .orderBy(asc(xpQuestions.createdAt))
     .limit(500)
   let n = 0
   for (const q of rows) {

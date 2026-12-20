@@ -67,6 +67,7 @@ export const REFUSAL_TEXT: Record<string, string> = {
   off_project: 'The web is turned off for a project this answer uses.',
   blocked_port: 'Only public sites on the standard ports can be read.',
   invalid_url: 'That is not a public http(s) URL.',
+  foreign_content: "This answer read another team's text: only pages web_search returned can be read now.",
 }
 
 /** What the log keeps of a URL: scheme, host and path (a query string may hold tokens or data). */
@@ -98,6 +99,7 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
   const policy: WebPolicy = { ...scope.policy, blocked: [...scope.policy.blocked], allowed: scope.policy.allowed.map((l) => [...l]) }
   // URLs this run's searches returned: fetched as they are (the model did not write them).
   const known = scope.known ?? new Set<string>()
+  let tainted = false
   const loadTerms = async () => (terms ??= await sensitiveTerms(deps.db, { urls: [deps.config.portalUrl, deps.config.gitlabUrl] }))
 
   async function log(kind: 'search' | 'fetch', target: string, ok: boolean, extra: { reason?: string | null; backend?: string | null; size?: number | null }) {
@@ -177,6 +179,11 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
     }
     // A URL the model wrote leaves the hospital like a query: the same filter, and no data packed into it. Like a
     // refused query, a refused URL is logged as its reason only.
+    // Another team's text was read this turn (review M3 of PR #222): no URL the model wrote, only search results.
+    if (tainted && !known.has(target)) {
+      await log('fetch', '[refused: foreign_content]', false, { reason: 'foreign_content' })
+      return { ok: false, refused: 'foreign_content' }
+    }
     if (!known.has(target)) {
       const bad = checkUrl(url, await loadTerms())
       if (bad) {
@@ -196,6 +203,11 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
       await log('fetch', redactUrl(url), false, { reason })
       return { ok: false, refused: reason }
     }
+  }
+
+  /** Another team's text reached the model: from now on only URLs a search returned are fetched. */
+  function taint() {
+    tainted = true
   }
 
   /** Takes on a stricter policy (a project this run reads from): off when it is off, its lists added. */
@@ -219,6 +231,10 @@ export function createWebLookup(deps: WebLookupDeps, scope: WebLookupScope) {
     fetch,
     used,
     restrict,
+    taint,
+    get tainted() {
+      return tainted
+    },
     get enabled() {
       return policy.enabled
     },

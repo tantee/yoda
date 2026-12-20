@@ -1092,7 +1092,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         try {
           for (const c of await writeXpContracts(xpDir, pack.code.contracts)) {
             if (c.files.length) {
-              upstream.push({ path: c.label, dir: relative(dir, c.dir), at: c.ref, fellBack: false, from: c.from, mrUrl: '', contracts: c.files.slice(0, 12) })
+              upstream.push({ path: c.label, dir: relative(dir, c.dir), at: c.ref, fellBack: false, from: c.from, mrUrl: '', contracts: c.files.slice(0, 12), foreign: true })
               log(`run ${runId}: ${c.files.length} contract file(s) of ${c.label} at ${c.ref}`)
             }
             if (c.missing.length) upstreamMissing.push({ path: c.label, ref: c.ref, mrUrl: '', why: `${c.missing.length} contract file(s) not sent (limits or unreadable): ${c.missing.slice(0, 5).join(', ')}` })

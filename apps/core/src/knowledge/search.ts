@@ -53,7 +53,8 @@ export async function searchKnowledge(
         isNull(knowledgeEntries.projectId),
         sql`${knowledgeEntries.projectId} = ${projectId}`,
         // Shared by another project: department-wide, or with this project through an active relation.
-        sql`(${knowledgeEntries.share} = 'department' or (${knowledgeEntries.share} = 'related' and exists (
+        // Only confirmed project entries (review L2): a shared draft never reaches another project's thread.
+        sql`${knowledgeEntries.scope} = 'project' and ${knowledgeEntries.status} = 'confirmed' and (${knowledgeEntries.share} = 'department' or (${knowledgeEntries.share} = 'related' and exists (
           select 1 from project_relations r where r.state = 'active'
             and ((r.consumer_project_id = ${projectId} and r.provider_project_id = ${knowledgeEntries.projectId})
               or (r.provider_project_id = ${projectId} and r.consumer_project_id = ${knowledgeEntries.projectId})))))`,

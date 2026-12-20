@@ -285,6 +285,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
             hideStaffNames: audience.hideStaffNames,
             requesterVisible: audience.requesterVisible,
             webSources: () => web?.used() ?? [],
+            foreignContent: () => web?.taint(),
             touchProjects,
             conversationId: conversation!.id,
           })

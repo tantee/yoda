@@ -12926,7 +12926,8 @@
       "questionsPerDay": "You have asked other projects 20 questions in 24 hours. Try again later.",
       "questionClosed": "This question is already answered or closed.",
       "surfaceRefused": "This file cannot be read from here (not a contract file the project publishes, or the repository could not be read).",
-      "notProjectEntry": "Only project knowledge can be shared."
+      "notProjectEntry": "Only project knowledge can be shared.",
+      "surfaceReads": "Too many files opened. Wait a minute and try again."
     },
     "kind": {
       "uses_library": "Uses a library",
@@ -13197,7 +13198,7 @@
       "answerTitle": "Answer the question from {name}",
       "answerLabel": "Answer",
       "saveShared": "Save as shared knowledge",
-      "saveSharedHint": "Keep the answer as this project's knowledge that linked projects can read (their assistants can then answer this kind of question themselves)",
+      "saveSharedHint": "Keep your answer (not the question) as this project's knowledge that linked projects can read; their assistants can then answer this kind of question themselves.",
       "savedTitle": "Knowledge title",
       "convert": "Turn into a request",
       "convertTitle": "Turn into a request",
@@ -13212,7 +13213,9 @@
         "answered": "Answered",
         "converted": "Became a request",
         "withdrawn": "Withdrawn"
-      }
+      },
+      "saveOnly": "Save as this project's knowledge",
+      "saveOnlyHint": "Saved for this project; your PMs are asked whether to share it with linked projects. Only your answer is kept, never the question."
     },
     "share": {
       "label": "Who outside the project reads it",
@@ -13221,7 +13224,7 @@
       "department": "Shared department-wide",
       "hint": {
         "none": "This project's members only",
-        "related": "Members and assistants of linked projects (entries marked \"do not send to AI\" never reach an assistant)",
+        "related": "Members and assistants of linked projects (entries marked \"do not send to AI\" never reach an assistant). For a library open to consumers, any project that declares it uses the library counts as linked.",
         "department": "All staff, and every project's assistant (entries marked \"do not send to AI\" never reach an assistant)"
       }
     },

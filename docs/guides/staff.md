@@ -1576,8 +1576,9 @@ work and has no deadline. You can ask up to 20 questions a day. A question that 
 
 **Answer a question.** Questions to your project are in **Requests → Questions** (*คำถาม*). Any member can:
 
-- **Answer**. Tick **Save as shared knowledge** to keep the answer as your project's knowledge that linked projects can
-  read, so their assistants can answer that kind of question themselves next time.
+- **Answer**. Tick **Save as shared knowledge** to keep your answer (never the question) as your project's knowledge
+  that linked projects can read, so their assistants can answer that kind of question themselves next time. Only a PM
+  shares it; anyone else saves it for the project, and the PMs are asked whether to share it.
 - **Turn into a request**, when it needs work. The request lands in your inbox with the person who asked as requester,
   and is triaged as usual.
 
@@ -1601,7 +1602,9 @@ and asks only projects linked to that project; ask in your personal chat for oth
 or runners. Its own questions carry no AI working notes.
 
 **Runners.** When a code run's project uses a library or calls an API of another project (an active relation), the
-runner gets that project's contract files read-only beside the worktree. It never gets that project's repository.
+runner gets that project's contract files read-only beside the worktree. It never gets that project's repository. A
+README (free text) reaches another team's assistant or runner only when the PM lists the contract files in **What this
+project publishes**; by default only schemas and API definitions do.
 
 Coming in a later release: plans that span projects.
 

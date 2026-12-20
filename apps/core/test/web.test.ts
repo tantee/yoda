@@ -325,6 +325,19 @@ describe('web lookup', () => {
     expect(web.enabled).toBe(false)
   })
 
+  it('review M3 of PR #222: once another team\'s text was read, only URLs a search returned are fetched', async () => {
+    const db = await testDb()
+    const config = searxConfig()
+    const ai = new AiGateway({ db, bus: new LiveBus(), models: mockModels(), config })
+    const web = createWebLookup({ db, ai, config, outbound }, { policy: ON, billing: { department: true }, projectId: null, personId: null, via: 'secretary' })
+    expect(await web.fetch(url('/plain'))).toMatchObject({ ok: true })
+    web.taint()
+    expect(web.tainted).toBe(true)
+    expect(await web.fetch(url('/plain'))).toEqual({ ok: false, refused: 'foreign_content' })
+    expect(await web.search('vitest fake timers')).toMatchObject({ ok: true })
+    expect(await web.fetch(url('/doc'))).toMatchObject({ ok: true })
+  })
+
   it('says not_configured with no backend and no native search, and nothing when the policy is off', async () => {
     const db = await testDb()
     const config = testConfig()

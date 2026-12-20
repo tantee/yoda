@@ -41,7 +41,8 @@ function openAnswer(q: XpQuestionView) {
   answering.value = q
   answer.text = ''
   answer.save = false
-  answer.title = q.question.replace(/\s+/g, ' ').slice(0, 120)
+  // Never the asking project's text (review B1/M1 of PR #222): the answerer names the entry.
+  answer.title = ''
   error.value = ''
 }
 function openConvert(q: XpQuestionView) {
@@ -142,8 +143,8 @@ const STATE_COLOR: Record<string, string> = { open: 'warning', answered: 'succes
         <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
         <div v-if="answering" class="xq-quote text-body-2">{{ answering.question }}</div>
         <v-textarea v-model="answer.text" :label="t('xp.questions.answerLabel')" rows="4" auto-grow autofocus maxlength="8000" data-testid="xq-answer-text" />
-        <v-checkbox v-model="answer.save" :label="t('xp.questions.saveShared')" hide-details density="compact" data-testid="xq-answer-save" />
-        <p class="text-caption text-medium-emphasis ms-10 mb-2">{{ t('xp.questions.saveSharedHint') }}</p>
+        <v-checkbox v-model="answer.save" :label="t(answering?.canShareAnswer ? 'xp.questions.saveShared' : 'xp.questions.saveOnly')" hide-details density="compact" data-testid="xq-answer-save" />
+        <p class="text-caption text-medium-emphasis ms-10 mb-2">{{ t(answering?.canShareAnswer ? 'xp.questions.saveSharedHint' : 'xp.questions.saveOnlyHint') }}</p>
         <v-text-field v-if="answer.save" class="mt-4" v-model="answer.title" :label="t('xp.questions.savedTitle')" maxlength="300" data-testid="xq-answer-title" />
       </div>
       <template #actions>

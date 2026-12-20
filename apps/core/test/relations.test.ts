@@ -44,9 +44,9 @@ function fakeHost(files: Record<string, string>, reads: string[] = []): ScanHost
 /** find_projects' cards: the JSON inside the untrusted-data fence. */
 type ToolCard = { name: string; matched: string | null; pms: string[]; relations: string[]; packages: { name: string; source: string; alsoPublishedBy: string[] }[] }
 function cardsOf(out: { cards: string }): ToolCard[] {
-  expect(out.cards.startsWith('<<<untrusted project directory data')).toBe(true)
-  expect(out.cards.endsWith('end of project directory data>>>')).toBe(true)
-  return JSON.parse(out.cards.slice(out.cards.indexOf('\n') + 1, out.cards.lastIndexOf('\nend of'))) as ToolCard[]
+  expect(out.cards).toMatch(/^<<<untrusted-[0-9a-f]{16} project directory data/)
+  expect(out.cards).toMatch(/\nend-untrusted-[0-9a-f]{16}>>>$/)
+  return JSON.parse(out.cards.slice(out.cards.indexOf('\n') + 1, out.cards.lastIndexOf('\nend-untrusted-'))) as ToolCard[]
 }
 type FindProjects = (i: { query: string }) => Promise<{ found: number; cards: string }>
 

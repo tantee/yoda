@@ -13,8 +13,9 @@ import type {
   Me,
   SourceKind,
 } from '@yoda/shared'
+import { restrictedReason } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
-import { forbidden, invalidState, notFound } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
 import type { AttachmentRow } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
@@ -167,6 +168,8 @@ export async function setShare(ctx: WorkCtx, me: Me, id: string, share: Knowledg
     if (!pm) throw forbidden()
   }
   if (row.share === share) return
+  // Nothing with patient data leaves the project (§7.3, review M2).
+  if (share !== 'none' && restrictedReason(`${row.title}\n${row.body}`)) throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
   await tx.update(knowledgeEntries).set({ share }).where(eq(knowledgeEntries.id, row.id))
   await recordEvent(ctx, { type: 'knowledge.shared', projectId: row.projectId, workItemId: null, taskId: null, payload: { entryId: row.id, share } })
 }
@@ -452,7 +455,7 @@ export function mayReplace(me: Me | null, byProjectId: string | null, oldProject
   return oldProjectId === byProjectId
 }
 
-type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources'>>
+type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources' | 'share'>>
 
 /**
  * The next version of a lineage. A confirmed version written by a person counts as checked (the review period
@@ -465,6 +468,12 @@ async function insertNextVersion(
   event: 'knowledge.updated' | 'knowledge.confirmed',
 ): Promise<string> {
   if (isSharedMemory(old)) screenMemory(changes.title ?? old.title, changes.body ?? old.body)
+  // A shared lineage keeps its share level (review M2): a version that adds patient data is refused to a person, and
+  // stops being shared when the AI or the system writes it.
+  if (old.share !== 'none' && restrictedReason(`${changes.title ?? old.title}\n${changes.body ?? old.body}`)) {
+    if (ctx.actorKind === 'person') throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
+    changes = { ...changes, share: 'none' }
+  }
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, old.id))
   const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, checkedAt: _k, dueAt: _d, dueReason: _r, ...rest } = old
   const byPerson = ctx.actorKind === 'person' && (changes.status ?? old.status) === 'confirmed'

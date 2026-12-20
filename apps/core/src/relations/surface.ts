@@ -1,6 +1,8 @@
 import {
   compareVersions,
   DEFAULT_CONTRACT_GLOBS,
+  SURFACE_FILE_READS_PER_DAY,
+  SURFACE_FILE_READS_PER_MINUTE,
   SURFACE_FILES_PER_REPO,
   SURFACE_RELEASES,
   SURFACE_RUNNER_FILE_BYTES,
@@ -107,6 +109,20 @@ function kindOf(path: string): SurfaceContractFile['kind'] {
   if (/(^|\/)readme(\.md)?$/.test(l)) return 'readme'
   return 'other'
 }
+
+/**
+ * Free text (a README, or a file only the PM's own globs name) reaches an AI or a runner only when B's PM listed the
+ * repository's contract files themselves (review M3): by default anyone who pushes to B's branch writes it, and it is
+ * where instructions aimed at another team's AI would hide. Schemas, OpenAPI, proto and type declarations always do.
+ */
+export function forMachines(contractGlobs: { repoId: string; globs: string[] }[], repoId: string, path: string): boolean {
+  const kind = kindOf(path)
+  if (kind !== 'readme' && kind !== 'other') return true
+  return !!contractGlobs.find((g) => g.repoId === repoId)?.globs.length
+}
+
+const machineList = (repos: SurfaceContractRepo[], contractGlobs: { repoId: string; globs: string[] }[]): SurfaceContractRepo[] =>
+  repos.map((r) => ({ ...r, files: r.files.filter((f) => forMachines(contractGlobs, r.repoId, f.path)) })).filter((r) => r.files.length || r.ref)
 
 /* ---------- who reads ---------- */
 
@@ -344,6 +360,17 @@ async function readContract(
 /** `GET /projects/:id/published/file`: a person reads one of B's contract files (rendered on the surface page). */
 export async function surfaceFile(deps: SurfaceDeps, me: Me, projectId: string, repoId: string, path: string): Promise<SurfaceFile> {
   const p = await providerFor(deps.db, me, projectId)
+  // Every read is a call on B's code host connection (review L1): a person reads at most so many a minute and a day.
+  const [counts] = await deps.db
+    .select({
+      minute: sql<number>`count(*) filter (where ${chatRepoReads.createdAt} > now() - interval '1 minute')::int`,
+      day: sql<number>`count(*)::int`,
+    })
+    .from(chatRepoReads)
+    .where(and(eq(chatRepoReads.personId, me.id), eq(chatRepoReads.tool, 'surface_file'), sql`${chatRepoReads.createdAt} > now() - interval '1 day'`))
+  if ((counts?.minute ?? 0) >= SURFACE_FILE_READS_PER_MINUTE || (counts?.day ?? 0) >= SURFACE_FILE_READS_PER_DAY) {
+    throw new HttpError(429, { error: 'rate_limited', reason: 'surface_reads' })
+  }
   try {
     return await readContract(deps, p, repoId, path, { personId: me.id, readerProjectId: null, tool: 'surface_file' })
   } catch (err) {
@@ -380,7 +407,7 @@ export async function surfaceForAi(db: Conn, me: Me, projectId: string, from: st
       relations: relations.map((r) => ({ id: r.id, kind: r.kind, project: { id: r.otherId, name: r.otherName }, direction: r.direction })),
       packages: publishedPackages(s ?? null).map((x) => ({ ecosystem: x.ecosystem, name: x.name, version: x.version })),
       apiKinds: [...new Set((s?.detected ?? []).flatMap((r) => r.apiKinds))].sort(),
-      contracts: relations.length || member ? await contractList(db, projectId, p.contractGlobs) : [],
+      contracts: relations.length || member ? machineList(await contractList(db, projectId, p.contractGlobs), p.contractGlobs) : [],
       releases: await releaseNotes(db, projectId, 'en'),
       knowledge: await sharedKnowledge(db, projectId, { related: relations.length > 0 || member, forAi: true, limit: 30 }),
       contacts: contacts.map((c) => c.name),
@@ -410,6 +437,9 @@ export async function surfaceFileForAi(
   const asked = v.repo?.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
   const repo = asked ? repos.find((r) => r.path.toLowerCase() === asked || r.path.toLowerCase().split('/').pop() === asked.split('/').pop()) : repos.length === 1 ? repos[0] : undefined
   if (!repo) throw new SurfaceRefusal(repos.length ? `Say which repository: ${repos.map((r) => r.path).join(', ')}.` : 'That project has no linked repository.')
+  if (!forMachines(p.contractGlobs, repo.id, v.path.trim().replace(/^\/+/, ''))) {
+    throw new SurfaceRefusal('That file is free text the project did not list for other teams\' assistants (only its schemas and API definitions are). The person can read it on the project page.')
+  }
   return {
     ...(await readContract(deps, p, repo.id, v.path, { personId: me.id, readerProjectId: relations[0]!.otherId, tool: 'project_surface', conversationId: v.conversationId }, 64 * 1024)),
     readFor: relations[0]!.otherName,
@@ -456,7 +486,7 @@ export async function contractsForRunner(deps: SurfaceDeps, consumerProjectId: s
     const [s] = await db.select({ contractGlobs: projectSurfaces.contractGlobs }).from(projectSurfaces).where(eq(projectSurfaces.projectId, r.provider))
     if (!p) continue
     const provider = { id: p.id, contractGlobs: s?.contractGlobs ?? [] }
-    const list = await contractList(db, p.id, provider.contractGlobs)
+    const list = machineList(await contractList(db, p.id, provider.contractGlobs), provider.contractGlobs)
     const repos: RunnerContracts['repos'] = []
     for (const repo of list) {
       if (!repo.ref) continue
