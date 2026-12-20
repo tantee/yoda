@@ -346,6 +346,10 @@ async function remove() {
             <span class="d-block text-caption text-medium-emphasis">{{ t('inbox.setting.help') }}</span>
             <v-alert v-if="triageError" type="error" variant="tonal" density="compact" class="mt-2">{{ triageError }}</v-alert>
           </div>
+          <template v-if="triage">
+            <div class="text-body-2 font-weight-medium">{{ t('triage.settings.label') }}</div>
+            <TriageSettings :project-id="project.id" :triage="project.triage" :can-manage="canManage" :auto-assign="autoProject" @changed="emit('changed')" />
+          </template>
           <div class="text-body-2 font-weight-medium">{{ t('projects.web.label') }}</div>
           <div data-testid="web-setting">
             <template v-if="canManage">

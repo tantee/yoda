@@ -109,6 +109,8 @@ export function navGroupsFor(me: Me, hr: HrNav = null): NavGroup[] {
         item('admin.browsers', '/admin/browsers', 'mdi-monitor-cellphone'),
         // 1.83.0: the agent baseline every runner's Claude agent gets.
         item('admin.agentBaseline', '/admin/agent-baseline', 'mdi-robot-happy-outline'),
+        // Request triage phase B (1.109.0): the department's request labels and the duplicate thresholds.
+        item('admin.requestTriage', '/admin/request-triage', 'mdi-tag-multiple-outline'),
       ],
     })
   }

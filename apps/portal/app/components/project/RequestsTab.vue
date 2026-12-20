@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { Priority, type InboxRequest, type RequestInbox, type RequestStateFilter, type WorkflowTemplateSummary, type WorkItem } from '@yoda/shared'
+import { Priority, type InboxRequest, type RequestInbox, type RequestLink, type RequestStateFilter, type WorkflowTemplateSummary, type WorkItem } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { errorParams } from '~/utils/errors'
 import { localized } from '~/utils/localized'
 import { filterRequests, inboxAge, requestLabel } from '~/utils/inbox'
+import { labelsOf } from '~/utils/triage'
 
 /**
  * The project's request inbox (คำขอ, request triage phase A, docs/design/request-triage.md §11): requests that are
  * not work yet, a list with the selected request in a side panel, and the decisions (D4): triagers edit, ask the
  * requester and mark ready; the PM converts, defers, parks, rejects and reopens. Below 1,024 px the panel opens as a
- * dialog. The shared space's inbox also holds requests no project matched.
+ * dialog. The shared space's inbox also holds requests no project matched. Phase B (1.109.0): labels, impact × urgency,
+ * the AI's suggestion and possible duplicates in the panel (TriagePanel), and the matrix view (TriageMatrix, §11).
  */
-const props = defineProps<{ projectId: string; templates: WorkflowTemplateSummary[]; items: WorkItem[] | null }>()
+const props = defineProps<{ projectId: string; templates: WorkflowTemplateSummary[]; items: WorkItem[] | null; initialView?: 'list' | 'matrix' }>()
 const emit = defineEmits<{ changed: [] }>()
 const { t, locale } = useI18n()
 const { dateTime, date } = useDateFormat()
@@ -30,6 +32,8 @@ const filter = ref<RequestStateFilter>('open')
 const q = ref('')
 const selectedId = ref<string | null>((route.query.request as string) || null)
 const panelOpen = ref(false)
+/** Phase B: the list, or the impact × urgency matrix (§11). */
+const view = ref<'list' | 'matrix'>(props.initialView ?? 'list')
 
 let seq = 0
 async function load() {
@@ -57,6 +61,22 @@ function open(r: InboxRequest) {
   selectedId.value = r.id
   if (stacked.value) panelOpen.value = true
 }
+/** A tile of the matrix: back to the list with it selected. */
+function openFromMatrix(id: string) {
+  view.value = 'list'
+  selectedId.value = id
+  if (stacked.value) panelOpen.value = true
+}
+/** A possible duplicate: a request of this inbox is selected here; a work item opens its page. */
+async function openLink(l: RequestLink) {
+  if (l.target.kind === 'work_item') return router.push(`/work-items/${l.target.id}`)
+  if (!inbox.value?.requests.some(r => r.id === l.target.id)) filter.value = 'all'
+  selectedId.value = l.target.id
+}
+const rowLabels = (r: InboxRequest) => labelsOf(r.labelIds, inbox.value?.labels ?? []).slice(0, 3)
+const maybeDuplicate = (r: InboxRequest) => r.links.some(l => l.kind === 'possible_duplicate')
+// A priority the matrix gives is not edited by hand (the PM pins it in the panel instead).
+const priorityFromMatrix = computed(() => !!selected.value?.impact && !!selected.value?.urgency && !selected.value.priorityOverride)
 
 const counts = computed(() => inbox.value?.counts ?? {})
 const n = (k: string) => (counts.value as Record<string, number>)[k] ?? 0
@@ -126,7 +146,7 @@ async function saveEdit() {
   if (!selected.value) return
   busy.value = true
   try {
-    await api(`/requests/${selected.value.id}`, { method: 'PATCH', body: { title: edit.title.trim(), summary: edit.summary, priority: edit.priority, templateKey: edit.templateKey } })
+    await api(`/requests/${selected.value.id}`, { method: 'PATCH', body: { title: edit.title.trim(), summary: edit.summary, templateKey: edit.templateKey, ...(priorityFromMatrix.value || selected.value.priorityOverride ? {} : { priority: edit.priority }) } })
     editOpen.value = false
     await load()
   } catch (e) {
@@ -241,10 +261,16 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
             {{ f.label }}<span v-if="f.count !== null" class="ml-1 tabular-nums">({{ f.count }})</span>
           </v-chip>
         </v-chip-group>
+        <v-spacer />
+        <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" divided data-testid="inbox-view">
+          <v-btn value="list" size="small" prepend-icon="mdi-format-list-bulleted" data-testid="inbox-view-list">{{ t('triage.view.list') }}</v-btn>
+          <v-btn value="matrix" size="small" prepend-icon="mdi-grid" data-testid="inbox-view-matrix">{{ t('triage.view.matrix') }}</v-btn>
+        </v-btn-toggle>
       </div>
 
+      <v-card v-if="view === 'matrix'" class="pa-3"><TriageMatrix :requests="rows" :labels="inbox.labels" :can-triage="inbox.canTriage" @changed="load" @select="openFromMatrix" /></v-card>
       <EmptyState
-        v-if="!rows.length"
+        v-else-if="!rows.length"
         icon="mdi-inbox-outline"
         :title="filter === 'open' && !q ? t('inbox.empty') : t('inbox.filterEmpty')"
         :text="filter === 'open' && !q ? t('inbox.emptyText') : ''"
@@ -268,7 +294,11 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
                 <span class="tabular-nums">{{ requestLabel(r.number) }}</span>
                 <span v-if="!r.projectId">· {{ t('inbox.unassigned') }}</span>
                 <span>· <v-icon :icon="`mdi-${t(`inbox.sourceIcon.${r.source}`)}`" size="13" aria-hidden="true" /> {{ t(`inbox.source.${r.source}`) }}</span>
-                <span v-if="r.requesters[0]">· {{ r.requesters[0].name }}</span>
+                <span v-if="r.requesters[0]">· {{ r.requesters[0].name }}<span v-if="r.requesters.length > 1" class="tabular-nums"> +{{ r.requesters.length - 1 }}</span></span>
+              </div>
+              <div v-if="rowLabels(r).length || maybeDuplicate(r)" class="inbox-row__labels">
+                <TriageLabelChip v-for="l in rowLabels(r)" :key="l.id" :label="l" />
+                <span v-if="maybeDuplicate(r)" class="text-caption text-warning" data-testid="inbox-row-duplicate"><v-icon icon="mdi-content-duplicate" size="13" aria-hidden="true" /> {{ t('triage.similar.possible_duplicate') }}</span>
               </div>
             </div>
             <div class="inbox-row__side">
@@ -308,7 +338,6 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
               <v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ t('inbox.incomplete') }}<span v-if="selected.intake.missing.length">: {{ selected.intake.missing.join(', ') }}</span>
             </div>
             <dl class="inbox-facts text-body-2">
-              <dt>{{ t('workItems.priority') }}</dt><dd><PriorityMark :priority="selected.priority" /></dd>
               <dt>{{ t('inbox.category') }}</dt><dd>{{ selected.requestType ? t(`requestType.${selected.requestType}`, selected.requestType) : '–' }}</dd>
               <dt>{{ t('workflow.label') }}</dt><dd>{{ workflowName(selected.templateKey) ?? '–' }}</dd>
               <dt>{{ t('inbox.requester') }}</dt>
@@ -324,9 +353,19 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
                 <dt>{{ t('inbox.workItem') }}</dt><dd><NuxtLink :to="`/work-items/${selected.workItem.id}`" data-testid="inbox-work-item">{{ selected.workItem.title }}</NuxtLink></dd>
               </template>
             </dl>
+            <TriagePanel
+              :request="selected"
+              :labels="inbox.labels"
+              :templates="templates"
+              :can-triage="canTriageIt"
+              :can-decide="canDecideIt"
+              :project-id="projectId"
+              @changed="load"
+              @open="openLink"
+            />
             <div v-if="selected.messages.length" class="inbox-thread" data-testid="inbox-thread">
               <div v-for="m in selected.messages" :key="m.id" class="inbox-msg" :class="`inbox-msg--${m.kind}`">
-                <div class="text-caption text-medium-emphasis">{{ m.kind === 'question' ? t('inbox.asked', { name: m.authorName ?? '' }) : t('inbox.answered', { name: m.authorName ?? '' }) }} · {{ dateTime(m.createdAt) }}</div>
+                <div class="text-caption text-medium-emphasis">{{ m.kind === 'question' ? t('inbox.asked', { name: m.authorName ?? '' }) : m.kind === 'me_too' ? t('triage.meToo', { name: m.authorName ?? '' }) : t('inbox.answered', { name: m.authorName ?? '' }) }} · {{ dateTime(m.createdAt) }}</div>
                 <div class="text-body-2">{{ m.text }}</div>
               </div>
             </div>
@@ -352,7 +391,7 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
         <v-text-field v-model="edit.title" :label="t('workItems.titleRequired')" maxlength="200" autofocus data-testid="inbox-edit-title" />
         <v-textarea v-model="edit.summary" :label="t('workItems.description')" rows="4" auto-grow data-testid="inbox-edit-summary" />
         <div class="inbox-pair">
-          <v-select v-model="edit.priority" :items="PRIORITIES.map(p => ({ title: t(`priority.${p}`), value: p }))" :label="t('workItems.priority')" data-testid="inbox-edit-priority" />
+          <v-select v-model="edit.priority" :items="PRIORITIES.map(p => ({ title: t(`priority.${p}`), value: p }))" :label="t('workItems.priority')" :disabled="priorityFromMatrix || !!selected?.priorityOverride" :hint="priorityFromMatrix ? t('triage.fromMatrix') : ''" persistent-hint data-testid="inbox-edit-priority" />
           <v-select v-model="edit.templateKey" :items="workflowItems" :label="t('workflow.label')" clearable data-testid="inbox-edit-workflow" />
         </div>
       </div>
@@ -462,6 +501,8 @@ const minDefer = computed(() => new Date(Date.now() + 86_400_000).toISOString().
 .inbox-msg { border-radius: 6px; padding: 6px 10px; }
 .inbox-msg--question { background: rgb(var(--v-theme-warning-soft)); }
 .inbox-msg--answer { background: rgb(var(--v-theme-primary-soft)); }
+.inbox-msg--me_too { background: rgb(var(--v-theme-background)); border: 1px dashed rgba(var(--v-border-color), var(--v-border-opacity)); }
+.inbox-row__labels { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 2px; }
 .inbox-actions { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); padding-top: 12px; }
 .inbox-form { display: flex; flex-direction: column; gap: 12px; }
 .inbox-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

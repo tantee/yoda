@@ -32,13 +32,13 @@ let embed: MockEmbeddingModelV4 | null
 
 /** A bag-of-words vector: the same words give the same direction (cosine 1), no shared word 0. */
 function wordsVector(text: string): number[] {
-  const v = Array.from({ length: 1024 }, () => 0)
+  const v: number[] = Array.from({ length: 1024 }, () => 0)
   for (const w of text.toLowerCase().split(/[^a-z0-9ก-๙]+/).filter(Boolean)) {
     let h = 0
     for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) % 1024
     v[h] = (v[h] ?? 0) + 1
   }
-  if (v.every((x) => x === 0)) v[0] = 1
+  if (!v.some((x) => x !== 0)) v[0] = 1
   return v
 }
 

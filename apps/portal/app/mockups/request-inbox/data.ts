@@ -1,4 +1,4 @@
-import type { InboxRequest, InboxWaiting, Me, MyOpenRequest, MyRequest, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
+import type { InboxRequest, InboxWaiting, Me, MyOpenRequest, MyRequest, RequestAiSuggestion, RequestInbox, RequestLabel, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 
 /**
  * Sample data for the 1.90 screenshots (/_mockups/request-inbox/...): the request inbox of an invented lab-report
@@ -21,14 +21,29 @@ export const nurseMe: Me = { id: IDS.nurse, username: 'nurse', displayName: 'ส
 const base = (n: number, o: Partial<InboxRequest>): InboxRequest => ({
   id: rid(n), number: n, projectId: IDS.project, projectName: PROJECT, title: '', summary: '', requestType: null, priority: 'normal',
   templateKey: null, state: 'new', stateReason: null, stateNote: null, deferUntil: null, source: 'chat', requesters: [], filedBy: null,
-  intake: null, attachments: [], workItem: null, convertedBy: null, messages: [], createdAt: ago(5), updatedAt: ago(5), stateChangedAt: ago(5), ...o,
+  intake: null, attachments: [], workItem: null, convertedBy: null, messages: [], createdAt: ago(5), updatedAt: ago(5), stateChangedAt: ago(5),
+  labelIds: [], streamId: null, impact: null, urgency: null, priorityOverride: null, aiSuggestion: null, links: [], ...o,
 } as InboxRequest)
+
+/** Phase B (1.109.0): the department's and the project's labels. */
+const lid = (n: number) => `ab5b8f3d-1e6a-4b7c-8dcf-${String(n).padStart(12, '0')}`
+export const labels: RequestLabel[] = [
+  { id: lid(1), projectId: null, name: { th: 'รายงาน', en: 'Report' }, color: 'sky', archived: false },
+  { id: lid(2), projectId: null, name: { th: 'ความปลอดภัยของผู้ป่วย', en: 'Patient safety' }, color: 'rose', archived: false },
+  { id: lid(3), projectId: IDS.project, name: { th: 'หอผู้ป่วยใน', en: 'Inpatient wards' }, color: 'teal', archived: false },
+  { id: lid(4), projectId: IDS.project, name: { th: 'ประสิทธิภาพ', en: 'Performance' }, color: 'sand', archived: false },
+]
+const ai = (o: Partial<RequestAiSuggestion>): RequestAiSuggestion => ({
+  type: null, labelIds: [], newLabel: null, impact: null, urgency: null, workflow: null, streamId: null, confidence: 'medium', reasons: {}, model: 'claude-haiku-5-5', at: ago(1), confirmed: null, agreement: null, ...o,
+})
 
 const requests: InboxRequest[] = [
   base(1042, {
     title: 'เพิ่มรายงานสรุปผลแล็บรายวันสำหรับหอผู้ป่วยใน',
     summary: '**ต้องการ:** รายงานสรุปผลแล็บของผู้ป่วยในแต่ละหอ ส่งทุกเช้า 07:00\n\n**ใครใช้:** หัวหน้าพยาบาลหอผู้ป่วยใน 6 หอ\n\n**ตอนนี้ทำอย่างไร:** เปิดดูทีละคนในระบบ ใช้เวลาราว 40 นาทีต่อหอ',
     requestType: 'feature', priority: 'high', templateKey: 'software-change', state: 'triaging', source: 'line',
+    labelIds: [lid(1), lid(3)], impact: 3, urgency: 2,
+    aiSuggestion: ai({ type: 'feature', labelIds: [lid(1), lid(3)], impact: 3, urgency: 2, workflow: 'software-change', confidence: 'high', confirmed: { by: IDS.me, at: ago(4), how: 'accepted' }, agreement: { type: true, labels: true, impact: true, urgency: true, workflow: true }, reasons: { impact: 'ใช้ทุกหอผู้ป่วยใน 6 หอ', urgency: 'ไม่มีกำหนดวันชัดเจน แต่ใช้เวลาทำมือมาก' } }),
     requesters: [{ id: IDS.nurse, name: 'สุดา แก้วดี', role: 'original' }],
     intake: { complete: true, confidence: 0.86, missing: [] } as never,
     attachments: [{ id: rid(9001), fileName: 'ตัวอย่างรายงาน.xlsx' }],
@@ -38,10 +53,20 @@ const requests: InboxRequest[] = [
     ] as never,
     createdAt: ago(26),
   }),
-  base(1047, { title: 'หน้าผลแล็บโหลดช้าตอนเช้า', summary: 'ช่วง 07:00–09:00 เปิดหน้าผลแล็บใช้เวลาเกิน 20 วินาที', requestType: 'bug', priority: 'urgent', state: 'new', source: 'chat', requesters: [{ id: rid(8001), name: 'ประเสริฐ มั่นคง', role: 'original' }], createdAt: ago(1) }),
-  base(1045, { title: 'ขอสิทธิ์ดูผลแล็บสำหรับเภสัชกรคลินิก', summary: 'เภสัชกร 4 คนต้องดูค่าการทำงานของไตก่อนจ่ายยา', requestType: 'access', state: 'needs_info', source: 'telegram', requesters: [{ id: rid(8002), name: 'อรทัย ศรีสวัสดิ์', role: 'original' }], createdAt: ago(20) }),
-  base(1044, { title: 'ส่งออกผลแล็บเป็น PDF พร้อมลายเซ็น', summary: 'แพทย์ต้องการส่งผลให้ผู้ป่วยทางอีเมล', requestType: 'feature', priority: 'normal', state: 'ready', source: 'meeting', requesters: [{ id: rid(8003), name: 'นพ.ธนา วงศ์ใหญ่', role: 'original' }], filedBy: { id: IDS.me, name: 'วิภา ทองดี' }, createdAt: ago(30) }),
-  base(1040, { title: 'แจ้งเตือนค่าวิกฤตทาง LINE ถึงแพทย์เวร', summary: 'จากการทบทวนโค้ดของรันเนอร์', requestType: 'change', priority: 'high', state: 'new', source: 'agent', requesters: [{ id: IDS.me, name: 'วิภา ทองดี', role: 'original' }], createdAt: ago(50) }),
+  base(1047, {
+    title: 'หน้าผลแล็บโหลดช้าตอนเช้า', summary: 'ช่วง 07:00–09:00 เปิดหน้าผลแล็บใช้เวลาเกิน 20 วินาที', requestType: 'bug', priority: 'normal', state: 'new', source: 'chat',
+    requesters: [{ id: rid(8001), name: 'ประเสริฐ มั่นคง', role: 'original' }, { id: rid(8005), name: 'กมล ใจดี', role: 'me_too' }], createdAt: ago(1),
+    stateNote: 'อาจซ้ำกับคำขอหรืองานที่มีอยู่แล้ว (คล้ายกับ: เปิดหน้าผลแล็บช้ามาก)',
+    messages: [{ id: rid(9103), kind: 'me_too', text: 'หอ 5 ก็เปิดหน้าผลแล็บช้าเหมือนกันค่ะ ช่วงเช้า', authorId: rid(8005), authorName: 'กมล ใจดี', createdAt: ago(0.5) }] as never,
+    aiSuggestion: ai({ type: 'bug', labelIds: [lid(4)], newLabel: { th: 'ช่วงเวลาเร่งด่วน', en: 'Peak hours' }, impact: 3, urgency: 3, workflow: 'bug-fix', confidence: 'high', reasons: { impact: 'กระทบทุกหอช่วงตรวจเยี่ยมตอนเช้า', urgency: 'เกิดทุกวัน ส่งผลต่อการดูแลผู้ป่วย', labels: 'เกี่ยวกับความเร็วของหน้าจอ' } }),
+    links: [
+      { id: rid(9201), kind: 'possible_duplicate', score: 0.91, method: 'embedding', aiVerdict: 'same', reason: 'ทั้งสองเรื่องคือหน้าผลแล็บช้าช่วงเช้า', target: { kind: 'request', id: rid(1039), number: 1039, title: 'เปิดหน้าผลแล็บช้ามาก', state: 'triaging', projectId: IDS.project } },
+      { id: rid(9202), kind: 'similar', score: 0.81, method: 'embedding', aiVerdict: 'related', reason: 'งานปรับฐานข้อมูลที่อาจแก้ปัญหานี้ด้วย', target: { kind: 'work_item', id: IDS.item, number: null, title: 'ปรับดัชนีตารางผลแล็บ', state: 'active', projectId: IDS.project } },
+    ],
+  }),
+  base(1045, { title: 'ขอสิทธิ์ดูผลแล็บสำหรับเภสัชกรคลินิก', summary: 'เภสัชกร 4 คนต้องดูค่าการทำงานของไตก่อนจ่ายยา', requestType: 'access', state: 'needs_info', labelIds: [lid(2)], impact: 2, urgency: 3, priority: 'high', source: 'telegram', requesters: [{ id: rid(8002), name: 'อรทัย ศรีสวัสดิ์', role: 'original' }], createdAt: ago(20) }),
+  base(1044, { title: 'ส่งออกผลแล็บเป็น PDF พร้อมลายเซ็น', summary: 'แพทย์ต้องการส่งผลให้ผู้ป่วยทางอีเมล', requestType: 'feature', priority: 'urgent', state: 'ready', source: 'meeting', labelIds: [lid(1)], impact: 1, urgency: 2, priorityOverride: { note: 'ผู้อำนวยการขอให้ทันการประชุมคณะกรรมการ', byName: 'วิภา ทองดี', at: ago(10) }, requesters: [{ id: rid(8003), name: 'นพ.ธนา วงศ์ใหญ่', role: 'original' }], filedBy: { id: IDS.me, name: 'วิภา ทองดี' }, createdAt: ago(30) }),
+  base(1040, { title: 'แจ้งเตือนค่าวิกฤตทาง LINE ถึงแพทย์เวร', summary: 'จากการทบทวนโค้ดของรันเนอร์', requestType: 'change', priority: 'high', state: 'new', source: 'agent', aiSuggestion: ai({ type: 'change', labelIds: [lid(2)], impact: 3, urgency: 1, confidence: 'medium', reasons: { impact: 'ค่าวิกฤตเกี่ยวกับความปลอดภัยของผู้ป่วย' } }), requesters: [{ id: IDS.me, name: 'วิภา ทองดี', role: 'original' }], createdAt: ago(50) }),
   base(1038, { title: 'ปรับสีกราฟแนวโน้มให้อ่านง่ายขึ้น', summary: 'คำขอเดิมที่ค้างก่อนเปิดกล่องคำขอ', requestType: 'small-change', priority: 'low', state: 'triaging', source: 'migrated', requesters: [{ id: rid(8004), name: 'มาลี จันทร์งาม', role: 'original' }], createdAt: ago(98) }),
 ]
 
@@ -49,7 +74,8 @@ export const inbox: RequestInbox = {
   requests,
   canTriage: true,
   canDecide: true,
-  triage: { enabled: true },
+  triage: { enabled: true, alwaysReview: ['access'], maxWaiting: 8 },
+  labels,
   counts: { new: 2, triaging: 2, needs_info: 1, ready: 1, deferred: 2, parked: 1 } as never,
 }
 
@@ -91,6 +117,11 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/me\/answers$/, () => []],
   [/^\/me\/actions$/, () => []],
   [/^\/projects$/, () => [{ id: IDS.project, name: PROJECT, status: 'active' }]],
+  // Phase B (1.109.0): labels and the department's thresholds.
+  [/^\/projects\/[^/]+\/request-labels$/, (_m, method) => (method === 'GET' ? labels.filter(l => l.projectId) : undefined)],
+  [/^\/request-labels$/, () => labels.filter(l => !l.projectId)],
+  [/^\/admin\/request-triage$/, () => ({ similarity: { likely: 0.88, similar: 0.78 } })],
+  [/^\/projects\/[^/]+\/streams$/, () => []],
 ]
 
 /** The mock API: answers from the sample data; anything else succeeds with nothing. */

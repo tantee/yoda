@@ -135,7 +135,7 @@ const stateLabel = computed(() => {
           :variant="c === card.choices[card.choices.length - 1] ? 'outlined' : 'tonal'"
           color="primary"
           rounded="pill"
-          :prepend-icon="c === card.choices[card.choices.length - 1] ? undefined : card.purpose === 'timesheet' ? 'mdi-clock-outline' : card.purpose === 'meeting' ? 'mdi-calendar-outline' : 'mdi-folder-outline'"
+          :prepend-icon="c === card.choices[card.choices.length - 1] ? undefined : card.purpose === 'timesheet' ? 'mdi-clock-outline' : card.purpose === 'meeting' ? 'mdi-calendar-outline' : card.purpose === 'me_too' ? 'mdi-account-multiple-plus-outline' : 'mdi-folder-outline'"
           :disabled="!latestQuestion || busy"
           data-testid="choice-button"
           @click="emit('answer', c)"

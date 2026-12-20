@@ -4,6 +4,46 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.109.0 — 2026-12-20
+
+**Request triage, phase B: the AI helps sort the inbox** ([design](docs/design/request-triage.md), section 15, as
+approved in #174). Migration `0117_request_triage_b` (two new tables, `pg_trgm`, embedding columns on requests and
+work items); no runner change. Phase C (routing, the requester's side and the reports) comes later.
+
+- **Labels.** A request carries up to eight labels, from the department (admins, **Admin** → **Request labels**) and
+  the project (its PM, **Members & settings** → **Triage rules and labels**): Thai and English names, eight colours,
+  archived instead of deleted. Labels go with the request to its work item (new `work_items.labels`), and into an
+  existing one when merged. Event `request.label_changed`.
+- **Impact × urgency.** Low, medium or high each; the priority follows from a fixed 3 × 3 matrix
+  (`matrixPriority`). With both set the priority is not edited by hand (`422 priority_from_matrix`); the PM pins a
+  priority with a note for the team, and a pinned one stays until unpinned.
+- **AI suggestions with agreement.** Job `request-suggest` asks the fast model, once per request, for its type,
+  labels (existing ones only; a missing one is offered as a new label), impact, urgency, workflow and stream, with
+  confidence and reasons (event `request.suggested`). Clinical projects and patient-safety labels raise impact by one
+  level. *Use all* (`POST /requests/:id/suggestion/accept`) or editing a field settles it as used or changed, and
+  conversion settles the rest; `GET /projects/:id/requests/agreement` reports agreement per field over 90 days. The
+  chat intake folds the same suggestion into its summary, so a request filed from the chat needs no second call.
+  Triagers see the suggestion and the links; other members do not.
+- **Possible duplicates with the AI check.** Requests are embedded when they arrive and work items every 30 minutes
+  (job `work-item-embed`), with the department's embedding model and against the AI budget. The ten nearest open
+  requests (project, shared space, unassigned), active work items and items done in the last 90 days are kept; the
+  five closest are checked by the fast model (*same*, *related*, *different*). Without an embedding model, or when the
+  budget refuses, titles are compared with `pg_trgm`. Thresholds are per department (**Admin** → **Request labels**;
+  likely 0.88, similar 0.78). *Not the same* dismisses a pair for good (`POST /request-links/:id/dismiss`, event
+  `request.link_dismissed`). "Do not send to AI" projects are never embedded, suggested or compared.
+- **The matrix view.** The Requests tab gains **Matrix** next to **List**: open requests in a 3 × 3 grid, dragged
+  between cells to set impact and urgency, a tray for those not placed, dashed tiles for the AI's unconfirmed
+  suggestion.
+- **Me too in the chat.** When the secretary's intake finds a likely match that has a request, it asks once whether it
+  is the same (a choice card); *Yes, join this request* adds the person as a requester (message kind `me_too`, event
+  `request.joined`) and ends the intake, and the request then shows on their **My requests** while its work is
+  active. *No, mine is different* goes on as usual. New chat tools `find_similar_requests` and `join_request`.
+- **Skip rules.** In auto-assign projects the AI no longer takes a request on itself when it may be a duplicate
+  (`possible_duplicate`), its category is one the PM always reviews (`triage_category`, project setting
+  `alwaysReview`), or the work waiting in the first step reaches the PM's limit (`triage_capacity`, `maxWaiting`),
+  besides the AI budget; the request waits in the inbox and says why.
+- Docs: the staff guide (English and Thai) and the admin guide.
+
 ## 1.105.0 — 2026-12-20
 
 **Add people from Admin → People, without the Keycloak admin console.** With the built-in Keycloak, the console
