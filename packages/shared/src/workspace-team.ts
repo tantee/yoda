@@ -105,3 +105,52 @@ export type WorkspaceCandidate = z.infer<typeof WorkspaceCandidate>
 
 /** People a chat message mentions (@): the owner or a teammate; each gets a notification (D11). */
 export const WORKSPACE_MENTIONS_MAX = 8
+
+// ---------------------------------------------------------------------------------------------------------------
+// 1.106.0: teammates on any task. A workspace's team is its task's team (one list).
+
+/**
+ * Why a task takes no teammates now (null: it does): `requester_task` (the requester's own task, outside the staff),
+ * `ai_task` (an AI draft, or a task an AI runner does; a person who takes it over may add them), `closed` (handed in,
+ * done, rejected or an older attempt), `archived` (the project is archived).
+ */
+export const TaskTeamBlocked = z.enum(['requester_task', 'ai_task', 'closed', 'archived'])
+export type TaskTeamBlocked = z.infer<typeof TaskTeamBlocked>
+
+/** `GET /tasks/:id/team`: the task's owner and teammates, and what the viewer may do. */
+export const TaskTeam = z.object({
+  owner: z.object({ personId: z.string().uuid(), name: z.string() }).nullable(),
+  members: z.array(WorkspaceTeammate),
+  /** The viewer may add and remove teammates (the owner, a PM of the project, an admin). */
+  canManage: z.boolean(),
+  /** The viewer may remove teammates even while the team takes nobody new (a closed step, an AI's task; #212 L1). */
+  canRemove: z.boolean().default(false),
+  blocked: TaskTeamBlocked.nullable(),
+  /** How the viewer stands: the owner (assignee), a teammate, or someone else. */
+  me: z.enum(['owner', 'teammate', 'other']),
+  max: z.number().int(),
+  /** The workspaces this team works in (the task's requirements or design workspace). */
+  workspaceIds: z.array(z.string().uuid()),
+})
+export type TaskTeam = z.infer<typeof TaskTeam>
+
+export const TaskTeammateInput = WorkspaceMemberInput
+export type TaskTeammateInput = WorkspaceMemberInput
+/** Change a teammate: `keep` a previous owner with no end, or change the part given to them (`note`, empty clears it). */
+export const TaskTeammatePatch = z.union([WorkspaceMemberAction, z.object({ note: z.string().trim().max(300) })])
+export type TaskTeammatePatch = z.infer<typeof TaskTeammatePatch>
+
+/** What the to-do list shows for a task the viewer is a teammate on ("ทำร่วมกับคนอื่น"). */
+export const TodoTeamInfo = z.object({
+  ownerId: z.string().uuid().nullable(),
+  ownerName: z.string().nullable(),
+  /** The part given to the viewer (the owner's note). */
+  note: z.string().nullable(),
+  addedByName: z.string().nullable(),
+  keptUntil: z.string().nullable(),
+  /** When the viewer last opened the task or its workspace (null: never). */
+  seenAt: z.string().nullable(),
+  /** Since then, by other people: events on the work item, workspace versions, and who made them. */
+  news: z.object({ events: z.number().int(), versions: z.number().int(), names: z.array(z.string()), lastAt: z.string().nullable() }),
+})
+export type TodoTeamInfo = z.infer<typeof TodoTeamInfo>

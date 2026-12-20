@@ -68,6 +68,9 @@ export async function projectsOfUnit(db: Conn, unitId: string): Promise<Set<stri
 /** The to-do list kept to rows of `keep`'s projects (a proposal without a project goes too). */
 export function todoOfProjects(todo: Todo, keep: Set<string>): Todo {
   const has = (id: string | null | undefined) => !!id && keep.has(id)
+  // 1.106.0's "working with others" rows and what is new on each (by task id).
+  const withOthers = todo.withOthers.filter((t) => has(t.projectId))
+  const keptTeam = new Set(withOthers.map((t) => t.id))
   return {
     tasks: todo.tasks.filter((t) => has(t.projectId)),
     confirmations: todo.confirmations.filter((t) => has(t.projectId)),
@@ -75,5 +78,7 @@ export function todoOfProjects(todo: Todo, keep: Set<string>): Todo {
     awaitingAdvance: todo.awaitingAdvance.filter((w) => has(w.projectId)),
     workItems: Object.fromEntries(Object.entries(todo.workItems).filter(([, w]) => has(w.projectId))),
     projectNames: Object.fromEntries(Object.entries(todo.projectNames).filter(([id]) => has(id))),
+    withOthers,
+    team: Object.fromEntries(Object.entries(todo.team).filter(([taskId]) => keptTeam.has(taskId))),
   }
 }

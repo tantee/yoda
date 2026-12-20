@@ -205,10 +205,12 @@ describe('the project owning unit', () => {
   })
 
   it('todoOfProjects drops proposals without a project', () => {
-    const todo: Todo = { tasks: [], confirmations: [], proposals: [{ projectId: null } as never, { projectId: 'p1' } as never], awaitingAdvance: [], workItems: {}, projectNames: { p1: 'a', p2: 'b' } }
+    const todo: Todo = { tasks: [], confirmations: [], proposals: [{ projectId: null } as never, { projectId: 'p1' } as never], awaitingAdvance: [], workItems: {}, projectNames: { p1: 'a', p2: 'b' }, withOthers: [{ id: 't1', projectId: 'p2' } as never], team: { t1: {} as never } }
     const kept = todoOfProjects(todo, new Set(['p1']))
     expect(kept.proposals).toHaveLength(1)
     expect(kept.projectNames).toEqual({ p1: 'a' })
+    expect(kept.withOthers).toEqual([])
+    expect(kept.team).toEqual({})
   })
 
   it('the 0118 backfill sets a unit only when every PM has a staff record in the same open unit', async () => {
