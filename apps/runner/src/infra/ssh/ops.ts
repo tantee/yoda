@@ -5,6 +5,7 @@ import {
   configPathProblem,
   newConfigDirectiveProblem,
   OPS_BACKUP_DIR,
+  OPS_BACKUP_KEEP_DAYS,
   OPS_OUTPUT_MAX,
   OPS_REBOOT_WAIT_MINUTES,
   canonicalJson,
@@ -583,6 +584,20 @@ async function rollbackFiles(x: HostCtx): Promise<StepOutcome> {
 /** The plan hash, as core computes it (sha256 of the canonical JSON). */
 export const planHash = (plan: ResolvedPlan) => sha256(canonicalJson(plan))
 
+/** A run's folder name under the backup folder: the run's id, or `check-<plan id>` for a dry run. */
+const BACKUP_NAME = '????????-????-????-????-????????????'
+
+/**
+ * Removes this host's run folders under the backup folder older than `OPS_BACKUP_KEEP_DAYS` (review of #214, L5): file
+ * backups, database dumps and guard scripts of old runs. Only folders named like a run; a failure changes nothing else.
+ */
+export async function pruneBackups(x: HostCtx): Promise<void> {
+  const d = shQuote(OPS_BACKUP_DIR)
+  await x
+    .root(`[ -d ${d} ] && [ ! -L ${d} ] || exit 0; find ${d} -mindepth 1 -maxdepth 1 -type d \\( -name '${BACKUP_NAME}' -o -name 'check-${BACKUP_NAME}' \\) -mtime +${OPS_BACKUP_KEEP_DAYS - 1} -exec rm -rf -- {} + 2>/dev/null; exit 0`, 300_000)
+    .catch(() => undefined)
+}
+
 /** Why this runner refuses the whole job, or null: the hash, the catalogue's own rules (checked again here). */
 export function opsJobProblem(job: OpsJob): string | null {
   if (planHash(job.plan) !== job.planHash) return 'the plan does not match its hash'
@@ -668,6 +683,7 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       }
     }
     try {
+      if (mode === 'run') await pruneBackups(x)
       if (mode === 'run' && job.plan.verify.some((c) => c.kind === 'no-new-failed-units')) x.failedBefore = await failedUnits(x)
       const steps = job.plan.steps.filter((s) => stepHosts(s, job.plan.targets).includes(h.assetId))
       let failure: string | null = null

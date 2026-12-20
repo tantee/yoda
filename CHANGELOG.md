@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.107.1 — 2026-12-20
+
+**Server operations: the phase 3 re-review lows.** No migration. Infra runners 1.107.0 still run every plan; update them
+for the guard and backup changes.
+
+- **The lock-out guard never stops a revert halfway (R1).** Cancelling the guard stops only its timer. The revert
+  script marks its start and its end; a cancel that meets a running revert waits for it (up to 90 s) and reports the
+  change put back, or that the revert has not finished (check the host), never "applied".
+- **A pause survives a late claim (R2).** A run paused while its batch waited for a runner, and then taken after the
+  window closed, stays paused; "ไปต่อ" runs that batch, not the next. A run waiting for its window may be paused too.
+- **Nits.** Config that loads code (`init_by_lua_block` after another directive on the line, or a quoted directive
+  name) is flagged as the server reads it, statement by statement; with no window ahead at the claim the run stops with
+  `no_window_ahead` and its hosts are not counted as failed; a `compose.pull` followed by a `compose.up` without pinned
+  images needs the dump of a stack with data too (O10), on core and on the runner.
+- **Old backups go (L5).** A run removes the host's run folders under `/var/backups/yoda` older than 14 days (file
+  backups, dumps, guard scripts); dump notes say how long they are kept.
+- **Left:** removing Yoda's Proxmox snapshots (the runner's client may only create them); a fresh look at the facts
+  when a windowed plan's dry run is days old, and a batch time derived from the steps (L6).
+
 ## 1.107.0 — 2026-12-20
 
 **Server operations over SSH, phase 3: production and shared servers, compose, storage, the lock-out guard and

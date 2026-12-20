@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { findSecret } from './infra.js'
-import { blockEdit, configDirectiveProblem, configPathProblem, newConfigDirectiveProblem } from './web-config.js'
+import { blockEdit, configDirectiveProblem, configPathProblem, configStatements, newConfigDirectiveProblem, webFlavor, type WebFlavor } from './web-config.js'
 import {
   ContainerPath,
   DicomAeTitle,
@@ -62,6 +62,11 @@ export const OPS_REBOOT_WAIT_MINUTES = 10
 export const OPS_JOB_STALE_MINUTES = 60
 /** Where the runner keeps backups on the host (O10): never in core. */
 export const OPS_BACKUP_DIR = '/var/backups/yoda'
+/**
+ * How long a run's folder there (file backups, dumps, the guard's script) is kept: removed by the next run on the host
+ * after this many days (review of #214, L5). Dumps of a patient-data host's database hold patient data.
+ */
+export const OPS_BACKUP_KEEP_DAYS = 14
 /** The largest file a `file.write` may carry, and the largest block a `file.edit` may insert. */
 export const OPS_FILE_MAX = 64 * 1024
 export const OPS_BLOCK_MAX = 16 * 1024
@@ -400,7 +405,17 @@ export const writeRoot = (p: string): (typeof OPS_WRITE_ROOTS)[number] | null =>
  * approvers see it (security review of #214, M1). The dry run never runs a server test on new files at all.
  */
 const CONFIG_RUNS_CODE = /^\s*(load_module|perl\w*|\w*by_lua\w*|lua\w*|js_\w+|exec|ssl_engine|ssl[-_]provider|LoadModule|LoadFile|<?Perl\w*|<?Lua\w*|SSLCryptoDevice|SSLPassPhraseDialog|external-check)\b/im
-export const configLoadsCode = (text: string): boolean => CONFIG_RUNS_CODE.test(text)
+const CODE_DIRECTIVE = /^(load_module|perl\w*|\w*by_lua\w*|lua\w*|js_\w+|exec|ssl_engine|ssl[-_]provider\w*|LoadModule|LoadFile|<?Perl\w*|<?Lua\w*|SSLCryptoDevice|SSLPassPhraseDialog|external-check)$/i
+/**
+ * Whether config loads or runs code: line by line, and statement by statement as the server reads it (a directive after
+ * another on the same line, a quoted directive name: re-review of #214, N1), for the path's server or every server.
+ */
+export function configLoadsCode(text: string, path = ''): boolean {
+  if (CONFIG_RUNS_CODE.test(text)) return true
+  const one = webFlavor(path)
+  const flavors: WebFlavor[] = one ? [one] : ['nginx', 'caddy', 'apache', 'haproxy']
+  return flavors.some((f) => configStatements(text, f).some((words) => CODE_DIRECTIVE.test(words[0] ?? '')))
+}
 
 // The config line filter (re-review of #210, N1; tokenizer and the file as it ends up: re-review 2, R1 and R2) lives in
 // web-config.ts.
@@ -727,7 +742,7 @@ export function stepRisk(s: OpsStep, hosts: readonly OpsHostContext[], targets: 
   if (s.kind === 'file.write' || s.kind === 'file.edit') {
     const root = writeRoot(s.params.path)
     if (root && root.risk === 'high') raise('high', root.why)
-    if (CONFIG_RUNS_CODE.test(s.kind === 'file.write' ? s.params.content : s.params.block)) raise('high', 'config_loads_code')
+    if (configLoadsCode(s.kind === 'file.write' ? s.params.content : s.params.block, s.params.path)) raise('high', 'config_loads_code')
   }
   if (s.raiseRisk) raise(s.raiseRisk, 'raised_by_ai')
   return { stepId: s.id, risk, reasons }
