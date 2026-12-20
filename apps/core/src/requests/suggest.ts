@@ -1,5 +1,5 @@
 import { RequestAiSuggestion, type IntakeTriage, type LocalizedText, type RequestLabel } from '@yoda/shared'
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
 import type { Db, Tx } from '../db/client.js'
@@ -10,7 +10,7 @@ import { recordEvent, runWork, type WorkDeps } from '../work/context.js'
 import { projectWorkflows } from '../workflow/select.js'
 import { sharedSpaceId } from '../projects/shared-space.js'
 import { labelsFor } from './labels.js'
-import { embedOne, refreshLinks, UNDECIDED_STATES } from './similar.js'
+import { embedOne, fenced, refreshLinks, UNDECIDED_STATES } from './similar.js'
 
 /**
  * The AI's triage of a request (request triage phase B, §6–§7, §14.5): its category, labels (existing ones only; a new
@@ -139,7 +139,7 @@ export async function suggestFor(ai: Pick<AiGateway, 'generateObject'>, projectI
       job: 'fast',
       billing: projectId ? { projectId } : { department: true },
       system: SUGGEST_SYSTEM,
-      prompt: [triageChoicesText(o), '', `Category given by the source: ${r.requestType ?? 'none'}.`, `Request:\n<<<\n${r.title}\n\n${r.summary.slice(0, 6000)}\n>>>`].join('\n'),
+      prompt: [triageChoicesText(o), '', `Category given by the source: ${r.requestType ?? 'none'}.`, `Request:\n${fenced(`${r.title}\n\n${r.summary.slice(0, 6000)}`)}`].join('\n'),
       schema: AiTriageAnswer,
       maxOutputTokens: 1500,
     })
@@ -156,10 +156,12 @@ export async function suggestFor(ai: Pick<AiGateway, 'generateObject'>, projectI
  */
 export async function runRequestSuggest(deps: WorkDeps & { ai: Pick<AiGateway, 'embed' | 'generateObject'> }, run: JobRun): Promise<void> {
   const { db, ai } = deps
+  // An unassigned request's inbox is the shared space: its "do not send to AI" counts (security review of #219, L3).
+  const shared = await sharedSpaceId(db)
   const [r] = await db
     .select({ id: requests.id, projectId: requests.projectId, title: requests.title, summary: requests.summary, requestType: requests.requestType, state: requests.state, aiSuggestion: requests.aiSuggestion, workingText: requests.workingText, noAi: projects.noAi })
     .from(requests)
-    .leftJoin(projects, eq(projects.id, requests.projectId))
+    .leftJoin(projects, eq(projects.id, shared ? sql`coalesce(${requests.projectId}, ${shared}::uuid)` : requests.projectId))
     .where(eq(requests.id, run.id))
   if (!r || !(UNDECIDED_STATES as readonly string[]).includes(r.state)) return
   // "Do not send to AI": no model reads it; the title alone finds similar requests.

@@ -17,6 +17,7 @@ import { canSeeProject, getMyRequests, getWorkItemDetail, listTemplates, listWor
 import {
   applyButtonAnswer,
   applyMeTooAnswer,
+  isMeTooJoin,
   draftOf,
   intakeCatalog,
   intakeWorkflows,
@@ -466,7 +467,8 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     dirty,
     asked: false,
     cards: [],
-    meTooJoin: meToo.join,
+    // M3: this turn's own message is the join button's label (an earlier press does not carry over).
+    meTooJoin: meToo.join && isMeTooJoin(text),
   }
   return { turn, status: draft ? await intakeStatus(db, me, draft, catalog) : null }
 }

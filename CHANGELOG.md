@@ -26,18 +26,23 @@ work items); no runner change. Phase C (routing, the requester's side and the re
   Triagers see the suggestion and the links; other members do not.
 - **Possible duplicates with the AI check.** Requests are embedded when they arrive and work items every 30 minutes
   (job `work-item-embed`), with the department's embedding model and against the AI budget. The ten nearest open
-  requests (project, shared space, unassigned), active work items and items done in the last 90 days are kept; the
-  five closest are checked by the fast model (*same*, *related*, *different*). Without an embedding model, or when the
+  requests of the request's own inbox (an unassigned request: the shared space's), that project's active work items
+  and items done in the last 90 days are kept; the five closest are checked by the fast model (*same*, *related*, *different*). Without an embedding model, or when the
   budget refuses, titles are compared with `pg_trgm`. Thresholds are per department (**Admin** → **Request labels**;
   likely 0.88, similar 0.78). *Not the same* dismisses a pair for good (`POST /request-links/:id/dismiss`, event
-  `request.link_dismissed`). "Do not send to AI" projects are never embedded, suggested or compared.
+  `request.link_dismissed`). A triager sees only the links whose target they may read. "Do not send to AI" projects
+  (and, for unassigned requests, the shared space) are never embedded, suggested or compared, and turning it on drops
+  the embeddings, working summaries and suggestions already made. A work item edited is embedded again; sensitive
+  Tester defects never are.
 - **The matrix view.** The Requests tab gains **Matrix** next to **List**: open requests in a 3 × 3 grid, dragged
   between cells to set impact and urgency, a tray for those not placed, dashed tiles for the AI's unconfirmed
   suggestion.
-- **Me too in the chat.** When the secretary's intake finds a likely match that has a request, it asks once whether it
-  is the same (a choice card); *Yes, join this request* adds the person as a requester (message kind `me_too`, event
-  `request.joined`) and ends the intake, and the request then shows on their **My requests** while its work is
-  active. *No, mine is different* goes on as usual. New chat tools `find_similar_requests` and `join_request`.
+- **Me too in the chat.** When the secretary's intake finds a likely match in the project it files into (a request the
+  team took up, or active work made from a request; never unassigned or shared-space requests), it asks once whether it
+  is the same (a choice card; not when filing for someone else). Only the button press *Yes, join this request* joins:
+  the person becomes a requester (message kind `me_too`, event `request.joined`), the intake ends, and the request
+  shows on their **My requests** while its work is active. *No, mine is different* goes on as usual. New chat tools
+  `find_similar_requests` (it returns a title only when likely the same) and `join_request`.
 - **Skip rules.** In auto-assign projects the AI no longer takes a request on itself when it may be a duplicate
   (`possible_duplicate`), its category is one the PM always reviews (`triage_category`, project setting
   `alwaysReview`), or the work waiting in the first step reaches the PM's limit (`triage_capacity`, `maxWaiting`),

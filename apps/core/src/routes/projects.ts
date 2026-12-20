@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { forbidden, HttpError, invalidState, lastPm, notStaff, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
+import { forgetProjectAi } from '../requests/similar.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
 import { moveWorkItems } from '../projects/move.js'
@@ -434,6 +435,7 @@ export function projectRoutes(app: FastifyInstance): void {
       }
       if (Object.keys(set).length > 0) await tx.update(projects).set(set).where(eq(projects.id, id))
       if (before?.noAi && patch.noAi === false) await resumeProjectAi(ctx, id)
+      if (before && !before.noAi && patch.noAi === true) await forgetProjectAi(tx, id)
       const detail = await loadDetail(tx, id)
       if (!detail) throw notFound()
       // The caller manages the project (admin or PM), so the detail keeps the deep model; warnings only on a new one.

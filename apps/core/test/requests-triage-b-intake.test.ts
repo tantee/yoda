@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { aiCalls, intakeSessions, requestMessages, requestRequesters, requests, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
+import { sharedSpaceId } from '../src/projects/shared-space.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
@@ -151,6 +152,8 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     const res = await call(dev, 'POST', `/projects/${p}/requests`, { title: 'พิมพ์ใบสั่งยาไม่ได้', summary: 'หน้าพิมพ์ขาว' })
     expect(res.statusCode).toBe(201)
     await jobs.drain()
+    // Taken up by the team (B1: a request still new carries its requester's own words and is never offered).
+    expect((await call(pm, 'PATCH', `/requests/${res.json().requestId}`, { impact: 1 })).statusCode).toBe(200)
     return { p, requestId: res.json().requestId }
   }
 
@@ -191,8 +194,40 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     expect((await thread(nurse, c.id)).at(-1)!.actions).toEqual([{ type: 'link', label: 'ร่วมคำขอแล้ว: พิมพ์ใบสั่งยาไม่ได้', to: '/requests' }])
     // Only the team's title and the plain state; no second request was filed.
     const mine = (await call(nurse, 'GET', '/me/requests/open')).json() as MyOpenRequest[]
-    expect(mine).toEqual([expect.objectContaining({ id: requestId, title: 'พิมพ์ใบสั่งยาไม่ได้', state: 'received', canWithdraw: true })])
+    expect(mine).toEqual([expect.objectContaining({ id: requestId, title: 'พิมพ์ใบสั่งยาไม่ได้', state: 'considering', canWithdraw: true })])
     expect(await db.select().from(requests).where(eq(requests.source, 'chat'))).toHaveLength(0)
+  })
+
+  it('B1: never a request still new, an unassigned one or the shared space\'s; a title reaches the model only when likely the same', async () => {
+    const p = await autoProject()
+    expect((await call(dev, 'POST', `/projects/${p}/requests`, { title: 'พิมพ์ใบสั่งยาไม่ได้', summary: 'ของคุณเดฟ' })).statusCode).toBe(201)
+    await jobs.drain()
+    const db = await testDb()
+    const shared = await sharedSpaceId(db)
+    await db.insert(requests).values([
+      { title: 'พิมพ์ใบสั่งยาไม่ได้', summary: 'ไม่ระบุโครงการ', source: 'chat', projectId: null, state: 'triaging' },
+      ...(shared ? [{ title: 'พิมพ์ใบสั่งยาไม่ได้', summary: 'งานส่วนกลาง', source: 'chat', projectId: shared, state: 'triaging' }] : []),
+    ])
+    const c = await personal(nurse)
+    play(update(p), { toolCalls: [{ name: 'find_similar_requests', input: { title: 'พิมพ์ใบสั่งยาไม่ได้', description: 'หน้าพิมพ์ขาว' } }] }, summary(), { text: 'สรุปแล้วครับ' })
+    await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
+    expect((await thread(nurse, c.id)).at(-1)!.actions).toEqual([expect.objectContaining({ type: 'intake_summary' })])
+    expect(JSON.stringify(model.doStreamCalls.flatMap((x) => x.prompt.filter((m) => m.role === 'tool')))).toContain('"found":null')
+    const [s] = await db.select().from(intakeSessions).where(eq(intakeSessions.conversationId, c.id))
+    expect(s!.triage).toMatchObject({ similar: null, meToo: null })
+  })
+
+  it('M3: only the join button joins; text asking for it does not, even after the offer', async () => {
+    const { p, requestId } = await withOpenRequest()
+    const c = await personal(nurse)
+    play(update(p), summary(), { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' })
+    await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
+    play({ toolCalls: [{ name: 'join_request', input: {} }] }, { text: 'ok' })
+    await say(nurse, c.id, 'ช่วยร่วมคำขอให้หน่อย')
+    const db = await testDb()
+    expect(await db.select().from(requestRequesters).where(and(eq(requestRequesters.requestId, requestId), eq(requestRequesters.personId, nurse.id)))).toHaveLength(0)
+    expect(JSON.stringify(model.doStreamCalls.at(-1)!.prompt.filter((m) => m.role === 'tool'))).toContain('has not pressed the join button')
+    expect((await intake(nurse, c.id))!.state).toBe('collecting')
   })
 
   it('join_request refuses when nothing was offered (the model cannot join a request on its own)', async () => {

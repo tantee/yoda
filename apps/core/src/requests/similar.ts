@@ -59,17 +59,23 @@ export type Candidate = {
 const vectorLiteral = (v: number[]) => `[${v.join(',')}]`
 
 /**
- * Where candidates come from: requests of the project, of the shared space and with no project; work items of the
- * project (the shared space's for a request with none).
+ * Where candidates come from: a project's request looks in its own inbox and work items only; an unassigned or shared
+ * space request in the shared space's inbox (the unassigned requests and the shared space's) and its work items
+ * (security review of #219, M1: never another inbox than the request's own).
  */
-async function scope(db: Conn, projectId: string | null): Promise<{ requestsWhere: ReturnType<typeof sql>; itemProject: string | null }> {
+async function scope(db: Conn, projectId: string | null): Promise<{ requestsWhere: ReturnType<typeof sql>; itemProject: string | null; shared: string | null }> {
   const shared = await sharedSpaceId(db)
-  const ids = [...new Set([projectId, shared].filter((x): x is string => !!x))]
-  const requestsWhere = ids.length
-    ? sql`(${requests.projectId} is null or ${requests.projectId} in (${sql.join(ids.map((i) => sql`${i}::uuid`), sql`, `)}))`
-    : sql`${requests.projectId} is null`
-  return { requestsWhere, itemProject: projectId ?? shared }
+  if (projectId && projectId !== shared) return { requestsWhere: sql`${requests.projectId} = ${projectId}::uuid`, itemProject: projectId, shared }
+  const requestsWhere = shared ? sql`(${requests.projectId} is null or ${requests.projectId} = ${shared}::uuid)` : sql`${requests.projectId} is null`
+  return { requestsWhere, itemProject: shared, shared }
 }
+
+/**
+ * §8.2 for the chat (security review of #219, B1): only requests a triager has taken up (their title is the team's, not
+ * another requester's words) and active work made from a request; never `new` ones, never done work.
+ */
+export const TRIAGED_STATES = ['triaging', 'ready', 'deferred', 'parked'] as const
+type Narrow = { intake?: boolean }
 
 const itemOpen = sql`(${workItems.state} = 'active' or (${workItems.state} = 'done' and ${workItems.updatedAt} > now() - make_interval(days => ${DONE_DAYS})))`
 /**
@@ -78,11 +84,17 @@ const itemOpen = sql`(${workItems.state} = 'active' or (${workItems.state} = 'do
  */
 const notSensitive = sql`not exists (select 1 from ${defectReports} where ${defectReports.workItemId} = ${workItems.id} and ${defectReports.sensitive})`
 const requestOpen = sql`${requests.state} in (${sql.join(UNDECIDED_STATES.map((s) => sql`${s}`), sql`, `)})`
+const requestTriaged = sql`${requests.state} in (${sql.join(TRIAGED_STATES.map((s) => sql`${s}`), sql`, `)})`
+const itemJoinable = sql`(${workItems.state} = 'active' and ${workItems.requestId} is not null)`
+const reqStates = (n: Narrow) => (n.intake ? requestTriaged : requestOpen)
+const itemStates = (n: Narrow) => (n.intake ? itemJoinable : itemOpen)
 
 /** The nearest candidates by cosine similarity to `vector` (1 = the same direction). */
-export async function nearestByVector(db: Conn, input: { projectId: string | null; vector: number[]; excludeRequestId?: string | null; excludeWorkItemId?: string | null }): Promise<Candidate[]> {
-  const { requestsWhere, itemProject } = await scope(db, input.projectId)
+export async function nearestByVector(db: Conn, input: { projectId: string | null; vector: number[]; excludeRequestId?: string | null; excludeWorkItemId?: string | null } & Narrow): Promise<Candidate[]> {
+  const { requestsWhere, itemProject, shared } = await scope(db, input.projectId)
   const v = vectorLiteral(input.vector)
+  // An unassigned request's inbox is the shared space: its "do not send to AI" counts (security review of #219, L3).
+  const inbox = shared ? sql`coalesce(${requests.projectId}, ${shared}::uuid)` : sql`${requests.projectId}`
   const reqRows = await db
     .select({
       id: requests.id,
@@ -94,8 +106,8 @@ export async function nearestByVector(db: Conn, input: { projectId: string | nul
       score: sql<number>`1 - (${requests.embedding} <=> ${v}::vector)`,
     })
     .from(requests)
-    .leftJoin(projects, eq(projects.id, requests.projectId))
-    .where(and(requestsWhere, requestOpen, sql`${requests.embedding} is not null`, sql`coalesce(${projects.noAi}, false) = false`, input.excludeRequestId ? sql`${requests.id} <> ${input.excludeRequestId}` : undefined))
+    .leftJoin(projects, eq(projects.id, inbox))
+    .where(and(requestsWhere, reqStates(input), sql`${requests.embedding} is not null`, sql`coalesce(${projects.noAi}, false) = false`, input.excludeRequestId ? sql`${requests.id} <> ${input.excludeRequestId}` : undefined))
     .orderBy(sql`${requests.embedding} <=> ${v}::vector`)
     .limit(NEAREST)
   const itemRows = itemProject
@@ -111,7 +123,7 @@ export async function nearestByVector(db: Conn, input: { projectId: string | nul
         })
         .from(workItems)
         .innerJoin(projects, eq(projects.id, workItems.projectId))
-        .where(and(eq(workItems.projectId, itemProject), itemOpen, notSensitive, isNull(workItems.parentId), sql`${workItems.embedding} is not null`, eq(projects.noAi, false), input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
+        .where(and(eq(workItems.projectId, itemProject), itemStates(input), notSensitive, isNull(workItems.parentId), sql`${workItems.embedding} is not null`, eq(projects.noAi, false), input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
         .orderBy(sql`${workItems.embedding} <=> ${v}::vector`)
         .limit(NEAREST)
     : []
@@ -122,21 +134,21 @@ export async function nearestByVector(db: Conn, input: { projectId: string | nul
 }
 
 /** §8.1 fallback: the nearest by title alone (trigram similarity), labelled "matched by title". */
-export async function nearestByTitle(db: Conn, input: { projectId: string | null; title: string; excludeRequestId?: string | null; excludeWorkItemId?: string | null }): Promise<Candidate[]> {
+export async function nearestByTitle(db: Conn, input: { projectId: string | null; title: string; excludeRequestId?: string | null; excludeWorkItemId?: string | null } & Narrow): Promise<Candidate[]> {
   const title = input.title.trim()
   if (!title) return []
   const { requestsWhere, itemProject } = await scope(db, input.projectId)
   const reqRows = await db
     .select({ id: requests.id, number: requests.number, title: requests.title, state: requests.state, projectId: requests.projectId, score: sql<number>`similarity(${requests.title}, ${title}::text)` })
     .from(requests)
-    .where(and(requestsWhere, requestOpen, sql`similarity(${requests.title}, ${title}::text) >= ${TITLE_SIMILAR}`, input.excludeRequestId ? sql`${requests.id} <> ${input.excludeRequestId}` : undefined))
+    .where(and(requestsWhere, reqStates(input), sql`similarity(${requests.title}, ${title}::text) >= ${TITLE_SIMILAR}`, input.excludeRequestId ? sql`${requests.id} <> ${input.excludeRequestId}` : undefined))
     .orderBy(sql`similarity(${requests.title}, ${title}::text) desc`)
     .limit(NEAREST)
   const itemRows = itemProject
     ? await db
         .select({ id: workItems.id, requestId: workItems.requestId, title: workItems.title, state: workItems.state, projectId: workItems.projectId, score: sql<number>`similarity(${workItems.title}, ${title}::text)` })
         .from(workItems)
-        .where(and(eq(workItems.projectId, itemProject), itemOpen, notSensitive, isNull(workItems.parentId), sql`similarity(${workItems.title}, ${title}::text) >= ${TITLE_SIMILAR}`, input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
+        .where(and(eq(workItems.projectId, itemProject), itemStates(input), notSensitive, isNull(workItems.parentId), sql`similarity(${workItems.title}, ${title}::text) >= ${TITLE_SIMILAR}`, input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
         .orderBy(sql`similarity(${workItems.title}, ${title}::text) desc`)
         .limit(NEAREST)
     : []
@@ -161,12 +173,25 @@ export async function embedOne(ai: Pick<AiGateway, 'embed'>, projectId: string |
   if (!t) return null
   try {
     const out = await ai.embed({ feature, projectId, texts: [t] })
-    return out?.[0] ?? null
+    const v = out?.[0] ?? null
+    if (v && v.length !== EMBED_DIM) {
+      console.warn(`${feature}: the embedding model gives ${v.length} dimensions, not ${EMBED_DIM}; matching titles only`)
+      return null
+    }
+    return v
   } catch (err) {
     if (!(err instanceof AiRefused)) console.warn(`${feature}: embedding failed, matching titles only: ${errorSummary(err)}`)
     return null
   }
 }
+
+/** A text fenced as data: its own `<<<` and `>>>` are removed, so it cannot close its block (security review of #219, L7). */
+export function fenced(text: string): string {
+  return `<<<\n${text.replace(/<{3,}|>{3,}/g, ' ')}\n>>>`
+}
+
+/** The embedding column's size (migration 0117); a model of another size is skipped, not written. */
+export const EMBED_DIM = 1024
 
 const AiCheck = z.object({
   pairs: z.array(z.object({ n: z.number().int(), verdict: z.enum(['same', 'related', 'different']), reason: z.string().max(400) })).max(AI_CHECKED),
@@ -184,8 +209,8 @@ const CHECK_SYSTEM = [
 export async function aiCheck(ai: Pick<AiGateway, 'generateObject'>, projectId: string | null, text: string, cands: Candidate[]): Promise<Map<string, { verdict: 'same' | 'related' | 'different'; reason: string }> | null> {
   if (!cands.length) return new Map()
   const prompt = [
-    `New request:\n<<<\n${text.slice(0, CHECK_CHARS * 2)}\n>>>`,
-    ...cands.map((c, i) => `${i + 1}. ${c.kind === 'request' ? 'Request' : 'Work item'}:\n<<<\n${c.text.slice(0, CHECK_CHARS)}\n>>>`),
+    `New request:\n${fenced(text.slice(0, CHECK_CHARS * 2))}`,
+    ...cands.map((c, i) => `${i + 1}. ${c.kind === 'request' ? 'Request' : 'Work item'}:\n${fenced(c.text.slice(0, CHECK_CHARS))}`),
   ].join('\n\n')
   try {
     const { object } = await ai.generateObject({
@@ -249,8 +274,15 @@ export async function refreshLinks(db: Db, ai: Ai | null, r: { id: string; proje
   return shown
 }
 
-/** The shown links of requests (not dismissed, not `different`), newest score first, with their targets. */
-export async function linksOf(db: Conn, requestIds: string[]): Promise<Map<string, RequestLink[]>> {
+/** Whether the reader may see a link's target (its inbox, or its work item's project). */
+export type LinkTargetVisible = (t: { kind: 'request' | 'work_item'; projectId: string | null; requestType: string | null }) => Promise<boolean>
+
+/**
+ * The shown links of requests (not dismissed, not `different`), newest score first, with their targets. Only targets
+ * the reader may see are returned, checked when read (security review of #219, M1: a QC or BA of the source project,
+ * or a target moved since).
+ */
+export async function linksOf(db: Conn, requestIds: string[], visible: LinkTargetVisible): Promise<Map<string, RequestLink[]>> {
   const out = new Map<string, RequestLink[]>()
   if (!requestIds.length) return out
   const rows = await db
@@ -260,6 +292,7 @@ export async function linksOf(db: Conn, requestIds: string[]): Promise<Map<strin
       reqTitle: sql<string | null>`tr.title`,
       reqState: sql<string | null>`tr.state`,
       reqProject: sql<string | null>`tr.project_id`,
+      reqType: sql<string | null>`tr.request_type`,
       itemTitle: sql<string | null>`tw.title`,
       itemState: sql<string | null>`tw.state`,
       itemProject: sql<string | null>`tw.project_id`,
@@ -269,8 +302,13 @@ export async function linksOf(db: Conn, requestIds: string[]): Promise<Map<strin
     .leftJoin(sql`work_items tw`, sql`tw.id = ${requestLinks.targetWorkItemId}`)
     .where(and(inArray(requestLinks.requestId, requestIds), isNull(requestLinks.dismissedAt), sql`${requestLinks.aiVerdict} is distinct from 'different'`))
     .orderBy(sql`${requestLinks.score} desc`)
+  const seen = new Map<string, boolean>()
   for (const x of rows) {
     const isReq = !!x.l.targetRequestId
+    const t = { kind: isReq ? ('request' as const) : ('work_item' as const), projectId: isReq ? x.reqProject : x.itemProject, requestType: isReq ? x.reqType : null }
+    const key = `${t.kind}:${t.projectId}:${t.requestType}`
+    if (!seen.has(key)) seen.set(key, await visible(t))
+    if (!seen.get(key)) continue
     const link = RequestLink.parse({
       id: x.l.id,
       kind: x.l.kind,
@@ -307,21 +345,22 @@ export async function dismissLink(ctx: WorkCtx, me: Me, linkId: string, canTriag
 }
 
 /**
- * §8.2: the closest open request or active work item to what a person is asking for in the chat, for the me-too
- * question and the `possible_duplicate` skip rule. Never in a "do not send to AI" project; `vector` null matches
- * titles only. Done work items are not offered (only open requests and active work).
+ * §8.2: the closest request or active work item to what a person is asking for in the chat, for the me-too question and
+ * the `possible_duplicate` skip rule. Security review of #219, B1: only in the project the intake files into (no project,
+ * or the shared space: no search), only requests a triager took up and active work made from a request, never another
+ * inbox. Never in a "do not send to AI" project; `vector` null matches titles only.
  */
 export async function closestForIntake(db: Db, ai: Ai, input: { projectId: string | null; title: string; text: string }): Promise<IntakeSimilar | null> {
-  if (input.projectId) {
-    const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
-    if (!p || p.noAi) return null
-  }
+  if (!input.projectId) return null
+  if (input.projectId === (await sharedSpaceId(db))) return null
+  const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
+  if (!p || p.noAi) return null
   const s = await similaritySettings(db)
   const vector = await embedOne(ai, input.projectId, input.text, 'request-similar')
-  const cands = (vector ? await nearestByVector(db, { projectId: input.projectId, vector }) : await nearestByTitle(db, { projectId: input.projectId, title: input.title }))
-    .filter((c) => c.kind === 'request' || c.state === 'active')
-    .filter((c) => c.score >= thresholds(c.method, s).similar)
-  const top = cands[0]
+  let cands = vector ? await nearestByVector(db, { projectId: input.projectId, vector, intake: true }) : []
+  // The embedding failed or found nothing near: the title still may (L5).
+  if (!cands.some((c) => c.score >= thresholds(c.method, s).similar)) cands = await nearestByTitle(db, { projectId: input.projectId, title: input.title, intake: true })
+  const top = cands.filter((c) => c.score >= thresholds(c.method, s).similar)[0]
   if (!top) return null
   const plainState = top.kind === 'request' ? myRequestState(top.state as RequestState) : 'started'
   return { kind: top.kind, id: top.id, requestId: top.requestId, title: top.title, plainState, score: Math.round(top.score * 1000) / 1000, method: top.method, likely: top.score >= thresholds(top.method, s).likely }
@@ -362,6 +401,11 @@ export async function embedWorkItems(deps: { db: Db; ai: Pick<AiGateway, 'embed'
       for (const [k, item] of items.entries()) {
         const v = vectors[k]
         if (!v) continue
+        // N1: a model of another size would fail the update and be retried every run; stop instead.
+        if (v.length !== EMBED_DIM) {
+          console.warn(`work-item-embed: the embedding model gives ${v.length} dimensions, not ${EMBED_DIM}; nothing embedded`)
+          return done
+        }
         await deps.db.update(workItems).set({ embedding: v, embeddedAt: new Date() }).where(and(eq(workItems.id, item.id), isNull(workItems.embeddedAt)))
         done++
         progress = true
@@ -370,4 +414,16 @@ export async function embedWorkItems(deps: { db: Db; ai: Pick<AiGateway, 'embed'
     if (!progress && !skip.size) break
   }
   return done
+}
+
+/**
+ * A project turned "do not send to AI" (security review of #219, L4): what AI made of its requests and work items (the
+ * embeddings, the working summaries, the suggestions) is dropped, so it does not outlive the owner's decision. The
+ * shared space's covers the unassigned requests too.
+ */
+export async function forgetProjectAi(db: Conn, projectId: string): Promise<void> {
+  const shared = await sharedSpaceId(db)
+  const ofProject = projectId === shared ? sql`(${requests.projectId} = ${projectId}::uuid or ${requests.projectId} is null)` : sql`${requests.projectId} = ${projectId}::uuid`
+  await db.update(requests).set({ embedding: null, embeddedAt: null, workingText: null, aiSuggestion: null }).where(ofProject)
+  await db.update(workItems).set({ embedding: null, embeddedAt: null }).where(eq(workItems.projectId, projectId))
 }

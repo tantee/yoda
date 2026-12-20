@@ -1403,8 +1403,9 @@ the team can add. Requests from clinical projects, or with a patient-safety labe
 all** takes the whole suggestion; editing a field yourself counts as *Changed by the team*. Yoda keeps how often the
 team agreed with the AI, per field, for the last 90 days. A project with AI off gets no suggestion.
 
-**Possible duplicates.** Yoda compares each new request with the open requests of the project, the shared space and
-unassigned ones, and with active work items and work done in the last 90 days. Close matches are checked by the AI and
+**Possible duplicates.** Yoda compares each new request with the open requests of its own inbox (an unassigned
+request with the shared space's), and with that project's active work items and work done in the last 90 days. You
+see only matches you could open yourself. Close matches are checked by the AI and
 listed under **Possible duplicates and similar**, with the AI's verdict; a request with a likely duplicate is marked
 in the list. **Not the same** hides a pair for good. Without an embedding model Yoda matches by title only (*Matched by
 title*). Admins set how alike two requests must be in **Admin** → **Request labels**.
@@ -1415,15 +1416,19 @@ not confirmed yet.
 
 ![The matrix view: open requests by impact and urgency](../images/triage-matrix.webp)
 
-**Me too.** When someone asks the AI secretary for something that already has an open request (or a work item in
-progress), the secretary asks whether it is the same. **Yes, join this request** adds them as a requester of that
+**Me too.** When someone asks the AI secretary for something that a request in the same project already covers (one
+the team has taken up, or a work item in progress made from a request), the secretary asks whether it is the same. It
+names only that request's title and plain state, never who asked; unassigned and shared-space requests are never
+offered, and someone filing for another person is not asked.
+The person joins only by pressing the button. **Yes, join this request** adds them as a requester of that
 request instead of filing a new one, and they follow it on **My requests**; the team sees *… has the same request* in
 the request's history. **No, mine is different** files theirs as usual.
 
 **When the AI may skip triage.** In a project set to auto-assign, the AI takes some requests on itself. A request still
 waits in the inbox when it may be a duplicate, when its category is one the PM chose under **Categories I always
 review**, when more work waits to start than **Most work waiting to start**, or when the AI budget is nearly used. The
-request shows why it waited.
+request shows why it waited. These rules decide what the team sees first; they are not an access control, since the
+category and the description come from the requester.
 
 ![Triage rules and the project's labels](../images/triage-settings.webp)
 

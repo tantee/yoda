@@ -38,6 +38,7 @@ import { isSharedSpace, sharedSpaceId } from '../projects/shared-space.js'
 import { linkIntakeUploads } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { createWorkItem, isPmOrAdmin, lockItem, memberRoles } from '../work/engine.js'
+import { canSeeProject } from '../work/queries.js'
 import { settleChoice } from '../workflow/select.js'
 
 /**
@@ -279,7 +280,7 @@ async function notifyRequesters(ctx: WorkCtx, r: RequestRow, title: string, body
 // Reading
 
 /** `notes`: whether a row's team note (stateNote) is shown: it is for the people who triage that request. */
-async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => boolean): Promise<InboxRequest[]> {
+async function toInbox(db: Conn, me: Me, rows: RequestRow[], notes: (r: RequestRow) => boolean): Promise<InboxRequest[]> {
   if (!rows.length) return []
   const ids = rows.map((r) => r.id)
   const reqs = await db
@@ -305,7 +306,10 @@ async function toInbox(db: Conn, rows: RequestRow[], notes: (r: RequestRow) => b
   const pinners = [...new Set(rows.flatMap((r) => (r.priorityOverride?.by ? [r.priorityOverride.by] : [])))]
   const pinnedBy = pinners.length ? await db.select({ id: people.id, name: people.displayName }).from(people).where(inArray(people.id, pinners)) : []
   // The AI's view and the possible duplicates are for the people who triage (never a requester's, D10).
-  const links = await linksOf(db, rows.filter((r) => notes(r)).map((r) => r.id))
+  // Only targets the reader may read themselves (security review of #219, M1).
+  const links = await linksOf(db, rows.filter((r) => notes(r)).map((r) => r.id), async (t) =>
+    t.kind === 'request' ? (await requestAccess(db, me, t.projectId, t.requestType)).see : !!t.projectId && me.isStaff && (await canSeeProject(db, me, t.projectId)),
+  )
   return rows.map((r) =>
     InboxRequest.parse({
       id: r.id,
@@ -394,7 +398,7 @@ export async function listInbox(db: Db, me: Me, projectId: string, filter: Reque
   const canTriage = access.triage || qc
   const triagesRow = (r: RequestRow) => access.triage || (qc && (r.requestType === 'bug' || r.requestType === 'defect'))
   return {
-    requests: await toInbox(db, rows, triagesRow),
+    requests: await toInbox(db, me, rows, triagesRow),
     canTriage,
     canDecide: access.decide,
     triage: ProjectTriage.parse(project.triage ?? {}),
@@ -431,7 +435,7 @@ export async function getInboxRequest(db: Conn, me: Me, id: string): Promise<Inb
   const [row] = await db.select().from(requests).where(eq(requests.id, id))
   const access = row ? await requestAccess(db, me, row.projectId, row.requestType) : NONE
   if (!row || !access.see) throw notFound()
-  return (await toInbox(db, [row], () => access.triage))[0]!
+  return (await toInbox(db, me, [row], () => access.triage))[0]!
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -487,7 +491,8 @@ export async function patchRequest(ctx: WorkCtx, me: Me, id: string, patch: Requ
   await requireAccess(ctx.tx, me, r, 'triage')
   if (!UNDECIDED.includes(r.state)) throw invalidState()
   // §7: pinning the priority by hand is the PM's (the people who decide).
-  if (patch.priorityOverride !== undefined) await requireAccess(ctx.tx, me, r, 'decide')
+  // A priority on a pinned request is the pin's (security review of #219, M2): a BA's would show under the PM's name.
+  if (patch.priorityOverride !== undefined || (patch.priority !== undefined && r.priorityOverride)) await requireAccess(ctx.tx, me, r, 'decide')
   const set: Partial<typeof requests.$inferInsert> = { updatedAt: new Date() }
   if (patch.title !== undefined) set.title = patch.title
   if (patch.summary !== undefined) set.summary = patch.summary

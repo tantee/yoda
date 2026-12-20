@@ -60,4 +60,15 @@ CREATE INDEX "work_items_embedding_hnsw_idx" ON "work_items" USING hnsw ("embedd
 CREATE INDEX "work_items_title_trgm_idx" ON "work_items" USING gin ("title" gin_trgm_ops);--> statement-breakpoint
 ALTER TABLE "request_messages" ADD CONSTRAINT "request_messages_kind_check" CHECK ("request_messages"."kind" in ('question', 'answer', 'me_too'));--> statement-breakpoint
 ALTER TABLE "requests" ADD CONSTRAINT "requests_impact_check" CHECK ("requests"."impact" is null or "requests"."impact" between 1 and 3);--> statement-breakpoint
-ALTER TABLE "requests" ADD CONSTRAINT "requests_urgency_check" CHECK ("requests"."urgency" is null or "requests"."urgency" between 1 and 3);
+ALTER TABLE "requests" ADD CONSTRAINT "requests_urgency_check" CHECK ("requests"."urgency" is null or "requests"."urgency" between 1 and 3);--> statement-breakpoint
+-- A work item's embedding is of its title and description: an edit of either drops it, and the work-item-embed job
+-- embeds it again (security review of #219, N2).
+CREATE FUNCTION work_items_embedding_stale() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.title IS DISTINCT FROM OLD.title OR NEW.description IS DISTINCT FROM OLD.description THEN
+    NEW.embedding := NULL;
+    NEW.embedded_at := NULL;
+  END IF;
+  RETURN NEW;
+END $$;--> statement-breakpoint
+CREATE TRIGGER work_items_embedding_stale BEFORE UPDATE OF title, description ON "work_items" FOR EACH ROW EXECUTE FUNCTION work_items_embedding_stale();
