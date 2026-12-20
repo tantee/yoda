@@ -1589,7 +1589,9 @@ their project, can **Withdraw** it.
 **Shared knowledge.** A PM sets who outside the project reads a knowledge entry, from the chip in the knowledge reader:
 **Not shared** (members only, the default), **Shared with linked projects** (members and assistants of projects with an
 active relation), or **Shared department-wide** (all staff). An entry marked "do not send to AI" never reaches another
-project's assistant.
+project's assistant. Since 1.112.1, when someone other than a PM saves new text in a shared entry (an edit, or an AI
+version they accept), the new version stays in the project until a PM shares it again; the PMs are told. Another
+project's shared knowledge is marked as another team's text wherever Yoda's AI reads it.
 
 **In chat.** Ask "nuxt-commons FormDate รองรับ disabledDates ไหม". The assistant reads that project's published surface
 (`project_surface`) and answers with its source (file and version, release, or knowledge title). It reads contract files

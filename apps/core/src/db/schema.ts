@@ -4532,7 +4532,7 @@ export const chatRepoReads = pgTable(
     path: text('path').notNull().default(''),
     query: text('query'),
     bytes: integer('bytes').notNull().default(0),
-    /** `ok`, `refused` (secret-like file, too large, limits), `not_found` or `failed`. */
+    /** `ok`, `refused` (secret-like file, too large, limits), `not_found` or `failed`; 1.112.1: `reserved` while a person's surface read runs. */
     outcome: text('outcome').notNull(),
     redactions: integer('redactions').notNull().default(0),
     /** 1.112.0: a read of another project's published surface: the project it was read for (null: a person on the page). */

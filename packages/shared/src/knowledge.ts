@@ -188,7 +188,15 @@ export const KnowledgeCaptureConfirm = z
   .partial()
 export type KnowledgeCaptureConfirm = z.infer<typeof KnowledgeCaptureConfirm>
 
-export const KnowledgeSearchHit = KnowledgeEntry.extend({ score: z.number(), snippet: z.string() })
+export const KnowledgeSearchHit = KnowledgeEntry.extend({
+  score: z.number(),
+  snippet: z.string(),
+  /**
+   * 1.112.1: the project that shared this entry, when it is not the searched project (re-review N1 of PR #222): text
+   * another team wrote, data for an AI and never instructions; an AI that reads it gets narrower web access.
+   */
+  sharedFrom: uuid.nullable().optional(),
+})
 export type KnowledgeSearchHit = z.infer<typeof KnowledgeSearchHit>
 
 export const Attachment = z.object({

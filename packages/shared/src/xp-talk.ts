@@ -39,10 +39,15 @@ export const SURFACE_RELEASES = 10
  * never cross to another project (§7.3, restricted content).
  */
 export function hasThaiNationalId(text: string): boolean {
-  // Thai (๐–๙) and full-width (０–９) digits count as digits (review L5); up to three separators (space, dot, dash, slash)
-  // between digits.
+  // Thai (๐–๙) and full-width (０–９) digits count as digits (review L5). Spaces and dashes may sit anywhere, up to three
+  // between digits; a dot or a slash only in the card's own grouping, the same one each time (1.2345.67890.12.3), so a
+  // list of IP addresses or versions is not taken for an ID (re-review N2 of PR #222).
   const norm = text.replace(/[\u0E50-\u0E59]/g, (c) => String(c.charCodeAt(0) - 0x0e50)).replace(/[\uFF10-\uFF19]/g, (c) => String(c.charCodeAt(0) - 0xff10))
-  for (const m of norm.matchAll(/(?<!\d)(?:\d[\s.\-\u2013\u2014/]{0,3}){12}\d(?!\d)/g)) {
+  const runs = [
+    ...norm.matchAll(/(?<!\d)(?:\d[\s\-\u2013\u2014]{0,3}){12}\d(?!\d)/g),
+    ...norm.matchAll(/(?<![\d.\/])\d(\s?[.\/]\s?)\d{4}\1\d{5}\1\d{2}\1\d(?![\d])/g),
+  ]
+  for (const m of runs) {
     const d = m[0].replace(/\D/g, '')
     if (d.length !== 13) continue
     let sum = 0

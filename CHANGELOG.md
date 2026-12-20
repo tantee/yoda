@@ -4,6 +4,31 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.112.1 — 2026-12-21
+
+**Work across projects: the phase C re-review lows.** No migration. Runners need no update.
+
+- **Another project's shared knowledge is marked for every AI path (N1).** A knowledge search hit that another project
+  shared carries `sharedFrom` (the project that shared it), so the assistant, light agent tasks, agentic steps, runner
+  agent tasks and code runs' context packs all mark it as another team's text, data only. Once a light agent task, a
+  step or a runner agent task reads one (in its brief or from a search), its `fetch_url` reads only pages its own
+  searches returned, as the assistant's already did. A runner agent task counts as having read one unless this core
+  built its context pack without any (after a restart it only refuses more).
+- **Sharing is the PM's call for every new text (N1).** A new confirmed version of a shared entry written by anyone but
+  the project's PM or an admin (a member's edit, an AI version a member accepted) stays in the project until a PM
+  shares it again; the PMs are told. A PM's own edit stays shared.
+- **IP address lists are no longer taken for ID numbers (N2).** Spaces and dashes may still sit anywhere between the
+  13 digits; a dot or a slash counts only in the card's own grouping (1.2345.67890.12.3), the same one each time. When
+  an AI or system version of a shared entry holds an ID number and stops being shared, the PMs are told.
+- **The repository fence carries a random value.** Repository content for the assistant and agentic steps sits between
+  markers with a random value per read (`untrusted-<value>`), like another team's text, so the content cannot close it.
+- **Nits.** A person's contract-file reads are counted and recorded under one lock per person, so parallel requests
+  never pass the 30-a-minute and 400-a-day limit (the read's row is reserved first and filled in when it ends); the
+  AI or system unshare has a test.
+- **Left:** `related` sharing still reaches a relation that became active without B's review when B is open to
+  consumers (L6, documented); a project that never set up its surface still shows type declarations and schema files to
+  people by default, with no notice to its PM.
+
 ## 1.112.0 — 2026-12-21
 
 **Work across projects, phase C: cross talk** ([design](docs/design/2026-12-19-cross-project.md) §7, §8.2–8.3, §14).

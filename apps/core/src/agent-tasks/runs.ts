@@ -24,7 +24,8 @@ import type { Tx } from '../db/client.js'
 import { agentRuns, agentTasks, aiCalls, codeHostConnections, discussions, people, projectMembers, projectRepos, projects, runnerSettings, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { currentEntries, fence, SYSTEM_ME, type RunCode } from '../knowledge/context-pack.js'
-import { searchKnowledge } from '../knowledge/search.js'
+import { SHARED_FROM_NOTE, searchKnowledge } from '../knowledge/search.js'
+import { runPackBuilt, runReadForeign } from './foreign.js'
 import { lockProject } from '../projects/access.js'
 import { asOwner, leaseFrom, nowOf, requireAnyLiveRun, type RunnerCtx, type RunnerDeps } from '../runners/claims.js'
 import { previousAttempts } from '../runners/handover.js'
@@ -422,6 +423,7 @@ export async function getAgentContextPack(
   const { task: a } = await liveAgentRun(deps, rc, runId)
   if (!(await canSeeProject(deps.db, rc.owner, a.projectId))) throw notFound()
   const brief = await agentBrief(deps, a, { light: false, owner: rc.owner, runId })
+  runPackBuilt(runId, brief.foreign)
   const repos = await reposOf(deps.db, a.repoIds)
   const inputs = await inputFiles(deps.db, a)
   const stepFiles = await agentTaskFiles(deps.db, a)
@@ -479,7 +481,7 @@ export async function agentBrief(
   a: AgentTaskRow,
   /** `runId`: the runner run reading it (its earlier runs are handed over); none for a light run. */
   opts: { light: boolean; owner?: Me; runId?: string },
-): Promise<{ text: string; web: boolean }> {
+): Promise<{ text: string; web: boolean; foreign: boolean }> {
   const [project] = await deps.db.select().from(projects).where(eq(projects.id, a.projectId))
   if (!project) throw notFound()
   if (project.noAi) throw invalidState('no_ai')
@@ -639,10 +641,14 @@ export async function agentBrief(
   const hits = await searchKnowledge(deps.db, SYSTEM_ME, { query: a.goal.slice(0, 400), projectId: a.projectId, limit: 6, forAi: true }, deps.ai)
   if (hits.length) {
     lines.push('# Related knowledge', '')
-    for (const h of hits) lines.push(`### ${h.status === 'draft' ? '[UNVERIFIED DRAFT] ' : ''}${h.title.replace(/\s+/g, ' ')}`, '', fence([...h.body].slice(0, 3000).join('')), '')
+    for (const h of hits) {
+      // Another project's shared entry (re-review N1 of PR #222): said so, and the run's web reads narrow.
+      const from = h.sharedFrom ? `[${SHARED_FROM_NOTE}] ` : ''
+      lines.push(`### ${from}${h.status === 'draft' ? '[UNVERIFIED DRAFT] ' : ''}${h.title.replace(/\s+/g, ' ')}`, '', fence([...h.body].slice(0, 3000).join('')), '')
+    }
   }
   const text = [...lines.join('\n')].slice(0, opts.light ? LIGHT_CONTEXT_CHARS : 60_000).join('')
-  return { text, web }
+  return { text, web, foreign: hits.some((h) => !!h.sharedFrom) }
 }
 
 /**
@@ -713,7 +719,10 @@ export async function agentProjectContext(deps: RunnerDeps, rc: RunnerCtx, input
 /** `search_knowledge` for an agent run: its project and department-wide knowledge, never "do not send to AI". */
 export async function agentSearch(deps: RunnerWorkDeps, rc: RunnerCtx, input: SearchInput): Promise<KnowledgeSearchHit[]> {
   const { task } = await liveAgentRun(deps, rc, input.runId)
-  return searchKnowledge(deps.db, rc.owner, { query: input.query, workItemId: input.workItemId, limit: input.limit, projectId: task.projectId, forAi: true }, deps.ai)
+  const hits = await searchKnowledge(deps.db, rc.owner, { query: input.query, workItemId: input.workItemId, limit: input.limit, projectId: task.projectId, forAi: true }, deps.ai)
+  // Another project's shared entry (re-review N1 of PR #222): the hit carries `sharedFrom`, and the run's web narrows.
+  if (hits.some((h) => h.sharedFrom)) runReadForeign(input.runId)
+  return hits
 }
 
 /** Has the run passed its task's timeout plus the grace? */

@@ -22,6 +22,7 @@ import type { Db, Tx } from '../db/client.js'
 import { attachments, knowledgeCaptures, knowledgeChunks, knowledgeEntries, people, projectMembers, projects, workItems } from '../db/schema.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import type { JobRun } from '../jobs/queue.js'
+import { notify } from '../notifications/service.js'
 import { canSeeProject } from '../work/queries.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { chunkText } from './chunk.js'
@@ -470,9 +471,17 @@ async function insertNextVersion(
   if (isSharedMemory(old)) screenMemory(changes.title ?? old.title, changes.body ?? old.body)
   // A shared lineage keeps its share level (review M2): a version that adds patient data is refused to a person, and
   // stops being shared when the AI or the system writes it.
+  let unshared: 'restricted' | 'not_pm' | null = null
   if (old.share !== 'none' && restrictedReason(`${changes.title ?? old.title}\n${changes.body ?? old.body}`)) {
     if (ctx.actorKind === 'person') throw new HttpError(422, { error: 'invalid_state', reason: 'xp_restricted' })
     changes = { ...changes, share: 'none' }
+    unshared = 'restricted'
+  } else if (old.share !== 'none' && old.projectId && newSharedText(old, changes) && !(await sharesFor(ctx, old.projectId))) {
+    // D11 (re-review N1 of PR #222): sharing is the PM's call, for each text that leaves the project. A confirmed version
+    // with new text from anyone else (a member's edit, the AI's version a member accepted) stays in the project until
+    // a PM shares it again.
+    changes = { ...changes, share: 'none' }
+    unshared = 'not_pm'
   }
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, old.id))
   const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, checkedAt: _k, dueAt: _d, dueReason: _r, ...rest } = old
@@ -492,7 +501,50 @@ async function insertNextVersion(
   await recordKnowledgeEvent(ctx, event, row!)
   ctx.jobs.push({ name: 'embed-entry', id: row!.id })
   await queueIssueResync(ctx, row!)
+  if (unshared) await tellPmsUnshared(ctx, row!, unshared)
   return row!.id
+}
+
+/** Does the new version put text other projects have not read yet (a confirmed version with new or newly confirmed text)? */
+function newSharedText(old: EntryRow, changes: VersionChanges): boolean {
+  if ((changes.status ?? old.status) !== 'confirmed') return false
+  if (old.status !== 'confirmed') return true
+  return (changes.title !== undefined && changes.title !== old.title) || (changes.body !== undefined && changes.body !== old.body)
+}
+
+/** May the version's author keep it shared: a person who is an admin or a PM of the project. */
+async function sharesFor(ctx: WorkCtx, projectId: string): Promise<boolean> {
+  if (ctx.actorKind !== 'person' || !ctx.actorId) return false
+  const [p] = await ctx.tx.select({ isAdmin: people.isAdmin }).from(people).where(eq(people.id, ctx.actorId))
+  if (p?.isAdmin) return true
+  const [pm] = await ctx.tx
+    .select({ id: projectMembers.personId })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, ctx.actorId), sql`'PM' = any(${projectMembers.roles})`))
+  return !!pm
+}
+
+/** A shared entry stopped being shared by a new version (re-review N1/N2 of PR #222): its project's PMs are told. */
+async function tellPmsUnshared(ctx: WorkCtx, row: EntryRow, why: 'restricted' | 'not_pm'): Promise<void> {
+  if (!row.projectId) return
+  const pms = await ctx.tx
+    .select({ id: projectMembers.personId })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, row.projectId), sql`'PM' = any(${projectMembers.roles})`))
+  for (const { id } of pms) {
+    if (id === ctx.actorId) continue
+    await notify(ctx, {
+      personId: id,
+      kind: 'project_relation',
+      title:
+        why === 'restricted'
+          ? 'ความรู้ที่แชร์ถูกหยุดแชร์ เพราะฉบับใหม่มีข้อความคล้ายเลขบัตรประชาชน'
+          : 'ความรู้ที่แชร์มีฉบับใหม่ หยุดแชร์ไว้ก่อน รอ PM ตรวจและแชร์อีกครั้ง',
+      body: row.title.slice(0, 300),
+      link: `/projects/${row.projectId}/knowledge/${row.id}`,
+      dedupeKey: `knowledge-unshared:${row.lineageId}:${row.version}`,
+    })
+  }
 }
 
 /** A confirmed document / decision on a work item that already has GitLab issues refreshes their section. */

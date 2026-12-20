@@ -9,6 +9,7 @@ import type { OutboundPolicy } from '../settings/outbound.js'
 import { createWebLookup, type WebLookup } from '../web/lookup.js'
 import { fetchUrlOutput, webSearchOutput } from '../web/tools.js'
 import { webPolicy } from '../web/policy.js'
+import { runIsClean } from './foreign.js'
 import { liveAgentRun } from './runs.js'
 
 /**
@@ -68,7 +69,7 @@ async function runLookup(deps: AgentWebDeps, rc: RunnerCtx, runId: string): Prom
   if (!task.web || !deps.ai) throw invalidState('web_off')
   const policy = await webPolicy(deps.db, deps.config, { projectId: task.projectId })
   if (!policy.enabled) throw invalidState('web_off')
-  return createWebLookup(
+  const lookup = createWebLookup(
     { db: deps.db, ai: deps.ai, config: deps.config, outbound: deps.outbound, searchUrls: deps.searchUrls },
     {
       policy,
@@ -83,6 +84,8 @@ async function runLookup(deps: AgentWebDeps, rc: RunnerCtx, runId: string): Prom
       known: knownFor(run.id),
     },
   )
+  if (!runIsClean(run.id)) lookup.taint()
+  return lookup
 }
 
 export async function agentWebSearch(deps: AgentWebDeps, rc: RunnerCtx, input: WebSearchInput) {

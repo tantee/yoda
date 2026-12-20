@@ -10,7 +10,7 @@ import { HttpError } from '../auth/plugin.js'
 import { agentTasks } from '../db/schema.js'
 import { artifactOwner, storeArtifact } from './artifacts.js'
 import { SYSTEM_ME } from '../knowledge/context-pack.js'
-import { searchKnowledge } from '../knowledge/search.js'
+import { SHARED_FROM_NOTE, searchKnowledge } from '../knowledge/search.js'
 import { createEntry } from '../knowledge/service.js'
 import { webPolicy } from '../web/policy.js'
 import { createWebLookup } from '../web/lookup.js'
@@ -84,7 +84,15 @@ export async function runLightAgentTask(
         inputSchema: z.object({ query: z.string().trim().min(1).max(500) }),
         execute: async ({ query }) => {
           const hits = await searchKnowledge(deps.db, SYSTEM_ME, { query, projectId: started.projectId, forAi: true, limit: 8 }, deps.ai)
-          return hits.map((h) => ({ title: h.title, type: h.type, verified: h.status === 'confirmed', text: h.snippet }))
+          // Another project's shared entry (re-review N1 of PR #222): marked, and from now on the web reads only search results.
+          if (hits.some((h) => h.sharedFrom)) web?.taint()
+          return hits.map((h) => ({
+            title: h.title,
+            type: h.type,
+            verified: h.status === 'confirmed',
+            ...(h.sharedFrom ? { sharedByAnotherProject: SHARED_FROM_NOTE } : {}),
+            text: h.snippet,
+          }))
         },
       }),
     }
@@ -102,6 +110,7 @@ export async function runLightAgentTask(
         )
       : null
     if (web) Object.assign(tools, webTools(web))
+    if (brief.foreign) web?.taint()
     // A task that hands back knowledge (Research): new draft entries on its work item or project, for people to confirm.
     let written = 0
     if (started.outputs.includes('knowledge')) {

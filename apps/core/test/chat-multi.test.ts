@@ -240,7 +240,7 @@ describe('read-only repository tools', () => {
     expect(out).toContain('likely secrets: not readable')
     expect(out).toContain('QUEUE_LIMIT = 45')
     expect(out).not.toContain('hunter2-very-secret')
-    expect(out).toContain('untrusted repository content')
+    expect(out).toMatch(/untrusted-[0-9a-f]{16} repository content/)
     expect(out).toContain('src/queue.ts')
     expect(lastSystem()).toContain('Never claim you cannot read repositories')
     const audit = await (await testDb()).select().from(chatRepoReads).where(eq(chatRepoReads.projectId, p))

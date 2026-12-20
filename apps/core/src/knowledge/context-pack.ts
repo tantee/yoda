@@ -6,7 +6,7 @@ import { AiRefused, type AiGateway } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
 import { attachments, knowledgeEntries, projects, tasks, toolApprovals, workflowTemplates, workItems } from '../db/schema.js'
 import { tasksWithContext } from '../work/queries.js'
-import { searchKnowledge } from './search.js'
+import { SHARED_FROM_NOTE, searchKnowledge } from './search.js'
 import { notGitLabDraft } from './service.js'
 import { dueExpr, pendingVersion } from './due.js'
 import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
@@ -151,7 +151,13 @@ export async function buildContextPack(
     { query: `${title} ${t.title.en}`, projectId: t.projectId, limit: RELATED_LIMIT, forAi: true },
     deps.ai,
   )
-  const related = hits.filter((h) => !included.has(h.id)).map(toPackEntry)
+  // Another project's shared entry (re-review N1 of PR #222): its title says so.
+  const related = hits
+    .filter((h) => !included.has(h.id))
+    .map((h) => {
+      const e = toPackEntry(h)
+      return h.sharedFrom ? { ...e, title: `[${SHARED_FROM_NOTE}] ${e.title}` } : e
+    })
   const lists = [documents, decisions, progress, memory, related]
   const originals = await originalsForModel(db, t.projectId, lists.flat().map((e) => e.text))
   const [docs, decs, prog, mem, rel] = (() => {
