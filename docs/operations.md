@@ -2936,7 +2936,9 @@ Production and shared hosts must have one: a plan on them is refused with `no_ch
 on such hosts may be started at any time: outside the window the run is **queued** until the window opens, and core
 starts it then (the `runner-lease-sweep` job, every minute). The window is checked again when a runner takes the
 batch: a batch the runner takes after the window closed (it was offline, or too old for the plan) is not run but waits
-for the next opening. A batch that would end past the window's close (the
+for the next opening (a run paused meanwhile stays paused, and "ไปต่อ" runs that batch), and when the hosts' windows
+no longer meet at all the run stops with `no_window_ahead`, its hosts not counted as failed. A run waiting for its
+window may be paused too. A batch that would end past the window's close (the
 plan's `batchMinutes`, 30 by default) waits for the next opening (`window_closing`). A plan approved for a window
 expires at the end of its next window (within 7 days) instead of after 24 hours; a start whose window opens after that
 is refused (`window_after_expiry`: dry-run again nearer the window).
@@ -2962,12 +2964,15 @@ never `latest`, checks the new file with `docker compose config`, pulls, `up -d 
 `/srv` or `/data` into a service). Compose files live under `/srv` or `/opt`; a write keeps the file root's and backs it
 up first. With rollback `previous-images`, a `compose.up` that does not come back healthy puts the old file back,
 re-tags the image ids the services ran before and runs `up -d` again. **Before a compose upgrade of a stack with data**
-(a service running postgres, mysql, mariadb, mongo, redis, openldap…, from the host's latest containers facts) the plan
+(a service running postgres, mysql, mariadb, mongo, redis, openldap…, from the host's latest containers facts; an
+upgrade is a `compose.up` with pinned images, or one after a `compose.pull` of the same file) the plan
 must `db.dump` each such service first, and on a Proxmox VM `vm.snapshot` too; core refuses the plan otherwise
 (`dump_before_upgrade`, `snapshot_before_upgrade`, `compose_stack_not_in_facts`: gather the containers facts first), and
 the runner checks the running services again. `db.dump` runs the engine's dump inside the container (its own
 environment holds the password; nothing passes through the runner) into `/var/backups/yoda/<run>/<step>/` on the host,
-after checking there is room. **Backups never go to core.** `vm.snapshot` uses the runner's own Proxmox API token:
+after checking there is room. **Backups never go to core.** A run's folder there (file backups, dumps, the guard's
+script) is removed by the first run on the host after **14 days** (`OPS_BACKUP_KEEP_DAYS`; copy a dump elsewhere to keep
+it longer: on a patient-data host it holds patient data). Proxmox snapshots (`yoda_*`) are not removed by Yoda. `vm.snapshot` uses the runner's own Proxmox API token:
 
 ```json
 "infra": {
@@ -2999,7 +3004,10 @@ adds or deletes ufw rules (allow, deny, reject, limit; a port or range; from a n
 that would block the host's SSH port is refused, and enabling needs an allow for it. Both run under the guard: before
 the change the runner leaves a revert script on the host and arms it to run in 120 seconds (`systemd-run`, or a detached
 `sleep` without systemd); after the change it opens **new** SSH connections as the login and as root. Only when both
-work does it cancel the timer (three tries; when it cannot, the step fails, because the host will undo the change).
+work does it cancel the timer (three tries; when it cannot, the step fails, because the host will undo the change). The
+cancel stops only the timer, never a revert that already started: the revert script marks its start and its end, and a
+cancel that meets a running revert waits up to 90 seconds for it and reports the change put back (or, still running,
+asks you to check the host).
 Otherwise it waits for the timer and tries again: the step fails with "the lock-out guard
 put it back" when it can log in again, or the host ends **locked_out** (use the console) when it still cannot.
 

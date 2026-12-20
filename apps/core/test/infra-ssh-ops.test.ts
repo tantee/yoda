@@ -22,8 +22,8 @@ import {
 } from '../src/db/schema.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { cancelJobsUsing, claimSshJob, reportSshJob, sshJobActive } from '../src/infra/ssh/jobs.js'
-import { aiStepOutput, approvePlan, expireDuePlan, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startDueRuns, startRun, stopRun } from '../src/infra/ssh/ops.js'
-import { addWindow } from '../src/infra/ssh/ops-windows.js'
+import { aiStepOutput, approvePlan, expireDuePlan, pauseRun, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startDueRuns, startRun, stopRun } from '../src/infra/ssh/ops.js'
+import { addWindow, removeWindow } from '../src/infra/ssh/ops-windows.js'
 import { planView, runLog, runView } from '../src/infra/ssh/ops-views.js'
 import { confirmRunnerKey, createSite, importCredential, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -680,6 +680,60 @@ describe('phase 3: production and shared hosts (§8.3, O4)', () => {
     expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'ops_run')))[0]).toMatchObject({ status: 'cancelled', error: 'window_closed' })
   })
 
+  it('a pause survives a late claim, and a run waiting for its window can be paused (re-review of #214, R2)', async () => {
+    const w = windowAhead(3)
+    const { planId } = await approvedProd({ window: w })
+    await approveAs(ops2, planId, true)
+    await approveAs(pm, planId, true)
+    const runId = await as(ops, (ctx) => startRun(ctx, ops, planId))
+    expect(await startDueRuns(deps, w.opens)).toBe(1)
+    // Paused while the batch's job is still queued, then the runner takes it outside the window.
+    await as(ops, (ctx) => pauseRun(ctx, ops, runId))
+    expect((await runView(deps.db, ops, runId)).status).toBe('pausing')
+    expect(await claimSshJob(deps, runner)).toBeNull()
+    let r = await runView(deps.db, ops, runId)
+    expect(r.status).toBe('paused')
+    // The window comes round: a paused run is not started by the sweep.
+    expect(await startDueRuns(deps, new Date(w.opens.getTime() + 86_400_000))).toBe(0)
+    // "Continue" runs the batch that never ran (batch 1, not 2): outside the window it waits for it again.
+    await as(ops, (ctx) => resumeRun(ctx, ops, runId))
+    r = await runView(deps.db, ops, runId)
+    expect(r).toMatchObject({ status: 'queued', batchIndex: 0 })
+    // Paused while waiting for the window: paused at once, the same batch kept.
+    expect(r.can.pause).toBe(true)
+    await as(ops, (ctx) => pauseRun(ctx, ops, runId))
+    expect(await runView(deps.db, ops, runId)).toMatchObject({ status: 'paused', batchIndex: 0 })
+    expect(await startDueRuns(deps, new Date(w.opens.getTime() + 2 * 86_400_000))).toBe(0)
+    await as(ops, (ctx) => resumeRun(ctx, ops, runId))
+    expect(await runView(deps.db, ops, runId)).toMatchObject({ status: 'queued', batchIndex: 0 })
+  })
+
+  it('no window ahead at the claim: the run stops with that reason, its hosts not counted as failed (re-review N2)', async () => {
+    const bkk = new Date(Date.now() + 7 * 3_600_000)
+    if (bkk.getUTCHours() === 23 && bkk.getUTCMinutes() > 20) return // the all-day window would be closing
+    const envW = await as(admin, (ctx) => addWindow(ctx, admin, { environment: 'prod', days: allDays, start: '00:00', end: '23:59' }))
+    const tagW = await as(admin, (ctx) => addWindow(ctx, admin, { tag: 'group:pacs', days: allDays, start: '00:00', end: '23:59' }))
+    const a = await host('prod-web-01', { environment: 'prod' })
+    const b = await host('prod-pacs-01', { environment: 'prod' }, { tags: ['group:pacs'] })
+    await ranBefore([a, b])
+    const planId = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a, b])))
+    await dryRun(planId)
+    await approveAs(ops2, planId, true)
+    await approveAs(pm, planId, true)
+    const runId = await as(ops, (ctx) => startRun(ctx, ops, planId))
+    expect((await runView(deps.db, ops, runId)).status).toBe('running')
+    // The windows change before the runner takes the batch: the two hosts' windows never meet any more.
+    await as(admin, (ctx) => removeWindow(ctx, admin, envW))
+    await as(admin, (ctx) => removeWindow(ctx, admin, tagW))
+    await as(admin, (ctx) => addWindow(ctx, admin, { environment: 'prod', days: allDays, start: '01:00', end: '02:00' }))
+    await as(admin, (ctx) => addWindow(ctx, admin, { tag: 'group:pacs', days: allDays, start: '03:00', end: '04:00' }))
+    expect(await claimSshJob(deps, runner)).toBeNull()
+    const r = await runView(deps.db, ops, runId)
+    expect(r).toMatchObject({ status: 'stopped', error: 'no_window_ahead' })
+    expect(r.counts.failed).toBe(0)
+    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'ops_run')))[0]).toMatchObject({ status: 'cancelled', error: 'no_window_ahead' })
+  })
+
   it('a batch claimed inside the window goes to the runner', async () => {
     const bkk = new Date(Date.now() + 7 * 3_600_000)
     if (bkk.getUTCHours() === 23 && bkk.getUTCMinutes() > 20) return // the window would be closing
@@ -767,6 +821,9 @@ describe('phase 3: catalogue rules that need the host (O10, O15, maxFailPercent,
     })
     const reasons = (await refusedFor(ops, aptPlan([a], { steps: [up], verify: [] })))?.problems?.map((p) => p.reason)
     expect(reasons).toEqual(expect.arrayContaining(['dump_before_upgrade', 'snapshot_before_upgrade']))
+    // A pull, then an up without pinned images, is an upgrade too (re-review N3).
+    const pullUp = [step('pull', 'compose.pull', { file: '/srv/app/compose.yml' }), compose()]
+    expect((await refusedFor(ops, aptPlan([a], { steps: pullUp, verify: [] })))?.problems?.map((p) => p.reason)).toContain('dump_before_upgrade')
     const ok = await as(ops, (ctx) => proposePlan(ctx, ops, aptPlan([a], { steps: [step('snap', 'vm.snapshot'), step('dump', 'db.dump', { file: '/srv/app/compose.yml', service: 'db', engine: 'postgres' }), up], verify: [] })))
     const [row] = await deps.db.select().from(serverPlans).where(eq(serverPlans.id, ok))
     expect(row!.plan.vms).toEqual({ [a]: { node: 'pve1', vmid: 120, type: 'qemu' } })
