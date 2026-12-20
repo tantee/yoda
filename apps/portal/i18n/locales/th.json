@@ -1818,9 +1818,13 @@
     "detail": {
       "ai_low_confidence": "ข้อมูลที่ขาด: {detail}",
       "no_assignee": "บทบาท: {detail}",
-      "workflow_choice": "{detail}"
+      "workflow_choice": "{detail}",
+      "possible_duplicate": "คล้ายกับ: {detail}"
     },
-    "workflow_choice": "ขั้นตอนงานที่ AI เลือกต้องให้ผู้จัดการโครงการยืนยัน"
+    "workflow_choice": "ขั้นตอนงานที่ AI เลือกต้องให้ผู้จัดการโครงการยืนยัน",
+    "possible_duplicate": "อาจซ้ำกับคำขอหรืองานที่มีอยู่แล้ว",
+    "triage_category": "คำขอประเภทนี้ผู้จัดการโครงการขอพิจารณาเองทุกครั้ง",
+    "triage_capacity": "มีงานรอเริ่มในโครงการเกินจำนวนที่ผู้จัดการโครงการกำหนด"
   },
   "discussions": {
     "title": "ประเด็นหารือ",

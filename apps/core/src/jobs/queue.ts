@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'request-suggest' | 'work-item-embed'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -66,6 +66,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'relations-scan',
   'relations-weekly',
   'relations-refresh',
+  'request-suggest',
+  'work-item-embed',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -74,6 +76,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'topic-actions-overdue': '0 8 * * *',
   // Request triage (1.90): deferred requests whose date has come are back in the inbox.
   'request-deferred-due': '5 7 * * *',
+  // Request triage phase B (1.109): work items without an embedding yet, for the duplicate search.
+  'work-item-embed': '*/30 * * * *',
   'secretary-sweep': '*/15 * * * *',
   'runner-lease-sweep': '* * * * *',
   'weekly-summary': '0 8 * * 1',
@@ -196,6 +200,9 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'topic-knowledge': 'exclusive',
   'topic-actions-overdue': 'exclusive',
   'request-deferred-due': 'exclusive',
+  // Phase B: one suggestion run per request (= request id), and one embedding sweep at a time.
+  'request-suggest': 'exclusive',
+  'work-item-embed': 'exclusive',
   // One resume per step run at a time (= run id), and one retention sweep.
   'step-resume': 'exclusive',
   'step-log-retention': 'exclusive',
@@ -320,7 +327,7 @@ export class InlineJobQueue implements JobQueue {
    * Jobs the inline queue drops unless a test includes them: the chat's AI housekeeping after a reply (title and
    * rolling summary) is one more model call, which would shift every scripted model's answers.
    */
-  static readonly INLINE_OPT_IN: readonly JobName[] = ['chat-maintain', 'knowledge-capture', 'task-briefing', 'agenda-deck', 'topic-actions', 'topic-knowledge']
+  static readonly INLINE_OPT_IN: readonly JobName[] = ['request-suggest', 'chat-maintain', 'knowledge-capture', 'task-briefing', 'agenda-deck', 'topic-actions', 'topic-knowledge']
 
   async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void | boolean> {
     if (this.opts.ignore?.includes(name)) return

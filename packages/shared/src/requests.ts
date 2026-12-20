@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { ProjectTriage } from './projects.js'
-import { Priority } from './work.js'
+import { LocalizedText, Priority } from './work.js'
 
 const uuid = z.string().uuid()
 
@@ -46,7 +46,8 @@ export type RequestSourceRef = z.infer<typeof RequestSourceRef>
 export const RequestRequesterRole = z.enum(['original', 'merged', 'me_too', 'added'])
 export type RequestRequesterRole = z.infer<typeof RequestRequesterRole>
 
-export const RequestMessageKind = z.enum(['question', 'answer'])
+/** `me_too` (phase B): the words of a person who joined the request from the chat (§8.2). */
+export const RequestMessageKind = z.enum(['question', 'answer', 'me_too'])
 export type RequestMessageKind = z.infer<typeof RequestMessageKind>
 
 export const RequestMessage = z.object({
@@ -58,6 +59,112 @@ export const RequestMessage = z.object({
   createdAt: z.string(),
 })
 export type RequestMessage = z.infer<typeof RequestMessage>
+
+// ---------------------------------------------------------------------------------------------------------------
+// Phase B (1.109.0): labels, impact × urgency, the AI's suggestions, similar requests (§6–§8)
+
+/** §6: the eight muted theme colours a label may have. */
+export const LABEL_COLORS = ['slate', 'sage', 'teal', 'sky', 'indigo', 'plum', 'rose', 'sand'] as const
+export const LabelColor = z.enum(LABEL_COLORS)
+export type LabelColor = z.infer<typeof LabelColor>
+
+const labelName = z.object({ th: z.string().trim().min(1).max(40), en: z.string().trim().min(1).max(40) })
+
+/** A request label: a department label (`projectId` null, set by admins) or a project label (set by its PM). */
+export const RequestLabel = z.object({
+  id: uuid,
+  projectId: uuid.nullable(),
+  name: LocalizedText,
+  color: LabelColor,
+  archived: z.boolean(),
+})
+export type RequestLabel = z.infer<typeof RequestLabel>
+
+export const RequestLabelCreate = z.object({ name: labelName, color: LabelColor.default('slate') })
+export type RequestLabelCreate = z.infer<typeof RequestLabelCreate>
+export const RequestLabelPatch = z.object({ name: labelName, color: LabelColor, archived: z.boolean() }).partial()
+export type RequestLabelPatch = z.infer<typeof RequestLabelPatch>
+
+/** At most this many labels on one request. */
+export const MAX_REQUEST_LABELS = 8
+
+/** §7: impact and urgency, 1 (low) to 3 (high). */
+export const TriageLevel = z.number().int().min(1).max(3)
+export type TriageLevel = z.infer<typeof TriageLevel>
+
+/** §7: the priority the impact × urgency matrix gives (rows impact, columns urgency, both 1..3). */
+const MATRIX: Priority[][] = [
+  ['low', 'normal', 'normal'],
+  ['normal', 'normal', 'high'],
+  ['normal', 'high', 'urgent'],
+]
+export function matrixPriority(impact: number, urgency: number): Priority {
+  return MATRIX[Math.min(3, Math.max(1, impact)) - 1]![Math.min(3, Math.max(1, urgency)) - 1]!
+}
+
+/** The fields of a request the AI suggests, whose agreement with what people chose is counted (§7). */
+export const SUGGESTED_FIELDS = ['type', 'labels', 'impact', 'urgency', 'workflow', 'stream'] as const
+export const SuggestedField = z.enum(SUGGESTED_FIELDS)
+export type SuggestedField = z.infer<typeof SuggestedField>
+
+/**
+ * §7, §14.1 `requests.ai_suggestion`: what the AI suggested, kept apart from the request's own fields so they show as
+ * suggestions until a person confirms them and so agreement can be counted per field. `confirmed`: how a person
+ * settled them (used them all, changed them, or converted the request); `agreement`: per field, whether the value
+ * the person kept is the AI's.
+ */
+export const RequestAiSuggestion = z.object({
+  type: z.string().nullable().default(null),
+  labelIds: z.array(uuid).default([]),
+  /** A label the AI would add (not in the sets yet): shown apart; a PM creates it with one click. */
+  newLabel: LocalizedText.nullable().default(null),
+  impact: TriageLevel.nullable().default(null),
+  urgency: TriageLevel.nullable().default(null),
+  workflow: z.string().nullable().default(null),
+  streamId: uuid.nullable().default(null),
+  confidence: z.enum(['high', 'medium', 'low']).default('low'),
+  /** One short reason per field (Thai). */
+  reasons: z.record(z.string(), z.string()).default({}),
+  model: z.string().nullable().default(null),
+  at: z.string(),
+  confirmed: z.object({ by: uuid.nullable(), at: z.string(), how: z.enum(['accepted', 'changed', 'converted']) }).nullable().default(null),
+  agreement: z.record(z.string(), z.boolean()).nullable().default(null),
+})
+export type RequestAiSuggestion = z.infer<typeof RequestAiSuggestion>
+
+export const RequestLinkKind = z.enum(['possible_duplicate', 'similar'])
+export type RequestLinkKind = z.infer<typeof RequestLinkKind>
+
+/** §8.1: how a pair was found: the embedding of the working summary, or the title alone (no embedding model, no AI). */
+export const RequestLinkMethod = z.enum(['embedding', 'title'])
+export type RequestLinkMethod = z.infer<typeof RequestLinkMethod>
+
+/** A request or work item that may be the same as this request (§8.1). */
+export const RequestLink = z.object({
+  id: uuid,
+  kind: RequestLinkKind,
+  score: z.number(),
+  method: RequestLinkMethod,
+  /** The fast model's check of the pair (null when not checked). */
+  aiVerdict: z.enum(['same', 'related', 'different']).nullable(),
+  reason: z.string().nullable(),
+  target: z.object({
+    kind: z.enum(['request', 'work_item']),
+    id: uuid,
+    /** R-number of a request. */
+    number: z.number().int().nullable(),
+    title: z.string(),
+    state: z.string(),
+    projectId: uuid.nullable(),
+  }),
+})
+export type RequestLink = z.infer<typeof RequestLink>
+
+/** §8.1 defaults (department setting): a pair at or above `likely` is probably the same; from `similar` it is similar. */
+export const RequestSimilarity = z
+  .object({ likely: z.number().min(0.5).max(1).default(0.88), similar: z.number().min(0.5).max(1).default(0.78) })
+  .refine((v) => v.similar <= v.likely, { message: 'similar must not be above likely' })
+export type RequestSimilarity = z.infer<typeof RequestSimilarity>
 
 /** A request in the team's inbox (project members, triagers, PMs). */
 export const InboxRequest = z.object({
@@ -86,6 +193,17 @@ export const InboxRequest = z.object({
   /** Converted without a person (an incident, a Tester defect, the AI in an auto-assign project). */
   convertedBy: z.enum(['person', 'auto']).nullable(),
   messages: z.array(RequestMessage),
+  /** Phase B: labels (ids of RequestInbox.labels), stream, impact and urgency (§6, §7). */
+  labelIds: z.array(uuid).default([]),
+  streamId: uuid.nullable().default(null),
+  impact: TriageLevel.nullable().default(null),
+  urgency: TriageLevel.nullable().default(null),
+  /** The PM set the priority by hand (a pin in the matrix), with a note. */
+  priorityOverride: z.object({ note: z.string(), byName: z.string().nullable(), at: z.string() }).nullable().default(null),
+  /** The AI's suggestion; to the people who triage only (null otherwise). */
+  aiSuggestion: RequestAiSuggestion.nullable().default(null),
+  /** Possible duplicates and similar items not dismissed (§8.1); to the people who triage only. */
+  links: z.array(RequestLink).default([]),
   createdAt: z.string(),
   updatedAt: z.string(),
   stateChangedAt: z.string(),
@@ -101,6 +219,8 @@ export const RequestInbox = z.object({
   canDecide: z.boolean(),
   triage: ProjectTriage,
   counts: z.record(RequestState, z.number().int()),
+  /** Phase B: the labels a request here may carry (the department's and the project's, archived ones included). */
+  labels: z.array(RequestLabel).default([]),
 })
 export type RequestInbox = z.infer<typeof RequestInbox>
 
@@ -114,6 +234,15 @@ export const RequestPatch = z
     requestType: z.string().regex(/^[a-z][a-z0-9-]{1,39}$/).nullable(),
     priority: Priority,
     templateKey: z.string().min(1).nullable(),
+    labelIds: z.array(uuid).max(MAX_REQUEST_LABELS),
+    streamId: uuid.nullable(),
+    impact: TriageLevel.nullable(),
+    urgency: TriageLevel.nullable(),
+    /**
+     * Phase B (§7): the PM sets the priority by hand with a note (a pin in the matrix); null takes the pin away, and
+     * the priority follows impact × urgency again. With impact and urgency set, `priority` alone is refused.
+     */
+    priorityOverride: z.object({ note: z.string().trim().min(1).max(500) }).nullable(),
   })
   .partial()
 export type RequestPatch = z.infer<typeof RequestPatch>
@@ -227,3 +356,50 @@ export type RequestCreate = z.infer<typeof RequestCreate>
 /** `GET /me/inbox-waiting`: requests waiting to be triaged, per project `me` triages (the to-do page's card). */
 export const InboxWaiting = z.array(z.object({ projectId: uuid, projectName: z.string(), waiting: z.number().int(), oldest: z.string() }))
 export type InboxWaiting = z.infer<typeof InboxWaiting>
+
+/** `POST /requests/:id/suggestion/accept` ("ใช้ทั้งหมด"): the AI's values become the request's (only `fields`, when given). */
+export const RequestAcceptSuggestion = z.object({ fields: z.array(SuggestedField).optional() })
+export type RequestAcceptSuggestion = z.infer<typeof RequestAcceptSuggestion>
+
+/** `GET /projects/:id/requests/agreement`: per field, how many settled suggestions people kept (§7), last 90 days. */
+export const RequestAgreement = z.object({
+  days: z.number().int(),
+  fields: z.record(SuggestedField, z.object({ suggested: z.number().int(), agreed: z.number().int() })),
+})
+export type RequestAgreement = z.infer<typeof RequestAgreement>
+
+/** `GET/PUT /admin/request-triage`: the department's similarity thresholds (§8.1). */
+export const RequestTriageSettings = z.object({ similarity: RequestSimilarity })
+export type RequestTriageSettings = z.infer<typeof RequestTriageSettings>
+
+/** The closest open request or active work item the intake found (§8.2), shown to the requester by title and plain state. */
+export const IntakeSimilar = z.object({
+  kind: z.enum(['request', 'work_item']),
+  id: uuid,
+  /** The request a person joins (the work item's own request for a work item); null: nothing to join. */
+  requestId: uuid.nullable(),
+  title: z.string(),
+  /** What the requester reads of it (a work item: started). */
+  plainState: MyRequestState,
+  score: z.number(),
+  method: RequestLinkMethod,
+  /** At or above the department's `likely` threshold. */
+  likely: z.boolean(),
+})
+export type IntakeSimilar = z.infer<typeof IntakeSimilar>
+
+/** `intake_sessions.triage` (phase B): the AI's triage of the summary, the closest match and the me-too answer. */
+export const IntakeTriage = z.object({
+  suggestion: RequestAiSuggestion.nullable().default(null),
+  workingText: z.string().nullable().default(null),
+  similar: IntakeSimilar.nullable().default(null),
+  /** §8.2: the secretary offered to join `similar`; the person joined it or said theirs is different. */
+  meToo: z.enum(['offered', 'joined', 'declined']).nullable().default(null),
+  /** The newest message when the me-too buttons were shown: the person's answer comes after it. */
+  offeredAfterSeq: z.number().int().nullable().default(null),
+})
+
+/** §8.2: the me-too buttons; each sends its label as the person's message. */
+export const ME_TOO_JOIN = { th: 'ใช่ ร่วมคำขอนี้', en: 'Yes, join this request' } as const
+export const ME_TOO_DECLINE = { th: 'ไม่ใช่ เรื่องของฉันต่างออกไป', en: 'No, mine is different' } as const
+export type IntakeTriage = z.infer<typeof IntakeTriage>

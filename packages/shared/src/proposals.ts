@@ -28,6 +28,11 @@ export const GuardReason = z.enum([
   'requester_changes',
   // Workflow library D3: the AI's workflow choice was not applied on its own (not confident, lighter, or a floor).
   'workflow_choice',
+  // Request triage phase B (§5): a request in an auto-assign project did not skip triage because it may be the same
+  // as an open request or active work, its category is one the PM always reviews, or too much work waits to start.
+  'possible_duplicate',
+  'triage_category',
+  'triage_capacity',
 ])
 export type GuardReason = z.infer<typeof GuardReason>
 

@@ -29,12 +29,16 @@ const GUARD_TEXT_TH: Record<GuardReason, string> = {
   no_assignee: 'ขั้นตอนถัดไปมีงานที่ไม่มีสมาชิกในบทบาทที่ต้องใช้',
   requester_changes: 'ผู้ขอขอให้แก้ไขงานที่ส่งมอบ',
   workflow_choice: 'ขั้นตอนของงานที่ AI เลือกต้องให้ PM ยืนยัน',
+  possible_duplicate: 'อาจซ้ำกับคำขอหรืองานที่มีอยู่แล้ว',
+  triage_category: 'คำขอประเภทนี้ PM ขอพิจารณาเองทุกครั้ง',
+  triage_capacity: 'มีงานรอเริ่มในโครงการเกินจำนวนที่ PM กำหนด',
 }
 
 const DETAIL_LABEL_TH: Partial<Record<GuardReason, string>> = {
   ai_low_confidence: 'ข้อมูลที่ขาด',
   no_assignee: 'บทบาท',
   workflow_choice: 'เหตุผล',
+  possible_duplicate: 'คล้ายกับ',
 }
 
 export function guardText(trip: GuardTrip): string {

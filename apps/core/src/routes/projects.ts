@@ -1,5 +1,5 @@
 import { LEGACY_KEYS, LEGACY_PROVIDER_IDS, providerSpec, type Me, type SettingKey, type SettingWarning } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, projectStepAgentIssue } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, ProjectTriage, projectStepAgentIssue } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -59,7 +59,7 @@ const toProject = (row: ProjectRow): Project =>
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
     aiModelDeep: row.aiModelDeep,
     aiIntake: row.aiIntake,
-    triage: row.triage ?? { enabled: true },
+    triage: ProjectTriage.parse(row.triage ?? {}),
     webEnabled: row.webEnabled,
     language: row.language ?? {},
     webBlockedDomains: row.webBlockedDomains,
@@ -328,12 +328,13 @@ export function projectRoutes(app: FastifyInstance): void {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
-      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep }).from(projects).where(eq(projects.id, id))
+      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, triage: projects.triage }).from(projects).where(eq(projects.id, id))
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
       // Request triage (1.90.0, D1): the PM or an admin turns the request inbox off (or back on) for the project.
-      if (patch.triage !== undefined) set.triage = patch.triage
+      // Phase B (1.109.0): the fields sent change, the rest stay (the members tab sends `enabled` alone).
+      if (patch.triage !== undefined) set.triage = ProjectTriage.parse({ ...ProjectTriage.parse(before?.triage ?? {}), ...patch.triage })
       if (patch.noAi !== undefined) set.noAi = patch.noAi
       // Web lookup (D6): the PM or an admin.
       if (patch.webEnabled !== undefined) set.webEnabled = patch.webEnabled

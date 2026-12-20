@@ -50,8 +50,29 @@ export type ProjectWorkflowSettings = z.infer<typeof ProjectWorkflowSettings>
  * it on, every source files a request (คำขอ) and nothing becomes a work item until it is triaged; off keeps the
  * earlier behaviour (create_work_item proposals, direct creation). Later phases add SLAs and categories here.
  */
-export const ProjectTriage = z.object({ enabled: z.boolean().default(true) })
+export const ProjectTriage = z.object({
+  enabled: z.boolean().default(true),
+  /**
+   * Phase B (1.109.0, §5): request categories (request types) the PM always reviews: in an auto-assign project a request
+   * of one of them never skips triage (`triage_category`).
+   */
+  alwaysReview: z.array(z.string().regex(/^[a-z][a-z0-9-]{1,39}$/)).max(30).default([]),
+  /**
+   * Phase B (§5): at most this many work items may wait in their first step before a request stops skipping triage
+   * (`triage_capacity`); null: no limit.
+   */
+  maxWaiting: z.number().int().min(0).max(1000).nullable().default(null),
+})
 export type ProjectTriage = z.infer<typeof ProjectTriage>
+/** A change to `projects.triage`: only the fields sent change (MembersTab sends `enabled` alone). */
+export const ProjectTriagePatch = z
+  .object({
+    enabled: z.boolean(),
+    alwaysReview: z.array(z.string().regex(/^[a-z][a-z0-9-]{1,39}$/)).max(30),
+    maxWaiting: z.number().int().min(0).max(1000).nullable(),
+  })
+  .partial()
+export type ProjectTriagePatch = z.infer<typeof ProjectTriagePatch>
 
 export const Project = z.object({
   id: z.string().uuid(),
@@ -186,7 +207,7 @@ export const ProjectPatch = z
     aiBudgetUsd: AiBudgetUsd.nullable(),
     aiModelDeep: ProjectAiModel.nullable(),
     aiIntake: z.boolean().nullable(),
-    triage: ProjectTriage,
+    triage: ProjectTriagePatch,
     webEnabled: z.boolean(),
     language: ProjectLanguage,
     webBlockedDomains: WebDomainList,

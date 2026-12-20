@@ -1818,9 +1818,13 @@
     "detail": {
       "ai_low_confidence": "Missing: {detail}",
       "no_assignee": "Roles: {detail}",
-      "workflow_choice": "{detail}"
+      "workflow_choice": "{detail}",
+      "possible_duplicate": "Like: {detail}"
     },
-    "workflow_choice": "The workflow the AI chose needs a PM to confirm it"
+    "workflow_choice": "The workflow the AI chose needs a PM to confirm it",
+    "possible_duplicate": "It may be the same as an open request or active work",
+    "triage_category": "The PM reviews every request of this category",
+    "triage_capacity": "More work items wait to start in this project than the PM's limit"
   },
   "discussions": {
     "title": "Discussions",

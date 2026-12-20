@@ -8,14 +8,25 @@ import {
   RequestFiled,
   RequestPatch,
   RequestStateFilter,
+  RequestAcceptSuggestion,
+  RequestAgreement,
+  RequestLabel,
+  RequestLabelCreate,
+  RequestLabelPatch,
+  RequestTriageSettings,
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { eq } from 'drizzle-orm'
-import { forbidden, HttpError, notFound, requireStaff } from '../auth/plugin.js'
-import { people, projects } from '../db/schema.js'
+import { eq, sql } from 'drizzle-orm'
+import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
+import { departmentSettings, people, projects, requests } from '../db/schema.js'
+import { createLabel, departmentLabels, patchLabel, projectLabels } from '../requests/labels.js'
+import { dismissLink, similaritySettings } from '../requests/similar.js'
+import { canSeeProject } from '../work/queries.js'
 import {
+  acceptSuggestion,
+  agreementReport,
   askRequester,
   convertRequest,
   deferRequest,
@@ -122,6 +133,8 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
     })
 
   action('ready', (ctx, me, id) => markReady(ctx, me, id))
+  /** Phase B (§7): "ใช้ทั้งหมด": the AI's suggestion becomes the request's values (only `fields`, when given). */
+  action('suggestion/accept', (ctx, me, id, body) => acceptSuggestion(ctx, me, id, RequestAcceptSuggestion.parse(body).fields))
   action('ask', (ctx, me, id, body) => {
     const { question } = RequestAsk.parse(body)
     limit(asking, me)
@@ -145,5 +158,81 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
     const { id } = IdParams.parse(request.params)
     const body = RequestConvert.parse(request.body)
     return work(request, (ctx) => convertRequest(ctx, request.me, id, body))
+  })
+
+  // -------------------------------------------------------------------------------------------------------------
+  // Phase B (1.109.0): similar requests, agreement, labels, the department's thresholds
+
+  /** "ไม่ใช่เรื่องเดียวกัน" (§8.1): a person who triages the request dismisses one of its possible duplicates. */
+  app.post('/request-links/:id/dismiss', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await work(request, (ctx) =>
+      dismissLink(ctx, me, id, async (requestId) => {
+        const [r] = await ctx.tx.select({ projectId: requests.projectId, requestType: requests.requestType }).from(requests).where(eq(requests.id, requestId))
+        if (!r) return { see: false, triage: false, projectId: null }
+        const a = await requestAccess(ctx.tx, me, r.projectId, r.requestType)
+        return { see: a.see, triage: a.triage, projectId: r.projectId }
+      }),
+    )
+    return reply.status(204).send()
+  })
+
+  /** §7: how often people kept the AI's suggestion, per field (members of the project). */
+  app.get('/projects/:id/requests/agreement', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return RequestAgreement.parse(await agreementReport(db(), request.me, id))
+  })
+
+  /** The project's own labels (members read them; the PM changes them). */
+  app.get('/projects/:id/request-labels', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    return z.array(RequestLabel).parse(await projectLabels(db(), id))
+  })
+
+  app.post('/projects/:id/request-labels', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = RequestLabelCreate.parse(request.body)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    const label = await work(request, (ctx) => createLabel(ctx, request.me, id, body))
+    return reply.status(201).send(label)
+  })
+
+  app.patch('/request-labels/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = RequestLabelPatch.parse(request.body ?? {})
+    return work(request, (ctx) => patchLabel(ctx, request.me, id, body))
+  })
+
+  /** The department's labels: every staff member reads them, admins change them. */
+  app.get('/request-labels', async (request) => {
+    requireStaff(request)
+    return z.array(RequestLabel).parse(await departmentLabels(db()))
+  })
+
+  app.post('/admin/request-labels', async (request, reply) => {
+    requireAdmin(request)
+    const body = RequestLabelCreate.parse(request.body)
+    const label = await work(request, (ctx) => createLabel(ctx, request.me, null, body))
+    return reply.status(201).send(label)
+  })
+
+  /** §8.1: the department's similarity thresholds. */
+  app.get('/admin/request-triage', async (request) => {
+    requireAdmin(request)
+    return RequestTriageSettings.parse({ similarity: await similaritySettings(db()) })
+  })
+
+  app.put('/admin/request-triage', async (request) => {
+    requireAdmin(request)
+    const body = RequestTriageSettings.parse(request.body)
+    await db().insert(departmentSettings).values({ id: 1, requestSimilarity: body.similarity }).onConflictDoUpdate({ target: departmentSettings.id, set: { requestSimilarity: body.similarity, updatedBy: request.me.id, updatedAt: sql`now()` } })
+    return RequestTriageSettings.parse({ similarity: await similaritySettings(db()) })
   })
 }
