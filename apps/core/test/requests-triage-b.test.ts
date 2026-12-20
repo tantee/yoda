@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, events, requestLinks, requests, streams, workItems } from '../src/db/schema.js'
+import { aiCalls, defectReports, events, requestLinks, requests, streams, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { cleanSuggestion } from '../src/requests/suggest.js'
@@ -303,6 +303,30 @@ describe('request triage phase B: duplicates', () => {
     suggestAnswer = { workingSummary: 'พิมพ์ใบสั่งยาไม่ได้\n\nPrint button blank page' }
     const r = await file(p, 'พิมพ์ไม่ได้')
     expect((await one(pm, r.requestId)).links[0]).toMatchObject({ kind: 'possible_duplicate', target: { kind: 'work_item', id: wi.id } })
+  })
+
+  it('a sensitive defect is never embedded nor offered as a match (§8.2: its title never reaches a requester)', async () => {
+    const sensitiveDefect = async () => {
+      const p = await project()
+      const created = await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'พิมพ์ใบสั่งยาไม่ได้', description: 'Print button blank page', templateKey: 'software-change' })
+      expect(created.statusCode, created.body).toBe(201)
+      const wi = created.json() as WorkItemDetail
+      const db = await testDb()
+      await db.insert(defectReports).values({ workItemId: wi.id, kind: 'defect', severity: 'major', steps: [], pageUrl: 'https://app.example.org/', backendBuilds: [], client: {} as never, capturedAt: new Date(), reportedBy: pm.id, sensitive: true })
+      return { p, wi, db }
+    }
+    await start()
+    const a = await sensitiveDefect()
+    await jobs.runScheduled('work-item-embed')
+    const [row] = await a.db.select().from(workItems).where(eq(workItems.id, a.wi.id))
+    expect(row!.embeddedAt).toBeNull()
+    suggestAnswer = { workingSummary: 'พิมพ์ใบสั่งยาไม่ได้\n\nPrint button blank page' }
+    expect((await one(pm, (await file(a.p, 'พิมพ์ใบสั่งยาไม่ได้')).requestId)).links).toEqual([])
+    // Nor by title, with no embedding model.
+    await app.close()
+    await start({ embeddings: false })
+    const b = await sensitiveDefect()
+    expect((await one(pm, (await file(b.p, 'พิมพ์ใบสั่งยาไม่ได้')).requestId)).links).toEqual([])
   })
 
   it('with no embedding model the title alone is matched, and the department thresholds are an admin setting', async () => {

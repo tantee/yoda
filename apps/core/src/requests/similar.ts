@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
 import { forbidden, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { departmentSettings, projects, requestLinks, requests, workItems } from '../db/schema.js'
+import { defectReports, departmentSettings, projects, requestLinks, requests, workItems } from '../db/schema.js'
 import { sharedSpaceId } from '../projects/shared-space.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 
@@ -72,6 +72,11 @@ async function scope(db: Conn, projectId: string | null): Promise<{ requestsWher
 }
 
 const itemOpen = sql`(${workItems.state} = 'active' or (${workItems.state} = 'done' and ${workItems.updatedAt} > now() - make_interval(days => ${DONE_DAYS})))`
+/**
+ * Not a sensitive defect (Yoda Tester): its text is kept from AI, and §8.2 never shows its title to a requester, so it
+ * is neither embedded nor offered as a match.
+ */
+const notSensitive = sql`not exists (select 1 from ${defectReports} where ${defectReports.workItemId} = ${workItems.id} and ${defectReports.sensitive})`
 const requestOpen = sql`${requests.state} in (${sql.join(UNDECIDED_STATES.map((s) => sql`${s}`), sql`, `)})`
 
 /** The nearest candidates by cosine similarity to `vector` (1 = the same direction). */
@@ -106,7 +111,7 @@ export async function nearestByVector(db: Conn, input: { projectId: string | nul
         })
         .from(workItems)
         .innerJoin(projects, eq(projects.id, workItems.projectId))
-        .where(and(eq(workItems.projectId, itemProject), itemOpen, isNull(workItems.parentId), sql`${workItems.embedding} is not null`, eq(projects.noAi, false), input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
+        .where(and(eq(workItems.projectId, itemProject), itemOpen, notSensitive, isNull(workItems.parentId), sql`${workItems.embedding} is not null`, eq(projects.noAi, false), input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
         .orderBy(sql`${workItems.embedding} <=> ${v}::vector`)
         .limit(NEAREST)
     : []
@@ -131,7 +136,7 @@ export async function nearestByTitle(db: Conn, input: { projectId: string | null
     ? await db
         .select({ id: workItems.id, requestId: workItems.requestId, title: workItems.title, state: workItems.state, projectId: workItems.projectId, score: sql<number>`similarity(${workItems.title}, ${title}::text)` })
         .from(workItems)
-        .where(and(eq(workItems.projectId, itemProject), itemOpen, isNull(workItems.parentId), sql`similarity(${workItems.title}, ${title}::text) >= ${TITLE_SIMILAR}`, input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
+        .where(and(eq(workItems.projectId, itemProject), itemOpen, notSensitive, isNull(workItems.parentId), sql`similarity(${workItems.title}, ${title}::text) >= ${TITLE_SIMILAR}`, input.excludeWorkItemId ? sql`${workItems.id} <> ${input.excludeWorkItemId}` : undefined))
         .orderBy(sql`similarity(${workItems.title}, ${title}::text) desc`)
         .limit(NEAREST)
     : []
@@ -336,7 +341,7 @@ export async function embedWorkItems(deps: { db: Db; ai: Pick<AiGateway, 'embed'
       .select({ id: workItems.id, projectId: workItems.projectId, title: workItems.title, description: workItems.description })
       .from(workItems)
       .innerJoin(projects, eq(projects.id, workItems.projectId))
-      .where(and(isNull(workItems.embeddedAt), itemOpen, isNull(workItems.parentId), eq(projects.noAi, false), skip.size ? notInArray(workItems.projectId, [...skip]) : undefined))
+      .where(and(isNull(workItems.embeddedAt), itemOpen, notSensitive, isNull(workItems.parentId), eq(projects.noAi, false), skip.size ? notInArray(workItems.projectId, [...skip]) : undefined))
       .orderBy(workItems.projectId, workItems.createdAt)
       .limit(batch)
     if (!rows.length) break
