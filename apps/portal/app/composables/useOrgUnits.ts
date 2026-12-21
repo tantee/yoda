@@ -3,7 +3,8 @@ import { storedUnitFilter, unitFilterKey, type UnitFilterPage } from '~/utils/ow
 
 /**
  * 1.108.0: the department's unit tree (`GET /org-units`), loaded once per session for the owning-unit chips, picker
- * and filters. `units` is empty until loaded, and when HR keeps no units (the filters then hide).
+ * and filters. `units` is empty until loaded, and when HR keeps no units or the staff module is off (`state` says
+ * which; 1.113.4: the filters then stay, disabled, with a hint).
  */
 export function useOrgUnits() {
   const list = useState<OrgUnitList | null>('orgUnits', () => null)
@@ -13,11 +14,17 @@ export function useOrgUnits() {
     loading.value ??= useApi()<OrgUnitList>('/org-units')
       .then((r) => { list.value = r })
       // An older core without the route: no units, nothing shown.
-      .catch(() => { list.value ??= { units: [], mine: null } })
+      .catch(() => { list.value ??= { units: [], mine: null, state: 'no_units' } })
       .finally(() => { loading.value = null })
     return loading.value
   }
-  return { units: computed(() => list.value?.units ?? []), mine: computed(() => list.value?.mine ?? null), load }
+  return {
+    units: computed(() => list.value?.units ?? []),
+    mine: computed(() => list.value?.mine ?? null),
+    /** 1.113.4: why the list is empty (`module_off`, `no_units`); null until loaded. An older core says nothing: `ready`. */
+    state: computed(() => (list.value ? (list.value.state ?? 'ready') : null)),
+    load,
+  }
 }
 
 /**
@@ -26,7 +33,7 @@ export function useOrgUnits() {
  */
 export function useUnitFilter(page: UnitFilterPage) {
   const { me } = useMe()
-  const { units, load } = useOrgUnits()
+  const { units, state, load } = useOrgUnits()
   const unit = ref<string | null>(null)
   const ready = ref(false)
   onMounted(async () => {
@@ -43,5 +50,5 @@ export function useUnitFilter(page: UnitFilterPage) {
       } catch { /* storage off */ }
     })
   })
-  return { unit, ready, units }
+  return { unit, ready, units, state }
 }

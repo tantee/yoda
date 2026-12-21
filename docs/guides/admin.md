@@ -1253,6 +1253,17 @@ module is on. Any other project (PMs in different units, a PM without a record, 
 and you see a note on the project page asking to set it. To find them, open the project list with no unit filter and
 look for rows without a unit chip.
 
+**If the project list shows no unit (1.113.4).** The list has a **หน่วยงานเจ้าของ** column: each project's unit, or
+*ยังไม่ระบุหน่วยงาน* (none), with **ระบุหน่วยงานเจ้าของ** (set) for you and the project's PMs. The **หน่วยงาน** filter stays
+at the top even when there is nothing to pick, greyed out with the reason. A note above the list says what to do:
+
+- *the staff directory is off*: units come from it, so nothing shows. Turn it on (People → *สิทธิ์ HR*, the staff
+  directory switch); switching it on fills the projects without a unit from their PMs' unit, as the upgrade would have.
+- *no units yet*: an HR admin adds the units and each staff member's unit (People → *หน่วยงาน*).
+- *N projects have no owning unit*: **เติมจาก PM** (fill from PMs) fills every project without a unit whose PMs all have
+  an active staff record in the same open unit (`POST /org-units/backfill`; each fill is on the project's history,
+  and a unit already set is never changed). Set the rest one by one from the column.
+
 ## Competencies, skills and cycles (1.74)
 
 Phase 2 of the [proposal](../design/staff-management-proposal.md) adds the competency catalogue, one skill registry

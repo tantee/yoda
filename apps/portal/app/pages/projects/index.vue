@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DepartmentStatus, Project, ProjectListItem } from '@yoda/shared'
+import type { DepartmentStatus, OwnerUnitBackfill, Project, ProjectListItem } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { projectName, projectRows, SHARED_SPACE_ICON } from '~/utils/projects'
 import { unitOptions } from '~/utils/ownerUnits'
@@ -21,8 +21,31 @@ const dialog = ref(false)
 const form = reactive({ name: '', description: '', ownerUnitId: null as string | null })
 const tab = ref<'active' | 'archived'>('active')
 // 1.108.0: the unit filter (sub-units included), remembered per person on this browser.
-const { unit, ready: unitReady, units } = useUnitFilter('projects')
+const { unit, ready: unitReady, units, state: unitState } = useUnitFilter('projects')
 const { mine: myUnit } = useOrgUnits()
+// 1.113.4: every row says its unit (or that it has none, with "set" for its PMs and admins); admins get a notice that
+// says what to do while there is no unit to pick, or how many projects still have none (and fill them from the PMs).
+const unitFor = ref<ProjectListItem | null>(null)
+const unitOpen = ref(false)
+function setUnit(p: ProjectListItem) {
+  unitFor.value = p
+  unitOpen.value = true
+}
+const canSetUnits = computed(() => unitState.value === 'ready')
+const unitless = computed(() => projects.value.filter((p) => !p.ownerUnit && p.status !== 'archived').length)
+const filling = ref(false)
+const filled = ref<OwnerUnitBackfill | null>(null)
+async function fillFromPms() {
+  filling.value = true
+  try {
+    filled.value = await api<OwnerUnitBackfill>('/org-units/backfill', { method: 'POST' })
+    await load()
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    filling.value = false
+  }
+}
 const createUnits = computed(() => unitOptions(units.value, locale.value, { openOnly: true }))
 
 let seq = 0
@@ -75,7 +98,7 @@ watch(unit, () => unitReady.value && load())
   <div>
     <PageHeader :title="t('projects.title')">
       <template #actions>
-        <ProjectUnitFilter v-model="unit" :units="units" />
+        <ProjectUnitFilter v-model="unit" :units="units" :state="unitState" />
         <v-btn v-if="me?.isAdmin" color="primary" prepend-icon="mdi-plus" data-testid="create-project" @click="dialog = true">{{ t('projects.create') }}</v-btn>
       </template>
       <template v-if="loaded && rows.archived.length" #tabs>
@@ -86,6 +109,15 @@ watch(unit, () => unitReady.value && load())
       </template>
     </PageHeader>
 
+    <ProjectUnitsNotice
+      v-if="me?.isAdmin && loaded && unitState"
+      :state="unitState"
+      :unitless="unitless"
+      :filling="filling"
+      :filled="filled"
+      class="mb-4"
+      @fill="fillFromPms"
+    />
     <ErrorState v-if="error && !loaded" :error="loadFailure" class="mb-4" data-testid="load-error" @retry="load" />
     <v-card v-else-if="!loaded" data-testid="projects-loading"><SkeletonList :rows="5" /></v-card>
     <EmptyState
@@ -105,6 +137,7 @@ watch(unit, () => unitReady.value && load())
           <tr>
             <th>{{ t('projects.list.cols.name') }}</th>
             <th>{{ t('projects.list.cols.health') }}</th>
+            <th>{{ t('units.owner') }}</th>
             <th>{{ t('projects.list.cols.pm') }}</th>
             <th class="text-right">{{ t('projects.list.cols.active') }}</th>
             <th class="text-right">{{ t('projects.list.cols.overdue') }}</th>
@@ -117,12 +150,15 @@ watch(unit, () => unitReady.value && load())
               <v-icon v-if="r.project.kind === 'shared'" :icon="SHARED_SPACE_ICON" size="18" color="primary" class="mr-1" aria-hidden="true" />
               <NuxtLink :to="`/projects/${r.project.id}`" class="row-link">{{ projectName(r.project, locale) }}</NuxtLink>
               <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal" class="ml-2" data-testid="shared-chip">{{ t('shared.chip') }}</v-chip>
-              <ProjectUnitChip :unit="r.project.ownerUnit" class="ml-2" />
               <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
             </td>
             <td>
               <StatusHealthChip v-if="r.status" :health="r.status.health" />
               <StatusChip v-else-if="r.project.status === 'archived'" kind="project" value="archived" />
+            </td>
+            <td data-testid="project-unit-cell">
+              <ProjectUnitChip v-if="r.project.ownerUnit || (r.project.canManage && canSetUnits)" :unit="r.project.ownerUnit" :editable="r.project.canManage && canSetUnits" @edit="setUnit(r.project)" />
+              <span v-else class="text-caption text-medium-emphasis" data-testid="project-unit-none">{{ t('units.none') }}</span>
             </td>
             <td class="text-body-2">{{ pms(r.project) }}</td>
             <td class="text-right">{{ r.status?.activeItems ?? '–' }}</td>
@@ -142,7 +178,7 @@ watch(unit, () => unitReady.value && load())
             <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal">{{ t('shared.chip') }}</v-chip>
             <StatusHealthChip v-if="r.status" :health="r.status.health" />
           </div>
-          <ProjectUnitChip v-if="r.project.ownerUnit" :unit="r.project.ownerUnit" class="mt-1" />
+          <ProjectUnitChip v-if="r.project.ownerUnit || (r.project.canManage && canSetUnits)" :unit="r.project.ownerUnit" :editable="r.project.canManage && canSetUnits" class="mt-1" @edit="setUnit(r.project)" />
           <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
           <div class="projects-stack__meta text-caption text-medium-emphasis">
             <span><v-icon icon="mdi-account-tie-outline" size="14" aria-hidden="true" /> {{ pms(r.project) }}</span>
@@ -153,6 +189,8 @@ watch(unit, () => unitReady.value && load())
         </li>
       </ul>
     </v-card>
+
+    <ProjectOwnerUnitDialog v-if="unitFor" v-model="unitOpen" :project="{ id: unitFor.id, ownerUnitId: unitFor.ownerUnit?.id ?? null }" @changed="load" />
 
     <AppDialog v-model="dialog" :title="t('projects.list.createTitle')" :dirty="!!form.name.trim() || !!form.description.trim()" data-testid="create-project-dialog">
       <v-alert v-if="createError" type="error" variant="tonal" density="compact" class="mb-3">{{ createError }}</v-alert>

@@ -166,6 +166,8 @@ export const ProjectListItem = Project.extend({
   lastActivityAt: z.string().nullable(),
   /** 1.108.0: the owning unit, for the chip (a closed unit is still named). */
   ownerUnit: UnitRef.nullable().default(null),
+  /** 1.113.4: the reader may change the project's settings (an admin or one of its PMs): the list offers "set the unit". */
+  canManage: z.boolean().default(false),
 })
 export type ProjectListItem = z.infer<typeof ProjectListItem>
 

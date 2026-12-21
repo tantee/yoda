@@ -1689,12 +1689,14 @@ projects keep their history.
 - **A PM of the project or an admin changes it**: click the chip in the project header (or **ระบุหน่วยงานเจ้าของ**,
   set the owning unit, while none is set) and pick an open unit. The change is recorded in the project's history.
   Other members only see it.
-- **No unit yet?** PMs and admins see a yellow note on the project page until one is set.
+- **No unit yet?** PMs and admins see a yellow note on the project page until one is set. On the project list (1.113.4)
+  the **หน่วยงานเจ้าของ** column says *ยังไม่ระบุหน่วยงาน* (none), and PMs and admins can set it right there.
 
 **Filter by unit.** The project list, the project directory and the to-do list (with its *คำขอรอคัดแยก* card) have a
 **หน่วยงาน** (unit) filter. Picking a unit also shows its sub-units' projects, for example *IT* includes *IT-DEV* and
 *IT-OPS*. The filter never shows more than you could see before: unlisted projects stay with their members and admins.
 Yoda remembers your last choice per page on this browser. In the directory you can also search by a unit's name or code.
+While the department keeps no units (or the staff directory is off) the filter stays greyed out and says so.
 
 ## Chat and the AI secretary
 
