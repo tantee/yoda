@@ -28,6 +28,6 @@ export function cleanupLine(ev: Pick<EventEntry, 'type' | 'payload'>, t: T, te: 
   const what = `${repo} · ${str(p.branch) ?? ''}`
   if (ev.type === 'work_item.branch_deleted') return what
   const why = str(p.why) ?? 'unknown'
-  const reason = te(`events.cleanup.why.${why}`) ? t(`events.cleanup.why.${why}`, { expected: short(p.expected), found: short(p.found) }) : why
+  const reason = te(`events.cleanup.why.${why}`) ? t(`events.cleanup.why.${why}`, { expected: short(p.expected), found: short(p.found), runner: str(p.runner) ?? '?', version: str(p.runnerVersion) ?? '?' }) : why
   return `${what} · ${reason}`
 }

@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.113.1 — 2026-12-21
+
+**A cancelled item's kept branch says when the runner is the reason.** Cancelling deletes only a branch Yoda recorded
+making, and only runners from 1.110.0 report the push that makes it. Runners do not upgrade with the server
+(`yoda-runner upgrade` on each runner), so a branch pushed by an older runner was kept with *Yoda did not make this
+branch (or made it before 1.110.0)*, which did not say what to do. No migration; no runner change.
+
+- When a Yoda run opens a merge request, `code.mr_requested` now records what became of its push
+  (`payload.branchRecord`: `recorded`, `no_commit`: the runner did not report it, `not_created`: the branch was
+  already there when the run started).
+- A branch kept because its runner did not report the push says so (`work_item.branch_kept`, why
+  `runner_not_upgraded`, with the runner's name and version): *the runner that pushed it (…, version …) is older than
+  1.110.0 and does not report its pushes, so Yoda kept the branch: upgrade the runner (yoda-runner upgrade) and delete
+  this branch by hand*. For a merge request opened before 1.113.1, a runner still older than 1.110.0 (or one that never
+  reported a version) counts as that.
+- The other reason reads *Yoda has no record of making this branch (made before 1.110.0, or it was already there when
+  the run started)*.
+
 ## 1.113.0 — 2026-12-21
 
 **Request triage, phase C: one request from many, many from one, and the inbox across projects**

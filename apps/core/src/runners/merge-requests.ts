@@ -270,9 +270,11 @@ export async function openMrFromRead(
     // 1.110.0: a runner's push to the item's own branch: recorded as Yoda's when the push created it, with the commit it
     // pushed. Only the runner's word counts: the head the host answers with may be a person's commit pushed since (an
     // older runner, a retry), so without `commit` nothing is recorded or moved, and the branch is kept as `moved`.
-    if (read.by.runId && !read.imported) {
-      await recordYodaPush(tx, { workItemId: read.workItemId, repoId: repo.id, branch: input.sourceBranch, sha: input.commit, runId: read.by.runId, created: input.created === true })
-    }
+    // 1.113.1: what became of it is kept on `code.mr_requested` (a cancel then says why the branch stays).
+    const branchRecord =
+      read.by.runId && !read.imported
+        ? await recordYodaPush(tx, { workItemId: read.workItemId, repoId: repo.id, branch: input.sourceBranch, sha: input.commit, runId: read.by.runId, created: input.created === true })
+        : null
     const byKey = read.by.runId ? sql`${events.payload}->>'runId' = ${read.by.runId}` : sql`${events.payload}->>'handoffId' = ${read.by.handoffId!}`
     const [seen] = await tx
       .select({ id: events.id })
@@ -301,6 +303,7 @@ export async function openMrFromRead(
           mrIid: mr.mrIid,
           url: mr.url,
           branch: input.sourceBranch,
+          ...(branchRecord ? { branchRecord } : {}),
         },
       })
     }

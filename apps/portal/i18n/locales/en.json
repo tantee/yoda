@@ -1042,7 +1042,8 @@
     },
     "cleanup": {
       "why": {
-        "not_created_by_yoda": "Yoda did not make this branch (or made it before 1.110.0), so it is left to its owner",
+        "not_created_by_yoda": "Yoda has no record of making this branch (made before 1.110.0, or it was already there when the run started), so it is left to its owner",
+        "runner_not_upgraded": "the runner that pushed it ({runner}, version {version}) is older than 1.110.0 and does not report its pushes, so Yoda kept the branch: upgrade the runner (yoda-runner upgrade) and delete this branch by hand",
         "imported": "an imported branch: a person made it",
         "moved": "someone pushed to it after Yoda (Yoda pushed {expected}, it is at {found}): their commits are kept",
         "protected": "the code host protects it",

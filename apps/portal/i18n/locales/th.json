@@ -1042,7 +1042,8 @@
     },
     "cleanup": {
       "why": {
-        "not_created_by_yoda": "Yoda ไม่ได้สร้าง branch นี้ (หรือสร้างก่อน 1.110.0) จึงปล่อยไว้ให้เจ้าของ",
+        "not_created_by_yoda": "Yoda ไม่มีบันทึกว่าสร้าง branch นี้ (สร้างก่อน 1.110.0 หรือมี branch นี้อยู่แล้วตอนเริ่มงาน) จึงปล่อยไว้ให้เจ้าของ",
+        "runner_not_upgraded": "runner ที่ push branch นี้ ({runner} รุ่น {version}) เก่ากว่า 1.110.0 จึงไม่ได้แจ้งการ push ให้ Yoda ทราบ Yoda จึงเก็บ branch ไว้ อัปเกรด runner (yoda-runner upgrade) แล้วลบ branch นี้เอง",
         "imported": "เป็น branch ที่นำเข้า คนสร้างเอง",
         "moved": "มีคน push ต่อหลัง Yoda (Yoda push {expected} แต่ตอนนี้อยู่ที่ {found}) จึงเก็บ commit ของเขาไว้",
         "protected": "code host ป้องกัน branch นี้ไว้",
