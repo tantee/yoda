@@ -127,8 +127,9 @@ const RUN_ID_CHECK = `case "$run" in '' | *[!A-Za-z0-9-]*) printf '@@fail run@@\
 
 /**
  * The record that the wizard made `yoda-ops` (re-check of #233, N-A): a root-owned file in the state folder holding the
- * account's uid, its home's inode and its home. Not a run id (it has a dot), so no run removes it; the undo of the run
- * that made the account does.
+ * account's uid, its home's inode, its home's birth time (`-` where the system has none) and its home; used again only
+ * while the account still has no usable password (final check of #233, F1). Not a run id (it has a dot), so no run
+ * removes it; the undo of the run that made the account does, and so does a run that finds no account.
  */
 export const BOOTSTRAP_MADE_FILE = `${BOOTSTRAP_STATE_DIR}/account.made`
 
@@ -167,12 +168,25 @@ kill_user() {
   [ -z "$(user_procs)" ]
 }
 # Who the account is: its uid, home and the home's inode (an account removed and made again by hand gets a new home).
-ident() { h=$(home_of); [ -d "$h" ] && [ ! -L "$h" ] && printf '%s %s %s\n' "$(id -u "$u")" "$(stat -c %i "$h")" "$h"; }
-# The account is the one the wizard made: the root-owned record says who it was.
+# Its home's birth time where the system has one (final check of #233, F1), else -: busybox stat has no %W, and
+# overlayfs and some older file systems report 0. There the check rests on the uid, the inode and the home, and on the
+# password field below, which an account made again by hand does not have ('*' or '!*'; useradd leaves '!').
+born() { b=$(stat -c %W "$1" 2>/dev/null) || b=-; case "$b" in '' | 0 | *[!0-9]*) b=- ;; esac; printf '%s' "$b"; }
+ident() { h=$(home_of); [ -d "$h" ] && [ ! -L "$h" ] && printf '%s %s %s %s\n' "$(id -u "$u")" "$(stat -c %i "$h")" "$(born "$h")" "$h"; }
+# The account is the one the wizard made: the root-owned record says who it was, and it is still as the wizard left it
+# (F1): no usable password ('*', or '*' locked).
 made_here() {
   [ -d "$B" ] && [ ! -L "$B" ] && [ -f "$M" ] && [ ! -L "$M" ] || return 1
   [ "$(stat -c %u "$B")" = 0 ] && [ "$(stat -c %u "$M")" = 0 ] || return 1
-  i=$(ident) && [ -n "$i" ] && [ "$(cat "$M")" = "$i" ]
+  case "$(awk -F: -v u="$u" '$1 == u { print $2 }' /etc/shadow 2>/dev/null)" in '*' | '!*') ;; *) return 1 ;; esac
+  i=$(ident) && [ -n "$i" ] || return 1
+  r=$(cat "$M")
+  [ "$r" != "$i" ] || return 0
+  # A record written by 1.115.0 (uid, inode, home: no birth time; security review of #234, N2): taken when the rest
+  # matches, and written again with the birth time.
+  h=$(home_of)
+  [ -n "$r" ] && [ "$r" = "$(id -u "$u") $(stat -c %i "$h") $h" ] || return 1
+  printf '%s\n' "$i" > "$M.tmp" && mv -f "$M.tmp" "$M"
 }
 undo() {
   [ -d "$S" ] && [ ! -L "$S" ] || return 0
@@ -239,12 +253,13 @@ fi
 rm -rf "$S" && mkdir -m 700 "$S" || early state
 if [ -f "$f" ]; then cp "$f" "$S/sudoers" || fail state; else : > "$S/sudoers_none"; fi
 if [ "$existing" = no ]; then
+  # No account: a record left from one removed by hand goes now (F1).
+  rm -f "$M"
   [ ! -e "/home/$u" ] || : > "$S/home_existed"
   if command -v useradd >/dev/null 2>&1; then useradd -m -s /bin/sh "$u" >/dev/null 2>&1 || fail useradd
   else adduser -D -s /bin/sh "$u" >/dev/null 2>&1 || fail useradd
   fi
   : > "$S/created"
-  rm -f "$M"
   ident > "$M.tmp" && mv -f "$M.tmp" "$M" || fail state
 else
   awk -F: -v u="$u" '$1 == u { print $2 }' /etc/shadow > "$S/pw" 2>/dev/null || rm -f "$S/pw"

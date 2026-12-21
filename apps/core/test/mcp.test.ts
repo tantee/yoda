@@ -172,6 +172,8 @@ describe('MCP server', () => {
       'infra_ssh_claim',
       'infra_ssh_job_active',
       'infra_ssh_ops_progress',
+      'infra_ssh_peer_poll',
+      'infra_ssh_peer_send',
       'infra_ssh_register_key',
       'record_infra_verification',
       'report_infra_snapshot',

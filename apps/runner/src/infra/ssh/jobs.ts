@@ -41,8 +41,10 @@ export type SshJobDeps = {
   tools: SshTools
   parallel: number
   log: (l: string) => void
-  /** `infra.sshPeers`: the other runner keys of the site this runner may seal to (besides its own). */
+  /** The other runner keys of the site this runner may seal to (besides its own): the peers file, kept up to date. */
   peers?: readonly string[]
+  /** 1.116.0: the peers file (`infra-ssh-<instance>.peers.json`); the infra loop runs the peer invite with it. */
+  peersFile?: string
   /** Asked before each host of a run: does the job still stand (a revoke or a cancel stops the rest). */
   stillActive?: () => Promise<boolean>
   /** The highest generation of each credential opened here; an older seal is refused (re-review 2, P2). */

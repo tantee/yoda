@@ -138,8 +138,14 @@ export async function listRunnerKeys(db: Conn): Promise<InfraRunnerKey[]> {
     .leftJoin(infraSites, eq(infraSites.id, infraRunnerKeys.siteId))
     .leftJoin(people, eq(people.id, infraRunnerKeys.confirmedBy))
     .orderBy(asc(runners.name))
-  return rows
-    .filter((r) => !r.revokedAt)
+  const live = rows.filter((r) => !r.revokedAt)
+  // The peer invite (1.116.0): which other confirmed runners of the same site a runner does not seal to yet.
+  const peerState = (r: (typeof live)[number]) => {
+    if (r.k.status !== 'confirmed' || !r.k.siteId || !r.k.peers || !r.k.peersReportedAt) return null
+    const others = live.filter((o) => o.k.siteId === r.k.siteId && o.k.status === 'confirmed' && o.k.runnerId !== r.k.runnerId)
+    return { reportedAt: r.k.peersReportedAt.toISOString(), count: r.k.peers.length, missing: others.filter((o) => !r.k.peers!.includes(o.k.fingerprint)).map((o) => o.runnerName) }
+  }
+  return live
     .map((r) => ({
       runnerId: r.k.runnerId,
       runnerName: r.runnerName,
@@ -154,6 +160,7 @@ export async function listRunnerKeys(db: Conn): Promise<InfraRunnerKey[]> {
       registeredAt: r.k.registeredAt.toISOString(),
       online: online(r.lastSeenAt),
       sshCapable: r.capabilities.includes('infra-ssh'),
+      peers: peerState(r),
     }))
 }
 

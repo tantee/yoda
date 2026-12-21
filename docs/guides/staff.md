@@ -2431,7 +2431,13 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   account), or a snippet you run as root yourself; and a first fact run. Choose **full sudo** for servers Yoda may
   upgrade, **no sudo** for read-only facts. A `yoda-ops` already on the server that Yoda did not create stops the
   setup: remove or rename it first (one Yoda created before is used again). The account you enter cannot be `yoda-ops`
-  itself. A server that already has a login switches to `yoda-ops` only when you tick **Replace**.
+  itself. A server that already has a login switches to `yoda-ops` only when you tick **Replace**. A `yoda-ops` Yoda
+  created is used again only while it still has no password (since 1.116.0).
+- **A second SSH runner in a site** (since 1.116.0, for whoever installs runners): pair it with a code an admin made
+  for that site, and when its installer asks "Does this site already have SSH runners?", paste the invite printed by
+  `sudo yoda-runner-infra ssh invite` on a runner already there (one use, 30 minutes). The runners then trust each
+  other by themselves; Yoda only passes the messages on and cannot add a runner of its own. The Vault page shows a
+  runner that does not trust the others yet.
 
 ### Changing test, preview and dev environments
 

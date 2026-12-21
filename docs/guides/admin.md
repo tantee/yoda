@@ -942,9 +942,13 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
 - **ไซต์และรันเนอร์**: rename the sites and check their addresses here. The manual path stays: create a site per
   server room or network and confirm each infra runner's sealing key there by typing the fingerprint the runner logs
   at start, read on the runner machine itself (Yoda does not show a pending key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,
-  `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners'
-  fingerprints in `infra.sshPeers`. **Remove key** deletes what was sealed to that runner and lists the credentials to
-  rotate; also delete its fingerprint from `infra.sshPeers` on the site's other runners and restart them. The first
+  `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners as
+  its peers. Since 1.116.0 a second runner joins with the **peer invite**: make its pairing code with the site picked,
+  run `sudo yoda-runner-infra ssh invite` on a runner already in the site, and paste the invite when the installer of
+  the new one asks (or `sudo yoda-runner-infra ssh join` later, pasting it when asked; never on a command line). Each runner key shows the site's runners it does
+  not seal to yet. **Remove key** deletes what was sealed to that runner and lists the credentials to rotate; the
+  site's other runners drop it from their peers by themselves (runners older than 1.116.0: delete it from
+  `infra.sshPeers` by hand). The first
   time your browser seals for a site, compare each runner fingerprint it shows with that runner's log.
 - **กุญแจและรหัสผ่าน**: **สร้างกุญแจใหม่** (recommended: the runner makes the key, nobody holds it; install the
   `authorized_keys` line it shows) or **นำเข้า** (sealed in your browser before it is sent). Nobody can view a value

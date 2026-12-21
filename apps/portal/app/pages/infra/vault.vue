@@ -301,6 +301,9 @@ async function exportCsv() {
                   <v-chip v-if="!k.sshCapable" size="x-small" variant="tonal" class="ml-1">{{ t('infra.vault.sites.noCapability') }}</v-chip>
                   <!-- A pending key's fingerprint is not shown: the admin reads it on the runner (security review of #205, L3). -->
                   <div class="text-caption text-medium-emphasis"><code v-if="k.status === 'confirmed'">{{ k.fingerprint }}</code><span v-else>{{ t('infra.vault.sites.readOnRunner') }}</span><template v-if="k.siteName"> · {{ k.siteName }}</template><template v-if="k.confirmedByName"> · {{ t('infra.vault.sites.confirmedBy', { name: k.confirmedByName }) }}</template><template v-if="k.confirmedVia === 'pairing'"> ({{ t('infra.vault.sites.viaPairing') }})</template></div>
+                  <!-- 1.116.0, the peer invite: the other runners of its site this one does not seal to yet. -->
+                  <div v-if="k.peers?.missing.length" class="text-caption text-warning" data-testid="infra-runner-key-peers-missing">{{ t('infra.vault.sites.peersMissing', { names: k.peers.missing.join(', ') }) }}</div>
+                  <div v-else-if="k.peers && k.peers.count" class="text-caption text-medium-emphasis">{{ t('infra.vault.sites.peersOk', { n: k.peers.count }) }}</div>
                 </div>
                 <v-btn v-if="k.status === 'pending'" size="small" color="primary" variant="tonal" data-testid="infra-runner-key-confirm" @click="openConfirm(k)">{{ t('infra.vault.sites.confirm') }}</v-btn>
                 <v-btn size="small" variant="text" color="error" @click="removingKey = k">{{ t('infra.vault.sites.removeKey') }}</v-btn>

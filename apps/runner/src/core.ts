@@ -8,6 +8,9 @@ import {
   InfraStepClaim,
   SnapshotResult,
   RegisterRunnerKeyResult,
+  PollPeersResult,
+  type PollPeersInput,
+  type SendPeerMessageInput,
   SshJob,
   type RegisterRunnerKeyInput,
   type ReportSshJobInput,
@@ -225,6 +228,8 @@ const Outputs = {
   infra_ssh_job_active: z.object({ active: z.boolean() }),
   infra_ssh_ops_progress: z.object({ active: z.boolean() }),
   report_infra_ssh_job: z.object({ status: z.string() }),
+  infra_ssh_peer_send: z.object({ id: z.string() }),
+  infra_ssh_peer_poll: PollPeersResult,
 }
 type ToolName = keyof typeof Outputs
 type Output<N extends ToolName> = z.infer<(typeof Outputs)[N]>
@@ -337,6 +342,9 @@ export class CoreClient {
   infraSshRegisterKey = (input: RegisterRunnerKeyInput) => this.call('infra_ssh_register_key', input)
   infraSshClaim = () => this.call('infra_ssh_claim', {})
   infraSshJobActive = (jobId: string) => this.call('infra_ssh_job_active', { jobId })
+  /** 1.116.0: the peer invite's relay (core passes messages on; it cannot make or check their MACs). */
+  infraSshPeerSend = (input: SendPeerMessageInput) => this.call('infra_ssh_peer_send', input)
+  infraSshPeerPoll = (input: PollPeersInput) => this.call('infra_ssh_peer_poll', input)
   reportInfraSshJob = (report: ReportSshJobInput) => this.call('report_infra_ssh_job', { report })
   /** 1.103.0: step results of a dry run or a batch as they finish; `{ active: false }` stops before the next step. */
   infraSshOpsProgress = (input: OpsProgressInput) => this.call('infra_ssh_ops_progress', input)

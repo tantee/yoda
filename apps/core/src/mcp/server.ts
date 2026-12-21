@@ -29,6 +29,8 @@ import {
   InfraGraphInput,
   ListSourcesInput,
   RegisterRunnerKeyInput,
+  PollPeersInput,
+  SendPeerMessageInput,
   ReportSshJobInput,
   OpsProgressInput,
   ProposeInfraChangeInput,
@@ -72,6 +74,7 @@ import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfr
 import { claimSshJob, reportSshJob, sshJobActive } from '../infra/ssh/jobs.js'
 import { opsProgress } from '../infra/ssh/ops.js'
 import { registerRunnerKey } from '../infra/ssh/vault.js'
+import { pollPeers, sendPeerMessage } from '../infra/ssh/peers.js'
 import { attachTaskRunFile, readTaskRunFile } from '../runners/run-files.js'
 import { askHuman, awaitApproval, getContextPack, postProgress, projectContextForRunner, searchForRunner, recordConvention, submitResult, writeKnowledge } from '../runners/work.js'
 
@@ -479,6 +482,18 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
       input: RegisterRunnerKeyInput,
       run: (i) => registerRunnerKey(deps, rc, i.publicKey),
     }),
+    infra_ssh_peer_send: tool({
+      description:
+        'Runners with infra-ssh (1.116.0+), the peer invite: send another confirmed runner key of this site a join request, its answer or an introduction ({ to, message }), relayed as it is (core cannot make or check its MAC). Returns { id }.',
+      input: SendPeerMessageInput,
+      run: (i) => sendPeerMessage(deps, rc, i),
+    }),
+    infra_ssh_peer_poll: tool({
+      description:
+        'Runners with infra-ssh (1.116.0+): report the runner keys this runner seals to besides its own ({ peers }), and take the peer messages waiting for it (each once) and the other confirmed keys of its site (null when its own key is not confirmed in a site). Returns { messages, site }.',
+      input: PollPeersInput,
+      run: (i) => pollPeers(deps, rc, i),
+    }),
     infra_ssh_claim: tool({
       description:
         'Runners with infra-ssh and a confirmed key (1.101+): the next SSH job of this runner\'s site (generate_key, scan_host_key, facts, test_login, reseal), with only the seals made for this runner\'s key and the pinned host keys. Returns { job } (null when there is nothing to do).',
@@ -531,7 +546,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.115.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.116.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

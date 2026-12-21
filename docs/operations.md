@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.115.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.116.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.115.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.116.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.115.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.116.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.115.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.115.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.115.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.116.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.116.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.116.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.115.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.116.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.115.0 --dir /srv/yoda
+     sh install.sh --version 1.116.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.115.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.116.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.115.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.116.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.115.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.116.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.115.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.116.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.115.0` pins the release; without it, the latest):
+   (`--version 1.116.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2729,8 +2729,38 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   the `yoda-infra` user does not do this. Neither the installer's infra part nor `yoda-runner upgrade` takes
   `YODA_RELEASE_PUBKEY` or `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` is given (a test
   machine); `--base-url` on the command line is fine.
-- A site with **two or more runners** still needs `infra.sshPeers` on each (step 5 below); the peer invite is a later
-  phase.
+- **A second (or later) SSH runner of a site (1.116.0, the peer invite).** Make its pairing code with that site picked
+  (a new runner otherwise gets a site of its own). On a runner already in the site:
+  `sudo yoda-runner-infra ssh invite` prints a one-time invite (`YODA-PEER-…`, valid 30 minutes, one use). The
+  installer of the new runner asks "Does this site already have SSH runners?": paste it there (or pass
+  `--peer-invite FILE`, a file holding it, or `--peer-invite -` to be asked; later: `sudo yoda-runner-infra ssh join`
+  and paste it when asked). Never put the invite itself on a command line: shell history and sudo's log keep it, so
+  both refuse it there (make a new invite if that happened). At the next SSH check the new runner sends
+  a join request MAC'd with the invite's secret; core relays it to the inviting runner, which checks the MAC, adds the
+  new key to its peers, answers with its own peer list (MAC'd the same way), and introduces the new key to each of its
+  other peers (MAC'd with a key only those two runners derive, X25519 between their own keys, and bound to the invite
+  and the time: each introduction is taken once, within a day; one that does not go is sent again at each check).
+  The inviter also refuses a joiner that is not a confirmed runner of its own site, whatever core says. Each runner logs it
+  (`ssh peers: …`). Core relays these messages (`infra_peer_messages`, audited `infra.peer.*`, fingerprints and codes
+  only) but never sees a secret or a private key, so it cannot add a peer; it refuses messages between runners that
+  are not confirmed in the same site. A wrong MAC burns the invite; an expired or used one is refused: make a new one.
+  A refusal counts on the new runner only when the inviter MAC'd it; any other (`… did not check out (core may have
+  made it)`) is logged and the join waits until the invite runs out. Core, or another runner of the site, can still
+  spoil an invite (a join with a wrong MAC, which core can see the invite id for): that costs only a new invite, but
+  **repeated `refused the join request of … (bad_mac)` lines** on the inviter mean someone is trying invites: look at
+  the `infra.peer.*` audit rows and at the runner named there.
+  **Infrastructure → คลังกุญแจ → ไซต์และรันเนอร์** shows, per runner, the site's runners it does not seal to yet.
+  `sudo yoda-runner-infra` is a root-only wrapper the installer writes (`/usr/local/bin`): it runs `yoda-runner` as
+  the infra runner's user.
+- **Peers live in a file** the runner owns, `infra-ssh-<instance>.peers.json` next to its sealing key (0600: it also
+  holds open invites). `infra.sshPeers` from the config is read once into it (logged); after that, edit peers with
+  `sudo yoda-runner-infra ssh peers [list|add|remove SHA256:…]` (a person on that machine is a channel core cannot
+  forge). The running runner reads the file before each SSH check, so `peers remove` applies at once, even with core
+  down or older than 1.116.0. A removed key is remembered (`removed` in the file): no introduction or other runner's
+  list adds it again, only `peers add` or a new invite between the two. **When a runner leaves the site** (its key
+  removed or changed, the runner revoked), core no longer lists it and every other runner of the site drops it from
+  its peers at its next SSH check (logged, and remembered the same way): no edit on each machine.
+  Core can only make a runner drop a peer, never add one; the worst a hostile core does there is stop sealing.
 
 **Add a server the easy way (1.115.0).** **Infrastructure → Add server** (admins and infra operators;
 [design](design/2026-12-21-infra-easy-setup.md) §4.4, decisions E6–E9). The site needs its runner addresses (for
@@ -2822,7 +2852,7 @@ it): for a runner in a container, an existing config, or a machine the installer
    config kept elsewhere under the same account: the separate OS user is what protects the key.
 1. In the runner's config, under `infra`, set `"ssh": true`. Optional: `sshSeconds` (how often it asks for SSH jobs,
    default 15), `sshParallel` (hosts at once, default 4), `sshKeyFile` (default
-   `~/.config/yoda-runner/infra-ssh-<instance>.key.json`), and `sshPeers` (below).
+   `~/.config/yoda-runner/infra-ssh-<instance>.key.json`), and `sshPeers` (read once into the peers file, below).
 2. Give the runner the `infra-ssh` capability (**Runners → edit**; it needs `infra` too).
 3. Restart it. At start it makes its sealing key (X25519, a 0600 file; back it up like the runner's token: without it
    the runner cannot open what was sealed to it) and logs `ssh sealing key … fingerprint SHA256:…`.
@@ -2831,14 +2861,15 @@ it): for a runner in a container, an existing config, or a machine the installer
    runner machine itself** (the page does not show it for a pending key). (Or pair it with
    `yoda-runner pair URL CODE` as the runner's user, with an admin's code: the key is confirmed by the code.) A key whose fingerprint does not match is
    never confirmed. A key already in one site must be removed there before it joins another.
-5. With two or more runners in a site, list on each runner the fingerprints of the **other** runners of the site in
-   `infra.sshPeers` (`["SHA256:…"]`, read on those runners) and restart it. A runner seals a generated key or a re-seal
-   only to its own key and to these; it also checks that each fingerprint is the hash of the key core sent. Core cannot
-   add a recipient. With an empty list a runner seals only to itself: key generation then needs every runner of the
-   site listed, or it fails with `recipient … is not in infra.sshPeers`. Each runner logs its effective list at start
-   (`ssh peers (infra.sshPeers): …`). **When a runner is removed** (its key removed from the site, or the machine is
-   retired or lost), delete its fingerprint from `sshPeers` on every other runner of the site and restart them: core
-   cannot do that for you, and a removed key left on that list would still be sealed to if core were taken over.
+5. With two or more runners in a site, each runner needs the **other** runners of the site as its peers: use the
+   peer invite above, or by hand `yoda-runner ssh peers add SHA256:…` (as the runner's user) with fingerprints read on
+   those runners. A runner seals a generated key or a re-seal only to its own key and to its peers; it also checks that
+   each fingerprint is the hash of the key core sent. Core cannot add a recipient. With no peers a runner seals only to
+   itself: key generation then needs every runner of the site among its peers, or it fails with `recipient … is not in
+   infra.sshPeers`. Each runner logs its peers at start (`ssh peers (…peers.json): …`). Before 1.116.0 the list was
+   `infra.sshPeers` in the config; it is moved into the file once. **When a runner is removed** (its key removed from
+   the site, or the runner revoked), the other runners drop it themselves (1.116.0); a runner older than 1.116.0, or
+   one whose core is older, still needs the fingerprint deleted from its list by hand.
 
 **Credentials.** Prefer **สร้างกุญแจใหม่**: a runner of the site makes an ed25519 key and seals it to every confirmed
 runner key of the site. Install the `authorized_keys` line the vault shows on each server, for a dedicated `yoda-ops`
@@ -2860,7 +2891,7 @@ highest generation it has opened per credential, with a digest of the value it h
 (`infra-ssh-<instance>.generations.json`, next to its key file), and refuses anything older or a different value under
 the same generation (since 1.101.1; a re-seal of the same value still opens). A runner that never opened the newer one (one set up later) does not know
 it. A new runner of the site gets copies with
-**ปิดผนึกให้รันเนอร์ใหม่** (an existing runner of the site re-seals, to `sshPeers` only). Revoking deletes the sealed
+**ปิดผนึกให้รันเนอร์ใหม่** (an existing runner of the site re-seals, to its peers only). Revoking deletes the sealed
 copies and cancels the runs that would use them (a running job stops before its next host); remove the key from
 `authorized_keys` as well. **Removing a runner key** from its site (or the runner coming back with a new key) deletes
 every copy sealed to it and lists the credentials that machine could open: rotate them.
@@ -2923,8 +2954,8 @@ credentials: they cannot be opened without a runner's key file, but keep both ap
 backup, or someone reading core's storage: sealed copies cannot be opened without a runner's key file. Against an
 attacker in control of core itself (its host, its database, its deploy pipeline or the portal bundle it serves):
 
-- **Key credentials** stay protected: `sshPeers` keeps such a core from getting them re-sealed or new keys sealed to a
-  key of its own, and public-key login never discloses the private key, wherever core points the runner. Such a core
+- **Key credentials** stay protected: a runner's peers (added only by an invite's MAC, a peer's introduction or a
+  person on the machine) keep such a core from getting them re-sealed or new keys sealed to a key of its own, and public-key login never discloses the private key, wherever core points the runner. Such a core
   can still point a key login at a machine it controls and feed it false facts, since the host key pin is core's own
   record.
 - **Passwords and sudo passwords** are bound to the hosts they were sealed for, so a core taken over *after* they
