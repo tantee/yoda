@@ -95,8 +95,10 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
                       infra-ssh
   --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing). Never root or you; an
                       existing one must be a system account with no login shell and its home under /var/lib
-  --peer-invite TEXT  the site already has SSH runners: the one-time invite made on one of them (sudo yoda-runner-infra
-                      ssh invite there), so they trust this one and it trusts them. Without it on a terminal: asked
+  --peer-invite FILE  the site already has SSH runners: a file holding the one-time invite made on one of them (sudo
+                      yoda-runner-infra ssh invite there), so they trust this one and it trusts them; - asks for it on
+                      the terminal. Never the invite itself: shell history and process lists keep a command line.
+                      Without it on a terminal: asked
   --check             only report what is missing, install nothing
   --allow-test-hooks  a test machine: let YODA_INFRA_ROOT, YODA_NODE_DIST, YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL
                       from the environment decide what the infra part installs as root
@@ -711,7 +713,7 @@ install_infra() {
   write_wrapper
   # 1.116.0: a site that already has SSH runners: the invite made on one of them (never on the command line of the
   # runner: it goes on stdin).
-  if [ -z "$peer_invite" ] && [ "$assume_yes" = no ] && tty_ok; then
+  if [ -z "$peer_invite" ] && { [ "$assume_yes" = no ] || [ "$peer_invite_ask" = yes ]; } && tty_ok; then
     peer_invite=$(ask_text 'Does this site already have SSH runners? Paste an invite made on one of them (sudo yoda-runner-infra ssh invite there), or Enter to skip')
     [ -z "$peer_invite" ] || valid_invite "$peer_invite"
   fi
@@ -767,7 +769,7 @@ main() {
   [ -z "$base_url" ] || { base_given=yes; base_from_env=yes; }
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
-  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no peer_invite=''
+  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no peer_invite='' peer_invite_ask=no
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -801,8 +803,16 @@ main() {
         ;;
       --peer-invite)
         [ $# -ge 2 ] || usage 2
-        valid_invite "$2"
-        peer_invite=$2
+        # Security review of #234, L1: a file or the terminal, never the invite on the command line.
+        case "$2" in
+          YODA-PEER-*) die '--peer-invite takes a file holding the invite (or - to be asked), never the invite: it is in your shell history now; make a new invite on the other runner' ;;
+          -) peer_invite_ask=yes ;;
+          *)
+            [ -f "$2" ] && [ -r "$2" ] || die "--peer-invite: no such file: $2"
+            peer_invite=$(head -n 1 "$2" | tr -d '[:space:]')
+            valid_invite "$peer_invite"
+            ;;
+        esac
         shift
         ;;
       --check) check_only=yes ;;
@@ -884,7 +894,7 @@ main() {
     else say "no terminal: run $cmd setup to connect it to Yoda"; setup=no
     fi
   fi
-  [ -z "$peer_invite" ] || [ "$want_infra" = yes ] || die '--peer-invite is for the infra runner (infra-ssh)'
+  { [ -z "$peer_invite" ] && [ "$peer_invite_ask" = no ]; } || [ "$want_infra" = yes ] || die '--peer-invite is for the infra runner (infra-ssh)'
   [ "$want_infra" = no ] || install_infra
   if [ "$setup" = yes ] && [ "$want_tasks" = yes ] && [ "$service" = ask ]; then
     case "$uname_s" in

@@ -9,6 +9,7 @@ import {
   decodePeerInvite,
   encodePeerInvite,
   introduceMac,
+  refuseMac,
   joinMac,
   keyMatches,
   newPeerInvite,
@@ -63,10 +64,18 @@ describe('the peer invite (1.116.0, design §4.3 a)', () => {
     const [a, b, c, core] = [await runnerKey(), await runnerKey(), await runnerKey(), await runnerKey()]
     const ac = await pairKey(a.privateKey, c.publicKey)
     expect(await pairKey(c.privateKey, a.publicKey)).toEqual(ac)
-    const mac = await introduceMac(ac, a.fingerprint, c.fingerprint, b.fingerprint)
-    expect(sameMac(mac, await introduceMac(await pairKey(c.privateKey, a.publicKey), a.fingerprint, c.fingerprint, b.fingerprint))).toBe(true)
+    const at = '2026-12-22T00:00:00.000Z'
+    const id = '0123456789abcdef'
+    const mac = await introduceMac(ac, a.fingerprint, c.fingerprint, b.fingerprint, id, at)
+    expect(sameMac(mac, await introduceMac(await pairKey(c.privateKey, a.publicKey), a.fingerprint, c.fingerprint, b.fingerprint, id, at))).toBe(true)
     // Someone with a key of its own (core) cannot make it.
-    expect(sameMac(mac, await introduceMac(await pairKey(core.privateKey, c.publicKey), a.fingerprint, c.fingerprint, b.fingerprint))).toBe(false)
+    expect(sameMac(mac, await introduceMac(await pairKey(core.privateKey, c.publicKey), a.fingerprint, c.fingerprint, b.fingerprint, id, at))).toBe(false)
+    // It is bound to the invite and the time (M1): neither can be changed on a copy.
+    expect(sameMac(mac, await introduceMac(ac, a.fingerprint, c.fingerprint, b.fingerprint, 'fedcba9876543210', at))).toBe(false)
+    expect(sameMac(mac, await introduceMac(ac, a.fingerprint, c.fingerprint, b.fingerprint, id, '2026-12-23T00:00:00.000Z'))).toBe(false)
+    // A refusal is bound to its code (L3).
+    const s = crypto.getRandomValues(new Uint8Array(16))
+    expect(sameMac(await refuseMac(s, id, a.fingerprint, b.fingerprint, 'used'), await refuseMac(s, id, a.fingerprint, b.fingerprint, 'expired'))).toBe(false)
     expect(await keyMatches(a.publicKey, a.fingerprint)).toBe(true)
     expect(await keyMatches(core.publicKey, a.fingerprint)).toBe(false)
     expect(await keyMatches('nope', a.fingerprint)).toBe(false)

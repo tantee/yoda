@@ -270,10 +270,13 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.out).toContain('the infra runner runs as a system service')
     })
 
-    it('1.116.0: --peer-invite goes to the infra runner on stdin (ssh join -), and sudo yoda-runner-infra runs as its user', async () => {
+    it('1.116.0: --peer-invite FILE goes to the infra runner on stdin (ssh join -), and sudo yoda-runner-infra runs as its user', async () => {
       const m = linux(INFRA_CODE)
       const invite = `YODA-PEER-${'A'.repeat(82)}`
-      const r = await run(args(`peer-${Math.random()}`, '--peer-invite', invite), m.env)
+      const files = tempDir()
+      const file = join(files.dir, 'invite.txt')
+      writeFileSync(file, `${invite}\n`)
+      const r = await run(args(`peer-${Math.random()}`, '--peer-invite', file), m.env)
       expect(r.code, r.out).toBe(0)
       const home = join(m.root, 'var/lib/yoda-infra')
       expect(r.out).toContain(`runner ssh join - HOME=${home}`)
@@ -284,12 +287,22 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(wrapper).toContain(`exec runuser -u yoda-infra -- env HOME=${home} YODA_RUNNER_CONFIG=${home}/.config/yoda-runner/config.json ${join(m.root, 'opt/yoda-runner')}/node/bin/node ${join(m.root, 'opt/yoda-runner')}/yoda-runner.mjs "$@"`)
       expect(wrapper).toContain('[ "$(id -u)" = 0 ]')
       // A broken invite is refused before anything is installed; so is one for a machine with no infra runner.
-      const bad = await run(args(`peer-bad-${Math.random()}`, '--peer-invite', 'YODA-PEER-short'), linux(INFRA_CODE).env)
+      const short = join(files.dir, 'short.txt')
+      writeFileSync(short, 'YODA-PEER-short\n')
+      const bad = await run(args(`peer-bad-${Math.random()}`, '--peer-invite', short), linux(INFRA_CODE).env)
       expect(bad.code).not.toBe(0)
       expect(bad.out).toContain('not a peer invite')
-      const task = await run(args(`peer-task-${Math.random()}`, '--peer-invite', invite, '--no-service'), linux(TASK_CODE).env)
+      // Security review of #234, L1: the invite itself on the command line is refused, with what to do.
+      const inline = await run(args(`peer-inline-${Math.random()}`, '--peer-invite', invite), linux(INFRA_CODE).env)
+      expect(inline.code).not.toBe(0)
+      expect(inline.out).toContain('never the invite')
+      const missing = await run(args(`peer-missing-${Math.random()}`, '--peer-invite', join(files.dir, 'nope.txt')), linux(INFRA_CODE).env)
+      expect(missing.code).not.toBe(0)
+      expect(missing.out).toContain('no such file')
+      const task = await run(args(`peer-task-${Math.random()}`, '--peer-invite', file, '--no-service'), linux(TASK_CODE).env)
       expect(task.code).not.toBe(0)
       expect(task.out).toContain('--peer-invite is for the infra runner')
+      files.remove()
     })
 
     it('a task runner code that allows one: --abilities tasks,infra-ssh,infra-apply pairs both, each as its own user', async () => {

@@ -6,7 +6,7 @@ import { COLLECTORS, type CollectorDeps } from './collectors.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import { CollectError, httpGetJson, short } from './http.js'
 import { sshOnce, type SshJobDeps } from './ssh/jobs.js'
-import { peerOnce } from './ssh/peers.js'
+import { peerList, peerOnce } from './ssh/peers.js'
 
 /**
  * The infra runner (infra assets §5.4): asks core which sources are due, reads each with its collector and reports a
@@ -165,7 +165,7 @@ export async function infraLoop(deps: {
     }
     if (ssh && deps.ssh!.peersFile && now() >= peersAfter && !deps.signal?.aborted) {
       try {
-        deps.ssh!.peers = await peerOnce({ core: deps.core, key: deps.ssh!.key, path: deps.ssh!.peersFile, log: deps.log, now })
+        await peerOnce({ core: deps.core, key: deps.ssh!.key, path: deps.ssh!.peersFile, log: deps.log, now })
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
@@ -175,6 +175,16 @@ export async function infraLoop(deps: {
           peersAfter = now() + 3_600_000
           deps.log('yoda-runner: ssh peers: core is older than 1.116.0 (no peer invite); the peers file is used as it is')
         } else deps.log(`yoda-runner: ssh peers failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
+      }
+    }
+    // The peers file is what this runner seals to, read again before each SSH check (security review of #234, M2): a
+    // peer a person removed is out at once, whether or not core answered the peer round.
+    if (ssh && deps.ssh!.peersFile) {
+      try {
+        deps.ssh!.peers = peerList(deps.ssh!.peersFile)
+      } catch (err) {
+        deps.ssh!.peers = []
+        deps.log(`yoda-runner: ssh peers: ${short(err)}; no peers until the file is fixed (a job that seals to another runner is refused)`)
       }
     }
     if (ssh && !deps.signal?.aborted) {

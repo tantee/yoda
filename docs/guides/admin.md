@@ -945,7 +945,7 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners as
   its peers. Since 1.116.0 a second runner joins with the **peer invite**: make its pairing code with the site picked,
   run `sudo yoda-runner-infra ssh invite` on a runner already in the site, and paste the invite when the installer of
-  the new one asks (or `sudo yoda-runner-infra ssh join -` later). Each runner key shows the site's runners it does
+  the new one asks (or `sudo yoda-runner-infra ssh join` later, pasting it when asked; never on a command line). Each runner key shows the site's runners it does
   not seal to yet. **Remove key** deletes what was sealed to that runner and lists the credentials to rotate; the
   site's other runners drop it from their peers by themselves (runners older than 1.116.0: delete it from
   `infra.sshPeers` by hand). The first

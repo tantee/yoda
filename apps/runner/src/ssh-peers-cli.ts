@@ -3,9 +3,10 @@ import { defaultSshKeyPath, resolveConfig, type RunnerConfig } from './config.js
 import { loadOrCreateRunnerKey } from './infra/ssh/keys.js'
 import { addJoin, editPeers, makeInvite, peersPath, readPeers } from './infra/ssh/peers.js'
 
-export const SSH_USAGE = `usage: yoda-runner ssh invite | join <invite>|- | peers [list] | peers add|remove <SHA256:…>  [--instance NAME]
+export const SSH_USAGE = `usage: yoda-runner ssh invite | join [-] | peers [list] | peers add|remove <SHA256:…>  [--instance NAME]
   invite      on a runner already in the site: a one-time invite for a new runner (30 minutes)
-  join        on the new runner: the invite (or - to read it from stdin); sent at the next SSH check
+  join        on the new runner: paste the invite when asked, or pipe it in (… | yoda-runner ssh join -); never on the
+              command line, where shell history and sudo's log keep it. Sent at the next SSH check
   peers       the runner keys this runner seals to besides its own; add or remove one by hand`
 
 export type SshCliDeps = {
@@ -44,8 +45,17 @@ export async function runSshCommand(args: string[], instance: string | undefined
       d.out(invite)
       return 0
     }
-    if (sub === 'join' && a1 && !a2) {
-      const text = a1 === '-' ? await d.readStdin() : a1
+    if (sub === 'join' && a1 && a1 !== '-') {
+      // Security review of #234, L1: an invite as an argument is in shell history and sudo's log by now.
+      d.say(
+        a1.trim().startsWith('YODA-PEER-')
+          ? 'yoda-runner: an invite is never taken from the command line: shell history and sudo\'s log keep it. Make a new invite on the other runner (this one is in this machine\'s logs now) and run yoda-runner ssh join, then paste it when asked (or pipe it in: … | yoda-runner ssh join -)'
+          : SSH_USAGE,
+      )
+      return 1
+    }
+    if (sub === 'join' && !a2) {
+      const text = await d.readStdin()
       const { inviter } = await addJoin(path, key, text)
       d.say(`yoda-runner: the invite of ${inviter} is kept; this runner (${key.fingerprint}) asks to join at its next SSH check. Its log says when it is in.`)
       return 0

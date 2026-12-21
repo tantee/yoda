@@ -82,7 +82,7 @@ Work:
   work <taskId>                  Claim and work one task now (on demand)
   infra collect [--all]          Infra runners: collect the due sources (or all of them) once and report them
   ssh invite                     SSH runners: a one-time invite for a second runner of this site (30 minutes)
-  ssh join <invite>|-            SSH runners: join the site's runners with an invite made on one of them
+  ssh join [-]                   SSH runners: join the site's runners with an invite made on one of them
   ssh peers [list|add|remove FP] SSH runners: the runner keys this one seals to besides its own
 
 Other:
@@ -116,7 +116,17 @@ export type CommandIo = {
   collectors?: (cfg: RunnerConfig) => CollectorDeps
 }
 
+/** The invite for `ssh join`: one line typed or pasted on a terminal (asked on stderr), or all of stdin when piped. */
 async function readAllStdin(): Promise<string> {
+  if (process.stdin.isTTY) {
+    const { createInterface } = await import('node:readline/promises')
+    const rl = createInterface({ input: process.stdin, output: process.stderr })
+    try {
+      return (await rl.question('yoda-runner: paste the invite (YODA-PEER-…), then Enter: ')).slice(0, 1000)
+    } finally {
+      rl.close()
+    }
+  }
   const parts: Buffer[] = []
   for await (const c of process.stdin) parts.push(c as Buffer)
   return Buffer.concat(parts).toString('utf8').slice(0, 1000)

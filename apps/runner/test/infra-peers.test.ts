@@ -1,11 +1,13 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { PEER_INVITE_TTL_MINUTES, b64uEncode, decodePeerInvite, type PeerMessage, type PollPeersResult } from '@yoda/shared'
+import { PEER_INVITE_TTL_MINUTES, b64uEncode, decodePeerInvite, joinMac, type PeerMessage, type PollPeersResult } from '@yoda/shared'
 import { afterEach, describe, expect, it } from 'vitest'
 import { McpToolError } from '../src/core.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from '../src/infra/ssh/keys.js'
-import { addJoin, editPeers, loadPeers, makeInvite, peerList, peerOnce } from '../src/infra/ssh/peers.js'
+import { addJoin, editPeers, loadPeers, makeInvite, peerList, peerOnce, readPeers, withPeerFile } from '../src/infra/ssh/peers.js'
 import { runSshCommand } from '../src/ssh-peers-cli.js'
+import { infraLoop } from '../src/infra/loop.js'
+import type { SshJobDeps } from '../src/infra/ssh/jobs.js'
 import { tempDir } from './helpers.js'
 
 /**
@@ -141,11 +143,11 @@ describe('the peer invite on the runner (1.116.0)', () => {
     expect(b.lines.join('\n')).toContain('did not check out')
 
     // An introduction "from A" to C of the evil key: core cannot make A's MAC.
-    relay.deliver(a.key, c.key.fingerprint, { kind: 'introduce', joiner: evil.key.fingerprint, mac })
+    relay.deliver(a.key, c.key.fingerprint, { kind: 'introduce', joiner: evil.key.fingerprint, inviteId, issuedAt: new Date().toISOString(), mac })
     // …nor pass its own key off as A's.
-    relay.deliver({ fingerprint: a.key.fingerprint, publicKey: evil.key.publicKey }, c.key.fingerprint, { kind: 'introduce', joiner: evil.key.fingerprint, mac })
+    relay.deliver({ fingerprint: a.key.fingerprint, publicKey: evil.key.publicKey }, c.key.fingerprint, { kind: 'introduce', joiner: evil.key.fingerprint, inviteId, issuedAt: new Date().toISOString(), mac })
     // An introduction from a key C does not trust is not looked at.
-    relay.deliver(evil.key, c.key.fingerprint, { kind: 'introduce', joiner: evil.key.fingerprint, mac })
+    relay.deliver(evil.key, c.key.fingerprint, { kind: 'introduce', joiner: evil.key.fingerprint, inviteId, issuedAt: new Date().toISOString(), mac })
     await round(relay, c)
     expect(peerList(c.path)).toEqual([a.key.fingerprint])
   })
@@ -217,8 +219,182 @@ describe('the peer invite on the runner (1.116.0)', () => {
     expect(peerList(b.path)).toEqual([a.key.fingerprint])
     expect(await runSshCommand(['peers', 'remove', a.key.fingerprint], undefined, io(cfg(b)).d)).toBe(0)
     expect(peerList(b.path)).toEqual([])
-    const bad = io(cfg(b))
-    expect(await runSshCommand(['join', 'YODA-PEER-nonsense'], undefined, bad.d)).toBe(1)
+    // L1: the invite on the command line is refused, with what to do; nothing is kept.
+    const inline = io(cfg(b))
+    expect(await runSshCommand(['join', ia.out[0]!], undefined, inline.d)).toBe(1)
+    expect(inline.say.join('\n')).toContain('never taken from the command line')
+    expect(readPeers(b.path).joins).toHaveLength(1)
+    // With no argument it is read from stdin (a terminal asks for it).
+    const { invite: again } = await makeInvite(a.path, a.key)
+    expect(await runSshCommand(['join'], undefined, io(cfg(b), again).d)).toBe(0)
+    expect(readPeers(b.path).joins).toHaveLength(2)
+    const bad = io(cfg(b), 'YODA-PEER-nonsense')
+    expect(await runSshCommand(['join', '-'], undefined, bad.d)).toBe(1)
     expect(await runSshCommand(['what'], undefined, io(cfg(b)).d)).toBe(1)
   })
+
+  it('M1: a copy of an introduction played again does nothing; a key removed by hand stays out until a person adds it', async () => {
+    const [a, b, c] = [await runner('a'), await runner('b'), await runner('c')]
+    const relay = new Relay()
+    for (const r of [a, b, c]) relay.join(r.key, r.name)
+    for (const r of [a, b, c]) await loadPeers(r.path, [], r.log)
+    await editPeers(a.path, 'add', b.key.fingerprint, a.key.fingerprint)
+    await editPeers(b.path, 'add', a.key.fingerprint, b.key.fingerprint)
+    // C joins with B's invite; B introduces C to A.
+    const { invite } = await makeInvite(b.path, b.key)
+    await addJoin(c.path, c.key, invite)
+    for (const r of [c, b, c, a]) await round(relay, r)
+    expect(peerList(a.path).sort()).toEqual([b.key.fingerprint, c.key.fingerprint].sort())
+    const intro = relay.sent.find((x) => x.message.kind === 'introduce' && x.to === a.key.fingerprint)!
+    expect(intro).toBeTruthy()
+
+    // The same introduction again (core kept a copy): taken once only.
+    relay.deliver(b.key, a.key.fingerprint, intro.message)
+    await round(relay, a)
+    expect(a.lines.join('\n')).toContain('came again')
+
+    // Removed by hand, then the copy again: C stays out.
+    await editPeers(a.path, 'remove', c.key.fingerprint, a.key.fingerprint)
+    const f = JSON.parse(readFileSync(a.path, 'utf8'))
+    f.seen = []
+    writeFileSync(a.path, JSON.stringify(f))
+    relay.deliver(b.key, a.key.fingerprint, intro.message)
+    await round(relay, a)
+    expect(peerList(a.path)).toEqual([b.key.fingerprint])
+    expect(a.lines.join('\n')).toContain('was removed here')
+
+    // A copy a day later is too old, even with nothing else in the way.
+    await editPeers(a.path, 'add', c.key.fingerprint, a.key.fingerprint)
+    await editPeers(a.path, 'remove', c.key.fingerprint, a.key.fingerprint)
+    const g = JSON.parse(readFileSync(a.path, 'utf8'))
+    g.removed = []
+    g.seen = []
+    writeFileSync(a.path, JSON.stringify(g))
+    relay.deliver(b.key, a.key.fingerprint, intro.message)
+    await round(relay, a, () => Date.now() + 25 * 3_600_000)
+    expect(peerList(a.path)).toEqual([b.key.fingerprint])
+    expect(a.lines.join('\n')).toContain('too old')
+
+    // Nor does an inviter's list bring back a key removed here.
+    await editPeers(a.path, 'remove', c.key.fingerprint, a.key.fingerprint)
+    const { invite: second } = await makeInvite(b.path, b.key)
+    await editPeers(b.path, 'remove', a.key.fingerprint, b.key.fingerprint)
+    await addJoin(a.path, a.key, second)
+    for (const r of [a, b, a]) await round(relay, r)
+    expect(peerList(a.path)).toEqual([b.key.fingerprint])
+    // A person adds it back: in again.
+    await editPeers(a.path, 'add', c.key.fingerprint, a.key.fingerprint)
+    expect(peerList(a.path).sort()).toEqual([b.key.fingerprint, c.key.fingerprint].sort())
+    // A new invite from A to C lifts a removal too.
+    await editPeers(a.path, 'remove', c.key.fingerprint, a.key.fingerprint)
+    const { invite: third } = await makeInvite(a.path, a.key)
+    await addJoin(c.path, c.key, third)
+    for (const r of [c, a]) await round(relay, r)
+    expect(peerList(a.path)).toContain(c.key.fingerprint)
+  })
+
+  it('M2: the file lock is not held while core is asked, so a removal by hand during a round is kept', async () => {
+    const [a, b] = [await runner('a'), await runner('b')]
+    const relay = new Relay()
+    for (const r of [a, b]) relay.join(r.key, r.name)
+    await loadPeers(a.path, [b.key.fingerprint], a.log)
+    const client = relay.client(a.key)
+    let removed = false
+    const core = {
+      ...client,
+      infraSshPeerPoll: async (i: { peers: string[] }) => {
+        // A person runs yoda-runner ssh peers remove while the runner waits for core.
+        removed = await editPeers(a.path, 'remove', b.key.fingerprint, a.key.fingerprint)
+        return client.infraSshPeerPoll(i)
+      },
+    }
+    expect(await peerOnce({ core, key: a.key, path: a.path, log: a.log })).toEqual([])
+    expect(removed).toBe(true)
+    expect(peerList(a.path)).toEqual([])
+    // And a round whose poll fails leaves the file as the person left it (the loop reads it before each SSH check).
+    await editPeers(a.path, 'add', b.key.fingerprint, a.key.fingerprint)
+    await editPeers(a.path, 'remove', b.key.fingerprint, a.key.fingerprint)
+    await expect(peerOnce({ core: { ...client, infraSshPeerPoll: async () => { throw new McpToolError('unknown_tool', 'no such tool') } }, key: a.key, path: a.path, log: a.log })).rejects.toThrow()
+    expect(peerList(a.path)).toEqual([])
+    await withPeerFile(a.path, () => undefined) // the lock is free
+  })
+
+  it('M2: the infra loop seals to what the file says before each SSH check, even when core fails the peer round', async () => {
+    const [a, b] = [await runner('a'), await runner('b')]
+    await loadPeers(a.path, [b.key.fingerprint], a.log)
+    const ssh = { key: a.key, peers: [b.key.fingerprint], peersFile: a.path, log: a.log } as unknown as SshJobDeps
+    await editPeers(a.path, 'remove', b.key.fingerprint, a.key.fingerprint)
+    const seen: (readonly string[] | undefined)[] = []
+    const ac = new AbortController()
+    const core = {
+      infraListSources: async () => ({ sources: [] }),
+      infraSshPeerPoll: async () => {
+        throw new McpToolError('internal', 'core is away')
+      },
+      infraSshClaim: async () => {
+        seen.push(ssh.peers)
+        return { job: null }
+      },
+    }
+    const cfg = { name: 'a', infra: { ssh: true } }
+    await infraLoop({ cfg: cfg as never, core: core as never, collectors: {} as never, ssh, log: a.log, sleep: async () => ac.abort(), signal: ac.signal })
+    expect(seen).toEqual([[]])
+    expect(a.lines.join('\n')).toContain('ssh peers failed')
+  })
+
+  it('L2, L3, N1: a joiner from another site is refused; an unchecked refusal does not end a join; introductions are sent again', async () => {
+    const [a, b, c, x] = [await runner('a'), await runner('b'), await runner('c'), await runner('x')]
+    const relay = new Relay()
+    for (const r of [a, b, c]) relay.join(r.key, r.name)
+    for (const r of [a, b, c, x]) await loadPeers(r.path, [], r.log)
+    // L2: a core taken over relays a join with the right MAC from a runner of another site (X holds the invite).
+    const { invite } = await makeInvite(a.path, a.key)
+    const i = await decodePeerInvite(invite)
+    relay.deliver(x.key, a.key.fingerprint, { kind: 'join', inviteId: i.inviteId, mac: await joinMac(i.secret, i.inviteId, a.key.fingerprint, x.key.fingerprint) })
+    await round(relay, a)
+    expect(peerList(a.path)).toEqual([])
+    expect(a.lines.join('\n')).toContain('(not_in_site)')
+
+    // L3: a refusal core made up (no MAC) leaves B's join waiting; A's own (MAC'd) refusal ends it.
+    await addJoin(b.path, b.key, invite)
+    relay.deliver(a.key, b.key.fingerprint, { kind: 'refuse', inviteId: i.inviteId, code: 'expired' })
+    await round(relay, b)
+    expect(readPeers(b.path).joins).toHaveLength(1)
+    expect(b.lines.join('\n')).toContain('did not check out')
+    // The invite is spent (it reached another site); A's answer to B says so, MAC'd, and that ends B's join.
+    await round(relay, a)
+    await round(relay, b)
+    expect(readPeers(b.path).joins).toEqual([])
+    expect(b.lines.join('\n')).toContain('refused the invite (used)')
+    expect(peerList(b.path)).toEqual([])
+
+    // N1: B is introduced to C; the first send fails (core away), the next round sends it.
+    await editPeers(a.path, 'add', c.key.fingerprint, a.key.fingerprint)
+    await editPeers(c.path, 'add', a.key.fingerprint, c.key.fingerprint)
+    const { invite: second } = await makeInvite(a.path, a.key)
+    const d = await runner('d')
+    relay.join(d.key, 'd')
+    await loadPeers(d.path, [], d.log)
+    await addJoin(d.path, d.key, second)
+    await round(relay, d)
+    const client = relay.client(a.key)
+    let fail = true
+    const flaky = {
+      ...client,
+      infraSshPeerSend: async (m: { to: string; message: PeerMessage }) => {
+        if (fail && m.message.kind === 'introduce') throw new McpToolError('internal', 'core is away')
+        return client.infraSshPeerSend(m)
+      },
+    }
+    await peerOnce({ core: flaky, key: a.key, path: a.path, log: a.log })
+    expect(a.lines.join('\n')).toContain('sent again at the next check')
+    await round(relay, c)
+    expect(peerList(c.path)).not.toContain(d.key.fingerprint)
+    fail = false
+    await peerOnce({ core: flaky, key: a.key, path: a.path, log: a.log })
+    await round(relay, c)
+    expect(peerList(c.path)).toContain(d.key.fingerprint)
+    expect(JSON.parse(readFileSync(a.path, 'utf8')).intros).toEqual([])
+  })
 })
+

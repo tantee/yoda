@@ -226,8 +226,13 @@ exec /usr/sbin/sshd -D -e
   }, 120_000)
 
   it('runs again to sudo none: the account an earlier run made is used again, one key line, sudoers gone', async () => {
+    // A record written by 1.115.0 (uid, inode, home: no birth time) is taken, and written again with it (review of #234, N2).
+    const four = sh(`cat ${STATE}/account.made`)
+    sh(`awk '{ print $1, $2, $4 }' ${STATE}/account.made > /tmp/yoda-r && cat /tmp/yoda-r > ${STATE}/account.made && rm -f /tmp/yoda-r`)
+    expect(sh(`cat ${STATE}/account.made`).trim().split(' ')).toHaveLength(3)
     const r = await run(await job('none'))
     expect(r).toMatchObject({ ok: true, outcome: 'ok', created: false })
+    expect(sh(`cat ${STATE}/account.made`)).toBe(four)
     expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toHaveLength(1)
     expect(sh('ls -a /etc/sudoers.d')).not.toMatch(/(^|\n)yoda-ops\n|\.yoda-ops\.bak/)
     expect(onlyRecord()).toBe(true)

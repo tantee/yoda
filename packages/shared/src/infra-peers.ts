@@ -107,8 +107,23 @@ export async function pairKey(ownPrivateKey: WebKey, otherPublicKey: string): Pr
   }
 }
 
-/** An introduction: peer `from` vouches for `joiner` to peer `to`. */
-export const introduceMac = (key: Uint8Array, from: string, to: string, joiner: string) => hmac(key, `yoda-peer|introduce|v1|${from}|${to}|${joiner}`)
+/**
+ * A refusal of a join request, MAC'd with the invite's secret where the inviter has it (security review of #234, L3):
+ * the joiner drops its pending join only on a refusal that checks out; any other is logged and the join waits on.
+ */
+export const refuseMac = (secret: Uint8Array, inviteId: string, inviter: string, joiner: string, code: string) =>
+  hmac(secret, `yoda-peer|refuse|v1|${inviteId}|${inviter}|${joiner}|${code}`)
+
+/** How long an introduction is good for: the receiver takes each one once, within this time of its making. */
+export const PEER_INTRODUCTION_TTL_HOURS = 24
+
+/**
+ * An introduction: peer `from` vouches for `joiner` to peer `to`. It names the invite the joiner used and when it was
+ * made (security review of #234, M1), so a copy kept by core cannot be played again later: the receiver takes each
+ * (from, invite) once, only within a day, and never for a key a person removed there.
+ */
+export const introduceMac = (key: Uint8Array, from: string, to: string, joiner: string, inviteId: string, issuedAt: string) =>
+  hmac(key, `yoda-peer|introduce|v2|${from}|${to}|${joiner}|${inviteId}|${issuedAt}`)
 
 /** That a public key is the one a fingerprint names. */
 export const keyMatches = async (publicKey: string, fingerprint: string) => (await runnerKeyFingerprint(publicKey).catch(() => '')) === fingerprint
@@ -117,14 +132,14 @@ export const keyMatches = async (publicKey: string, fingerprint: string) => (awa
 // What core relays (it checks shapes and the site; it cannot check a MAC)
 // ---------------------------------------------------------------------------------------------------------------
 
-export const PeerRefusal = z.enum(['unknown_invite', 'expired', 'used', 'bad_mac', 'full', 'self'])
+export const PeerRefusal = z.enum(['unknown_invite', 'expired', 'used', 'bad_mac', 'full', 'self', 'not_in_site'])
 export type PeerRefusal = z.infer<typeof PeerRefusal>
 
 export const PeerMessage = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('join'), inviteId: InviteId, mac: Mac }),
   z.object({ kind: z.literal('accept'), inviteId: InviteId, peers: z.array(RunnerFingerprint).max(PEERS_MAX), mac: Mac }),
-  z.object({ kind: z.literal('refuse'), inviteId: InviteId, code: PeerRefusal }),
-  z.object({ kind: z.literal('introduce'), joiner: RunnerFingerprint, mac: Mac }),
+  z.object({ kind: z.literal('refuse'), inviteId: InviteId, code: PeerRefusal, mac: Mac.optional() }),
+  z.object({ kind: z.literal('introduce'), joiner: RunnerFingerprint, inviteId: InviteId, issuedAt: z.string().datetime(), mac: Mac }),
 ])
 export type PeerMessage = z.infer<typeof PeerMessage>
 

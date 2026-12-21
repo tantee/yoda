@@ -2733,21 +2733,33 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   (a new runner otherwise gets a site of its own). On a runner already in the site:
   `sudo yoda-runner-infra ssh invite` prints a one-time invite (`YODA-PEER-…`, valid 30 minutes, one use). The
   installer of the new runner asks "Does this site already have SSH runners?": paste it there (or pass
-  `--peer-invite`; later: `sudo yoda-runner-infra ssh join -` and paste). At the next SSH check the new runner sends
+  `--peer-invite FILE`, a file holding it, or `--peer-invite -` to be asked; later: `sudo yoda-runner-infra ssh join`
+  and paste it when asked). Never put the invite itself on a command line: shell history and sudo's log keep it, so
+  both refuse it there (make a new invite if that happened). At the next SSH check the new runner sends
   a join request MAC'd with the invite's secret; core relays it to the inviting runner, which checks the MAC, adds the
   new key to its peers, answers with its own peer list (MAC'd the same way), and introduces the new key to each of its
-  other peers (MAC'd with a key only those two runners derive, X25519 between their own keys). Each runner logs it
+  other peers (MAC'd with a key only those two runners derive, X25519 between their own keys, and bound to the invite
+  and the time: each introduction is taken once, within a day; one that does not go is sent again at each check).
+  The inviter also refuses a joiner that is not a confirmed runner of its own site, whatever core says. Each runner logs it
   (`ssh peers: …`). Core relays these messages (`infra_peer_messages`, audited `infra.peer.*`, fingerprints and codes
   only) but never sees a secret or a private key, so it cannot add a peer; it refuses messages between runners that
   are not confirmed in the same site. A wrong MAC burns the invite; an expired or used one is refused: make a new one.
+  A refusal counts on the new runner only when the inviter MAC'd it; any other (`… did not check out (core may have
+  made it)`) is logged and the join waits until the invite runs out. Core, or another runner of the site, can still
+  spoil an invite (a join with a wrong MAC, which core can see the invite id for): that costs only a new invite, but
+  **repeated `refused the join request of … (bad_mac)` lines** on the inviter mean someone is trying invites: look at
+  the `infra.peer.*` audit rows and at the runner named there.
   **Infrastructure → คลังกุญแจ → ไซต์และรันเนอร์** shows, per runner, the site's runners it does not seal to yet.
   `sudo yoda-runner-infra` is a root-only wrapper the installer writes (`/usr/local/bin`): it runs `yoda-runner` as
   the infra runner's user.
 - **Peers live in a file** the runner owns, `infra-ssh-<instance>.peers.json` next to its sealing key (0600: it also
   holds open invites). `infra.sshPeers` from the config is read once into it (logged); after that, edit peers with
   `sudo yoda-runner-infra ssh peers [list|add|remove SHA256:…]` (a person on that machine is a channel core cannot
-  forge). **When a runner leaves the site** (its key removed or changed, the runner revoked), core no longer lists it
-  and every other runner of the site drops it from its peers at its next SSH check (logged): no edit on each machine.
+  forge). The running runner reads the file before each SSH check, so `peers remove` applies at once, even with core
+  down or older than 1.116.0. A removed key is remembered (`removed` in the file): no introduction or other runner's
+  list adds it again, only `peers add` or a new invite between the two. **When a runner leaves the site** (its key
+  removed or changed, the runner revoked), core no longer lists it and every other runner of the site drops it from
+  its peers at its next SSH check (logged, and remembered the same way): no edit on each machine.
   Core can only make a runner drop a peer, never add one; the worst a hostile core does there is stop sealing.
 
 **Add a server the easy way (1.115.0).** **Infrastructure → Add server** (admins and infra operators;

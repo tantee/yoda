@@ -13,16 +13,22 @@ JSON. Migration 0124 (`infra_peer_messages`; `infra_runner_keys.peers`, `peers_r
 
 - **The invite.** On a runner in the site, `sudo yoda-runner-infra ssh invite` (or `yoda-runner ssh invite` as the
   runner's user) prints a one-time `YODA-PEER-…` invite: the runner's fingerprint, an id and a 128-bit secret made and
-  kept on that machine, valid 30 minutes. The new runner's installer asks for it (or `--peer-invite`, or
-  `yoda-runner ssh join -`; it goes on stdin, never on a command line).
+  kept on that machine, valid 30 minutes. The new runner's installer asks for it (or `--peer-invite FILE`, or
+  `yoda-runner ssh join`, which asks for it or reads it piped in). The invite itself as an argument is refused, since
+  shell history and sudo's log would keep it.
 - **The exchange, relayed by core.** The new runner sends a join request MAC'd with the secret; the inviter checks it,
   adds the new key, answers with its own peers (MAC'd the same way) and introduces the new key to each of its other
   peers, MAC'd with a key only those two runners derive (X25519 between their own keys). Core passes the messages on
   (`infra_ssh_peer_send`, `infra_ssh_peer_poll`; only between keys confirmed in the same site; once each; audited
   `infra.peer.*` with fingerprints and codes only) and cannot make or check a MAC, so it cannot add a peer. A wrong MAC
-  burns the invite; an expired or used invite is refused.
+  burns the invite; an expired or used invite is refused. Introductions are bound to the invite and their time, taken
+  once and within a day, and sent again until they go; the inviter refuses a joiner from another site; a refusal ends
+  a join only when the inviter MAC'd it.
 - **Peers in their own file.** `infra-ssh-<instance>.peers.json` (0600, next to the sealing key); `infra.sshPeers` from
-  the config is moved into it once. `yoda-runner ssh peers [list|add|remove]` keeps the hand path. No restart needed.
+  the config is moved into it once. `yoda-runner ssh peers [list|add|remove]` keeps the hand path. No restart needed:
+  the runner reads the file before each SSH check, so a removal applies at once whatever core does, and it holds the
+  file's lock only while it changes the file, never while it talks to core. A removed key is remembered: no
+  introduction or list brings it back, only `peers add` or a new invite.
 - **Removal told by core.** A runner drops a peer that is no longer a confirmed key of its site (removed, changed,
   revoked) at its next SSH check: core can only narrow who a runner seals to.
 - **The Vault page** shows, per runner key, the runners of its site it does not seal to yet.
@@ -30,7 +36,9 @@ JSON. Migration 0124 (`infra_peer_messages`; `infra_runner_keys.peers`, `peers_r
   as its own user (also written on upgrade).
 - **Final check of #233, F1.** The `yoda-ops` an earlier wizard run made is used again only while its password field is
   still `*` (or `!*`), and the record also holds the home's birth time where the system has one; a record left by an
-  account removed by hand goes when a run finds no account.
+  account removed by hand goes when a run finds no account. A record written by 1.115.0 (no birth time) is still taken
+  and written again with it. Where the system has no birth time (busybox `stat`, overlayfs), the check rests on the
+  uid, the home's inode and the password field.
 - **Docs.** Runbook §8l (the peer invite, the peers file, removal), admin guide, staff guides (English and Thai).
 
 ## 1.115.0 — 2026-12-21
