@@ -610,7 +610,7 @@ export type RepoIssuePage = z.infer<typeof RepoIssuePage>
 export const IssueInboxImport = z.object({ repoId: uuid, numbers: z.array(z.number().int().positive()).min(1).max(50) })
 export type IssueInboxImport = z.infer<typeof IssueInboxImport>
 export const IssueInboxImported = z.object({
-  results: z.array(z.object({ number: z.number().int(), requestId: uuid.nullable(), requestNumber: z.number().int().nullable(), skipped: z.enum(['imported', 'not_found']).nullable() })),
+  results: z.array(z.object({ number: z.number().int(), requestId: uuid.nullable(), requestNumber: z.number().int().nullable(), skipped: z.enum(['imported', 'not_found']).nullable(), maskedIds: z.number().int().min(0).default(0) })),
 })
 export type IssueInboxImported = z.infer<typeof IssueInboxImported>
 

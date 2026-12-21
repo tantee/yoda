@@ -5,6 +5,7 @@ import type { Db, Tx } from '../db/client.js'
 import { projectRepos, requests, workItemRepos } from '../db/schema.js'
 import type { HostIssue } from '../code-hosts/host.js'
 import { importedText } from '../gitlab/import.js'
+import { maskThaiIds } from './sensitive.js'
 import { notify } from '../notifications/service.js'
 import { lockProject } from '../projects/access.js'
 import type { WorkCtx } from '../work/context.js'
@@ -65,22 +66,25 @@ export async function importIssuesToInbox(
   let filed = 0
   for (const { number, issue } of issues) {
     if (!issue) {
-      results.push({ number, requestId: null, requestNumber: null, skipped: 'not_found' })
+      results.push({ number, requestId: null, requestNumber: null, skipped: 'not_found', maskedIds: 0 })
       continue
     }
     const known = have.get(number)
     if (known) {
-      results.push({ number, requestId: null, requestNumber: known.requestNumber, skipped: 'imported' })
+      results.push({ number, requestId: null, requestNumber: known.requestNumber, skipped: 'imported', maskedIds: 0 })
       continue
     }
-    const text = importedText({ title: issue.title, description: issue.body, web_url: issue.url, iid: issue.number }, repo.path)
+    const raw = importedText({ title: issue.title, description: issue.body, web_url: issue.url, iid: issue.number }, repo.path)
+    // No one to ask about an issue's text: national IDs in it are masked before it becomes a request (N2).
+    const title = maskThaiIds(raw.title)
+    const summary = maskThaiIds(raw.description)
     const r = await fileRequest(
       ctx,
-      { projectId, title: text.title, summary: text.description, source: repo.host, sourceRef: { issue: { repoId: repo.id, number, url: webUrl(issue.url).slice(0, 2000) } }, requesterId: me.id, filedBy: me.id },
+      { projectId, title: title.text, summary: summary.text, source: repo.host, sourceRef: { issue: { repoId: repo.id, number, url: webUrl(issue.url).slice(0, 2000) } }, requesterId: me.id, filedBy: me.id },
       { quiet: true },
     )
     have.set(number, { requestNumber: r.number, workItemId: null })
-    results.push({ number, requestId: r.id, requestNumber: r.number, skipped: null })
+    results.push({ number, requestId: r.id, requestNumber: r.number, skipped: null, maskedIds: title.masked + summary.masked })
     filed++
   }
   if (filed) {
