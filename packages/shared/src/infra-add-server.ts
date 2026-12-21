@@ -183,9 +183,13 @@ made_here() {
   r=$(cat "$M")
   [ "$r" != "$i" ] || return 0
   # A record written by 1.115.0 (uid, inode, home: no birth time; security review of #234, N2): taken when the rest
-  # matches, and written again with the birth time.
+  # matches, and written again with the birth time. Where the home has a birth time, it must not be later than the
+  # record (written right after the account was made): a home made again by hand that got the same inode is newer
+  # (re-review of #234, R4).
   h=$(home_of)
   [ -n "$r" ] && [ "$r" = "$(id -u "$u") $(stat -c %i "$h") $h" ] || return 1
+  b=$(born "$h")
+  [ "$b" = - ] || [ "$b" -le "$(stat -c %Y "$M")" ] || return 1
   printf '%s\n' "$i" > "$M.tmp" && mv -f "$M.tmp" "$M"
 }
 undo() {

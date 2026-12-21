@@ -299,6 +299,11 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       const missing = await run(args(`peer-missing-${Math.random()}`, '--peer-invite', join(files.dir, 'nope.txt')), linux(INFRA_CODE).env)
       expect(missing.code).not.toBe(0)
       expect(missing.out).toContain('no such file')
+      // Re-review of #234, R3: - with no terminal to ask on fails at once, before anything is installed.
+      const noTty = await run(args(`peer-notty-${Math.random()}`, '--peer-invite', '-'), linux(INFRA_CODE).env)
+      expect(noTty.code).not.toBe(0)
+      expect(noTty.out).toContain('--peer-invite -: there is no terminal to ask on')
+      expect(noTty.out).not.toContain('downloading')
       const task = await run(args(`peer-task-${Math.random()}`, '--peer-invite', file, '--no-service'), linux(TASK_CODE).env)
       expect(task.code).not.toBe(0)
       expect(task.out).toContain('--peer-invite is for the infra runner')

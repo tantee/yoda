@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.116.1 — 2026-12-22
+
+**The peer invite after its re-review** (re-review of #234). No migration.
+
+- **A key back in the site needs one invite (R1).** A peer a runner dropped because it left the site (`left_site`) is
+  taken again from an introduction signed after the drop, or from the peer list an inviter answers this runner's own
+  join with. Re-confirming a removed key and making one invite on any runner of the site therefore restores the whole
+  mesh again. A key a person removed by hand still comes back only with `peers add` or an invite made on that runner.
+- **No polled message is lost (R2).** If the runner cannot take the peers file's lock (or read the file) after core
+  handed over its messages, it keeps them in memory and takes them first in the next round.
+- **`--peer-invite -` with no terminal (R3)** now fails at once, before anything is installed, and says to pass
+  `--peer-invite FILE` instead. Before, the installer ignored the flag without a word.
+- **A 1.115.0 account record (R4)** is taken only if the home's birth time, where the system has one, is not later
+  than the record. A home made again by hand that got the same inode no longer passes.
+
 ## 1.116.0 — 2026-12-22
 
 **Server operations over SSH, set up in a few clicks: phase 3, the peer invite**

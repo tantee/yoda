@@ -42,7 +42,7 @@ import type { RunnerKey } from './keys.js'
 export type PeerVia = 'invite' | 'invite_list' | 'introduced' | 'config' | 'hand'
 export type Peer = { fingerprint: string; addedAt: string; via: PeerVia; by?: string }
 type Invite = { id: string; secret: string; expiresAt: string; usedBy?: string }
-type Join = { inviter: string; inviteId: string; secret: string; expiresAt: string; sentAt?: string }
+type Join = { inviter: string; inviteId: string; secret: string; expiresAt: string; sentAt?: string; madeAt?: string }
 /** A peer that was taken out here: not added again by an introduction or a list (M1). */
 type Removed = { fingerprint: string; removedAt: string; why: 'hand' | 'left_site' }
 /** An introduction this runner (an inviter) still has to send: retried until it goes (N1). */
@@ -160,7 +160,13 @@ export async function addJoin(path: string, key: Pick<RunnerKey, 'fingerprint'>,
   if (i.inviter === key.fingerprint) throw new Error('this invite was made on this runner: paste it on the new runner')
   await withPeerFile(path, (f) => {
     f.joins = f.joins.filter((j) => Date.parse(j.expiresAt) > now && j.inviteId !== i.inviteId)
-    f.joins.push({ inviter: i.inviter, inviteId: i.inviteId, secret: b64uEncode(i.secret), expiresAt: new Date(now + PEER_INVITE_TTL_MINUTES * 60_000 + JOIN_GRACE_MS).toISOString() })
+    f.joins.push({
+      inviter: i.inviter,
+      inviteId: i.inviteId,
+      secret: b64uEncode(i.secret),
+      expiresAt: new Date(now + PEER_INVITE_TTL_MINUTES * 60_000 + JOIN_GRACE_MS).toISOString(),
+      madeAt: new Date(now).toISOString(),
+    })
   })
   return { inviter: i.inviter }
 }
@@ -193,6 +199,10 @@ export const readPeers = (path: string): PeerFile => {
   return { ...f, invites: f.invites.map((i) => ({ ...i, secret: '…' })), joins: f.joins.map((j) => ({ ...j, secret: '…' })) }
 }
 
+/** Polled messages not yet taken, per peers file (re-review of #234, R2). */
+const carried = new Map<string, PollPeersResult['messages']>()
+const CARRY_MAX = 200
+
 export type PeerDeps = {
   core: Pick<CoreClient, 'infraSshPeerPoll' | 'infraSshPeerSend'>
   key: RunnerKey
@@ -214,6 +224,10 @@ export async function peerOnce(d: PeerDeps): Promise<string[]> {
   const own = d.key.fingerprint
   const at = () => new Date(now()).toISOString()
   const r: PollPeersResult = await d.core.infraSshPeerPoll({ peers: peerList(d.path) })
+  // Messages polled in a round whose file step did not happen (the lock was busy): core has handed them over already,
+  // so they are kept here and taken first in the next round (re-review of #234, R2).
+  const messages = [...(carried.get(d.path) ?? []), ...r.messages]
+  carried.delete(d.path)
   const site = r.site ? new Map(r.site.map((k) => [k.fingerprint, k])) : null
   type Out = { to: string; message: PeerMessage; sentLog?: string; intro?: Intro }
   const out: Out[] = []
@@ -221,13 +235,25 @@ export async function peerOnce(d: PeerDeps): Promise<string[]> {
   await withPeerFile(d.path, async (f) => {
     const has = (fp: string) => f.peers.some((p) => p.fingerprint === fp)
     const removed = (fp: string) => f.removed.find((x) => x.fingerprint === fp)
-    const add = (fingerprint: string, via: PeerVia, by?: string) => {
+    /**
+     * `vouchedAt`: when the peer that names the key vouched for it (an introduction's signed time; for an inviter's
+     * list, when this runner's own join began).
+     */
+    const add = (fingerprint: string, via: PeerVia, by?: string, vouchedAt?: number) => {
       if (fingerprint === own || has(fingerprint) || f.peers.length >= PEERS_MAX) return false
       // Through an invite a person on this machine (or on the inviter's) made: a removal here is lifted. A list or an
-      // introduction never brings back a key taken out here (M1).
+      // introduction never brings back a key a person took out here (M1). A key dropped because it left the site is
+      // taken again from a peer that vouched for it after the drop (re-review of #234, R1: it was confirmed in the site
+      // again and joined that peer with a new invite).
+      const gone = removed(fingerprint)
       if (via === 'invite') f.removed = f.removed.filter((x) => x.fingerprint !== fingerprint)
-      else if (removed(fingerprint)) {
-        d.log(`yoda-runner: ssh peers: ${fingerprint} was removed here on ${removed(fingerprint)!.removedAt}; not added again${by ? ` (named by ${by})` : ''}: yoda-runner ssh peers add, if it should be`)
+      else if (gone && gone.why === 'left_site' && vouchedAt !== undefined && vouchedAt > Date.parse(gone.removedAt)) {
+        f.removed = f.removed.filter((x) => x.fingerprint !== fingerprint)
+        d.log(`yoda-runner: ssh peers: ${fingerprint} left the site on ${gone.removedAt}; ${by} vouched for it again after that`)
+      } else if (gone) {
+        d.log(
+          `yoda-runner: ssh peers: ${fingerprint} was ${gone.why === 'hand' ? 'removed here by hand' : 'dropped as no longer in the site'} on ${gone.removedAt}; not added again${by ? ` (named by ${by})` : ''}: yoda-runner ssh peers add, or an invite made on this runner, if it should be`,
+        )
         return false
       }
       f.peers.push({ fingerprint, addedAt: at(), via, ...(by ? { by } : {}) })
@@ -238,7 +264,7 @@ export async function peerOnce(d: PeerDeps): Promise<string[]> {
       out.push({ to, message: { kind: 'refuse', inviteId, code, ...(secret ? { mac: await refuseMac(secret, inviteId, own, to, code) } : {}) } })
     }
 
-    for (const m of r.messages) {
+    for (const m of messages) {
       const msg = m.message
       if (msg.kind === 'join') {
         const inv = f.invites.find((i) => i.id === msg.inviteId)
@@ -301,7 +327,9 @@ export async function peerOnce(d: PeerDeps): Promise<string[]> {
         }
         add(m.from, 'invite')
         const listed = msg.peers.filter((fp) => fp !== own && (!site || site.has(fp)))
-        const added = listed.filter((fp) => add(fp, 'invite_list', m.from))
+        // The list answers this runner's own join: the inviter vouched for it after the join began.
+        const began = j.madeAt ? Date.parse(j.madeAt) : Date.parse(j.expiresAt) - PEER_INVITE_TTL_MINUTES * 60_000 - JOIN_GRACE_MS
+        const added = listed.filter((fp) => add(fp, 'invite_list', m.from, began))
         f.joins = f.joins.filter((x) => x !== j)
         d.log(`yoda-runner: ssh peers: joined ${m.from}'s site peers (${1 + added.length}); it seals to them now`)
       } else if (msg.kind === 'refuse') {
@@ -332,7 +360,7 @@ export async function peerOnce(d: PeerDeps): Promise<string[]> {
           continue
         }
         f.seen.push({ from: m.from, inviteId: msg.inviteId, joiner: msg.joiner, at: msg.issuedAt })
-        if (add(msg.joiner, 'introduced', m.from)) d.log(`yoda-runner: ssh peers: added ${msg.joiner}, introduced by ${m.from}`)
+        if (add(msg.joiner, 'introduced', m.from, made)) d.log(`yoda-runner: ssh peers: added ${msg.joiner}, introduced by ${m.from}`)
       }
     }
 
@@ -373,6 +401,10 @@ export async function peerOnce(d: PeerDeps): Promise<string[]> {
     }
     f.invites = f.invites.filter((i) => Date.parse(i.expiresAt) > now() - DAY_MS)
     f.seen = f.seen.filter((x) => Date.parse(x.at) > now() - INTRO_TTL_MS - DAY_MS)
+  }).catch((e: unknown) => {
+    // Nothing of this round was written: the messages wait for the next one.
+    if (messages.length) carried.set(d.path, messages.slice(-CARRY_MAX))
+    throw e
   })
 
   // The sends, with no lock held.

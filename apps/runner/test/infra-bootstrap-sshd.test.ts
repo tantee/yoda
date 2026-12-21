@@ -69,7 +69,8 @@ exec /usr/sbin/sshd -D -e
 `,
     )
     writeFileSync(join(ctx, 'pw'), password)
-    execFileSync('docker', ['create', '--name', NAME, '-p', '127.0.0.1::22', image, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
+    // /home on a tmpfs: it has birth times (overlayfs reports none), so the F1/R4 birth-time checks run where stat has %W.
+    execFileSync('docker', ['create', '--name', NAME, '--tmpfs', '/home:mode=755', '-p', '127.0.0.1::22', image, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
     execFileSync('docker', ['cp', ctx, `${NAME}:/setup`], { stdio: 'pipe' })
     execFileSync('docker', ['start', NAME], { stdio: 'pipe' })
     port = Number(execFileSync('docker', ['port', NAME, '22/tcp'], { encoding: 'utf8' }).trim().split('\n')[0]!.split(':').pop())
@@ -230,6 +231,14 @@ exec /usr/sbin/sshd -D -e
     const four = sh(`cat ${STATE}/account.made`)
     sh(`awk '{ print $1, $2, $4 }' ${STATE}/account.made > /tmp/yoda-r && cat /tmp/yoda-r > ${STATE}/account.made && rm -f /tmp/yoda-r`)
     expect(sh(`cat ${STATE}/account.made`).trim().split(' ')).toHaveLength(3)
+    // R4 (re-review of #234): where the home has a birth time, a 3-field record older than the home is not taken (the
+    // home was made again after the record); without one (busybox stat, overlayfs) the inode decides, as before.
+    if (image.startsWith('debian')) expect(four.split(' ')[2]).toMatch(/^[0-9]+$/)
+    if (four.split(' ')[2] !== '-') {
+      sh(`touch -d '2000-01-01 00:00:00' ${STATE}/account.made`)
+      expect(await run(await job('none'))).toMatchObject({ ok: false, step: 'script:exists' })
+      sh(`touch ${STATE}/account.made`)
+    }
     const r = await run(await job('none'))
     expect(r).toMatchObject({ ok: true, outcome: 'ok', created: false })
     expect(sh(`cat ${STATE}/account.made`)).toBe(four)
