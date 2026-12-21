@@ -294,7 +294,7 @@ export async function markHostKeyChanged(ctx: WorkCtx, assetId: string, seen: st
   }
 }
 
-async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string; key: string; fingerprint: string }, via: string, manager: boolean): Promise<void> {
+export async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string; key: string; fingerprint: string }, via: string, manager: boolean, extra: Record<string, unknown> = {}): Promise<void> {
   const [row] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId)).for('update')
   // A changed key is re-pinned by a vault manager only (§4.6): the owner of the host could be the one who changed it.
   // A confirmed pin is replaced by a vault manager only too (re-review N2): the host's team pins a host once; after
@@ -318,7 +318,7 @@ async function pin(ctx: WorkCtx, me: Me, assetId: string, k: { algorithm: string
     action: 'infra.hostkey.pinned',
     assetId,
     summary: `ยืนยันกุญแจเครื่อง ${k.algorithm} ${k.fingerprint}${row?.status === 'changed' ? ' (หลังกุญแจเปลี่ยน)' : ''}`,
-    payload: { fingerprint: k.fingerprint, algorithm: k.algorithm, via, after: row?.status ?? 'none', byManager: manager },
+    payload: { fingerprint: k.fingerprint, algorithm: k.algorithm, via, after: row?.status ?? 'none', byManager: manager, ...extra },
   })
 }
 

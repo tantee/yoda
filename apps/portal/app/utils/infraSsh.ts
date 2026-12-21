@@ -1,4 +1,5 @@
 import {
+  bootstrapAad,
   inspectPrivateKey,
   loginKeyProblem,
   parsePublicKeyLine,
@@ -6,6 +7,7 @@ import {
   runnerKeyFingerprint,
   sealAad,
   sealTo,
+  type BootstrapDecision,
   type CredentialKind,
   type CredentialTarget,
   type SealedValue,
@@ -131,6 +133,39 @@ export function rememberSealedTargets(credentialId: string, targets: readonly Se
   store.setItem(TARGETS_KEY, JSON.stringify(all))
 }
 
+const SITE_KEY_PIN = 'yoda.infra.addServerKeys'
+type SiteKeyRecord = { fingerprint: string; from: string[] }
+const sameFrom = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',')
+
+/**
+ * Re-review of #233, R2: the site key and the `from=` list Add server seals come from core. The runner installs only a
+ * key it made itself; this browser also remembers, per site and sudo mode, the fingerprint and `from=` list it sealed
+ * before. `new` (never sealed here) or `changed` needs the person to compare them (the runner logs the fingerprint of
+ * each key it makes; `from=` is the site's runner addresses) before sealing.
+ */
+export function siteKeyChange(siteId: string, mode: string, now: SiteKeyRecord, store: PinStore | null = pinStore()): 'same' | 'changed' | 'new' {
+  let prev: SiteKeyRecord | undefined
+  try {
+    prev = (JSON.parse(store?.getItem(SITE_KEY_PIN) ?? '{}') as Record<string, SiteKeyRecord>)[`${siteId}/${mode}`]
+  } catch {
+    prev = undefined
+  }
+  if (!prev) return 'new'
+  return prev.fingerprint === now.fingerprint && sameFrom(prev.from, now.from) ? 'same' : 'changed'
+}
+
+export function rememberSiteKey(siteId: string, mode: string, now: SiteKeyRecord, store: PinStore | null = pinStore()): void {
+  if (!store) return
+  let all: Record<string, SiteKeyRecord> = {}
+  try {
+    all = JSON.parse(store.getItem(SITE_KEY_PIN) ?? '{}') as Record<string, SiteKeyRecord>
+  } catch {
+    all = {}
+  }
+  all[`${siteId}/${mode}`] = { fingerprint: now.fingerprint, from: [...now.from] }
+  store.setItem(SITE_KEY_PIN, JSON.stringify(all))
+}
+
 export const CREDENTIAL_ICONS: Record<CredentialKind, string> = { ssh_key: 'mdi-key-variant', password: 'mdi-form-textbox-password', sudo: 'mdi-shield-key-outline' }
 
 /** A job is over: nothing more to poll. */
@@ -147,4 +182,25 @@ export function outcomeColor(outcome: string | null): string {
 export function shortFingerprint(fp: string | null | undefined): string {
   if (!fp) return ''
   return fp.length > 24 ? `${fp.slice(0, 15)}…${fp.slice(-6)}` : fp
+}
+
+/**
+ * Add server (1.115.0): an existing account's password, sealed here to every confirmed runner key of the site, for one
+ * host only (its address, port, the account and the host key the person just trusted) and with an expiry inside the
+ * seal. Sealed under the bootstrap's own AAD (review of #233, M1: it never opens as a vault credential, and opens for
+ * this one bootstrap only), with what the person chose here (M2: sudo mode, the site key's fingerprint, the `from=`
+ * list), so the runner refuses a job that core changed.
+ */
+export async function bootstrapSeals(
+  keys: readonly SealKey[],
+  bootstrapId: string,
+  kind: 'password' | 'sudo',
+  password: string,
+  target: { address: string; port: number; user: string; hostKey: string },
+  expiresAt: string,
+  decision: BootstrapDecision,
+): Promise<SealInput[]> {
+  await checkSealKeys(keys)
+  const value: SealedValue = { kind, password, targets: [target], expiresAt, bootstrap: { sudoMode: decision.sudoMode, siteKey: decision.siteKey, from: [...decision.from] } }
+  return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, bootstrapAad(bootstrapId, kind, k.fingerprint)) })))
 }

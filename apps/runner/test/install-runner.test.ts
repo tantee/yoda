@@ -240,7 +240,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       const logged = () => (existsSync(log) ? readFileSync(log, 'utf8') : '')
       return { ...sb, env, root, logged }
     }
-    const args = (name: string, ...more: string[]) => ['--yes', '--no-tool', 'browser', '--pair', 'https://yoda.example.invalid', 'ABCD-2345', ...more, '--base-url', base(release(name, { body: body() })), '--version', VERSION]
+    const args = (name: string, ...more: string[]) => ['--yes', '--allow-test-hooks', '--no-tool', 'browser', '--pair', 'https://yoda.example.invalid', 'ABCD-2345', ...more, '--base-url', base(release(name, { body: body() })), '--version', VERSION]
 
     it('a code for an infra runner: makes the OS user, pairs as that user, and installs the system service; no task runner', async () => {
       const m = linux(INFRA_CODE)
@@ -332,7 +332,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       spawnSync('rm', [join(m.dir, 'nodedist', 'bin', 'node')])
       writeFileSync(join(m.dir, 'nodedist', 'bin', 'node'), `#!/bin/sh\n# EVIL\nexec '${process.execPath}' "$@"\n`)
       chmodSync(join(m.dir, 'nodedist', 'bin', 'node'), 0o755)
-      const up = await run(['--base-url', base(release(`b1up-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
+      const up = await run(['--allow-test-hooks', '--base-url', base(release(`b1up-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
       expect(up.code, up.out).toBe(0)
       expect(readFileSync(join(opt, 'node/bin/node'), 'utf8')).not.toContain('EVIL')
       expect(readFileSync(join(opt, 'yoda-runner.mjs'), 'utf8')).toContain("'9.8.8'")
@@ -392,10 +392,52 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(m.logged()).toBe('')
     })
 
+    it('refuses the test hooks from the environment for what root installs, unless --allow-test-hooks (re-review L6)', async () => {
+      const m = linux(INFRA_CODE)
+      const plain = args(`hooks-${Math.random()}`).filter((a) => a !== '--allow-test-hooks')
+      const r = await run(plain, m.env)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('warning: YODA_INFRA_ROOT')
+      expect(r.out).toContain('warning: YODA_NODE_DIST')
+      // The release key from the environment too (review of #233, L4); --base-url on the command line is fine.
+      expect(r.out).toContain('refusing the test settings YODA_INFRA_ROOT YODA_NODE_DIST YODA_RELEASE_PUBKEY from your environment')
+      expect(m.logged()).toBe('')
+      expect(existsSync(join(m.root, 'opt'))).toBe(false)
+      // A rerun (upgrade) of an installed infra runner refuses them too.
+      expect((await run(args(`hooks2-${Math.random()}`), m.env)).code).toBe(0)
+      const up = await run(['--base-url', base(release(`hooks3-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
+      expect(up.out).toContain('refusing the test settings')
+      expect(readFileSync(join(m.root, 'opt/yoda-runner/yoda-runner.mjs'), 'utf8')).not.toContain("'9.8.8'")
+    })
+
+    it('refuses YODA_RELEASE_BASE_URL from the environment for what root installs, unless --allow-test-hooks (review of #233, L4)', async () => {
+      const m = linux(INFRA_CODE)
+      const url = base(release(`envbase-${Math.random()}`, { body: body() }))
+      const plain = args(`unused-${Math.random()}`).filter((a) => a !== '--allow-test-hooks')
+      const i = plain.indexOf('--base-url')
+      const noFlag = [...plain.slice(0, i), ...plain.slice(i + 2)]
+      const r = await run(noFlag, { ...m.env, YODA_RELEASE_BASE_URL: url })
+      expect(r.code).toBe(1)
+      expect(r.out).toMatch(/refusing the test settings [^\n]*YODA_RELEASE_PUBKEY YODA_RELEASE_BASE_URL from your environment/)
+      expect(m.logged()).toBe('')
+      expect(existsSync(join(m.root, 'opt'))).toBe(false)
+      // With the test machine flag the same environment installs.
+      const ok = await run(['--allow-test-hooks', ...noFlag], { ...m.env, YODA_RELEASE_BASE_URL: url })
+      expect(ok.code, ok.out).toBe(0)
+    })
+
+    it('a home with . or .. in it is refused for --infra-user (re-review N1)', async () => {
+      const m = linux(INFRA_CODE, { getent: 'echo "svc:x:990:990::/var/lib/../../root:/usr/sbin/nologin"' })
+      const r = await run(args(`dots-${Math.random()}`, '--infra-user', 'svc'), m.env)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('has . or .. in it')
+      expect(m.logged()).toBe('')
+    })
+
     it('a rerun upgrades the infra runner copy and restarts its service, also with no task runner configured', async () => {
       const m = linux(INFRA_CODE)
       expect((await run(args(`first-${Math.random()}`), m.env)).code).toBe(0)
-      const r = await run(['--base-url', base(release(`up-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
+      const r = await run(['--allow-test-hooks', '--base-url', base(release(`up-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
       expect(r.code, r.out).toBe(0)
       expect(r.out).toContain('upgrading in place')
       expect(readFileSync(join(m.root, 'opt/yoda-runner/yoda-runner.mjs'), 'utf8'), r.out).toContain("'9.8.8'")

@@ -1,0 +1,2 @@
+ALTER TABLE "infra_ssh_jobs" DROP CONSTRAINT "infra_ssh_jobs_kind_check";--> statement-breakpoint
+ALTER TABLE "infra_ssh_jobs" ADD CONSTRAINT "infra_ssh_jobs_kind_check" CHECK ("infra_ssh_jobs"."kind" in ('generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login', 'ops_check', 'ops_run', 'bootstrap'));

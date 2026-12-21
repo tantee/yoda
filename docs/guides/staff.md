@@ -2423,6 +2423,15 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
 - **Holds patient data** keeps its name and location from the AI (it sees an alias, no title or notes); **Do not send to AI** hides it from the AI entirely. The
   project's **AI** tab can send the AI a summary only (aliases, no addresses).
 - The assistant answers questions like "ระบบทดสอบรันอยู่เครื่องไหน" or "ใบรับรองใดใกล้หมดอายุ" from the same data.
+- **Add server** (Infrastructure, admins and infra operators, since 1.115.0) adds a server for operations over SSH in
+  four steps: where it is (address, port, the owning project, production or not, patient data); its host key, which
+  you **Trust** (on production and patient-data servers only after ticking that you compared it on the server's
+  console: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`); then either an existing account's password, sealed
+  in your browser for this server only and used once by a runner to create the `yoda-ops` login (prefer a temporary
+  account), or a snippet you run as root yourself; and a first fact run. Choose **full sudo** for servers Yoda may
+  upgrade, **no sudo** for read-only facts. A `yoda-ops` already on the server that Yoda did not create stops the
+  setup: remove or rename it first (one Yoda created before is used again). The account you enter cannot be `yoda-ops`
+  itself. A server that already has a login switches to `yoda-ops` only when you tick **Replace**.
 
 ### Changing test, preview and dev environments
 

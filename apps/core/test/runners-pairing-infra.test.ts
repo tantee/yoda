@@ -148,6 +148,13 @@ describe('an infra runner paired with its sealing key (E1, E2)', () => {
     expect(RunnerPairSsh.parse({ publicKey: 'a'.repeat(43), hostname: 'dc-a\n\u001b[31m.example org' }).hostname).toBe('dc-a31m.exampleorg')
   })
 
+  it('a confirmed key always has a site: the case of re-review N2 cannot be stored', async () => {
+    const made = (await create(admin, { ...infraRunner, pairing: true })).json()
+    const key = await sealingKey()
+    const row = { runnerId: made.runner.id, publicKey: key.pub, fingerprint: key.fp, status: 'confirmed', siteId: null, confirmedBy: admin.id, confirmedAt: new Date(), confirmedVia: 'fingerprint' }
+    await expect((await testDb()).insert(infraRunnerKeys).values(row)).rejects.toThrow()
+  })
+
   it('ignores a key sent with the code of a runner that is not an infra runner', async () => {
     const made = (await create(dev, { ...devRunner, pairing: true })).json()
     const p = (await pair({ code: made.pairing.code, ssh: ssh((await sealingKey()).pub) })).json()

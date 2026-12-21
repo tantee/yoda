@@ -471,7 +471,8 @@ export type HostFactResult = z.infer<typeof HostFactResult>
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Phase 2 adds `ops_check` (a plan's dry run) and `ops_run` (one batch of an approved plan). */
-export const SshJobKind = z.enum(['generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login', 'ops_check', 'ops_run'])
+/** 1.115.0 adds `bootstrap` (Servers → Add server: an existing account's one-time password makes `yoda-ops`). */
+export const SshJobKind = z.enum(['generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login', 'ops_check', 'ops_run', 'bootstrap'])
 export type SshJobKind = z.infer<typeof SshJobKind>
 export const SshJobStatus = z.enum(['queued', 'running', 'done', 'failed', 'cancelled'])
 export type SshJobStatus = z.infer<typeof SshJobStatus>
@@ -501,6 +502,35 @@ export const BundleHost = z.object({
   sudo: BundleCredential.nullable(),
 })
 export type BundleHost = z.infer<typeof BundleHost>
+
+/** Add server (1.115.0, E7): none (facts as a plain user) or full (`NOPASSWD: ALL`). */
+export const WizardSudoMode = z.enum(['none', 'full'])
+export type WizardSudoMode = z.infer<typeof WizardSudoMode>
+
+/** Short codes of a bootstrap, as the runner reports them (never the server's output). */
+export const BootstrapOutcome = z.enum([
+  'ok',
+  'host_key_unconfirmed',
+  'host_key_changed',
+  'host_not_authorized',
+  'expired',
+  'already_used',
+  'no_login',
+  'unreachable',
+  'auth_failed',
+  'sudo_refused',
+  'script_failed',
+  'new_login_failed',
+  'new_sudo_failed',
+  /** The job's sudo mode, site key or `from=` list is not what was sealed with the password (review of #233, M2). */
+  'sealed_mismatch',
+  /** The site key was not made by this runner (re-review of #233, R2): core cannot hand in a key of its own. */
+  'site_key_unverified',
+  /** The login is `yoda-ops` itself (re-check of #233, N-B). */
+  'login_is_ops',
+  'failed',
+])
+export type BootstrapOutcome = z.infer<typeof BootstrapOutcome>
 
 export const SealRecipient = z.object({ fingerprint: z.string(), publicKey: z.string() })
 export type SealRecipient = z.infer<typeof SealRecipient>
@@ -532,6 +562,23 @@ export const SshJob = z.discriminatedUnion('kind', [
     expect: z.record(uuid, z.record(z.string(), z.string())).default({}),
     /** Phase 3 (`maxFailPercent`): how many hosts may still fail before the others stop (0: stop on the first failure). */
     failBudget: z.number().int().min(0).max(50).default(0),
+  }),
+  /**
+   * 1.115.0, Add server: log in once with an existing account's password (sealed in the browser to this runner, bound
+   * to this host and its trusted key, with an expiry), create `yoda-ops` with the site key (`key`, sealed to this
+   * runner) restricted by `from=`, set sudo, then check the new login. The password is never stored.
+   */
+  z.object({
+    id: uuid,
+    kind: z.literal('bootstrap'),
+    bootstrapId: uuid,
+    host: z.object({ assetId: uuid, name: z.string(), address: z.string(), port: z.number().int(), hostKey: z.object({ algorithm: z.string(), key: z.string(), fingerprint: z.string() }) }),
+    loginUser: z.string(),
+    password: z.string(),
+    sudoPassword: z.string().nullable(),
+    sudoMode: WizardSudoMode,
+    key: BundleCredential,
+    fromAddresses: z.array(z.string()).min(1).max(20),
   }),
 ])
 export type SshJob = z.infer<typeof SshJob>
@@ -569,6 +616,8 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
   /** Phase 2: each host's outcome; the step results went with `infra_ssh_ops_progress` (any not sent yet come here). */
   z.object({ jobId: uuid, kind: z.literal('ops_check'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
   z.object({ jobId: uuid, kind: z.literal('ops_run'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
+  /** 1.115.0: codes only (`step`: the last step reached; `created`: whether the account is new). */
+  z.object({ jobId: uuid, kind: z.literal('bootstrap'), ok: z.boolean(), error: s(300).optional(), outcome: BootstrapOutcome, step: s(40).optional(), created: z.boolean().optional() }),
 ])
 export type ReportSshJobInput = z.infer<typeof ReportSshJobInput>
 
@@ -729,14 +778,38 @@ export type WebKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
 export const sealAad = (credentialId: string, kind: CredentialKind, recipientFingerprint: string, generation = 1) =>
   `${SEAL_VERSION}|${credentialId}|${kind}|${recipientFingerprint}|g${generation}`
 
+/**
+ * Add server's one-time password (1.115.0, security review of #233, M1): its own AAD domain, so a bootstrap seal can
+ * never open as a vault credential (whose AAD starts with the credential id), and a credential seal never as this.
+ */
+export const bootstrapAad = (bootstrapId: string, kind: 'password' | 'sudo', recipientFingerprint: string) =>
+  `${SEAL_VERSION}|bootstrap|${bootstrapId}|${kind}|${recipientFingerprint}`
+
+/**
+ * What the person decided in the browser, sealed with the one-time password (review of #233, M2): the runner refuses a
+ * job whose sudo mode, site key or `from=` list differ, so a core taken over cannot turn "no sudo" into root, install a
+ * key of its own or widen `from=`.
+ */
+export const BootstrapDecision = z.object({
+  sudoMode: z.enum(['none', 'full']),
+  /** SHA256 fingerprint of the site key's public half that `yoda-ops` gets. */
+  siteKey: z.string().min(10).max(100),
+  from: z.array(z.string().max(60)).min(1).max(20),
+})
+export type BootstrapDecision = z.infer<typeof BootstrapDecision>
+
 /** The fingerprint of a runner's X25519 public key (raw, base64url). */
 export const runnerKeyFingerprint = (publicKey: string) => sha256Fingerprint(b64uDecode(publicKey))
 
 /** The plain value inside a seal: never stored, logged or sent anywhere in clear. */
 export const SealedValue = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ssh_key'), privateKey: z.string().min(1).max(12_000) }),
-  z.object({ kind: z.literal('password'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX) }),
-  z.object({ kind: z.literal('sudo'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX) }),
+  /**
+   * `expiresAt` and `bootstrap` (1.115.0, Add server): only in a one-time password, sealed under `bootstrapAad`; a vault
+   * credential carrying either is refused by the runner (review of #233, M1).
+   */
+  z.object({ kind: z.literal('password'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX), expiresAt: z.string().max(40).optional(), bootstrap: BootstrapDecision.optional() }),
+  z.object({ kind: z.literal('sudo'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX), expiresAt: z.string().max(40).optional(), bootstrap: BootstrapDecision.optional() }),
 ])
 export type SealedValue = z.infer<typeof SealedValue>
 

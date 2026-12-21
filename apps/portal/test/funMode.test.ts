@@ -254,6 +254,7 @@ describe('the gimmick stays on its own surfaces', () => {
       // 1.103.0: the server operations list
       'app/pages/infra/ops/index.vue infra-ops-empty': 'none',
       'app/pages/infra/vault.vue infra-vault-no-access': 'none',
+      'app/pages/infra/add-server.vue add-server-no-access': 'none',
       "app/pages/infra/vault.vue t('infra.vault.empty')": 'none',
       'app/components/infra/ChangeHistory.vue infra-changes-empty': 'none',
       'app/pages/workflows/index.vue `workflows-empty-${g.scope}`': 'none',
@@ -400,6 +401,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/infra/index.vue SkeletonList': 'caption',
       'app/pages/infra/sources.vue SkeletonList': 'caption',
       'app/pages/infra/vault.vue SkeletonList': 'caption',
+      'app/pages/infra/add-server.vue SkeletonList': 'caption',
       'app/pages/infra/assets/[id].vue SkeletonDetail': 'caption',
       'app/pages/infra/changes/[id].vue SkeletonDetail': 'caption',
       'app/pages/workflows/index.vue SkeletonList': 'caption',

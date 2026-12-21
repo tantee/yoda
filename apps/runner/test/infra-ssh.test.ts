@@ -393,6 +393,12 @@ describe('ssh jobs', () => {
     const blob = await sealed(key, ID(31), { kind: 'password', password: 'p-q-r-s', targets: [] }, 3)
     const rs = (await runSshJob({ ...deps, generations: mem }, { id: ID(74), kind: 'reseal', credentials: [{ id: ID(31), kind: 'password', loginUser: 'ops', publicKey: null, generation: 3, blob }], recipients: [{ publicKey: key.publicKey, fingerprint: key.fingerprint }] })) as Extract<ReportSshJobInput, { kind: 'reseal' }>
     expect(rs).toMatchObject({ ok: false, credentials: [] })
+    // The keys this runner made (re-review of #233, R2) are kept in the same file, next to the marks.
+    fileGenerations(file).recordMade(ID(41), 2, 'SHA256:madehere')
+    const again = fileGenerations(file)
+    expect(again.made(ID(41))).toEqual({ generation: 2, fingerprint: 'SHA256:madehere' })
+    expect(again.seen(ID(10)).generation).toBe(3)
+    expect(again.made(ID(42))).toBeNull()
   })
 
   it('Q1: refuses another value under a generation it has already used; a re-seal of the same value passes', async () => {

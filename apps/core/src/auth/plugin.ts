@@ -81,6 +81,8 @@ export class HttpError extends Error {
         | 'account_failed'
         // 1.103.0: server operations phase 2 (plans and runs)
         | 'plan_refused'
+        | 'add_server_refused'
+        | 'bootstrap_running'
         | 'conflict'
       /** The alias an `alias_taken` error is about. */
       alias?: string

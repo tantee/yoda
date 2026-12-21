@@ -862,6 +862,13 @@
       "when": 1797839763568,
       "tag": "0122_infra_easy_setup",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1797855347560,
+      "tag": "0123_infra_add_server",
+      "breakpoints": true
     }
   ]
 }

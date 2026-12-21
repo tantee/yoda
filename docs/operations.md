@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.114.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.115.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.114.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.115.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.114.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.115.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.114.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.114.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.114.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.115.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.115.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.115.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.114.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.115.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.114.0 --dir /srv/yoda
+     sh install.sh --version 1.115.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.114.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.115.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.114.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.115.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.114.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.115.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.114.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.115.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.114.0` pins the release; without it, the latest):
+   (`--version 1.115.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2699,12 +2699,13 @@ and an admin to make the code ([design](design/2026-12-21-infra-easy-setup.md), 
 
    It prints the key's fingerprint and the site. Comparing it with **Infrastructure → คลังกุญแจเซิร์ฟเวอร์ → ไซต์และ
    รันเนอร์** (marked "confirmed by the pairing code") is optional. Rename the site and check its addresses there.
-3. Install `openssh-client` if the installer warned it is missing. Then create a credential (**สร้างกุญแจใหม่**) and
-   add servers as below.
+3. Install `openssh-client` if the installer warned it is missing. Then add servers with **Add server** (below).
 
 Without questions (automation): `install-runner.sh --pair URL CODE --abilities tasks,infra-ssh,infra-apply --yes`
 (`--abilities infra-ssh` alone sets up only the infra runner and installs no coding agent; `--infra-user NAME` another
-user; `--no-service` writes the unit without starting it). With a task runner's code, `--yes` never adds the infra
+user; `--no-service` writes the unit without starting it). The infra part runs as root, so since 1.115.0 it refuses
+the test settings `YODA_INFRA_ROOT` and `YODA_NODE_DIST` from the environment unless `--allow-test-hooks` is given
+(on a test machine only). With a task runner's code, `--yes` never adds the infra
 runner by itself; with an infra runner's code it sets it up, as the admin made the code for that. The infra part runs
 on Linux only: on macOS or WSL it stops before creating the user or the service (with `--abilities infra-ssh`, before
 installing anything). `yoda-runner pair` with an infra code refuses macOS, WSL and root too, and a login account
@@ -2725,9 +2726,88 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   is how an admin kills a code that was seen.
 - **Upgrades:** run the one-liner again as your user: it upgrades your runner, downloads and checks the copy in
   `/opt/yoda-runner` again as root (Node.js only when its version changed), and restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
-  the `yoda-infra` user does not do this.
+  the `yoda-infra` user does not do this. Neither the installer's infra part nor `yoda-runner upgrade` takes
+  `YODA_RELEASE_PUBKEY` or `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` is given (a test
+  machine); `--base-url` on the command line is fine.
 - A site with **two or more runners** still needs `infra.sshPeers` on each (step 5 below); the peer invite is a later
   phase.
+
+**Add a server the easy way (1.115.0).** **Infrastructure → Add server** (admins and infra operators;
+[design](design/2026-12-21-infra-easy-setup.md) §4.4, decisions E6–E9). The site needs its runner addresses (for
+`from=`) and a runner of 1.115.0 or later:
+
+1. **Where:** site, address and port, name, owning project, environment, criticality, patient data, no AI. An address
+   and port Yoda already knows (`infra_ssh_hosts`) opens that server; otherwise a host asset is created with the
+   project as owner. A server of another site, or one whose host key changed, is refused here. For a server Yoda
+   already knows the page shows its stored name, environment and patient-data flag (those are kept; change them on
+   the server page) and the login it uses now.
+2. **Host key:** a runner of the site reads it (`ssh-keyscan`). The page shows the fingerprints in full and how to
+   read the server's own on its console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). **Trust** pins it as a
+   vault manager's (`via` `wizard`, audited `infra.hostkey.pinned` with `compared`). On production and patient-data
+   servers the "I compared it" tick is required (`compare_required` otherwise); it is recorded, not proven. A key a
+   vault manager pinned before is shown with who pinned it and when, and confirmed here too (**Confirm**, audited
+   `infra.hostkey.compared`, `via` `wizard`; the pin is not changed). On production and patient-data servers a
+   password is sent only when the latest pin or confirmation of the current key carries the tick. Nothing is sent to
+   the server before the pin.
+3. **Login**, with **full sudo** (`yoda-ops ALL=(ALL) NOPASSWD: ALL`, for upgrades and the root-only fact sets) or
+   **no sudo** (read-only facts as a plain user; E7). The site gets one generated key per mode, scope the whole site
+   (**yoda-ops** and **yoda-ops (no sudo)**, made by a runner on first use). Either:
+   - **An existing account's password, once (E9).** The account (one that may sudo, or root) and its password, and a
+     different sudo password if sudo asks for one. The page first gets the site key for the mode (a runner of 1.115.0
+     or later makes it on first use and logs its fingerprint: `key_pending` until then). The page shows the key's
+     fingerprint and the `from=` list; the first time from a browser, or when either changed since, the person ticks
+     that they compared them with the runner's log and the site's runners. Only **the runner that made the key** takes
+     the job, and it installs only a key its own record (the generations file) says it made, under that generation
+     (`site_key_unverified` otherwise), so a key core made cannot be installed. The browser seals the password to every
+     confirmed runner key of the
+     site under the bootstrap's own AAD (`ys1|bootstrap|…`, so it never opens as a vault credential, and a runner
+     refuses a vault credential carrying an expiry or a bootstrap decision), bound to a random bootstrap id and to
+     this server only (address, port, account and the trusted fingerprint), with a 15-minute expiry and **what the
+     person chose** inside the seal: the sudo mode, the site key's fingerprint and the `from=` list. A runner refuses
+     a job whose sudo mode, key or `from=` differ (`sealed_mismatch`). Core keeps only the sealed copies, in the job
+     (`infra_ssh_jobs`, kind `bootstrap`), and wipes them when the job ends, fails, expires or is cancelled (audited
+     `infra.bootstrap.password_discarded`); a job no runner took in 15 minutes fails as `expired`. The runner refuses
+     a seal for another bootstrap id, an expired one, another server or key (`StrictHostKeyChecking=yes` with the pin
+     only), and a bootstrap id it has used before (kept with the generations file). It logs in once, checks sudo
+     (`sudo -S -k`, the password on stdin), and runs **its own fixed script** as root (shown on the page; never a
+     command from core; its stdin is closed): create `yoda-ops` (`useradd -m`, or `adduser -D`; no usable password),
+     recording that it did in `/var/lib/yoda-ops-setup/account.made` (root-owned: the account's uid, home and the
+     home's inode). **A `yoda-ops` that exists is refused, untouched (`exists`), unless that record matches it**: an
+     account Yoda did not make may have left a setuid file, a mail hook or a job behind that no reset reliably finds,
+     so remove or rename it first (`userdel -r yoda-ops`). One with uid 0 is refused (`uid_zero`), and so is a run
+     through sudo by `yoda-ops` itself (`self`; Yoda also refuses `yoda-ops` as the login, `login_is_ops`). Then it
+     writes its
+     `authorized_keys` with only the site key, `restrict` and `from=` the site's
+     runner addresses plus the address the runner connects from (`$SSH_CONNECTION`), write or remove
+     `/etc/sudoers.d/yoda-ops` (checked with `visudo -cf`; with no sudo, an account that sudo still lets in through
+     another rule is refused, `sudo_elsewhere`), and check `sshd -T` lets `yoda-ops` in (`AllowUsers`, `DenyUsers`,
+     `AllowGroups`, `DenyGroups`, public keys). Root never reads, writes or chowns in the account's home (that is done
+     as `yoda-ops` with `runuser` or `su`; a linked `~/.ssh` or `authorized_keys` is refused, `ssh_link`). What it
+     changes is recorded first in a root-only folder per run, `/var/lib/yoda-ops-setup/<bootstrap id>` (the runner's
+     undo says `nostate` when the record is gone). The runner then logs in as
+     `yoda-ops` with the site key (and `sudo -n` for full). Any failure puts everything back from that record (the
+     account and its record removed if the script made it, keeping a home that was there before; otherwise the
+     earlier `authorized_keys`, password and sudoers) and reports
+     a code only (`auth_failed`, `sudo_refused`,
+     `script_failed`, `new_login_failed`, `sealed_mismatch`, …; a step ending in `undo_failed` when the account could
+     not be removed: check it by hand); the server's output never leaves the runner. Prefer a
+     temporary account you remove afterwards: the password passes through the browser and one runner's memory once.
+   - **A snippet you run yourself:** the page shows the same script with the mode, the site's `from=` and the public
+     key filled in, as `sh -s -- … <<'YODA_OPS'`, to paste into a root shell on the server, and the
+     `authorized_keys` line on its own. Then **Check**. The snippet leaves no state folder behind.
+4. **Check:** the key is attached to the server and a fact run starts. A server that already uses another login keeps
+   it unless **Replace its current login** is ticked (`credential_in_use` otherwise; the replaced credential is in
+   `infra.host.access_set`). Consent covers that one login: when another was set while a password job waited, it is
+   kept, `yoda-ops` is not used (`infra.bootstrap.not_attached`), and the page says so. The first fact run skips the
+   project rule only when it is the first fact run of the Add server run that **created** the server, asked by the
+   person who started that run, within two hours; every other fact run follows the usual project rule. The page
+   follows both, notes when the `yoda-ops` an earlier run made was used again, and links to the server. Only the
+   runner that made the site key takes the bootstrap: while it waits and that runner is offline or removed, the page
+   names it; start it again, or revoke the site key in Infra → Vault so an online runner makes a new one.
+
+Everything is audited: `infra.add_server.started`, `infra.hostkey.pinned`, `infra.bootstrap.requested` (the account
+name, never the password), `infra.bootstrap.done` (`created: false` when the account an earlier run made was used again) or `.failed`,
+`infra.bootstrap.password_discarded`, `infra.hostkey.compared`, and the fact run.
 
 **Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it): for a runner in a container, an existing config, or a machine the installer does not cover.

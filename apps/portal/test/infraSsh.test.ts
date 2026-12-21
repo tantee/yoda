@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
+import { bootstrapAad, ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { SealKeyMismatch, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
+import { SealKeyMismatch, bootstrapSeals, rememberSiteKey, siteKeyChange, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
 
 /** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
 
@@ -83,5 +83,41 @@ describe('vault import in the browser', () => {
     expect(outcomeColor('ok')).toBe('success')
     expect(outcomeColor('host_key_changed')).toBe('error')
     expect(shortFingerprint('SHA256:abcdefghijklmnopqrstuvwxyz0123456789')).toBe('SHA256:abcdefgh…456789')
+  })
+})
+
+describe('Add server in the browser (1.115.0)', () => {
+  it('seals the one-time password to every runner, for one host and key, with the expiry inside, bound to the bootstrap id', async () => {
+    const a = await runnerKey('a')
+    const b = await runnerKey('b')
+    const bootstrapId = crypto.randomUUID()
+    const target = { address: '10.20.1.9', port: 22, user: 'ubuntu', hostKey: 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA' }
+    const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString()
+    const pw = ['not', 'a', 'real', 'one'].join('-')
+    const decision = { sudoMode: 'none' as const, siteKey: 'SHA256:sitekeysitekeysitekey', from: ['10.20.0.15'] }
+    const seals = await bootstrapSeals([a.key, b.key], bootstrapId, 'password', pw, target, expiresAt, decision)
+    expect(seals.map((s) => s.fingerprint)).toEqual([a.key.fingerprint, b.key.fingerprint])
+    expect(JSON.stringify(seals)).not.toContain(pw)
+    expect(await openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, bootstrapAad(bootstrapId, 'password', a.key.fingerprint))).toEqual({ kind: 'password', password: pw, targets: [target], expiresAt, bootstrap: decision })
+    // Not a credential (review of #233, M1): it does not open as one under the same id, nor for another bootstrap.
+    await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, sealAad(bootstrapId, 'password', a.key.fingerprint, 1))).rejects.toThrow()
+    await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, bootstrapAad(crypto.randomUUID(), 'password', a.key.fingerprint))).rejects.toThrow()
+    // A runner key that does not hash to its fingerprint is refused before anything is sealed.
+    await expect(bootstrapSeals([{ ...a.key, fingerprint: b.key.fingerprint }], bootstrapId, 'password', pw, target, expiresAt, decision)).rejects.toBeInstanceOf(SealKeyMismatch)
+  })
+})
+
+describe('the Add server site key pin (re-review of #233, R2)', () => {
+  it('asks to compare a site key or from= list this browser has not sealed before, or that changed', () => {
+    const mem = new Map<string, string>()
+    const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) }
+    const now = { fingerprint: 'SHA256:aaaaaaaaaaaa', from: ['10.20.0.15', '10.20.0.16'] }
+    expect(siteKeyChange('s1', 'full', now, store)).toBe('new')
+    rememberSiteKey('s1', 'full', now, store)
+    expect(siteKeyChange('s1', 'full', { ...now, from: ['10.20.0.16', '10.20.0.15'] }, store)).toBe('same')
+    expect(siteKeyChange('s1', 'full', { ...now, fingerprint: 'SHA256:bbbbbbbbbbbb' }, store)).toBe('changed')
+    expect(siteKeyChange('s1', 'full', { ...now, from: ['10.20.0.15', '203.0.113.9'] }, store)).toBe('changed')
+    expect(siteKeyChange('s1', 'none', now, store)).toBe('new')
+    expect(siteKeyChange('s1', 'full', now, null)).toBe('new')
   })
 })

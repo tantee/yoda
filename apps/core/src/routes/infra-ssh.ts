@@ -1,4 +1,8 @@
 import {
+  AddServerBootstrap,
+  AddServerKeyInput,
+  AddServerStart,
+  AddServerTrust,
   ConfirmHostKeyInput,
   ConfirmRunnerKeyInput,
   ConfirmScannedInput,
@@ -20,6 +24,7 @@ import { z } from 'zod'
 import { forbidden, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { infraAssets, infraCredentials, infraOpsAudit, people } from '../db/schema.js'
 import { canManageCredentials, canSeeHostOps, hostsOfProjects, isInfraOperator, opsProjects } from '../infra/ssh/access.js'
+import { addServerKey, addServerProgress, checkAddedServer, requestBootstrap, startAddServer, trustHostKey } from '../infra/ssh/add-server.js'
 import { addHostNote, dropHostNote, keepHostNote, serverProfile } from '../infra/ssh/facts.js'
 import { confirmHostKey, confirmScanned, findServers, importKnownHosts, removeSshHost, requestScan, setSshHost, sshHostView } from '../infra/ssh/hosts.js'
 import { getJob, liveJobs, requestFacts } from '../infra/ssh/jobs.js'
@@ -279,6 +284,54 @@ export function infraSshRoutes(app: FastifyInstance): void {
     const { hosts } = ConfirmScannedInput.parse(request.body)
     const me = request.me
     return { pinned: await asPerson(me.id, (ctx) => confirmScanned(ctx, me, hosts)) }
+  })
+
+  // --- Servers → Add server (1.115.0; admins and infra operators) ------------------------------------------------
+
+  app.post('/infra/add-server/start', async (request, reply) => {
+    requireStaff(request)
+    const body = AddServerStart.parse(request.body)
+    const me = request.me
+    return reply.status(201).send(await asPerson(me.id, (ctx) => startAddServer(ctx, me, body)))
+  })
+
+  app.post('/infra/add-server/:id/trust', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = AddServerTrust.parse(request.body)
+    const me = request.me
+    await asPerson(me.id, (ctx) => trustHostKey(ctx, me, id, body))
+    return { access: await sshHostView(db(), me, id) }
+  })
+
+  app.post('/infra/add-server/:id/key', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { sudoMode } = AddServerKeyInput.parse(request.body)
+    const me = request.me
+    return asPerson(me.id, (ctx) => addServerKey(ctx, me, id, sudoMode))
+  })
+
+  app.post('/infra/add-server/:id/bootstrap', { bodyLimit: 256 * 1024 }, async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = AddServerBootstrap.parse(request.body)
+    const me = request.me
+    return reply.status(201).send({ jobId: await asPerson(me.id, (ctx) => requestBootstrap(ctx, me, id, body)) })
+  })
+
+  app.post('/infra/add-server/:id/check', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { sudoMode, replace } = AddServerKeyInput.parse(request.body)
+    const me = request.me
+    return reply.status(201).send({ jobId: await asPerson(me.id, (ctx) => checkAddedServer(ctx, me, id, sudoMode, replace)) })
+  })
+
+  app.get('/infra/add-server/:id/progress', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return addServerProgress(db(), request.me, id)
   })
 
   app.post('/infra/fact-runs', async (request, reply) => {

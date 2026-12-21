@@ -5,6 +5,8 @@ import {
   ed25519OpenSshPrivateKey,
   ed25519PublicLine,
   openSeal,
+  parsePublicKeyLine,
+  publicKeyFingerprint,
   runnerKeyFingerprint,
   scrubFacts,
   sealAad,
@@ -27,6 +29,7 @@ import type { GenerationStore } from './generations.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
 import type { CoreClient } from '../../core.js'
 import { runOpsJob, type OpsDeps } from './ops.js'
+import { runBootstrap } from './bootstrap.js'
 
 /**
  * Runs one SSH job on this infra runner (§5, §6): no model here. Values are opened from their seals in memory for the
@@ -64,13 +67,18 @@ async function valueDigest(v: SealedValue): Promise<string> {
 }
 
 /** Opens a seal made for this runner's key, bound to the credential, its kind and its generation. */
-async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
+export async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
   const seen = deps.generations?.seen(c.id) ?? { generation: 0, digest: null }
   if (c.generation < seen.generation) {
     deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: this runner already used generation ${seen.generation}`)
     throw new OlderGeneration('older generation')
   }
   const value = await openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
+  // Review of #233, M1: a vault credential never carries Add server's one-time fields; one that does is refused.
+  if (value.kind !== 'ssh_key' && (value.expiresAt !== undefined || value.bootstrap !== undefined)) {
+    deps.log(`yoda-runner: ssh refused credential ${c.id}: it carries one-time (Add server) fields`)
+    throw new Error('one-time value in a credential')
+  }
   if (deps.generations) {
     const digest = await valueDigest(value)
     // Re-review 3, Q1: core names the generation the browser seals with, so a kept older value could share a number
@@ -279,7 +287,13 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
         const seals = await Promise.all(
           job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, { kind: 'ssh_key', privateKey: pem }, sealAad(job.credentialId, 'ssh_key', r.fingerprint, job.generation)) })),
         )
-        return { jobId: job.id, kind: 'generate_key', ok: true, publicKey: ed25519PublicLine(pub, job.comment), seals }
+        const publicKey = ed25519PublicLine(pub, job.comment)
+        // Re-review of #233, R2: remember the keys made here; Add server installs only those. The fingerprint is
+        // logged so a person can compare it with what the page shows.
+        const fp = await publicKeyFingerprint(parsePublicKeyLine(publicKey)!)
+        deps.generations?.recordMade(job.credentialId, job.generation, fp)
+        deps.log(`yoda-runner: ssh made key ${job.credentialId} (generation ${job.generation}): ${fp}`)
+        return { jobId: job.id, kind: 'generate_key', ok: true, publicKey, seals }
       } catch (e) {
         return { jobId: job.id, kind: 'generate_key', ok: false, error: reason(e) }
       }
@@ -306,6 +320,9 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       const skipped: HostFactResult[] = job.skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome, sets: [] }))
       return { jobId: job.id, kind: job.kind, ok: true, hosts: [...hosts, ...skipped] } as ReportSshJobInput
     }
+    case 'bootstrap':
+      // 1.115.0, Add server: one use of an existing account's password to make yoda-ops.
+      return runBootstrap(deps, job)
     case 'ops_check':
     case 'ops_run':
       // Phase 2: a plan's dry run or one batch (rendered from the step catalogue here).
