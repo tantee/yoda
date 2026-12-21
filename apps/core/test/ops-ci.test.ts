@@ -650,7 +650,7 @@ describe('.github/workflows/ci.yml', () => {
     expect(install).toBeLessThan(steps.indexOf('pnpm test --shard=${{ matrix.shard }}/4'))
   })
 
-  it('runs every test file in four parallel shards, after preparing the portal; typecheck runs once beside them (1.113.5)', () => {
+  it('runs every test file in four parallel shards, after preparing the portal; typecheck runs once beside them (1.113.3)', () => {
     const test = gh.jobs.test as unknown as { strategy: { 'fail-fast': boolean; matrix: { shard: number[] } }; 'timeout-minutes': number; steps: { run?: string }[] }
     expect(test.strategy.matrix.shard).toEqual([1, 2, 3, 4])
     expect(test.strategy['fail-fast']).toBe(false)

@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.113.5 — 2026-12-21
+## 1.113.3 — 2026-12-21
 
 **CI only: the tests run in four parallel shards.** The one `test` job had grown to 33–45 minutes and was cut off at
 its 45-minute limit (main at 1.113.0). Now `test (1/4)` … `test (4/4)` each run a quarter of the test files
