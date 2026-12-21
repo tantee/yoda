@@ -8,6 +8,7 @@ import { proxmoxClient } from './infra/ssh/proxmox.js'
 import { pruneOpsLog } from './infra/ssh/ops-log.js'
 import { fileGenerations, generationsPath } from './infra/ssh/generations.js'
 import { sshSetup, type SshJobDeps } from './infra/ssh/jobs.js'
+import { loadPeers, peersPath } from './infra/ssh/peers.js'
 import { DEFAULT_TOOLS } from './infra/ssh/exec.js'
 import type { StepDeps } from './infra/apply.js'
 import { EXIT_ENVIRONMENT, Slots, startLoop, type LoopDeps } from './loop.js'
@@ -44,9 +45,11 @@ async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) 
   }
   try {
     const key = await sshSetup(core, keyFile, log)
-    // What this runner will seal to besides its own key (N3): after a runner is removed, take it out here too.
-    const peers = cfg.infra.sshPeers
-    log(`yoda-runner: ssh peers (infra.sshPeers): ${peers.length ? peers.join(', ') : 'none (seals only to its own key)'}`)
+    // What this runner will seal to besides its own key (N3). 1.116.0: kept in the peers file (the peer invite adds to
+    // it; a runner that leaves the site is dropped); `infra.sshPeers` moves into it once.
+    const peersFile = peersPath(keyFile, cfg.name)
+    const peers = await loadPeers(peersFile, cfg.infra.sshPeers, log)
+    log(`yoda-runner: ssh peers (${peersFile}): ${peers.length ? peers.join(', ') : 'none (seals only to its own key; a second runner joins with yoda-runner ssh invite)'}`)
     const infra = cfg.infra
     const px = infra.proxmoxSnapshot
     const reader = credentialReader(infra, process.env)
@@ -55,7 +58,7 @@ async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) 
     // Old days go at start-up and daily, also on a runner that gets no ops jobs (security review of #214, N7).
     pruneOpsLog(opsLogDir)
     setInterval(() => pruneOpsLog(opsLogDir), 86_400_000).unref()
-    return { key, tools: DEFAULT_TOOLS, parallel: infra.sshParallel, peers, log, generations: fileGenerations(generationsPath(keyFile)), opsLogDir, proxmox }
+    return { key, tools: DEFAULT_TOOLS, parallel: infra.sshParallel, peers, peersFile, log, generations: fileGenerations(generationsPath(keyFile)), opsLogDir, proxmox }
   } catch (err) {
     log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
     return undefined

@@ -4,6 +4,35 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.116.0 — 2026-12-22
+
+**Server operations over SSH, set up in a few clicks: phase 3, the peer invite**
+([design](docs/design/2026-12-21-infra-easy-setup.md) §4.3 a, decision E5 as approved). A second (or later) SSH runner
+of a site is trusted by the runners already there, and trusts them, without anyone typing a fingerprint or editing
+JSON. Migration 0124 (`infra_peer_messages`; `infra_runner_keys.peers`, `peers_reported_at`).
+
+- **The invite.** On a runner in the site, `sudo yoda-runner-infra ssh invite` (or `yoda-runner ssh invite` as the
+  runner's user) prints a one-time `YODA-PEER-…` invite: the runner's fingerprint, an id and a 128-bit secret made and
+  kept on that machine, valid 30 minutes. The new runner's installer asks for it (or `--peer-invite`, or
+  `yoda-runner ssh join -`; it goes on stdin, never on a command line).
+- **The exchange, relayed by core.** The new runner sends a join request MAC'd with the secret; the inviter checks it,
+  adds the new key, answers with its own peers (MAC'd the same way) and introduces the new key to each of its other
+  peers, MAC'd with a key only those two runners derive (X25519 between their own keys). Core passes the messages on
+  (`infra_ssh_peer_send`, `infra_ssh_peer_poll`; only between keys confirmed in the same site; once each; audited
+  `infra.peer.*` with fingerprints and codes only) and cannot make or check a MAC, so it cannot add a peer. A wrong MAC
+  burns the invite; an expired or used invite is refused.
+- **Peers in their own file.** `infra-ssh-<instance>.peers.json` (0600, next to the sealing key); `infra.sshPeers` from
+  the config is moved into it once. `yoda-runner ssh peers [list|add|remove]` keeps the hand path. No restart needed.
+- **Removal told by core.** A runner drops a peer that is no longer a confirmed key of its site (removed, changed,
+  revoked) at its next SSH check: core can only narrow who a runner seals to.
+- **The Vault page** shows, per runner key, the runners of its site it does not seal to yet.
+- **Installer.** `--peer-invite`, the question, and a root-only wrapper `sudo yoda-runner-infra …` that runs the runner
+  as its own user (also written on upgrade).
+- **Final check of #233, F1.** The `yoda-ops` an earlier wizard run made is used again only while its password field is
+  still `*` (or `!*`), and the record also holds the home's birth time where the system has one; a record left by an
+  account removed by hand goes when a run finds no account.
+- **Docs.** Runbook §8l (the peer invite, the peers file, removal), admin guide, staff guides (English and Thai).
+
 ## 1.115.0 — 2026-12-21
 
 **Server operations over SSH, set up in a few clicks: phase 2, the Add server wizard**

@@ -6,6 +6,7 @@ import { COLLECTORS, type CollectorDeps } from './collectors.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import { CollectError, httpGetJson, short } from './http.js'
 import { sshOnce, type SshJobDeps } from './ssh/jobs.js'
+import { peerOnce } from './ssh/peers.js'
 
 /**
  * The infra runner (infra assets §5.4): asks core which sources are due, reads each with its collector and reports a
@@ -130,6 +131,8 @@ export async function infraLoop(deps: {
   const tick = Math.min(every, apply ? (deps.cfg.infra?.stepSeconds ?? 30) * 1000 : every, ssh ? (deps.cfg.infra?.sshSeconds ?? 15) * 1000 : every)
   const now = deps.now ?? Date.now
   let nextCollect = 0
+  // A core older than 1.116.0 has no peer relay: the peer invite waits for it (asked again every hour).
+  let peersAfter = 0
   deps.log(
     `yoda-runner: infra runner: collecting due sources from ${deps.cfg.coreUrl} every ${every / 60_000} min` +
       (apply ? `; running approved infra change steps (checked every ${tick / 1000} s)` : '') +
@@ -158,6 +161,20 @@ export async function infraLoop(deps: {
           return 1
         }
         deps.log(`yoda-runner: infra change steps failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
+      }
+    }
+    if (ssh && deps.ssh!.peersFile && now() >= peersAfter && !deps.signal?.aborted) {
+      try {
+        deps.ssh!.peers = await peerOnce({ core: deps.core, key: deps.ssh!.key, path: deps.ssh!.peersFile, log: deps.log, now })
+      } catch (err) {
+        if (refused(err)) {
+          deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
+          return 1
+        }
+        if (err instanceof McpToolError && err.code === 'unknown_tool') {
+          peersAfter = now() + 3_600_000
+          deps.log('yoda-runner: ssh peers: core is older than 1.116.0 (no peer invite); the peers file is used as it is')
+        } else deps.log(`yoda-runner: ssh peers failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
       }
     }
     if (ssh && !deps.signal?.aborted) {

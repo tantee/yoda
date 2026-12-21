@@ -6381,6 +6381,12 @@ export const infraRunnerKeys = pgTable(
     /** 1.114.0 (E1): `pairing` (sent with the pairing code its maker vouches for) or `fingerprint` (typed by an admin). */
     confirmedVia: text('confirmed_via'),
     registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * 1.116.0 (peer invite): the fingerprints this runner says it seals to besides its own, as it last reported them.
+     * For the Vault page only; core never decides who a runner trusts.
+     */
+    peers: text('peers').array(),
+    peersReportedAt: timestamp('peers_reported_at', { withTimezone: true }),
   },
   (t) => [
     check('infra_runner_keys_status_check', sql`${t.status} in ('pending', 'confirmed')`),
@@ -6388,6 +6394,33 @@ export const infraRunnerKeys = pgTable(
     check('infra_runner_keys_confirmed_check', sql`${t.status} = 'pending' or (${t.siteId} is not null and ${t.confirmedAt} is not null)`),
     index('infra_runner_keys_site_idx').on(t.siteId),
   ],
+)
+
+/**
+ * 1.116.0 (peer invite, design §4.3 a): messages one runner of a site sends another (a join request, its answer, an
+ * introduction), relayed as they are: core checks the shape and that both keys are confirmed in the same site, and
+ * cannot make or check their MACs. Delivered once (deleted when the recipient polls), dropped after a day.
+ */
+export const infraPeerMessages = pgTable(
+  'infra_peer_messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'cascade' }),
+    fromRunnerId: uuid('from_runner_id')
+      .notNull()
+      .references(() => runners.id, { onDelete: 'cascade' }),
+    fromFingerprint: text('from_fingerprint').notNull(),
+    toRunnerId: uuid('to_runner_id')
+      .notNull()
+      .references(() => runners.id, { onDelete: 'cascade' }),
+    toFingerprint: text('to_fingerprint').notNull(),
+    kind: text('kind').notNull(),
+    body: jsonb('body').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('infra_peer_messages_kind_check', sql`${t.kind} in ('join', 'accept', 'refuse', 'introduce')`), index('infra_peer_messages_to_idx').on(t.toRunnerId, t.createdAt)],
 )
 
 /**

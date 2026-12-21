@@ -211,7 +211,18 @@ exec /usr/sbin/sshd -D -e
     const f = (await runSshJob(deps, { id: ID(90), kind: 'facts', sets: ['system', 'storage'], hosts: [{ ...opsHost(), login: { ...opsHost().login, blob: sealed } }], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'facts' }>
     expect(f.hosts[0]).toMatchObject({ outcome: 'ok' })
     expect(onlyRecord()).toBe(true)
-    expect(sh(`cat ${STATE}/account.made`)).toMatch(new RegExp(`^${sh('id -u yoda-ops').trim()} [0-9]+ /home/yoda-ops\n$`))
+    expect(sh(`cat ${STATE}/account.made`)).toMatch(new RegExp(`^${sh('id -u yoda-ops').trim()} [0-9]+ (-|[0-9]+) /home/yoda-ops\n$`))
+  }, 120_000)
+
+  it('the account an earlier run made is not used again once it has a password (final check of #233, F1)', async () => {
+    expect(shadowOf('yoda-ops')).toBe('*')
+    sh(`echo 'yoda-ops:${password}-other' | chpasswd`)
+    const set = shadowOf('yoda-ops')
+    expect(await run(await job('full'))).toMatchObject({ ok: false, step: 'script:exists' })
+    expect(shadowOf('yoda-ops')).toBe(set)
+    // Locked again as the wizard left it: used again (next test).
+    sh(`usermod -p '*' yoda-ops 2>/dev/null || echo 'yoda-ops:*' | chpasswd -e`)
+    expect(shadowOf('yoda-ops')).toBe('*')
   }, 120_000)
 
   it('runs again to sudo none: the account an earlier run made is used again, one key line, sudoers gone', async () => {

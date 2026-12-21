@@ -869,6 +869,13 @@
       "when": 1797855347560,
       "tag": "0123_infra_add_server",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1797883754868,
+      "tag": "0124_infra_peer_invite",
+      "breakpoints": true
     }
   ]
 }

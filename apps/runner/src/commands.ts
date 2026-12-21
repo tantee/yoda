@@ -1,4 +1,5 @@
 import { scanHost } from './setup-scan.js'
+import { runSshCommand } from './ssh-peers-cli.js'
 import { pairingInfo, type Fetch } from './api.js'
 import {
   ConfigError,
@@ -80,6 +81,9 @@ Work:
   start                          Poll every instance for tasks and work them (unattended) until SIGINT / SIGTERM
   work <taskId>                  Claim and work one task now (on demand)
   infra collect [--all]          Infra runners: collect the due sources (or all of them) once and report them
+  ssh invite                     SSH runners: a one-time invite for a second runner of this site (30 minutes)
+  ssh join <invite>|-            SSH runners: join the site's runners with an invite made on one of them
+  ssh peers [list|add|remove FP] SSH runners: the runner keys this one seals to besides its own
 
 Other:
   mcp-config [--with-token]      Print the Claude Code MCP config for core (the token only with --with-token)
@@ -105,9 +109,17 @@ export type CommandIo = {
   detect?: Pick<DetectDeps, 'run' | 'ensureImage' | 'uid' | 'gid' | 'platform'>
   /** Infra pairing: this machine's addresses and name (tests replace them). */
   infraPair?: Pick<InfraPairDeps, 'addresses' | 'hostname' | 'host'>
+  /** `yoda-runner ssh join -`: the invite on stdin (tests replace it). */
+  readStdin?: () => Promise<string>
   /** Core and the collectors' reach (tests replace them). */
   connect?: (cfg: RunnerConfig) => Promise<CoreClient>
   collectors?: (cfg: RunnerConfig) => CollectorDeps
+}
+
+async function readAllStdin(): Promise<string> {
+  const parts: Buffer[] = []
+  for await (const c of process.stdin) parts.push(c as Buffer)
+  return Buffer.concat(parts).toString('utf8').slice(0, 1000)
 }
 
 const defaultIo: CommandIo = {
@@ -264,6 +276,10 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     const failed = checks.filter((c) => c.level === 'fail').length
     io.stdout(failed ? `\n${failed} problem(s) to fix\n` : '\nAll checks passed\n')
     return failed ? 1 : 0
+  }
+
+  if (cmd === 'ssh') {
+    return runSshCommand(rest, instance, { env: io.env, out: (l) => io.stdout(`${l}\n`), say: log, readStdin: io.readStdin ?? readAllStdin })
   }
 
   if (cmd === 'upgrade') {

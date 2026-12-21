@@ -95,6 +95,8 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
                       infra-ssh
   --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing). Never root or you; an
                       existing one must be a system account with no login shell and its home under /var/lib
+  --peer-invite TEXT  the site already has SSH runners: the one-time invite made on one of them (sudo yoda-runner-infra
+                      ssh invite there), so they trust this one and it trusts them. Without it on a terminal: asked
   --check             only report what is missing, install nothing
   --allow-test-hooks  a test machine: let YODA_INFRA_ROOT, YODA_NODE_DIST, YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL
                       from the environment decide what the infra part installs as root
@@ -135,6 +137,7 @@ ask_text() {
   printf '%s' "$answer" | tr -d '[:space:]'
 }
 is_root() { [ "$(id -u)" = 0 ]; }
+valid_invite() { printf '%s\n' "$1" | grep -Eq '^YODA-PEER-[A-Za-z0-9_-]{82}$' || die 'not a peer invite (YODA-PEER-…, as yoda-runner ssh invite printed it)'; }
 as_root() {
   if is_root; then "$@"; else
     have sudo || die "$* needs root, and sudo is missing"
@@ -512,6 +515,20 @@ infra_paths() {
   infra_dir="$infra_root/opt/yoda-runner"
   infra_unit="$infra_root/etc/systemd/system/yoda-runner-infra.service"
   infra_home="$infra_root/var/lib/$infra_user"
+  infra_wrapper="$infra_root/usr/local/bin/yoda-runner-infra"
+}
+# sudo yoda-runner-infra …: yoda-runner as the infra runner's own user (1.116.0: ssh invite, ssh join, ssh peers).
+write_wrapper() {
+  cat >"$tmp/wrapper" <<WRAPPER
+#!/bin/sh
+# Written by install-runner.sh: run yoda-runner as the infra runner's own OS user ($infra_user), e.g.
+# sudo yoda-runner-infra ssh invite
+[ "\$(id -u)" = 0 ] || { echo 'yoda-runner-infra: run it with sudo' >&2; exit 1; }
+exec runuser -u $infra_user -- env HOME=$infra_home YODA_RUNNER_CONFIG=$infra_home/.config/yoda-runner/config.json $infra_dir/node/bin/node $infra_dir/yoda-runner.mjs "\$@"
+WRAPPER
+  as_root mkdir -p "$(dirname "$infra_wrapper")"
+  as_root cp "$tmp/wrapper" "$infra_wrapper"
+  as_root chmod 0755 "$infra_wrapper"
 }
 # Root's own downloads: into a directory only root can write (rtmp), so nothing this user runs can swap a file
 # between the check and its use.
@@ -691,6 +708,18 @@ install_infra() {
     "$infra_node" "$infra_dir/yoda-runner.mjs" "$@" </dev/null ||
     die 'pairing the infra runner failed (run this again with a new code)'
   write_unit
+  write_wrapper
+  # 1.116.0: a site that already has SSH runners: the invite made on one of them (never on the command line of the
+  # runner: it goes on stdin).
+  if [ -z "$peer_invite" ] && [ "$assume_yes" = no ] && tty_ok; then
+    peer_invite=$(ask_text 'Does this site already have SSH runners? Paste an invite made on one of them (sudo yoda-runner-infra ssh invite there), or Enter to skip')
+    [ -z "$peer_invite" ] || valid_invite "$peer_invite"
+  fi
+  if [ -n "$peer_invite" ]; then
+    printf '%s\n' "$peer_invite" | as_root runuser -u "$infra_user" -- env HOME="$infra_home" YODA_RUNNER_CONFIG="$infra_home/.config/yoda-runner/config.json" \
+      "$infra_node" "$infra_dir/yoda-runner.mjs" ssh join - ||
+      say 'the invite was not taken: once the service runs, sudo yoda-runner-infra ssh join - (and paste a new invite)'
+  fi
   if [ "$service" = no ]; then
     say "the system service is written ($infra_unit), not started: sudo systemctl enable --now yoda-runner-infra"
     return 0
@@ -713,6 +742,7 @@ upgrade_infra() {
   fi
   infra_hooks_ok
   infra_runtime
+  write_wrapper
   if [ -f "$infra_unit" ] && as_root systemctl restart yoda-runner-infra.service; then
     say 'the infra runner (yoda-runner-infra) was upgraded and restarted'
   else
@@ -737,7 +767,7 @@ main() {
   [ -z "$base_url" ] || { base_given=yes; base_from_env=yes; }
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
-  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no
+  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no peer_invite=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -767,6 +797,12 @@ main() {
         [ $# -ge 2 ] || usage 2
         printf '%s\n' "$2" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || die "--infra-user: not a user name: $2"
         infra_user=$2
+        shift
+        ;;
+      --peer-invite)
+        [ $# -ge 2 ] || usage 2
+        valid_invite "$2"
+        peer_invite=$2
         shift
         ;;
       --check) check_only=yes ;;
@@ -848,6 +884,7 @@ main() {
     else say "no terminal: run $cmd setup to connect it to Yoda"; setup=no
     fi
   fi
+  [ -z "$peer_invite" ] || [ "$want_infra" = yes ] || die '--peer-invite is for the infra runner (infra-ssh)'
   [ "$want_infra" = no ] || install_infra
   if [ "$setup" = yes ] && [ "$want_tasks" = yes ] && [ "$service" = ask ]; then
     case "$uname_s" in

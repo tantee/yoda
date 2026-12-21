@@ -270,6 +270,28 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.out).toContain('the infra runner runs as a system service')
     })
 
+    it('1.116.0: --peer-invite goes to the infra runner on stdin (ssh join -), and sudo yoda-runner-infra runs as its user', async () => {
+      const m = linux(INFRA_CODE)
+      const invite = `YODA-PEER-${'A'.repeat(82)}`
+      const r = await run(args(`peer-${Math.random()}`, '--peer-invite', invite), m.env)
+      expect(r.code, r.out).toBe(0)
+      const home = join(m.root, 'var/lib/yoda-infra')
+      expect(r.out).toContain(`runner ssh join - HOME=${home}`)
+      // Never on a command line.
+      expect(r.out).not.toContain(invite)
+      expect(m.logged()).not.toContain(invite)
+      const wrapper = readFileSync(join(m.root, 'usr/local/bin/yoda-runner-infra'), 'utf8')
+      expect(wrapper).toContain(`exec runuser -u yoda-infra -- env HOME=${home} YODA_RUNNER_CONFIG=${home}/.config/yoda-runner/config.json ${join(m.root, 'opt/yoda-runner')}/node/bin/node ${join(m.root, 'opt/yoda-runner')}/yoda-runner.mjs "$@"`)
+      expect(wrapper).toContain('[ "$(id -u)" = 0 ]')
+      // A broken invite is refused before anything is installed; so is one for a machine with no infra runner.
+      const bad = await run(args(`peer-bad-${Math.random()}`, '--peer-invite', 'YODA-PEER-short'), linux(INFRA_CODE).env)
+      expect(bad.code).not.toBe(0)
+      expect(bad.out).toContain('not a peer invite')
+      const task = await run(args(`peer-task-${Math.random()}`, '--peer-invite', invite, '--no-service'), linux(TASK_CODE).env)
+      expect(task.code).not.toBe(0)
+      expect(task.out).toContain('--peer-invite is for the infra runner')
+    })
+
     it('a task runner code that allows one: --abilities tasks,infra-ssh,infra-apply pairs both, each as its own user', async () => {
       const m = linux(TASK_CODE)
       const r = await run(args(`both-${Math.random()}`, '--abilities', 'tasks,infra-ssh,infra-apply', '--no-service'), m.env)

@@ -6723,7 +6723,9 @@
         "pendingKeys": "A runner key is waiting to be confirmed: see Sites and runners",
         "rotateAfterRemove": "The key of {name} left its site and its sealed copies were deleted. That machine could open these {n} credentials: rotate them.",
         "readOnRunner": "fingerprint: read it on the runner machine",
-        "viaPairing": "confirmed by the pairing code"
+        "viaPairing": "confirmed by the pairing code",
+        "peersMissing": "Does not seal to {names} yet: on a runner it trusts, run sudo yoda-runner-infra ssh invite and paste the invite on the other (sudo yoda-runner-infra ssh join -)",
+        "peersOk": "Seals to every other runner of its site ({n})"
       },
       "authorize": "Authorize hosts",
       "authorizedHosts": "Authorized hosts",

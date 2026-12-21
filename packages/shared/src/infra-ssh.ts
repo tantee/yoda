@@ -80,6 +80,11 @@ export const InfraRunnerKey = z.object({
   online: z.boolean(),
   /** Has the `infra-ssh` capability (runs SSH jobs). */
   sshCapable: z.boolean(),
+  /**
+   * 1.116.0 (peer invite): what the runner last said it seals to, for a confirmed key in a site. `missing`: the other
+   * runners of its site it does not trust yet (make an invite on one of them). Null before the runner reported.
+   */
+  peers: z.object({ reportedAt: z.string(), count: z.number().int(), missing: z.array(z.string()) }).nullable(),
 })
 export type InfraRunnerKey = z.infer<typeof InfraRunnerKey>
 
