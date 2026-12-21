@@ -72,6 +72,11 @@ export async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue[
     throw new OlderGeneration('older generation')
   }
   const value = await openSeal(c.blob, deps.key.privateKey, deps.key.publicKey, sealAad(c.id, c.kind, deps.key.fingerprint, c.generation))
+  // Review of #233, M1: a vault credential never carries Add server's one-time fields; one that does is refused.
+  if (value.kind !== 'ssh_key' && (value.expiresAt !== undefined || value.bootstrap !== undefined)) {
+    deps.log(`yoda-runner: ssh refused credential ${c.id}: it carries one-time (Add server) fields`)
+    throw new Error('one-time value in a credential')
+  }
   if (deps.generations) {
     const digest = await valueDigest(value)
     // Re-review 3, Q1: core names the generation the browser seals with, so a kept older value could share a number

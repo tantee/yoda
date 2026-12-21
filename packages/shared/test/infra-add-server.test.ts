@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AddServerBootstrap, AddServerStart, BOOTSTRAP_SCRIPT, ReportSshJobInput, SealedValue, SshJobKind, bootstrapSnippet, posixQuote } from '../src/index.js'
+import { AddServerBootstrap, AddServerKeyInput, AddServerStart, BOOTSTRAP_FINISH_SCRIPT, BOOTSTRAP_SCRIPT, BOOTSTRAP_STATE_DIR, BOOTSTRAP_UNDO_SCRIPT, BootstrapDecision, ReportSshJobInput, SealedValue, SshJobKind, bootstrapAad, bootstrapSnippet, posixQuote, sealAad } from '../src/index.js'
 
 const uuid = '00000000-0000-4000-8000-000000000001'
 
@@ -29,5 +29,36 @@ describe('Add server (1.115.0)', () => {
     expect(s.trimEnd().endsWith('YODA_OPS')).toBe(true)
     // The heredoc's end word never appears inside the script.
     expect(BOOTSTRAP_SCRIPT).not.toContain('YODA_OPS')
+  })
+
+  it('review of #233: its own AAD domain, the sealed decision, an explicit replace', () => {
+    // M1: a bootstrap AAD never equals a credential AAD, whatever the ids.
+    expect(bootstrapAad(uuid, 'password', 'SHA256:r')).toBe('ys1|bootstrap|' + uuid + '|password|SHA256:r')
+    expect(bootstrapAad(uuid, 'password', 'SHA256:r')).not.toBe(sealAad(uuid, 'password', 'SHA256:r', 1))
+    expect(bootstrapAad(uuid, 'sudo', 'SHA256:r')).not.toBe(bootstrapAad(uuid, 'password', 'SHA256:r'))
+    // M2: what the person chose goes inside the seal.
+    const decision = { sudoMode: 'none', siteKey: 'SHA256:abcdefghijkl', from: ['10.20.0.15'] }
+    expect(BootstrapDecision.parse(decision)).toEqual(decision)
+    expect(() => BootstrapDecision.parse({ ...decision, sudoMode: 'nopasswd' })).toThrow()
+    expect(() => BootstrapDecision.parse({ ...decision, from: [] })).toThrow()
+    expect(SealedValue.parse({ kind: 'password', password: 'x', targets: [], expiresAt: '2026-12-21T10:00:00Z', bootstrap: decision })).toMatchObject({ bootstrap: decision })
+    // M4: replacing a host's credential is never the default.
+    expect(AddServerBootstrap.parse({ bootstrapId: uuid, loginUser: 'ubuntu', sudoMode: 'full', seals: [{ fingerprint: 'SHA256:abcdefghij', blob: 'x' }] }).replace).toBe(false)
+    expect(AddServerKeyInput.parse({ sudoMode: 'none' }).replace).toBe(false)
+    expect(ReportSshJobInput.parse({ jobId: uuid, kind: 'bootstrap', ok: false, outcome: 'sealed_mismatch', reset: true })).toMatchObject({ reset: true })
+  })
+
+  it('review of #233, M3/L2: the script keeps its state where only root reaches, and works in the home as the account', () => {
+    expect(BOOTSTRAP_STATE_DIR).toBe('/var/lib/yoda-ops-setup')
+    for (const s of [BOOTSTRAP_SCRIPT, BOOTSTRAP_UNDO_SCRIPT]) {
+      expect(s).toContain(`S=${BOOTSTRAP_STATE_DIR}`)
+      // No root chown, no root write into the account's home.
+      expect(s).not.toMatch(/chown/)
+      expect(s).not.toMatch(/>>?\s*"?\$h/)
+    }
+    expect(BOOTSTRAP_SCRIPT).toContain('early uid_zero')
+    expect(BOOTSTRAP_SCRIPT).toContain('fail ssh_link')
+    expect(BOOTSTRAP_SCRIPT).toContain('fail sudo_elsewhere')
+    expect(BOOTSTRAP_FINISH_SCRIPT).toContain(`rm -rf ${BOOTSTRAP_STATE_DIR}`)
   })
 })

@@ -27,20 +27,36 @@ it); everything else keeps working with older runners.
   and wipes them when it ends, fails, expires or is cancelled (`infra.bootstrap.password_discarded`). The runner
   checks the seal's bootstrap id, expiry and target, uses a bootstrap id once (the generations file), checks the
   site key's public half, logs in once (pinned key only), checks sudo (`sudo -S -k`), and runs its own fixed script
-  as root: `yoda-ops` with no usable password, its `authorized_keys` line (`restrict`, `from=` the site's addresses
-  plus the runner's own as the server sees it), `/etc/sudoers.d/yoda-ops` written (`visudo -cf`) or removed, and the
-  `sshd -T` checks. Then it logs in as `yoda-ops` with the site key (and `sudo -n` for full). Any failure undoes the
-  script's changes; only codes are reported.
+  as root: `yoda-ops` with no usable password, its `authorized_keys` (only the site key, `restrict`, `from=` the
+  site's addresses plus the runner's own as the server sees it), `/etc/sudoers.d/yoda-ops` written (`visudo -cf`) or
+  removed, and the `sshd -T` checks. Then it logs in as `yoda-ops` with the site key (and `sudo -n` for full). Any
+  failure undoes the script's changes; only codes are reported.
 - **Or a snippet.** `POST /infra/add-server/:id/key` makes (once per site and mode) and returns the site key, its
   `authorized_keys` line and the same script as a paste-into-root snippet; **Check** (`POST …/check`) attaches it
   and starts the fact run.
 - **Sudo none or full (E7).** **yoda-ops** (`NOPASSWD: ALL`) or **yoda-ops (no sudo)**: one generated key per site and
   mode, scope the whole site.
-- **The first fact run** runs for the admin or infra operator who added the server, even outside its project; the page
-  follows it (`GET /infra/add-server/:id/progress`).
+- **The first fact run** runs for the admin or infra operator who added the server, even outside its project (only for
+  a server the wizard created or one with no login yet); the page follows it (`GET /infra/add-server/:id/progress`).
+- **Security review of #233.** M1: the one-time password is sealed under its own AAD (`ys1|bootstrap|…`), and a
+  runner refuses a vault credential carrying `expiresAt` or a bootstrap decision. M2: the sudo mode, the site key's
+  fingerprint and the `from=` list are sealed with the password in the browser and checked by the runner
+  (`sealed_mismatch`); the site key must exist first (`key_pending`). M3: an existing `yoda-ops` is reset (password
+  locked, other keys removed; uid 0 refused), root never writes or chowns through the account's home (done as the
+  account; linked `~/.ssh` or `authorized_keys` refused), and with no sudo an account sudo lets in elsewhere is
+  refused. M4: the first fact run skips the project rule only for a server Add server created or one with no login;
+  another login is replaced only with **Replace** (`credential_in_use`). L1: a key pinned before is confirmed in the
+  wizard, and a password goes to a production or patient-data server only after a recorded comparison
+  (`infra.hostkey.compared`). L2: a failure restores the earlier `authorized_keys`, password and sudoers from a
+  root-only record (`/var/lib/yoda-ops-setup`). L3: the new login is closed before the undo, and an undo that could
+  not remove the account is reported (`undo_failed`). L4: the installer's infra part also refuses `YODA_RELEASE_PUBKEY`
+  and `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` (`--base-url` stays fine). Nits: root's
+  script gets no stdin, the snippet leaves no state behind, a home that existed before is kept on undo, and the page
+  shows a known server's stored settings.
 - **Re-review fixes of 1.114.0.** L6: the installer's infra part refuses `YODA_INFRA_ROOT` and `YODA_NODE_DIST` from
-  the environment unless `--allow-test-hooks`. N1: an infra user's home with `.` or `..` in it is refused. N2: a key
-  kept confirmed by a re-pairing must still have a site.
+  the environment unless `--allow-test-hooks`. N1: an infra user's home with `.` or `..` in it is refused. N2: a
+  re-pairing that keeps a key confirmed reports it with no site (`siteId: null`), and the SSH runner refuses a key
+  with no site.
 - **Docs.** Runbook §8l: *Add a server the easy way* before the manual path. Admin and staff guides (English and Thai).
 
 ## 1.114.0 — 2026-12-21

@@ -44,7 +44,8 @@
 # /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M / YODA_UNAME_R (uname -s /
 # -m / -r), YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL, YODA_INFRA_ROOT (a directory the infra
 # runner's /opt, /var/lib and /etc/systemd paths are under). The infra part runs as root, so it refuses
-# YODA_INFRA_ROOT and another YODA_NODE_DIST unless --allow-test-hooks says this is a test machine (1.115.0).
+# YODA_INFRA_ROOT, another YODA_NODE_DIST, YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from the environment unless
+# --allow-test-hooks says this is a test machine (1.115.0; --base-url given on the command line stays fine).
 # POSIX sh; run it as the user the runner works as (not root: the config, the agent's login and the service are
 # per user). sudo only for what it asked about.
 set -eu
@@ -95,7 +96,8 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing). Never root or you; an
                       existing one must be a system account with no login shell and its home under /var/lib
   --check             only report what is missing, install nothing
-  --allow-test-hooks  a test machine: let YODA_INFRA_ROOT and YODA_NODE_DIST move what the infra part installs as root
+  --allow-test-hooks  a test machine: let YODA_INFRA_ROOT, YODA_NODE_DIST, YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL
+                      from the environment decide what the infra part installs as root
 EOF
   exit "${1:-0}"
 }
@@ -493,11 +495,14 @@ infra_platform_ok() {
 }
 NOT_LINUX="server operations over SSH run on Linux only (not macOS or WSL): install the infra runner on a Linux machine or VM in the servers' network"
 # The test hooks move what root installs and runs (re-review of #231, L6): from the caller's environment they are
-# refused unless --allow-test-hooks says this is a test machine.
+# refused unless --allow-test-hooks says this is a test machine. The release key and base URL too (review of #233,
+# L4): together they decide what root verifies and installs; a --base-url on the command line is a person's choice.
 infra_hooks_ok() {
   hooks=''
   [ -z "$infra_root" ] || hooks="$hooks YODA_INFRA_ROOT"
   [ "$node_dist" = "$NODE_DIST" ] || hooks="$hooks YODA_NODE_DIST"
+  [ -z "${YODA_RELEASE_PUBKEY:-}" ] || hooks="$hooks YODA_RELEASE_PUBKEY"
+  [ "$base_from_env" = no ] || hooks="$hooks YODA_RELEASE_BASE_URL"
   [ -n "$hooks" ] || return 0
   [ "$allow_hooks" = yes ] ||
     die "refusing the test settings${hooks} from your environment: the infra runner is installed and run as root (unset them, or pass --allow-test-hooks on a test machine)"
@@ -728,8 +733,8 @@ main() {
   lib="$HOME/.local/lib/yoda-runner"
   version=${YODA_VERSION:-}
   base_url=${YODA_RELEASE_BASE_URL:-}
-  base_given=no
-  [ -z "$base_url" ] || base_given=yes
+  base_given=no base_from_env=no
+  [ -z "$base_url" ] || { base_given=yes; base_from_env=yes; }
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
   upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no
@@ -738,7 +743,7 @@ main() {
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
       --executor) [ $# -ge 2 ] || usage 2; executor=$2; shift ;;
       --version) [ $# -ge 2 ] || usage 2; version=$2; shift ;;
-      --base-url) [ $# -ge 2 ] || usage 2; base_url=$2; base_given=yes; shift ;;
+      --base-url) [ $# -ge 2 ] || usage 2; base_url=$2; base_given=yes; base_from_env=no; shift ;;
       --yes | -y) assume_yes=yes ;;
       --setup) setup=yes; setup_given=yes ;;
       --no-setup) setup=no ;;

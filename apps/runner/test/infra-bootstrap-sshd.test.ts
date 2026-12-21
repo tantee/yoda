@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64Decode, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
+import { b64Decode, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DEFAULT_TOOLS } from '../src/infra/ssh/exec.js'
 import { memoryGenerations } from '../src/infra/ssh/generations.js'
@@ -14,7 +14,9 @@ import { tempDir } from './helpers.js'
  * Add server (1.115.0) against a real sshd in throwaway local containers on 127.0.0.1 (never a real server): the
  * one-time password login, the runner's own script as root through sudo (alpine: busybox adduser and chpasswd;
  * debian: useradd and usermod), `from=` with the runner's own address, sudo full and none, the undo when sshd would
- * refuse yoda-ops, and the copy-paste snippet. Runs only with YODA_SSHD_TEST=1 and docker.
+ * refuse yoda-ops, and the copy-paste snippet. Review of #233: an existing yoda-ops is reset (password locked, keys
+ * replaced) and put back as it was when the setup fails; uid 0 is refused; root never writes through the account's
+ * own links; sudo none refuses an account with sudo granted elsewhere. Runs only with YODA_SSHD_TEST=1 and docker.
  */
 
 const enabled = process.env.YODA_SSHD_TEST === '1'
@@ -99,18 +101,31 @@ exec /usr/sbin/sshd -D -e
     const bootstrapId = ID(n++)
     const targets = [{ address: '127.0.0.1', port, user: 'admin', hostKey: await sha256Fingerprint(b64Decode(hostKey.key)) }]
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString()
+    const fromAddresses = ['203.0.113.7']
+    const bootstrap = { sudoMode, siteKey: await publicKeyFingerprint(parsePublicKeyLine(site.line)!), from: fromAddresses }
     return {
       id: ID(n++),
       kind: 'bootstrap',
       bootstrapId,
       host: { assetId: ID(1), name: 'sshd-test', address: '127.0.0.1', port, hostKey: { ...hostKey, fingerprint: 'SHA256:pinned' } },
       loginUser: 'admin',
-      password: await sealTo(deps.key.publicKey, { kind: 'password', password: opts.password ?? password, targets, expiresAt }, sealAad(bootstrapId, 'password', deps.key.fingerprint, 1)),
+      password: await sealTo(deps.key.publicKey, { kind: 'password', password: opts.password ?? password, targets, expiresAt, bootstrap }, bootstrapAad(bootstrapId, 'password', deps.key.fingerprint)),
       sudoPassword: null,
       sudoMode,
       key: { id: ID(40), kind: 'ssh_key', loginUser: 'yoda-ops', publicKey: site.line, generation: 1, blob: await sealTo(deps.key.publicKey, { kind: 'ssh_key', privateKey: site.pem }, sealAad(ID(40), 'ssh_key', deps.key.fingerprint, 1)) },
       // An address the test never connects from: only the runner's own address (added by the script) lets it in.
-      fromAddresses: ['203.0.113.7'],
+      fromAddresses,
+    }
+  }
+  const STATE = '/var/lib/yoda-ops-setup'
+  const gone = (path: string) => sh(`[ -e ${path} ] || [ -L ${path} ] || echo gone`).trim() === 'gone'
+  const shadowOf = (user: string) => sh(`awk -F: '$1 == "${user}" { print $2 }' /etc/shadow`).trim()
+  const withAllowUsersAdmin = async <T>(fn: () => Promise<T>): Promise<T> => {
+    sh(`echo 'AllowUsers admin' >> /etc/ssh/sshd_config`)
+    try {
+      return await fn()
+    } finally {
+      sh(`sed -i '/^AllowUsers admin$/d' /etc/ssh/sshd_config`)
     }
   }
   const run = async (j: Extract<SshJob, { kind: 'bootstrap' }>) => (await runSshJob(deps, j)) as Extract<ReportSshJobInput, { kind: 'bootstrap' }>
@@ -133,16 +148,41 @@ exec /usr/sbin/sshd -D -e
     sudo: null,
   })
 
-  it('undoes everything when sshd would not let yoda-ops in, and refuses a wrong password', async () => {
-    sh(`echo 'AllowUsers admin' >> /etc/ssh/sshd_config`)
+  it('refuses an existing yoda-ops with uid 0 without touching it', async () => {
+    sh(`echo 'yoda-ops:x:0:0::/root:/bin/sh' >> /etc/passwd && echo 'yoda-ops:*:19000:0:99999:7:::' >> /etc/shadow`)
     try {
       const r = await run(await job('full'))
-      expect(r).toMatchObject({ ok: false, outcome: 'script_failed', step: 'script:sshd_allowusers', created: true })
-      expect(exists('yoda-ops')).toBe(false)
+      expect(r).toMatchObject({ ok: false, outcome: 'script_failed', step: 'script:uid_zero' })
+      expect(sh('ls -a /root')).not.toContain('.ssh')
       expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
     } finally {
-      sh(`sed -i '/^AllowUsers admin$/d' /etc/ssh/sshd_config`)
+      sh(`sed -i '/^yoda-ops:/d' /etc/passwd /etc/shadow`)
     }
+  }, 120_000)
+
+  it("the runner's undo removes the new account when its first login does not work", async () => {
+    // sshd looks for keys elsewhere (the script does not check this), so the new login fails after the script.
+    // First value wins in sshd_config (alpine sets one), so this goes on top.
+    sh(`sed -i '1i AuthorizedKeysFile /etc/ssh/no-keys/%u' /etc/ssh/sshd_config && kill -HUP 1`)
+    try {
+      execFileSync('sleep', ['1'])
+      const r = await run(await job('full'))
+      expect(r).toMatchObject({ ok: false, outcome: 'new_login_failed', step: 'check', created: true })
+      expect(exists('yoda-ops')).toBe(false)
+      expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
+      expect(gone(STATE)).toBe(true)
+    } finally {
+      sh(`sed -i '/^AuthorizedKeysFile \\/etc\\/ssh\\/no-keys/d' /etc/ssh/sshd_config && kill -HUP 1`)
+      execFileSync('sleep', ['1'])
+    }
+  }, 120_000)
+
+  it('undoes everything when sshd would not let yoda-ops in, and refuses a wrong password', async () => {
+    const r = await withAllowUsersAdmin(async () => run(await job('full')))
+    expect(r).toMatchObject({ ok: false, outcome: 'script_failed', step: 'script:sshd_allowusers', created: true })
+    expect(exists('yoda-ops')).toBe(false)
+    expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
+    expect(gone(STATE)).toBe(true)
     expect(await run(await job('full', { password: `${password}-wrong` }))).toMatchObject({ ok: false, outcome: 'auth_failed', step: 'login' })
   }, 120_000)
 
@@ -161,13 +201,63 @@ exec /usr/sbin/sshd -D -e
     const sealed = await sealTo(deps.key.publicKey, { kind: 'ssh_key', privateKey: site.pem }, sealAad(ID(40), 'ssh_key', deps.key.fingerprint, 1))
     const f = (await runSshJob(deps, { id: ID(90), kind: 'facts', sets: ['system', 'storage'], hosts: [{ ...opsHost(), login: { ...opsHost().login, blob: sealed } }], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'facts' }>
     expect(f.hosts[0]).toMatchObject({ outcome: 'ok' })
+    expect(gone(STATE)).toBe(true)
   }, 120_000)
 
   it('runs again to sudo none: same account, one key line, sudoers gone', async () => {
     const r = await run(await job('none'))
-    expect(r).toMatchObject({ ok: true, outcome: 'ok', created: false })
+    expect(r).toMatchObject({ ok: true, outcome: 'ok', created: false, reset: true })
     expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toHaveLength(1)
     expect(sh('ls -a /etc/sudoers.d')).not.toMatch(/(^|\n)yoda-ops\n|\.yoda-ops\.bak/)
+  }, 120_000)
+
+  it('an existing account is reset (password locked, other keys gone), and put back as it was when the setup fails', async () => {
+    const other = keyOf('someone-else')
+    sh(`echo 'yoda-ops:${password}-other' | chpasswd && printf '%s\\n' '${other.line}' > /home/yoda-ops/.ssh/authorized_keys && chown yoda-ops /home/yoda-ops/.ssh/authorized_keys`)
+    const hash = shadowOf('yoda-ops')
+    expect(hash).toMatch(/^\$/)
+    const before = sh('cat /home/yoda-ops/.ssh/authorized_keys')
+    // Fails after the reset (sshd would refuse yoda-ops): keys, password and sudoers go back as they were.
+    const r = await withAllowUsersAdmin(async () => run(await job('full')))
+    expect(r).toMatchObject({ ok: false, step: 'script:sshd_allowusers', created: false, reset: true })
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys')).toBe(before)
+    expect(shadowOf('yoda-ops')).toBe(hash)
+    expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
+    expect(gone(STATE)).toBe(true)
+    // Now for real: only the site key, no password.
+    expect(await run(await job('full'))).toMatchObject({ ok: true, created: false, reset: true })
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toEqual([expect.stringContaining(site.line)])
+    expect(shadowOf('yoda-ops')).toBe('*')
+  }, 120_000)
+
+  it('sudo none refuses an account that has sudo from another file, and puts sudoers back', async () => {
+    sh(`echo 'yoda-ops ALL=(ALL) ALL' > /etc/sudoers.d/zz-other && chmod 440 /etc/sudoers.d/zz-other`)
+    try {
+      const r = await run(await job('none'))
+      expect(r).toMatchObject({ ok: false, step: 'script:sudo_elsewhere' })
+      expect(sh('cat /etc/sudoers.d/yoda-ops')).toBe('yoda-ops ALL=(ALL) NOPASSWD: ALL\n')
+    } finally {
+      sh('rm -f /etc/sudoers.d/zz-other')
+    }
+  }, 120_000)
+
+  it("root never writes through the account's own links", async () => {
+    const home = '/home/yoda-ops'
+    // ~/.ssh is a link to a root-owned directory: nothing is written there.
+    sh(`rm -rf ${home}/.ssh && ln -s /etc/ssh ${home}/.ssh`)
+    const a = await run(await job('full'))
+    expect(a).toMatchObject({ ok: false, outcome: 'script_failed', step: 'script:ssh_link' })
+    expect(gone('/etc/ssh/authorized_keys')).toBe(true)
+    expect(gone('/etc/ssh/.authorized_keys.yoda')).toBe(true)
+    expect(sh(`readlink ${home}/.ssh`).trim()).toBe('/etc/ssh')
+    // ~/.ssh/authorized_keys is a link to /etc/shadow: refused, not read, not written.
+    sh(`rm -f ${home}/.ssh && mkdir -m 700 ${home}/.ssh && ln -s /etc/shadow ${home}/.ssh/authorized_keys && chown -h -R yoda-ops ${home}/.ssh`)
+    const b = await run(await job('full'))
+    expect(b).toMatchObject({ ok: false, step: 'script:ssh_link' })
+    expect(sh('grep -c ssh-ed25519 /etc/shadow || true').trim()).toBe('0')
+    expect(sh(`readlink ${home}/.ssh/authorized_keys`).trim()).toBe('/etc/shadow')
+    expect(gone(STATE)).toBe(true)
+    sh(`rm -rf ${home}/.ssh`)
   }, 120_000)
 
   it('the snippet a person pastes into a root shell does the same (from= is the site list only)', () => {
@@ -177,10 +267,11 @@ exec /usr/sbin/sshd -D -e
     expect(out).toContain('@@ok@@')
     const ak = sh('cat /home/yoda-ops/.ssh/authorized_keys')
     expect(ak).toContain(`restrict,from="10.20.0.15,10.20.0.16" ${own.line}`)
-    // The earlier key line stays (another key); running it twice keeps one line per key.
-    expect(ak).toContain(site.line)
+    // The account's keys are replaced (review of #233, M3): only this key; running it twice keeps one line.
+    expect(ak).not.toContain(site.line)
     execFileSync('docker', ['exec', '-i', NAME, 'sh'], { input: snippet, encoding: 'utf8', stdio: 'pipe' })
-    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toHaveLength(2)
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toHaveLength(1)
     expect(sh('cat /etc/sudoers.d/yoda-ops')).toBe('yoda-ops ALL=(ALL) NOPASSWD: ALL\n')
+    expect(gone(STATE)).toBe(true)
   }, 60_000)
 })

@@ -1,5 +1,5 @@
 import { generateKeyPairSync } from 'node:crypto'
-import { ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
+import { bootstrapAad, ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { SealKeyMismatch, bootstrapSeals, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
 
@@ -94,13 +94,15 @@ describe('Add server in the browser (1.115.0)', () => {
     const target = { address: '10.20.1.9', port: 22, user: 'ubuntu', hostKey: 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA' }
     const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString()
     const pw = ['not', 'a', 'real', 'one'].join('-')
-    const seals = await bootstrapSeals([a.key, b.key], bootstrapId, 'password', pw, target, expiresAt)
+    const decision = { sudoMode: 'none' as const, siteKey: 'SHA256:sitekeysitekeysitekey', from: ['10.20.0.15'] }
+    const seals = await bootstrapSeals([a.key, b.key], bootstrapId, 'password', pw, target, expiresAt, decision)
     expect(seals.map((s) => s.fingerprint)).toEqual([a.key.fingerprint, b.key.fingerprint])
     expect(JSON.stringify(seals)).not.toContain(pw)
-    expect(await openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, sealAad(bootstrapId, 'password', a.key.fingerprint, 1))).toEqual({ kind: 'password', password: pw, targets: [target], expiresAt })
-    // Not a credential: the seal does not open as one, nor for another bootstrap.
-    await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, sealAad(crypto.randomUUID(), 'password', a.key.fingerprint, 1))).rejects.toThrow()
+    expect(await openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, bootstrapAad(bootstrapId, 'password', a.key.fingerprint))).toEqual({ kind: 'password', password: pw, targets: [target], expiresAt, bootstrap: decision })
+    // Not a credential (review of #233, M1): it does not open as one under the same id, nor for another bootstrap.
+    await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, sealAad(bootstrapId, 'password', a.key.fingerprint, 1))).rejects.toThrow()
+    await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, bootstrapAad(crypto.randomUUID(), 'password', a.key.fingerprint))).rejects.toThrow()
     // A runner key that does not hash to its fingerprint is refused before anything is sealed.
-    await expect(bootstrapSeals([{ ...a.key, fingerprint: b.key.fingerprint }], bootstrapId, 'password', pw, target, expiresAt)).rejects.toBeInstanceOf(SealKeyMismatch)
+    await expect(bootstrapSeals([{ ...a.key, fingerprint: b.key.fingerprint }], bootstrapId, 'password', pw, target, expiresAt, decision)).rejects.toBeInstanceOf(SealKeyMismatch)
   })
 })

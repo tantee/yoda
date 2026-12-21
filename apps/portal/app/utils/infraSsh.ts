@@ -1,4 +1,5 @@
 import {
+  bootstrapAad,
   inspectPrivateKey,
   loginKeyProblem,
   parsePublicKeyLine,
@@ -6,6 +7,7 @@ import {
   runnerKeyFingerprint,
   sealAad,
   sealTo,
+  type BootstrapDecision,
   type CredentialKind,
   type CredentialTarget,
   type SealedValue,
@@ -152,15 +154,20 @@ export function shortFingerprint(fp: string | null | undefined): string {
 /**
  * Add server (1.115.0): an existing account's password, sealed here to every confirmed runner key of the site, for one
  * host only (its address, port, the account and the host key the person just trusted) and with an expiry inside the
- * seal. Bound to `bootstrapId` (generation 1): the seals open for that one bootstrap and nothing else.
+ * seal. Sealed under the bootstrap's own AAD (review of #233, M1: it never opens as a vault credential, and opens for
+ * this one bootstrap only), with what the person chose here (M2: sudo mode, the site key's fingerprint, the `from=`
+ * list), so the runner refuses a job that core changed.
  */
-export function bootstrapSeals(
+export async function bootstrapSeals(
   keys: readonly SealKey[],
   bootstrapId: string,
   kind: 'password' | 'sudo',
   password: string,
   target: { address: string; port: number; user: string; hostKey: string },
   expiresAt: string,
+  decision: BootstrapDecision,
 ): Promise<SealInput[]> {
-  return sealForSite(keys, bootstrapId, { kind, password, targets: [target], expiresAt }, 1)
+  await checkSealKeys(keys)
+  const value: SealedValue = { kind, password, targets: [target], expiresAt, bootstrap: { sudoMode: decision.sudoMode, siteKey: decision.siteKey, from: [...decision.from] } }
+  return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, bootstrapAad(bootstrapId, kind, k.fingerprint)) })))
 }

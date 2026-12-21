@@ -6799,7 +6799,8 @@
         "new_sudo_failed": "yoda-ops could log in but not use sudo; what was done was undone.",
         "failed": "Something failed; nothing was kept.",
         "timed_out": "The runner did not answer in time.",
-        "cancelled": "Cancelled."
+        "cancelled": "Cancelled.",
+        "sealed_mismatch": "The job was not what you chose here (sudo, key or runner addresses), so the runner refused it. Try again."
       },
       "reason": {
         "no_from_addresses": "This site lists no runner addresses: add them first (Infra → Vault → Sites)",
@@ -6810,7 +6811,8 @@
         "already_pinned": "This server already has another trusted key: change it on the server page",
         "host_key_unconfirmed": "Trust the host key first",
         "already_used": "That bootstrap was already used",
-        "key_pending": "The key is not ready yet: wait a moment"
+        "key_pending": "The key is not ready yet: wait a moment",
+        "credential_in_use": "This server already has a login: tick \"Replace\" to use yoda-ops instead"
       },
       "criticalityLabel": "Criticality",
       "criticality": {
@@ -6818,7 +6820,14 @@
         "high": "High"
       },
       "noAi": "Keep this server away from the AI (no AI)",
-      "showScript": "Show the script the runner runs on the server"
+      "showScript": "Show the script the runner runs on the server",
+      "existing": "This server is already in Yoda as {name} ({env}{pd}). Its settings stay as they are; change them on the server page.",
+      "existingPatientData": ", patient data",
+      "pinnedIntro": "This key was trusted before by {who} on {when}. Check that it is still the key on the server.",
+      "pinnedIntroUnknown": "This key was trusted before. Check that it is still the key on the server.",
+      "confirmPinned": "Confirm",
+      "replace": "Replace its current login ({name}) with yoda-ops",
+      "resetNote": "If yoda-ops already exists on the server it is reset: its password is locked and its other keys are removed (all put back if the setup fails)."
     }
   },
   "fileTemplates": {

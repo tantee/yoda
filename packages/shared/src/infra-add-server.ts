@@ -39,12 +39,19 @@ export const AddServerStarted = z.object({
   created: z.boolean(),
   /** The host key scan (none when the host already has a key a vault manager pinned). */
   scanJobId: uuid.nullable(),
-  /** Production or patient data: trusting the host key needs "I compared it" (E6). */
+  /** Production or patient data: trusting the host key needs "I compared it" (E6), even when it was pinned before. */
   compareRequired: z.boolean(),
+  /** What Yoda has for the server (an existing one keeps its own; review of #233, N3). */
+  stored: z.object({ name: z.string(), environment: AssetEnvironment, holdsPatientData: z.boolean() }),
+  /** The login the server uses now: Add server replaces it only when asked to (review of #233, M4). */
+  credential: z.object({ id: uuid, name: z.string() }).nullable(),
 })
 export type AddServerStarted = z.infer<typeof AddServerStarted>
 
-/** Step 2: trust the scanned host key. `compared`: the person ticked "I compared it with the server's console". */
+/**
+ * Step 2: trust the scanned host key, or confirm the key a vault manager pinned before (the same fingerprint: recorded,
+ * not pinned again). `compared`: the person ticked "I compared it with the server's console".
+ */
 export const AddServerTrust = z.object({ fingerprint: z.string().trim().min(10).max(100), compared: z.boolean().default(false) })
 export type AddServerTrust = z.infer<typeof AddServerTrust>
 
@@ -59,15 +66,22 @@ export const AddServerBootstrap = z.object({
   sudoMode: WizardSudoMode,
   seals: z.array(SealInput).min(1).max(10),
   sudoSeals: z.array(SealInput).max(10).default([]),
+  /** The server has another login: replace it with yoda-ops (recorded; review of #233, M4). */
+  replace: z.boolean().default(false),
 })
 export type AddServerBootstrap = z.infer<typeof AddServerBootstrap>
 
 /** Step 3b: the site key for a sudo mode (made on first use) and the snippet to run on the server as root. */
-export const AddServerKeyInput = z.object({ sudoMode: WizardSudoMode })
+export const AddServerKeyInput = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false) })
 export const AddServerKey = z.object({
   credentialId: uuid,
   /** `pending` while a runner makes the key: ask again. */
   status: z.enum(['pending', 'active']),
+  /** The public half and its SHA256 fingerprint (sealed with the password; review of #233, M2). */
+  publicKey: z.string().nullable(),
+  fingerprint: z.string().nullable(),
+  /** The site's runner addresses, the `from=` list (sealed with the password). */
+  fromAddresses: z.array(z.string()),
   authorizedKeysLine: z.string().nullable(),
   snippet: z.string().nullable(),
 })
@@ -87,66 +101,111 @@ export type AddServerProgress = z.infer<typeof AddServerProgress>
 // The fixed scripts (run as root on the server; the runner's own copy, never built by core or a model)
 // ---------------------------------------------------------------------------------------------------------------
 
+/** Root's own record of one run (security review of #233, M3, L2, N2): made fresh each run, removed when it is over. */
+export const BOOTSTRAP_STATE_DIR = '/var/lib/yoda-ops-setup'
+
 /**
- * Creates `yoda-ops` (no usable password), writes its `authorized_keys` line for the site key with `restrict` and
- * `from=`, writes or removes `/etc/sudoers.d/yoda-ops` for the mode (checked with `visudo -cf`), and checks that sshd
- * lets `yoda-ops` in. Undoes what it did on any failure. Arguments: mode (none|full), the from list (comma-separated
- * addresses), the public key line, and the client address the runner connects from (may be empty). Prints
- * `@@created yes|no@@`, then `@@ok@@` or `@@fail <code>@@`.
+ * Shared by the script and the undo: run a command as `yoda-ops` (never root in its home, whose links it controls),
+ * and put back what the run recorded in the state folder. Sets `undone=no` when an account it made is still there.
+ */
+const SETUP_FUNCTIONS = `u=${OPS_USER}
+sd=/etc/sudoers.d
+f=$sd/$u
+S=${BOOTSTRAP_STATE_DIR}
+undone=yes
+as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
+home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
+set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
+undo() {
+  [ -d "$S" ] && [ ! -L "$S" ] || return 0
+  if [ -f "$S/sudoers" ]; then cp "$S/sudoers" "$f.tmp" && chmod 440 "$f.tmp" && mv -f "$f.tmp" "$f"
+  elif [ -f "$S/sudoers_none" ]; then rm -f "$f"
+  fi
+  if [ -f "$S/created" ]; then
+    pkill -KILL -u "$u" >/dev/null 2>&1 && sleep 1
+    if [ -f "$S/home_existed" ]; then userdel "$u" >/dev/null 2>&1 || deluser "$u" >/dev/null 2>&1
+    else userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1
+    fi
+    ! id "$u" >/dev/null 2>&1 || undone=no
+  elif id "$u" >/dev/null 2>&1; then
+    hq=$(q "$(home_of)")
+    if [ -f "$S/ak" ]; then as_user "umask 077; cd $hq && cat > .ssh/.authorized_keys.yoda && mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" < "$S/ak"
+    elif [ -f "$S/ak_none" ]; then as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null
+    fi
+    [ ! -f "$S/pw" ] || set_pw "$(cat "$S/pw")"
+  fi
+  rm -rf "$S"
+}`
+
+/**
+ * Creates `yoda-ops`, or resets the one that exists (password locked, every other `authorized_keys` line removed;
+ * never uid 0), writes its `authorized_keys` with the site key, `restrict` and `from=`, writes or removes
+ * `/etc/sudoers.d/yoda-ops` for the mode (checked with `visudo -cf`; with no sudo, refuses an account sudo still lets
+ * in through another rule), and checks that sshd lets `yoda-ops` in. Root never writes, reads or chowns in the
+ * account's home: that is done as the account. What it changes is recorded first in a root-only folder, and any failure
+ * puts it all back (the account removed if it made it, the keys file, sudoers and password as they were).
+ *
+ * Arguments: mode (none|full), the from list (comma-separated addresses), the public key line, the client address the
+ * runner connects from (may be empty), and `keep` when a runner will finish or undo it afterwards (the snippet leaves
+ * nothing behind). Prints `@@created yes|no@@`, `@@reset yes@@` for an account that existed, then `@@ok@@` or
+ * `@@fail <code>@@`.
  */
 export const BOOTSTRAP_SCRIPT = `set -u
 umask 077
-u=${OPS_USER}
-mode=$1 from=$2 key=$3 client=\${4:-}
-created=no wrote=no sud=no
-sd=/etc/sudoers.d
-f=$sd/$u
-undo() {
-  [ "$sud" = no ] || { if [ -f "$sd/.$u.bak" ]; then mv -f "$sd/.$u.bak" "$f"; else rm -f "$f"; fi; }
-  if [ "$created" = yes ]; then userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1 || :
-  elif [ "$wrote" = yes ] && [ -f "$ak" ]; then grep -vF "$blob" "$ak" >"$ak.yoda-undo"; cat "$ak.yoda-undo" >"$ak"; rm -f "$ak.yoda-undo"; fi
-}
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+${SETUP_FUNCTIONS}
+mode=$1 from=$2 key=$3 client=\${4:-} keep=\${5:-}
 fail() { undo; printf '@@fail %s@@\\n' "$1"; exit 1; }
-case "$mode" in none | full) ;; *) printf '@@fail mode@@\\n'; exit 1 ;; esac
-case "$from,$client" in *[!0-9A-Fa-f.:/,]*) printf '@@fail from@@\\n'; exit 1 ;; esac
-case "$key" in 'ssh-ed25519 '*) ;; *) printf '@@fail key@@\\n'; exit 1 ;; esac
-case "$key" in *[!A-Za-z0-9+/=@._\\ -]*) printf '@@fail key@@\\n'; exit 1 ;; esac
-[ "$(id -u)" = 0 ] || { printf '@@fail not_root@@\\n'; exit 1; }
-blob=$(printf '%s\\n' "$key" | cut -d' ' -f2)
+early() { printf '@@fail %s@@\\n' "$1"; exit 1; }
+case "$mode" in none | full) ;; *) early mode ;; esac
+case "$from,$client" in *[!0-9A-Fa-f.:/,]*) early from ;; esac
+case "$key" in 'ssh-ed25519 '*) ;; *) early key ;; esac
+case "$key" in *[!A-Za-z0-9+/=@._\\ -]*) early key ;; esac
+[ "$(id -u)" = 0 ] || early not_root
 [ -z "$client" ] || from="$from\${from:+,}$client"
-[ -n "$from" ] || { printf '@@fail from@@\\n'; exit 1; }
+[ -n "$from" ] || early from
 line="restrict,from=\\"$from\\" $key"
-if ! id "$u" >/dev/null 2>&1; then
+rm -rf "$S" && mkdir -m 700 "$S" || early state
+existing=no
+if id "$u" >/dev/null 2>&1; then
+  existing=yes
+  [ "$(id -u "$u")" != 0 ] || early uid_zero
+fi
+if [ -f "$f" ]; then cp "$f" "$S/sudoers" || fail state; else : > "$S/sudoers_none"; fi
+if [ "$existing" = no ]; then
+  [ ! -e "/home/$u" ] || : > "$S/home_existed"
   if command -v useradd >/dev/null 2>&1; then useradd -m -s /bin/sh "$u" >/dev/null 2>&1 || fail useradd
   else adduser -D -s /bin/sh "$u" >/dev/null 2>&1 || fail useradd
   fi
-  created=yes
-  usermod -p '*' "$u" >/dev/null 2>&1 || printf '%s:*\\n' "$u" | chpasswd -e >/dev/null 2>&1 || fail password
+  : > "$S/created"
+else
+  awk -F: -v u="$u" '$1 == u { print $2 }' /etc/shadow > "$S/pw" 2>/dev/null || rm -f "$S/pw"
+  [ -s "$S/pw" ] || rm -f "$S/pw"
 fi
-printf '@@created %s@@\\n' "$created"
-h=$(awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd)
-g=$(id -gn "$u") || fail group
+set_pw '*' || fail password
+printf '@@created %s@@\\n' "$([ "$existing" = no ] && echo yes || echo no)"
+[ "$existing" = no ] || printf '@@reset yes@@\\n'
+h=$(home_of)
 case "$h" in /?*) ;; *) fail home ;; esac
-case "$h" in */../* | */..) fail home ;; esac
-ak="$h/.ssh/authorized_keys"
-[ ! -L "$h" ] && [ ! -L "$h/.ssh" ] && [ ! -L "$ak" ] || fail symlink
-[ -d "$h" ] || { mkdir -p "$h" && chown "$u:$g" "$h" && chmod 750 "$h"; } || fail home
-[ -d "$h/.ssh" ] || mkdir "$h/.ssh" || fail ssh_dir
-tmp="$h/.ssh/.authorized_keys.yoda"
-rm -f "$tmp"
-{ [ ! -f "$ak" ] || grep -vF "$blob" "$ak"; printf '%s\\n' "$line"; } >"$tmp" || fail authorized_keys
-chown "$u:$g" "$h/.ssh" "$tmp" && chmod 700 "$h/.ssh" && chmod 600 "$tmp" && mv -f "$tmp" "$ak" || fail authorized_keys
-wrote=yes
+[ -d "$h" ] || fail home
+hq=$(q "$h")
+as_user "cd $hq && [ ! -L .ssh ] && [ ! -L .ssh/authorized_keys ]" </dev/null || fail ssh_link
+if [ "$existing" = yes ] && as_user "cd $hq && [ -f .ssh/authorized_keys ]" </dev/null; then
+  as_user "cd $hq && cat .ssh/authorized_keys" </dev/null > "$S/ak" || { rm -f "$S/ak"; fail backup; }
+else
+  : > "$S/ak_none"
+fi
+printf '%s\\n' "$line" | as_user "umask 077; cd $hq && mkdir -p .ssh && chmod 700 .ssh && cat > .ssh/.authorized_keys.yoda && chmod 600 .ssh/.authorized_keys.yoda && mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" || fail authorized_keys
 if [ "$mode" = full ]; then
   command -v visudo >/dev/null 2>&1 || fail no_sudo
   [ -d "$sd" ] || fail no_sudoers_d
-  [ ! -f "$f" ] || [ -f "$sd/.$u.bak" ] || cp -p "$f" "$sd/.$u.bak" || fail sudoers
-  sud=yes
   printf '%s ALL=(ALL) NOPASSWD: ALL\\n' "$u" >"$f.tmp" && chmod 440 "$f.tmp" && visudo -cf "$f.tmp" >/dev/null 2>&1 && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; fail sudoers; }
-elif [ -f "$f" ]; then
-  [ -f "$sd/.$u.bak" ] || cp -p "$f" "$sd/.$u.bak" || fail sudoers
-  sud=yes
+else
   rm -f "$f"
+  if command -v sudo >/dev/null 2>&1; then
+    case "$(sudo -n -l -U "$u" 2>&1)" in *"not allowed to run sudo"*) ;; *) fail sudo_elsewhere ;; esac
+  fi
 fi
 s=$(command -v sshd 2>/dev/null || echo /usr/sbin/sshd)
 if [ -x "$s" ]; then
@@ -165,26 +224,20 @@ if [ -x "$s" ]; then
     for x in $(id -Gn "$u"); do printf '%s\\n' "$cfg" | sed -n 's/^denygroups //p' | tr ' ' '\\n' | grep -qx "$x" && fail sshd_denygroups; done
   fi
 fi
+[ "$keep" = keep ] || rm -rf "$S"
 printf '@@ok@@\\n'
 `
 
-/** After the new login failed: undo what the script made. Arguments: created (yes|no), the public key line. */
+/** After the new login failed: put back what the script recorded. Prints `@@undone@@`, or `@@fail userdel@@` when an account it made could not be removed. */
 export const BOOTSTRAP_UNDO_SCRIPT = `set -u
-u=${OPS_USER}
-sd=/etc/sudoers.d
-if [ -f "$sd/.$u.bak" ]; then mv -f "$sd/.$u.bak" "$sd/$u"; else rm -f "$sd/$u"; fi
-if [ "$1" = yes ]; then userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1 || :
-else
-  h=$(awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd)
-  ak="$h/.ssh/authorized_keys"
-  blob=$(printf '%s\\n' "$2" | cut -d' ' -f2)
-  if [ -n "$h" ] && [ -f "$ak" ] && [ ! -L "$ak" ] && [ -n "$blob" ]; then grep -vF "$blob" "$ak" >"$ak.yoda-undo"; cat "$ak.yoda-undo" >"$ak"; rm -f "$ak.yoda-undo"; fi
-fi
-printf '@@undone@@\\n'
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+${SETUP_FUNCTIONS}
+undo
+if [ "$undone" = yes ]; then printf '@@undone@@\\n'; else printf '@@fail userdel@@\\n'; fi
 `
 
-/** After the new login worked: the sudoers backup is no longer needed. */
-export const BOOTSTRAP_FINISH_SCRIPT = `rm -f /etc/sudoers.d/.${OPS_USER}.bak; printf '@@finished@@\\n'`
+/** After the new login worked: the record of the run is no longer needed. */
+export const BOOTSTRAP_FINISH_SCRIPT = `rm -rf ${BOOTSTRAP_STATE_DIR}; printf '@@finished@@\\n'`
 
 /** Quotes `text` for a POSIX shell. */
 export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`

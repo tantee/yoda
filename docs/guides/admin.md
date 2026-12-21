@@ -931,7 +931,10 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   copy the snippet and run it as root on the server, then **Check**. `yoda-ops` gets the site's generated key
   (**yoda-ops** for full sudo, **yoda-ops (no sudo)** for none) limited by `from=`, and a first fact run follows. The
   site needs its runner addresses (for `from=`) and a runner of 1.115.0 or later. Prefer a temporary account over
-  your personal admin password.
+  your personal admin password. A key pinned before is shown with who pinned it and confirmed again (with the tick
+  on production and patient-data servers). An existing `yoda-ops` is reset (password locked, its other keys
+  removed; put back if the setup fails). A server that already uses another login keeps it unless you tick
+  **Replace**, and its first fact run follows the usual project rule unless Add server created it.
 - **ไซต์และรันเนอร์**: rename the sites and check their addresses here. The manual path stays: create a site per
   server room or network and confirm each infra runner's sealing key there by typing the fingerprint the runner logs
   at start, read on the runner machine itself (Yoda does not show a pending key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,

@@ -522,6 +522,8 @@ export const BootstrapOutcome = z.enum([
   'script_failed',
   'new_login_failed',
   'new_sudo_failed',
+  /** The job's sudo mode, site key or `from=` list is not what was sealed with the password (review of #233, M2). */
+  'sealed_mismatch',
   'failed',
 ])
 export type BootstrapOutcome = z.infer<typeof BootstrapOutcome>
@@ -611,7 +613,7 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
   z.object({ jobId: uuid, kind: z.literal('ops_check'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
   z.object({ jobId: uuid, kind: z.literal('ops_run'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
   /** 1.115.0: codes only (`step`: the last step reached; `created`: whether the account is new). */
-  z.object({ jobId: uuid, kind: z.literal('bootstrap'), ok: z.boolean(), error: s(300).optional(), outcome: BootstrapOutcome, step: s(40).optional(), created: z.boolean().optional() }),
+  z.object({ jobId: uuid, kind: z.literal('bootstrap'), ok: z.boolean(), error: s(300).optional(), outcome: BootstrapOutcome, step: s(40).optional(), created: z.boolean().optional(), reset: z.boolean().optional() }),
 ])
 export type ReportSshJobInput = z.infer<typeof ReportSshJobInput>
 
@@ -772,15 +774,38 @@ export type WebKey = Awaited<ReturnType<typeof crypto.subtle.importKey>>
 export const sealAad = (credentialId: string, kind: CredentialKind, recipientFingerprint: string, generation = 1) =>
   `${SEAL_VERSION}|${credentialId}|${kind}|${recipientFingerprint}|g${generation}`
 
+/**
+ * Add server's one-time password (1.115.0, security review of #233, M1): its own AAD domain, so a bootstrap seal can
+ * never open as a vault credential (whose AAD starts with the credential id), and a credential seal never as this.
+ */
+export const bootstrapAad = (bootstrapId: string, kind: 'password' | 'sudo', recipientFingerprint: string) =>
+  `${SEAL_VERSION}|bootstrap|${bootstrapId}|${kind}|${recipientFingerprint}`
+
+/**
+ * What the person decided in the browser, sealed with the one-time password (review of #233, M2): the runner refuses a
+ * job whose sudo mode, site key or `from=` list differ, so a core taken over cannot turn "no sudo" into root, install a
+ * key of its own or widen `from=`.
+ */
+export const BootstrapDecision = z.object({
+  sudoMode: z.enum(['none', 'full']),
+  /** SHA256 fingerprint of the site key's public half that `yoda-ops` gets. */
+  siteKey: z.string().min(10).max(100),
+  from: z.array(z.string().max(60)).min(1).max(20),
+})
+export type BootstrapDecision = z.infer<typeof BootstrapDecision>
+
 /** The fingerprint of a runner's X25519 public key (raw, base64url). */
 export const runnerKeyFingerprint = (publicKey: string) => sha256Fingerprint(b64uDecode(publicKey))
 
 /** The plain value inside a seal: never stored, logged or sent anywhere in clear. */
 export const SealedValue = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('ssh_key'), privateKey: z.string().min(1).max(12_000) }),
-  /** `expiresAt` (1.115.0, Add server): a one-time password the runner refuses after this time. */
-  z.object({ kind: z.literal('password'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX), expiresAt: z.string().max(40).optional() }),
-  z.object({ kind: z.literal('sudo'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX), expiresAt: z.string().max(40).optional() }),
+  /**
+   * `expiresAt` and `bootstrap` (1.115.0, Add server): only in a one-time password, sealed under `bootstrapAad`; a vault
+   * credential carrying either is refused by the runner (review of #233, M1).
+   */
+  z.object({ kind: z.literal('password'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX), expiresAt: z.string().max(40).optional(), bootstrap: BootstrapDecision.optional() }),
+  z.object({ kind: z.literal('sudo'), password: z.string().min(1).max(1000), targets: z.array(SealTarget).max(PASSWORD_TARGETS_MAX), expiresAt: z.string().max(40).optional(), bootstrap: BootstrapDecision.optional() }),
 ])
 export type SealedValue = z.infer<typeof SealedValue>
 

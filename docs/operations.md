@@ -2736,40 +2736,61 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
 
 1. **Where:** site, address and port, name, owning project, environment, criticality, patient data, no AI. An address
    and port Yoda already knows (`infra_ssh_hosts`) opens that server; otherwise a host asset is created with the
-   project as owner. A server of another site, or one whose host key changed, is refused here.
+   project as owner. A server of another site, or one whose host key changed, is refused here. For a server Yoda
+   already knows the page shows its stored name, environment and patient-data flag (those are kept; change them on
+   the server page) and the login it uses now.
 2. **Host key:** a runner of the site reads it (`ssh-keyscan`). The page shows the fingerprints in full and how to
    read the server's own on its console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). **Trust** pins it as a
    vault manager's (`via` `wizard`, audited `infra.hostkey.pinned` with `compared`). On production and patient-data
-   servers the "I compared it" tick is required (`compare_required` otherwise); it is recorded, not proven. A server
-   whose key a vault manager pinned before skips this step. Nothing is sent to the server before the pin.
+   servers the "I compared it" tick is required (`compare_required` otherwise); it is recorded, not proven. A key a
+   vault manager pinned before is shown with who pinned it and when, and confirmed here too (**Confirm**, audited
+   `infra.hostkey.compared`, `via` `wizard`; the pin is not changed). On production and patient-data servers a
+   password is sent only when the latest pin or confirmation of the current key carries the tick. Nothing is sent to
+   the server before the pin.
 3. **Login**, with **full sudo** (`yoda-ops ALL=(ALL) NOPASSWD: ALL`, for upgrades and the root-only fact sets) or
    **no sudo** (read-only facts as a plain user; E7). The site gets one generated key per mode, scope the whole site
    (**yoda-ops** and **yoda-ops (no sudo)**, made by a runner on first use). Either:
    - **An existing account's password, once (E9).** The account (one that may sudo, or root) and its password, and a
-     different sudo password if sudo asks for one. The browser seals them to every confirmed runner key of the site,
-     bound to a random bootstrap id and to this server only (address, port, account and the trusted fingerprint), with
-     a 15-minute expiry inside the seal. Core keeps only the sealed copies, in the job (`infra_ssh_jobs`, kind
-     `bootstrap`), and wipes them when the job ends, fails, expires or is cancelled (audited
+     different sudo password if sudo asks for one. The page first gets the site key for the mode (a runner makes it
+     on first use: `key_pending` until then). The browser seals the password to every confirmed runner key of the
+     site under the bootstrap's own AAD (`ys1|bootstrap|…`, so it never opens as a vault credential, and a runner
+     refuses a vault credential carrying an expiry or a bootstrap decision), bound to a random bootstrap id and to
+     this server only (address, port, account and the trusted fingerprint), with a 15-minute expiry and **what the
+     person chose** inside the seal: the sudo mode, the site key's fingerprint and the `from=` list. A runner refuses
+     a job whose sudo mode, key or `from=` differ (`sealed_mismatch`). Core keeps only the sealed copies, in the job
+     (`infra_ssh_jobs`, kind `bootstrap`), and wipes them when the job ends, fails, expires or is cancelled (audited
      `infra.bootstrap.password_discarded`); a job no runner took in 15 minutes fails as `expired`. The runner refuses
      a seal for another bootstrap id, an expired one, another server or key (`StrictHostKeyChecking=yes` with the pin
      only), and a bootstrap id it has used before (kept with the generations file). It logs in once, checks sudo
      (`sudo -S -k`, the password on stdin), and runs **its own fixed script** as root (shown on the page; never a
-     command from core): create `yoda-ops` (`useradd -m`, or `adduser -D`; no usable password), write its
-     `authorized_keys` line with the site key, `restrict` and `from=` the site's runner addresses plus the address the
-     runner connects from (`$SSH_CONNECTION`), write or remove `/etc/sudoers.d/yoda-ops` (checked with `visudo -cf`),
-     and check `sshd -T` lets `yoda-ops` in (`AllowUsers`, `DenyUsers`, `AllowGroups`, `DenyGroups`, public keys).
-     It then logs in as `yoda-ops` with the site key (and `sudo -n` for full). Any failure undoes what the script did
-     (the account if it made it, the key line, the sudoers file) and reports a code only (`auth_failed`,
-     `sudo_refused`, `script_failed`, `new_login_failed`, …); the server's output never leaves the runner. Prefer a
+     command from core; its stdin is closed): create `yoda-ops` (`useradd -m`, or `adduser -D`; no usable password)
+     or **reset the one that exists** (its password locked, every other `authorized_keys` line removed; one with uid 0
+     is refused, `uid_zero`), write its `authorized_keys` with only the site key, `restrict` and `from=` the site's
+     runner addresses plus the address the runner connects from (`$SSH_CONNECTION`), write or remove
+     `/etc/sudoers.d/yoda-ops` (checked with `visudo -cf`; with no sudo, an account that sudo still lets in through
+     another rule is refused, `sudo_elsewhere`), and check `sshd -T` lets `yoda-ops` in (`AllowUsers`, `DenyUsers`,
+     `AllowGroups`, `DenyGroups`, public keys). Root never reads, writes or chowns in the account's home (that is done
+     as `yoda-ops` with `runuser` or `su`; a linked `~/.ssh` or `authorized_keys` is refused, `ssh_link`). What it
+     changes is recorded first in a root-only folder, `/var/lib/yoda-ops-setup`. The runner then logs in as
+     `yoda-ops` with the site key (and `sudo -n` for full). Any failure puts everything back from that record (the
+     account removed if the script made it, keeping a home that was there before; otherwise the earlier
+     `authorized_keys`, password and sudoers) and reports a code only (`auth_failed`, `sudo_refused`,
+     `script_failed`, `new_login_failed`, `sealed_mismatch`, …; a step ending in `undo_failed` when the account could
+     not be removed: check it by hand); the server's output never leaves the runner. Prefer a
      temporary account you remove afterwards: the password passes through the browser and one runner's memory once.
    - **A snippet you run yourself:** the page shows the same script with the mode, the site's `from=` and the public
      key filled in, as `sh -s -- … <<'YODA_OPS'`, to paste into a root shell on the server, and the
-     `authorized_keys` line on its own. Then **Check**.
-4. **Check:** the key is attached to the server and a fact run starts (for the admin or infra operator who added it,
-   even when they are not in the server's project). The page follows both and links to the server.
+     `authorized_keys` line on its own. Then **Check**. The snippet leaves no state folder behind.
+4. **Check:** the key is attached to the server and a fact run starts. A server that already uses another login keeps
+   it unless **Replace its current login** is ticked (`credential_in_use` otherwise; the replaced credential is in
+   `infra.host.access_set`), also when that login was set while a password job waited. The first fact run runs for
+   the admin or infra operator who added it, even outside the server's project, only for a server Add server created
+   or one with no login before; any other server follows the usual project rule. The page follows both and links to
+   the server.
 
 Everything is audited: `infra.add_server.started`, `infra.hostkey.pinned`, `infra.bootstrap.requested` (the account
-name, never the password), `infra.bootstrap.done` or `.failed`, `infra.bootstrap.password_discarded`, and the fact run.
+name, never the password), `infra.bootstrap.done` (with `reset` for an existing account) or `.failed`,
+`infra.bootstrap.password_discarded`, `infra.hostkey.compared`, and the fact run.
 
 **Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it): for a runner in a container, an existing config, or a machine the installer does not cover.

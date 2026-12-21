@@ -399,7 +399,8 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.code).toBe(1)
       expect(r.out).toContain('warning: YODA_INFRA_ROOT')
       expect(r.out).toContain('warning: YODA_NODE_DIST')
-      expect(r.out).toContain('refusing the test settings YODA_INFRA_ROOT YODA_NODE_DIST from your environment')
+      // The release key from the environment too (review of #233, L4); --base-url on the command line is fine.
+      expect(r.out).toContain('refusing the test settings YODA_INFRA_ROOT YODA_NODE_DIST YODA_RELEASE_PUBKEY from your environment')
       expect(m.logged()).toBe('')
       expect(existsSync(join(m.root, 'opt'))).toBe(false)
       // A rerun (upgrade) of an installed infra runner refuses them too.
@@ -407,6 +408,22 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       const up = await run(['--base-url', base(release(`hooks3-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
       expect(up.out).toContain('refusing the test settings')
       expect(readFileSync(join(m.root, 'opt/yoda-runner/yoda-runner.mjs'), 'utf8')).not.toContain("'9.8.8'")
+    })
+
+    it('refuses YODA_RELEASE_BASE_URL from the environment for what root installs, unless --allow-test-hooks (review of #233, L4)', async () => {
+      const m = linux(INFRA_CODE)
+      const url = base(release(`envbase-${Math.random()}`, { body: body() }))
+      const plain = args(`unused-${Math.random()}`).filter((a) => a !== '--allow-test-hooks')
+      const i = plain.indexOf('--base-url')
+      const noFlag = [...plain.slice(0, i), ...plain.slice(i + 2)]
+      const r = await run(noFlag, { ...m.env, YODA_RELEASE_BASE_URL: url })
+      expect(r.code).toBe(1)
+      expect(r.out).toMatch(/refusing the test settings [^\n]*YODA_RELEASE_PUBKEY YODA_RELEASE_BASE_URL from your environment/)
+      expect(m.logged()).toBe('')
+      expect(existsSync(join(m.root, 'opt'))).toBe(false)
+      // With the test machine flag the same environment installs.
+      const ok = await run(['--allow-test-hooks', ...noFlag], { ...m.env, YODA_RELEASE_BASE_URL: url })
+      expect(ok.code, ok.out).toBe(0)
     })
 
     it('a home with . or .. in it is refused for --infra-user (re-review N1)', async () => {

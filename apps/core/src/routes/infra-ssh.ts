@@ -323,9 +323,9 @@ export function infraSshRoutes(app: FastifyInstance): void {
   app.post('/infra/add-server/:id/check', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
-    const { sudoMode } = AddServerKeyInput.parse(request.body)
+    const { sudoMode, replace } = AddServerKeyInput.parse(request.body)
     const me = request.me
-    return reply.status(201).send({ jobId: await asPerson(me.id, (ctx) => checkAddedServer(ctx, me, id, sudoMode)) })
+    return reply.status(201).send({ jobId: await asPerson(me.id, (ctx) => checkAddedServer(ctx, me, id, sudoMode, replace)) })
   })
 
   app.get('/infra/add-server/:id/progress', async (request) => {

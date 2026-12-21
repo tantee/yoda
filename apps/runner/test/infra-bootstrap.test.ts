@@ -2,10 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ed25519OpenSshPrivateKey, ed25519PublicLine, sealAad, sealTo, sha256Fingerprint, type ReportSshJobInput, type SshJob } from '@yoda/shared'
+import { bootstrapAad, ed25519OpenSshPrivateKey, ed25519PublicLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BootstrapDecision, type ReportSshJobInput, type SshJob } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { memoryGenerations } from '../src/infra/ssh/generations.js'
-import { runSshJob, type SshJobDeps } from '../src/infra/ssh/jobs.js'
+import { open, runSshJob, type SshJobDeps } from '../src/infra/ssh/jobs.js'
 import { loadOrCreateRunnerKey } from '../src/infra/ssh/keys.js'
 import { tempDir } from './helpers.js'
 
@@ -24,7 +24,7 @@ beforeEach(() => {
 })
 afterEach(() => tmp.remove())
 
-type Mode = { root?: boolean; sudoPw?: string; script?: 'ok' | 'fail' | 'silent'; newLogin?: 'ok' | 'denied' | 'nosudo' }
+type Mode = { root?: boolean; sudoPw?: string; script?: 'ok' | 'fail' | 'silent' | 'reset'; newLogin?: 'ok' | 'denied' | 'nosudo'; undo?: 'fail' }
 
 let n = 0
 function fakeSsh(m: Mode): { tools: SshJobDeps['tools']; log: string } {
@@ -46,8 +46,8 @@ case "$last" in
   *yoda-bootstrap*)
     ${m.root ? ':' : 'checkpw'}
     echo RAN-SCRIPT >> "$L"
-    ${m.script === 'fail' ? "echo '@@created no@@'; echo '@@fail sudoers@@'; exit 1" : m.script === 'silent' ? 'exit 1' : "echo '@@created yes@@'; echo '@@ok@@'"};;
-  *yoda-undo*) ${m.root ? ':' : 'checkpw'}; echo RAN-UNDO >> "$L"; echo '@@undone@@';;
+    ${m.script === 'fail' ? "echo '@@created no@@'; echo '@@fail sudoers@@'; exit 1" : m.script === 'silent' ? 'exit 1' : m.script === 'reset' ? "echo '@@created no@@'; echo '@@reset yes@@'; echo '@@ok@@'" : "echo '@@created yes@@'; echo '@@ok@@'"};;
+  *yoda-undo*) ${m.root ? ':' : 'checkpw'}; echo RAN-UNDO >> "$L"; ${m.undo === 'fail' ? "echo '@@fail userdel@@'" : "echo '@@undone@@'"};;
   *@@finished@@*) ${m.root ? ':' : 'checkpw'}; echo RAN-FINISH >> "$L"; echo '@@finished@@';;
   *sudo\\ -S*) checkpw;;
   'sudo -n /bin/sh -c true') ${m.newLogin === 'nosudo' ? 'exit 1' : 'exit 0'};;
@@ -72,7 +72,9 @@ const PASSWORD = ['once', 'only', 'pw'].join('-')
 const SUDO_PW = ['sudo', 'once', 'pw'].join('-')
 const HOST_KEY = ed25519PublicLine(new Uint8Array(32).fill(3), '').split(' ')[1]!
 
-async function setup(m: Mode, opts: { expiresAt?: string; target?: Partial<{ address: string; port: number; user: string; hostKey: string }>; bootstrapId?: string; keyLine?: string; sudo?: boolean } = {}) {
+type Opts = { expiresAt?: string; target?: Partial<{ address: string; port: number; user: string; hostKey: string }>; bootstrapId?: string; keyLine?: string; sudo?: boolean; decision?: Partial<BootstrapDecision> | null; aad?: 'vault' }
+
+async function setup(m: Mode, opts: Opts = {}) {
   const { tools, log } = fakeSsh(m)
   const { key } = await loadOrCreateRunnerKey(join(tmp.dir, `key-${n}.json`))
   const lines: string[] = []
@@ -82,16 +84,20 @@ async function setup(m: Mode, opts: { expiresAt?: string; target?: Partial<{ add
   const targets = [{ address: '10.0.0.5', port: 22, user: 'ubuntu', hostKey: await sha256Fingerprint(Buffer.from(HOST_KEY, 'base64')), ...opts.target }]
   const expiresAt = opts.expiresAt ?? new Date(Date.now() + 10 * 60_000).toISOString()
   const site = newKey()
+  const keyLine = opts.keyLine ?? site.line
+  const siteKey = await publicKeyFingerprint(parsePublicKeyLine(keyLine)!)
+  const bootstrap = opts.decision === null ? {} : { bootstrap: { sudoMode: 'full' as const, siteKey, from: ['10.20.0.15'], ...opts.decision } }
+  const aad = (kind: 'password' | 'sudo') => (opts.aad === 'vault' ? sealAad(ID(30), kind, key.fingerprint, 1) : bootstrapAad(ID(30), kind, key.fingerprint))
   const job: Bootstrap = {
     id: ID(20),
     kind: 'bootstrap',
     bootstrapId,
     host: { assetId: ID(1), name: 'web-01', address: '10.0.0.5', port: 22, hostKey: { algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: 'SHA256:x' } },
     loginUser: 'ubuntu',
-    password: await sealTo(key.publicKey, { kind: 'password', password: PASSWORD, targets, expiresAt }, sealAad(ID(30), 'password', key.fingerprint, 1)),
-    sudoPassword: opts.sudo ? await sealTo(key.publicKey, { kind: 'sudo', password: SUDO_PW, targets, expiresAt }, sealAad(ID(30), 'sudo', key.fingerprint, 1)) : null,
+    password: await sealTo(key.publicKey, { kind: 'password', password: PASSWORD, targets, expiresAt, ...bootstrap }, aad('password')),
+    sudoPassword: opts.sudo ? await sealTo(key.publicKey, { kind: 'sudo', password: SUDO_PW, targets, expiresAt, ...bootstrap }, aad('sudo')) : null,
     sudoMode: 'full',
-    key: { id: ID(40), kind: 'ssh_key', loginUser: 'yoda-ops', publicKey: opts.keyLine ?? site.line, generation: 1, blob: await sealTo(key.publicKey, { kind: 'ssh_key', privateKey: site.pem }, sealAad(ID(40), 'ssh_key', key.fingerprint, 1)) },
+    key: { id: ID(40), kind: 'ssh_key', loginUser: 'yoda-ops', publicKey: keyLine, generation: 1, blob: await sealTo(key.publicKey, { kind: 'ssh_key', privateKey: site.pem }, sealAad(ID(40), 'ssh_key', key.fingerprint, 1)) },
     fromAddresses: ['10.20.0.15'],
   }
   return { deps, job, log, lines, generations, site }
@@ -117,6 +123,57 @@ describe('bootstrap (Add server) on the runner', () => {
     expect(args).toContain("'full' '10.20.0.15' '" + site.line + "'")
     expect(args).not.toContain(PASSWORD)
     expect(JSON.stringify(r)).not.toContain(PASSWORD)
+    // Review of #233, N1: root's script reads nothing from stdin (sudo took the password); `keep` leaves the state for
+    // the runner's own undo or finish.
+    expect(args).toContain(`exec /bin/sh -c "$0" yoda-bootstrap "$@" </dev/null`)
+    expect(args).toMatch(/"\$c" keep/)
+  })
+
+  it('reports an existing account that was reset (review of #233, M3)', async () => {
+    const { deps, job } = await setup({ sudoPw: PASSWORD, script: 'reset', newLogin: 'ok' })
+    expect(await run(deps, job)).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false, reset: true })
+  })
+
+  it('refuses a job that is not what was sealed in the browser: sudo mode, site key, from= (review of #233, M2)', async () => {
+    const cases: Array<[Opts, Partial<Bootstrap>]> = [
+      [{ decision: { sudoMode: 'none' } }, {}],
+      [{}, { sudoMode: 'none' }],
+      [{ decision: { siteKey: 'SHA256:anotherkeyanotherkeyanotherkey' } }, {}],
+      [{}, { fromAddresses: ['10.20.0.15', '10.99.0.1'] }],
+      [{ decision: { from: ['10.20.0.15', '10.20.0.16'] } }, {}],
+      [{ decision: null }, {}],
+    ]
+    for (const [opts, change] of cases) {
+      const s = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' }, opts)
+      expect(await run(s.deps, { ...s.job, ...change })).toMatchObject({ ok: false, outcome: 'sealed_mismatch', step: 'open' })
+      expect(() => readFileSync(s.log, 'utf8')).toThrow()
+      // Refused before it counts as used.
+      expect(s.generations.seen(ID(30)).generation).toBe(0)
+    }
+    // A sudo seal with its own (other) decision is refused too.
+    const s = await setup({ sudoPw: SUDO_PW, script: 'ok', newLogin: 'ok' }, { sudo: true })
+    const other = await setup({}, { sudo: true, decision: { sudoMode: 'none' } })
+    expect(await run(s.deps, { ...s.job, sudoPassword: other.job.sudoPassword })).toMatchObject({ ok: false })
+    // The same order of from= addresses does not matter.
+    const r = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' }, { decision: { from: ['10.20.0.16', '10.20.0.15'] } })
+    expect(await run(r.deps, { ...r.job, fromAddresses: ['10.20.0.15', '10.20.0.16'] })).toMatchObject({ ok: true })
+  })
+
+  it('keeps the one-time password and vault credentials apart (review of #233, M1)', async () => {
+    // A bootstrap password sealed under a vault credential's AAD does not open as a bootstrap.
+    const v = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' }, { aad: 'vault' })
+    expect(await run(v.deps, v.job)).toMatchObject({ ok: false, outcome: 'no_login' })
+    // A bootstrap seal does not open as a vault credential under the same id.
+    const b = await setup({})
+    await expect(open(b.deps, { id: ID(30), kind: 'password', generation: 1, blob: b.job.password })).rejects.toThrow()
+    // A vault credential carrying one-time fields is refused, even under the credential's own AAD.
+    const expiresAt = new Date(Date.now() + 60_000).toISOString()
+    for (const extra of [{ expiresAt }, { bootstrap: { sudoMode: 'full' as const, siteKey: 'SHA256:xxxxxxxxxxxx', from: ['10.0.0.1'] } }]) {
+      const blob = await sealTo(b.deps.key.publicKey, { kind: 'password', password: PASSWORD, targets: [], ...extra }, sealAad(ID(50), 'password', b.deps.key.fingerprint, 1))
+      await expect(open(b.deps, { id: ID(50), kind: 'password', generation: 1, blob })).rejects.toThrow(/one-time/)
+    }
+    const plain = await sealTo(b.deps.key.publicKey, { kind: 'password', password: PASSWORD, targets: [] }, sealAad(ID(51), 'password', b.deps.key.fingerprint, 1))
+    expect(await open(b.deps, { id: ID(51), kind: 'password', generation: 1, blob: plain })).toMatchObject({ password: PASSWORD })
   })
 
   it('a separate sudo password goes to sudo; a wrong one stops before the script', async () => {
@@ -144,7 +201,11 @@ describe('bootstrap (Add server) on the runner', () => {
     expect(readFileSync(c.log, 'utf8')).toContain('RAN-UNDO')
     expect(readFileSync(c.log, 'utf8')).not.toContain('RAN-FINISH')
     const d = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'nosudo' })
-    expect(await run(d.deps, d.job)).toMatchObject({ ok: false, outcome: 'new_sudo_failed' })
+    expect(await run(d.deps, d.job)).toMatchObject({ ok: false, outcome: 'new_sudo_failed', step: 'check' })
+    // Review of #233, L3: an undo that could not remove the account says so.
+    const e = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'denied', undo: 'fail' })
+    expect(await run(e.deps, e.job)).toMatchObject({ ok: false, outcome: 'new_login_failed', step: 'check:undo_failed' })
+    expect(e.lines.join('\n')).toContain('the undo did not finish')
   })
 
   it('refuses before connecting: an expired password, another host or key, another bootstrap id, a second use, a wide from=', async () => {
