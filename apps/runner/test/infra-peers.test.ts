@@ -396,5 +396,71 @@ describe('the peer invite on the runner (1.116.0)', () => {
     expect(peerList(c.path)).toContain(d.key.fingerprint)
     expect(JSON.parse(readFileSync(a.path, 'utf8')).intros).toEqual([])
   })
+
+  it('R1 (re-review): a key back in the site after a drop is taken from a peer that vouched for it after the drop; a hand removal stays', async () => {
+    const [a, b, c] = [await runner('a'), await runner('b'), await runner('c')]
+    const relay = new Relay()
+    for (const r of [a, b, c]) relay.join(r.key, r.name)
+    for (const r of [a, b, c]) await loadPeers(r.path, [], r.log)
+    for (const [x, y] of [[a, b], [a, c], [b, a], [b, c], [c, a], [c, b]] as const) await editPeers(x.path, 'add', y.key.fingerprint, x.key.fingerprint)
+    // C's key is removed in the Vault: A and B drop it (left_site).
+    relay.site.delete(c.key.fingerprint)
+    await round(relay, a)
+    await round(relay, b)
+    expect(peerList(b.path)).toEqual([a.key.fingerprint])
+    // On C, B was dropped earlier too (say C had seen B leave); its own join later lists B again.
+    const cf = JSON.parse(readFileSync(c.path, 'utf8'))
+    cf.peers = cf.peers.filter((p: { fingerprint: string }) => p.fingerprint !== b.key.fingerprint)
+    cf.removed = [{ fingerprint: b.key.fingerprint, removedAt: new Date(Date.now() - 60_000).toISOString(), why: 'left_site' }]
+    writeFileSync(c.path, JSON.stringify(cf))
+    await new Promise((r) => setTimeout(r, 5))
+    // The key is confirmed again; the admin makes an invite on A only.
+    relay.join(c.key, 'c')
+    await editPeers(c.path, 'remove', a.key.fingerprint, c.key.fingerprint)
+    const { invite } = await makeInvite(a.path, a.key)
+    await addJoin(c.path, c.key, invite)
+    for (const r of [c, a, c, b]) await round(relay, r)
+    expect(peerList(a.path)).toContain(c.key.fingerprint)
+    expect(peerList(b.path).sort()).toEqual([a.key.fingerprint, c.key.fingerprint].sort())
+    expect(b.lines.join('\n')).toContain('vouched for it again after that')
+    expect(peerList(c.path).sort()).toEqual([a.key.fingerprint, b.key.fingerprint].sort())
+
+    // A removal by hand stays, even against an introduction made after it.
+    await editPeers(b.path, 'remove', c.key.fingerprint, b.key.fingerprint)
+    await editPeers(a.path, 'remove', c.key.fingerprint, a.key.fingerprint)
+    await new Promise((r) => setTimeout(r, 5))
+    const { invite: again } = await makeInvite(a.path, a.key)
+    await addJoin(c.path, c.key, again)
+    for (const r of [c, a, c, b]) await round(relay, r)
+    expect(peerList(a.path)).toContain(c.key.fingerprint)
+    expect(peerList(b.path)).toEqual([a.key.fingerprint])
+    expect(b.lines.join('\n')).toContain('removed here by hand')
+  })
+
+  it('R2 (re-review): messages polled in a round whose file step fails are taken in the next round', async () => {
+    const [a, b] = [await runner('a'), await runner('b')]
+    const relay = new Relay()
+    for (const r of [a, b]) relay.join(r.key, r.name)
+    for (const r of [a, b]) await loadPeers(r.path, [], r.log)
+    const { invite } = await makeInvite(a.path, a.key)
+    await addJoin(b.path, b.key, invite)
+    await round(relay, b) // B's join waits for A
+    const client = relay.client(a.key)
+    const good = readFileSync(a.path, 'utf8')
+    // The file step fails after core handed the messages over (here the file is unreadable for that moment).
+    const broken = {
+      ...client,
+      infraSshPeerPoll: async (i: { peers: string[] }) => {
+        const r = await client.infraSshPeerPoll(i)
+        writeFileSync(a.path, '{ not json')
+        return r
+      },
+    }
+    await expect(peerOnce({ core: broken, key: a.key, path: a.path, log: a.log })).rejects.toThrow()
+    expect(relay.boxes.get(a.key.fingerprint)).toEqual([])
+    writeFileSync(a.path, good)
+    await round(relay, a)
+    expect(peerList(a.path)).toEqual([b.key.fingerprint])
+  })
 })
 

@@ -851,6 +851,9 @@ main() {
     fi
   fi
 
+  # Before anything is installed (re-review of #234, R3): --peer-invite - with no terminal to ask on (stdin may be this
+  # script itself, under curl | sh).
+  [ "$peer_invite_ask" = no ] || tty_ok || die '--peer-invite -: there is no terminal to ask on: put the invite in a file and pass --peer-invite FILE'
   # Before anything is installed: server operations asked for on a system that cannot have them.
   if has_ability infra-ssh || has_ability infra-apply; then infra_platform_ok || die "$NOT_LINUX"; fi
   tmp=$(mktemp -d)
