@@ -42,7 +42,7 @@ it); everything else keeps working with older runners.
   runner refuses a vault credential carrying `expiresAt` or a bootstrap decision. M2: the sudo mode, the site key's
   fingerprint and the `from=` list are sealed with the password in the browser and checked by the runner
   (`sealed_mismatch`); the site key must exist first (`key_pending`). M3: an existing `yoda-ops` is reset (password
-  locked, other keys removed; uid 0 refused), root never writes or chowns through the account's home (done as the
+  locked, other keys removed; uid 0 refused; replaced by N-A below), root never writes or chowns through the account's home (done as the
   account; linked `~/.ssh` or `authorized_keys` refused), and with no sudo an account sudo lets in elsewhere is
   refused. M4: the first fact run skips the project rule only for a server Add server created or one with no login;
   another login is replaced only with **Replace** (`credential_in_use`). L1: a key pinned before is confirmed in the
@@ -53,7 +53,7 @@ it); everything else keeps working with older runners.
   and `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` (`--base-url` stays fine). Nits: root's
   script gets no stdin, the snippet leaves no state behind, a home that existed before is kept on undo, and the page
   shows a known server's stored settings.
-- **Re-review of #233.** R1: an existing `yoda-ops` also loses its login shell (`/bin/sh`), cron and at jobs, systemd
+- **Re-review of #233.** R1 (replaced by N-A of the re-check below): an existing `yoda-ops` also loses its login shell (`/bin/sh`), cron and at jobs, systemd
   user units, lingering and every running process before sudo is granted (`busy` when one survives); proven in debian
   and alpine containers. R2: a site key is made only by a runner of 1.115.0 or later, which records it; only that
   runner takes the bootstrap and installs only a key it made (`site_key_unverified`); the page shows the key's
@@ -63,6 +63,13 @@ it); everything else keeps working with older runners.
   `yoda-runner upgrade` refuses `YODA_RELEASE_PUBKEY` and `YODA_RELEASE_BASE_URL` from the environment unless
   `--allow-test-hooks`. Nits: no state left by a refused run, `LC_ALL=C`, one root-only record per run (`nostate`),
   and consent to replace one login does not replace another.
+- **Re-check of #233.** N-A: an existing `yoda-ops` is no longer reset; one Yoda did not make is refused untouched
+  (`exists`: remove or rename it first), and only the one an earlier run made is used again, known by a root-owned
+  record (`/var/lib/yoda-ops-setup/account.made`: uid, home and its inode, so an account made again by hand with the
+  old uid is refused too); proven in debian and alpine containers with a planted setuid file. N-B: `yoda-ops` itself is
+  refused as the login (portal, core, runner: `login_is_ops`) and the script refuses a run through sudo by `yoda-ops`
+  (`self`). Nits: while a bootstrap waits, the page names the runner that made the site key when it is offline or
+  removed and says what to do; a slow runner test gets a longer timeout.
 - **Re-review fixes of 1.114.0.** L6: the installer's infra part refuses `YODA_INFRA_ROOT` and `YODA_NODE_DIST` from
   the environment unless `--allow-test-hooks`. N1: an infra user's home with `.` or `..` in it is refused. N2: a
   re-pairing that keeps a key confirmed reports it with no site (`siteId: null`), and the SSH runner refuses a key

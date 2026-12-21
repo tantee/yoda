@@ -526,6 +526,8 @@ export const BootstrapOutcome = z.enum([
   'sealed_mismatch',
   /** The site key was not made by this runner (re-review of #233, R2): core cannot hand in a key of its own. */
   'site_key_unverified',
+  /** The login is `yoda-ops` itself (re-check of #233, N-B). */
+  'login_is_ops',
   'failed',
 ])
 export type BootstrapOutcome = z.infer<typeof BootstrapOutcome>
@@ -615,7 +617,7 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
   z.object({ jobId: uuid, kind: z.literal('ops_check'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
   z.object({ jobId: uuid, kind: z.literal('ops_run'), ok: z.boolean(), error: s(300).optional(), hosts: z.array(OpsHostResult).max(OPS_MAX_HOSTS).default([]), steps: z.array(OpsStepResult).max(200).default([]) }),
   /** 1.115.0: codes only (`step`: the last step reached; `created`: whether the account is new). */
-  z.object({ jobId: uuid, kind: z.literal('bootstrap'), ok: z.boolean(), error: s(300).optional(), outcome: BootstrapOutcome, step: s(40).optional(), created: z.boolean().optional(), reset: z.boolean().optional() }),
+  z.object({ jobId: uuid, kind: z.literal('bootstrap'), ok: z.boolean(), error: s(300).optional(), outcome: BootstrapOutcome, step: s(40).optional(), created: z.boolean().optional() }),
 ])
 export type ReportSshJobInput = z.infer<typeof ReportSshJobInput>
 

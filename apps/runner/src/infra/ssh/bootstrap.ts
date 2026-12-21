@@ -89,6 +89,8 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     return fail(job, 'host_key_unconfirmed', 'check')
   }
   if (!LOGIN_RE.test(job.loginUser)) return fail(job, 'failed', 'check')
+  // Re-check of #233, N-B: the run would end the login it runs in.
+  if (job.loginUser === OPS_USER) return fail(job, 'login_is_ops', 'check')
   if (job.sudoMode !== 'none' && job.sudoMode !== 'full') return fail(job, 'failed', 'check')
   if (!job.fromAddresses.length || !job.fromAddresses.every((a) => FROM_RE.test(a))) {
     deps.log('yoda-runner: ssh bootstrap refused: the runner addresses are not plain addresses or networks')
@@ -148,8 +150,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
   let first: HostSession | null = null
   let second: HostSession | null = null
   let created: boolean | undefined
-  let reset: boolean | undefined
-  const codes = () => ({ ...(created === undefined ? {} : { created }), ...(reset ? { reset } : {}) })
+  const codes = () => (created === undefined ? {} : { created })
   /** The runner's undo, as root: the run id names the root-only record of what the script changed. */
   const undo = async (sudo: string, stdin: string | undefined): Promise<boolean> => {
     const u = await first!.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-undo "$1" </dev/null`)} ${shQuote(BOOTSTRAP_UNDO_SCRIPT)} ${shQuote(job.bootstrapId)}`, { stdin, timeoutMs: 60_000 }).catch(() => null)
@@ -179,7 +180,6 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     const r = await first.exec(cmd, { stdin, timeoutMs: 120_000 })
     const madeMark = marker(r.stdout, /@@created (yes|no)@@/)
     if (madeMark) created = madeMark === 'yes'
-    if (/@@reset yes@@/.test(r.stdout)) reset = true
     if (!/@@ok@@/.test(r.stdout)) {
       const code = marker(r.stdout, /@@fail ([a-z_]{1,30})@@/)
       deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: the script stopped (${code ?? (r.timedOut ? 'timed out' : `exit ${r.code}`)})`)
@@ -203,7 +203,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
       return { ...fail(job, outcome, undone ? 'check' : 'check:undo_failed'), ...codes() }
     }
     await first.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-finish "$1" </dev/null`)} ${shQuote(BOOTSTRAP_FINISH_SCRIPT)} ${shQuote(job.bootstrapId)}`, { stdin, timeoutMs: 30_000 }).catch(() => undefined)
-    deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: ${OPS_USER} ready (sudo ${job.sudoMode}${reset ? ', existing account reset' : ''})`)
+    deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: ${OPS_USER} ready (sudo ${job.sudoMode}${created === false ? ', the one an earlier run made' : ''})`)
     return { jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', ...codes() }
   } catch (e) {
     deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId} failed: ${reason(e)}`)

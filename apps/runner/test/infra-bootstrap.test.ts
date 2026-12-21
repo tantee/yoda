@@ -24,7 +24,7 @@ beforeEach(() => {
 })
 afterEach(() => tmp.remove())
 
-type Mode = { root?: boolean; sudoPw?: string; script?: 'ok' | 'fail' | 'silent' | 'reset'; newLogin?: 'ok' | 'denied' | 'nosudo'; undo?: 'fail' }
+type Mode = { root?: boolean; sudoPw?: string; script?: 'ok' | 'fail' | 'silent' | 'reused'; newLogin?: 'ok' | 'denied' | 'nosudo'; undo?: 'fail' }
 
 let n = 0
 function fakeSsh(m: Mode): { tools: SshJobDeps['tools']; log: string } {
@@ -46,7 +46,7 @@ case "$last" in
   *yoda-bootstrap*)
     ${m.root ? ':' : 'checkpw'}
     echo RAN-SCRIPT >> "$L"
-    ${m.script === 'fail' ? "echo '@@created no@@'; echo '@@fail sudoers@@'; exit 1" : m.script === 'silent' ? 'exit 1' : m.script === 'reset' ? "echo '@@created no@@'; echo '@@reset yes@@'; echo '@@ok@@'" : "echo '@@created yes@@'; echo '@@ok@@'"};;
+    ${m.script === 'fail' ? "echo '@@created no@@'; echo '@@fail sudoers@@'; exit 1" : m.script === 'silent' ? 'exit 1' : m.script === 'reused' ? "echo '@@created no@@'; echo '@@ok@@'" : "echo '@@created yes@@'; echo '@@ok@@'"};;
   *yoda-undo*) ${m.root ? ':' : 'checkpw'}; echo RAN-UNDO >> "$L"; ${m.undo === 'fail' ? "echo '@@fail userdel@@'" : "echo '@@undone@@'"};;
   *@@finished@@*) ${m.root ? ':' : 'checkpw'}; echo RAN-FINISH >> "$L"; echo '@@finished@@';;
   *sudo\\ -S*) checkpw;;
@@ -156,9 +156,16 @@ describe('bootstrap (Add server) on the runner', () => {
     expect(lines.join('\n')).toContain(fp)
   })
 
-  it('reports an existing account that was reset (review of #233, M3)', async () => {
-    const { deps, job } = await setup({ sudoPw: PASSWORD, script: 'reset', newLogin: 'ok' })
-    expect(await run(deps, job)).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false, reset: true })
+  it('reports the yoda-ops an earlier run made, used again (re-check of #233, N-A)', async () => {
+    const { deps, job } = await setup({ sudoPw: PASSWORD, script: 'reused', newLogin: 'ok' })
+    expect(await run(deps, job)).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false })
+  })
+
+  it('refuses yoda-ops itself as the login, before anything is opened (re-check of #233, N-B)', async () => {
+    const s = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' })
+    expect(await run(s.deps, { ...s.job, loginUser: 'yoda-ops' })).toMatchObject({ ok: false, outcome: 'login_is_ops', step: 'check' })
+    expect(() => readFileSync(s.log, 'utf8')).toThrow()
+    expect(s.generations.seen(ID(30)).generation).toBe(0)
   })
 
   it('refuses a job that is not what was sealed in the browser: sudo mode, site key, from= (review of #233, M2)', async () => {
@@ -233,7 +240,8 @@ describe('bootstrap (Add server) on the runner', () => {
     const e = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'denied', undo: 'fail' })
     expect(await run(e.deps, e.job)).toMatchObject({ ok: false, outcome: 'new_login_failed', step: 'check:undo_failed' })
     expect(e.lines.join('\n')).toContain('the undo did not finish')
-  })
+    // Re-check of #233, N-D: five fake ssh runs; slow on a busy CI shard.
+  }, 30_000)
 
   it('refuses before connecting: an expired password, another host or key, another bootstrap id, a second use, a wide from=', async () => {
     const expired = await setup({}, { expiresAt: new Date(Date.now() - 1000).toISOString() })

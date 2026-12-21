@@ -345,10 +345,10 @@ describe('Add server: review of #233', () => {
     await deps.db.update(infraSshHosts).set({ credentialId: full.credentialId }).where(eq(infraSshHosts.assetId, assetId))
     const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'bootstrap' }>
     expect(job.id).toBe(jobId)
-    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false, reset: true })
+    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false })
     expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)))[0]!.credentialId).toBe(full.credentialId)
-    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId)))[0]!.result).toMatchObject({ outcome: 'ok', attached: false, reset: true, factsJobId: null })
-    expect((await audit('infra.bootstrap.done'))[0]!.payload).toMatchObject({ reset: true, created: false })
+    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId)))[0]!.result).toMatchObject({ outcome: 'ok', attached: false, factsJobId: null })
+    expect((await audit('infra.bootstrap.done'))[0]!.payload).toMatchObject({ created: false })
   })
 
   it('L1: a key pinned earlier without a comparison is compared in the wizard before a password goes to a prod host', async () => {
@@ -466,11 +466,25 @@ describe('Add server: re-review of #233', () => {
     await deps.db.update(infraSshHosts).set({ credentialId: y!.id }).where(eq(infraSshHosts.assetId, assetId))
     const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'bootstrap' }>
     expect(job.id).toBe(jobId)
-    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false, reset: true })
+    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false })
     expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)))[0]!.credentialId).toBe(y!.id)
     expect(await audit('infra.bootstrap.not_attached')).toHaveLength(1)
     // The page hears it, and gets no older fact run instead.
-    expect(await addServerProgress(deps.db, admin, assetId)).toMatchObject({ bootstrap: { status: 'done', attached: false, reset: true }, factsJobId: null })
+    expect(await addServerProgress(deps.db, admin, assetId)).toMatchObject({ bootstrap: { status: 'done', attached: false, reused: true, maker: null }, factsJobId: null })
+  })
+
+  it('N-B: yoda-ops itself is never the login; N-C: a waiting bootstrap names its key maker when that runner is offline or gone', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await wizardHost(admin, siteId, r)
+    const b = crypto.randomUUID()
+    await expect(as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: b, loginUser: 'yoda-ops', sudoMode: 'none', seals: await passwordSeals(siteId, b, 'yoda-ops'), sudoSeals: [], replace: false }))).rejects.toMatchObject({ body: { reason: 'login_is_ops' } })
+    await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: b, loginUser: 'ubuntu', sudoMode: 'none', seals: await passwordSeals(siteId, b, 'ubuntu'), sudoSeals: [], replace: false }))
+    expect((await addServerProgress(deps.db, admin, assetId)).bootstrap).toMatchObject({ status: 'queued', maker: { name: 'infra-a', online: true, removed: false } })
+    await deps.db.update(runners).set({ lastSeenAt: new Date(Date.now() - 60 * 60_000) }).where(eq(runners.id, r.runner.id))
+    expect((await addServerProgress(deps.db, admin, assetId)).bootstrap).toMatchObject({ maker: { name: 'infra-a', online: false, removed: false } })
+    await deps.db.update(runners).set({ revokedAt: new Date() }).where(eq(runners.id, r.runner.id))
+    expect((await addServerProgress(deps.db, admin, assetId)).bootstrap).toMatchObject({ maker: { online: false, removed: true } })
   })
 })
 

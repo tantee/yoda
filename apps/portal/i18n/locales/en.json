@@ -6801,7 +6801,8 @@
         "timed_out": "The runner did not answer in time.",
         "cancelled": "Cancelled.",
         "sealed_mismatch": "The job was not what you chose here (sudo, key or runner addresses), so the runner refused it. Try again.",
-        "site_key_unverified": "The runner did not make this site key itself, so it refused to install it. Try again; if it repeats, tell an admin."
+        "site_key_unverified": "The runner did not make this site key itself, so it refused to install it. Try again; if it repeats, tell an admin.",
+        "login_is_ops": "The account entered is yoda-ops itself: use another account that may use sudo."
       },
       "reason": {
         "no_from_addresses": "This site lists no runner addresses: add them first (Infra → Vault → Sites)",
@@ -6813,7 +6814,8 @@
         "host_key_unconfirmed": "Trust the host key first",
         "already_used": "That bootstrap was already used",
         "key_pending": "The key is not ready yet: wait a moment",
-        "credential_in_use": "This server already has a login: tick \"Replace\" to use yoda-ops instead"
+        "credential_in_use": "This server already has a login: tick \"Replace\" to use yoda-ops instead",
+        "login_is_ops": "Use another account than yoda-ops"
       },
       "criticalityLabel": "Criticality",
       "criticality": {
@@ -6828,13 +6830,21 @@
       "pinnedIntroUnknown": "This key was trusted before. Check that it is still the key on the server.",
       "confirmPinned": "Confirm",
       "replace": "Replace its current login ({name}) with yoda-ops",
-      "resetNote": "If yoda-ops already exists on the server it is reset: its password is locked and its other keys are removed (all put back if the setup fails).",
       "siteKey": "The site key yoda-ops gets (its fingerprint is in the log of the runner that made it):",
       "fromList": "Usable only from: {from} (the site's runner addresses)",
       "siteKeyNew": "I compared this fingerprint with the runner's log and these addresses with the site's runners (first time from this browser)",
       "siteKeyChanged": "The site key or its addresses CHANGED since this browser last used them: I compared them with the runner's log and the site's runners",
       "notAttached": "yoda-ops was made, but the server's login was changed while this waited, so Yoda does not use it. Replace the login from the server page, or remove yoda-ops from the server.",
-      "wasReset": "yoda-ops already existed: its password was locked, its other keys removed, its jobs and processes ended."
+      "existsNote": "If yoda-ops already exists on the server and Yoda did not create it, setup stops: remove or rename that account first (an account Yoda created before is used again).",
+      "wasReused": "yoda-ops was the account Yoda created on an earlier run: it was used again with the current key and sudo.",
+      "loginIsOps": "Use another account: the run would end yoda-ops' own login",
+      "makerOffline": "Only {name}, the runner that made the site key, can run this, and it is offline. Start it again; or revoke the site key in Infra → Vault and try again, so an online runner makes a new one.",
+      "makerRemoved": "The runner that made the site key is gone, so nothing can run this. Revoke the site key in Infra → Vault and try again: an online runner makes a new one.",
+      "scriptCode": {
+        "exists": "The server already has a yoda-ops account that Yoda did not create. Remove or rename it on the server (for example userdel -r yoda-ops), then try again.",
+        "self": "The script ran as yoda-ops itself: use another account that may use sudo.",
+        "uid_zero": "yoda-ops on the server has uid 0 (root): remove or rename it first."
+      }
     }
   },
   "fileTemplates": {

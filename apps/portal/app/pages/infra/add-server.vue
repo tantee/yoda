@@ -4,6 +4,7 @@ import {
   AssetEnvironment,
   BOOTSTRAP_SCRIPT,
   BOOTSTRAP_TTL_MINUTES,
+  OPS_USER,
   type AddServerKey,
   type AddServerProgress,
   type AddServerStarted,
@@ -33,7 +34,7 @@ import { SealKeyMismatch, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rem
  * ticked (M4).
  */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.addServer.title' }] })
-const { t } = useI18n()
+const { t, te } = useI18n()
 const api = useApi()
 
 const access = ref<InfraSshMe | null>(null)
@@ -140,8 +141,10 @@ watch(step, async (s) => {
 const keyReady = computed(() => key.value?.status === 'active' && !!key.value.fingerprint)
 /** The server's current login, when it is another one than the site key this would attach (review of #233, M4). */
 const otherLogin = computed(() => (started.value?.credential && started.value.credential.id !== key.value?.credentialId ? started.value.credential : null))
+/** Re-check of #233, N-B: never yoda-ops itself (the run would end its own login). */
+const loginIsOps = computed(() => loginUser.value.trim() === OPS_USER)
 const canBootstrap = computed(
-  () => keyReady.value && (siteKeyState.value === 'same' || siteKeyAck.value) && (!otherLogin.value || replace.value) && !!keys.value.length && !keyMismatch.value && (!keyChanges.value.changed.length || keysAck.value) && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!password.value && (!otherSudo.value || !!sudoPassword.value),
+  () => !loginIsOps.value && keyReady.value && (siteKeyState.value === 'same' || siteKeyAck.value) && (!otherLogin.value || replace.value) && !!keys.value.length && !keyMismatch.value && (!keyChanges.value.changed.length || keysAck.value) && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!password.value && (!otherSudo.value || !!sudoPassword.value),
 )
 async function bootstrap() {
   if (!canBootstrap.value || !host.value?.hostKey.fingerprint || !key.value?.fingerprint) return
@@ -192,6 +195,11 @@ async function loadProgress() {
   progress.value = await api<AddServerProgress>(`/infra/add-server/${started.value.assetId}/progress`).catch(() => progress.value)
   facts.value = progress.value?.factsJobId ? await api<SshJobView>(`/infra/ssh-jobs/${progress.value.factsJobId}`).catch(() => facts.value) : null
 }
+/** The script's own refusal, when it has a message of its own (`script:exists`: remove or rename the account first). */
+const scriptCode = computed(() => {
+  const code = /^script:([a-z_]+)$/.exec(progress.value?.bootstrap?.step ?? '')?.[1]
+  return code && te(`infra.addServer.scriptCode.${code}`) ? t(`infra.addServer.scriptCode.${code}`) : null
+})
 const finished = computed(() => {
   const b = progress.value?.bootstrap
   if (b && (b.status === 'failed' || b.status === 'cancelled')) return true
@@ -321,7 +329,7 @@ async function run(fn: () => Promise<unknown>) {
 
         <template v-if="way === 'password'">
           <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('infra.addServer.passwordNote', { min: BOOTSTRAP_TTL_MINUTES }) }}</v-alert>
-          <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.resetNote') }}</p>
+          <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.existsNote') }}</p>
           <p v-if="!keyReady" class="text-medium-emphasis mb-2"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
           <template v-else>
             <p class="text-caption text-medium-emphasis mb-1">{{ t('infra.addServer.siteKey') }}</p>
@@ -337,7 +345,7 @@ async function run(fn: () => Promise<unknown>) {
               data-testid="add-server-site-key-ack"
             />
           </template>
-          <v-text-field v-model="loginUser" :label="t('infra.addServer.loginUser')" :hint="t('infra.addServer.loginUserHint')" persistent-hint spellcheck="false" autocapitalize="off" class="mb-2" data-testid="add-server-login-user" />
+          <v-text-field v-model="loginUser" :label="t('infra.addServer.loginUser')" :hint="t('infra.addServer.loginUserHint')" persistent-hint :error-messages="loginIsOps ? [t('infra.addServer.loginIsOps')] : []" spellcheck="false" autocapitalize="off" class="mb-2" data-testid="add-server-login-user" />
           <v-text-field v-model="password" type="password" autocomplete="new-password" :label="t('infra.addServer.password')" data-testid="add-server-password" />
           <v-checkbox v-model="otherSudo" density="compact" hide-details :label="t('infra.addServer.otherSudo')" />
           <v-text-field v-if="otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="t('infra.vault.import.sudoPassword')" />
@@ -371,7 +379,7 @@ async function run(fn: () => Promise<unknown>) {
           <p v-if="!key || key.status === 'pending'" class="text-medium-emphasis"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
           <template v-else>
             <p class="mb-2">{{ t('infra.addServer.snippetIntro') }}</p>
-            <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.resetNote') }}</p>
+            <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.existsNote') }}</p>
             <pre class="cmd snippet" data-testid="add-server-snippet">{{ key.snippet }}</pre>
             <v-btn size="small" variant="tonal" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" class="mt-2" @click="copySnippet">{{ t('infra.vault.copy') }}</v-btn>
             <p class="text-caption text-medium-emphasis mt-4 mb-1">{{ t('infra.addServer.keyLine') }}</p>
@@ -390,7 +398,9 @@ async function run(fn: () => Promise<unknown>) {
           <v-chip size="small" variant="tonal" :color="progress.bootstrap.status === 'done' ? 'success' : progress.bootstrap.status === 'failed' || progress.bootstrap.status === 'cancelled' ? 'error' : undefined">{{ t(`infra.ssh.jobStatus.${progress.bootstrap.status}`) }}</v-chip>
           <p v-if="progress.bootstrap.outcome && progress.bootstrap.outcome !== 'ok'" class="text-error mt-2" data-testid="add-server-outcome">{{ t(`infra.addServer.outcome.${progress.bootstrap.outcome}`, progress.bootstrap.outcome) }}</p>
           <v-alert v-if="progress.bootstrap.status === 'done' && progress.bootstrap.attached === false" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="add-server-not-attached">{{ t('infra.addServer.notAttached') }}</v-alert>
-          <p v-if="progress.bootstrap.reset" class="text-caption text-medium-emphasis mt-2" data-testid="add-server-reset">{{ t('infra.addServer.wasReset') }}</p>
+          <p v-if="scriptCode" class="mt-2" data-testid="add-server-script-code">{{ scriptCode }}</p>
+          <p v-if="progress.bootstrap.reused" class="text-caption text-medium-emphasis mt-2" data-testid="add-server-reused">{{ t('infra.addServer.wasReused') }}</p>
+          <v-alert v-if="progress.bootstrap.maker && !progress.bootstrap.maker.online" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="add-server-maker-offline">{{ progress.bootstrap.maker.removed || !progress.bootstrap.maker.name ? t('infra.addServer.makerRemoved') : t('infra.addServer.makerOffline', { name: progress.bootstrap.maker.name }) }}</v-alert>
         </div>
         <div v-if="facts" class="mb-2">
           {{ t('infra.addServer.factsStatus') }}:

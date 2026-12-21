@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AddServerBootstrap, AddServerKeyInput, AddServerStart, BOOTSTRAP_FINISH_SCRIPT, BOOTSTRAP_SCRIPT, BOOTSTRAP_STATE_DIR, BOOTSTRAP_UNDO_SCRIPT, BootstrapDecision, ReportSshJobInput, SealedValue, SshJobKind, bootstrapAad, bootstrapSnippet, posixQuote, sealAad } from '../src/index.js'
+import { AddServerBootstrap, AddServerKeyInput, AddServerStart, BOOTSTRAP_FINISH_SCRIPT, BOOTSTRAP_MADE_FILE, BOOTSTRAP_SCRIPT, BOOTSTRAP_STATE_DIR, BOOTSTRAP_UNDO_SCRIPT, BootstrapDecision, ReportSshJobInput, SealedValue, SshJobKind, bootstrapAad, bootstrapSnippet, posixQuote, sealAad } from '../src/index.js'
 
 const uuid = '00000000-0000-4000-8000-000000000001'
 
@@ -45,7 +45,10 @@ describe('Add server (1.115.0)', () => {
     // M4: replacing a host's credential is never the default.
     expect(AddServerBootstrap.parse({ bootstrapId: uuid, loginUser: 'ubuntu', sudoMode: 'full', seals: [{ fingerprint: 'SHA256:abcdefghij', blob: 'x' }] }).replace).toBe(false)
     expect(AddServerKeyInput.parse({ sudoMode: 'none' }).replace).toBe(false)
-    expect(ReportSshJobInput.parse({ jobId: uuid, kind: 'bootstrap', ok: false, outcome: 'sealed_mismatch', reset: true })).toMatchObject({ reset: true })
+    expect(ReportSshJobInput.parse({ jobId: uuid, kind: 'bootstrap', ok: false, outcome: 'sealed_mismatch', created: false })).toMatchObject({ created: false })
+    // Re-check of #233, N-B: never yoda-ops itself as the login.
+    expect(() => AddServerBootstrap.parse({ bootstrapId: uuid, loginUser: 'yoda-ops', sudoMode: 'full', seals: [{ fingerprint: 'SHA256:abcdefghij', blob: 'x' }] })).toThrow(/login_is_ops/)
+    expect(ReportSshJobInput.parse({ jobId: uuid, kind: 'bootstrap', ok: false, outcome: 'login_is_ops' })).toMatchObject({ outcome: 'login_is_ops' })
   })
 
   it('review of #233, M3/L2: the script keeps its state where only root reaches, and works in the home as the account', () => {
@@ -63,11 +66,14 @@ describe('Add server (1.115.0)', () => {
     expect(BOOTSTRAP_SCRIPT).toContain('fail ssh_link')
     expect(BOOTSTRAP_SCRIPT).toContain('fail sudo_elsewhere')
     expect(BOOTSTRAP_FINISH_SCRIPT).toContain(`rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"`)
-    // Re-review R1: an existing account's processes and schedules end before sudo is granted.
-    const reset = BOOTSTRAP_SCRIPT.indexOf('kill_user || fail busy')
-    expect(reset).toBeGreaterThan(0)
-    expect(BOOTSTRAP_SCRIPT.indexOf('end_schedules || fail schedules')).toBeLessThan(reset)
-    expect(reset).toBeLessThan(BOOTSTRAP_SCRIPT.indexOf('NOPASSWD: ALL'))
+    // Re-check of #233, N-A: an existing account is refused unless the root-owned record says this script made it,
+    // before anything is changed; no attempt to clean it.
+    expect(BOOTSTRAP_MADE_FILE).toBe(`${BOOTSTRAP_STATE_DIR}/account.made`)
+    const exists = BOOTSTRAP_SCRIPT.indexOf('made_here || early exists')
+    expect(exists).toBeGreaterThan(0)
+    expect(exists).toBeLessThan(BOOTSTRAP_SCRIPT.indexOf('mkdir -m 700 "$S"'))
+    expect(BOOTSTRAP_SCRIPT.indexOf('early self')).toBeLessThan(exists)
+    expect(BOOTSTRAP_SCRIPT).not.toMatch(/reset|end_schedules|set_shell/)
     expect(BOOTSTRAP_UNDO_SCRIPT).toContain('@@fail nostate@@')
   })
 })

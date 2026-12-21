@@ -2429,8 +2429,9 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   console: `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`); then either an existing account's password, sealed
   in your browser for this server only and used once by a runner to create the `yoda-ops` login (prefer a temporary
   account), or a snippet you run as root yourself; and a first fact run. Choose **full sudo** for servers Yoda may
-  upgrade, **no sudo** for read-only facts. An existing `yoda-ops` on the server is reset (password locked, other
-  keys removed), and a server that already has a login switches to `yoda-ops` only when you tick **Replace**.
+  upgrade, **no sudo** for read-only facts. A `yoda-ops` already on the server that Yoda did not create stops the
+  setup: remove or rename it first (one Yoda created before is used again). The account you enter cannot be `yoda-ops`
+  itself. A server that already has a login switches to `yoda-ops` only when you tick **Replace**.
 
 ### Changing test, preview and dev environments
 

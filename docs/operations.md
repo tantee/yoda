@@ -2770,10 +2770,13 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
      a seal for another bootstrap id, an expired one, another server or key (`StrictHostKeyChecking=yes` with the pin
      only), and a bootstrap id it has used before (kept with the generations file). It logs in once, checks sudo
      (`sudo -S -k`, the password on stdin), and runs **its own fixed script** as root (shown on the page; never a
-     command from core; its stdin is closed): create `yoda-ops` (`useradd -m`, or `adduser -D`; no usable password)
-     or **reset the one that exists** (its password locked, every other `authorized_keys` line removed, its login shell
-     set to `/bin/sh`, its cron and at jobs, systemd user units and lingering removed, and every process it runs ended
-     before any sudo is granted, `busy` when one survives; one with uid 0 is refused, `uid_zero`), write its
+     command from core; its stdin is closed): create `yoda-ops` (`useradd -m`, or `adduser -D`; no usable password),
+     recording that it did in `/var/lib/yoda-ops-setup/account.made` (root-owned: the account's uid, home and the
+     home's inode). **A `yoda-ops` that exists is refused, untouched (`exists`), unless that record matches it**: an
+     account Yoda did not make may have left a setuid file, a mail hook or a job behind that no reset reliably finds,
+     so remove or rename it first (`userdel -r yoda-ops`). One with uid 0 is refused (`uid_zero`), and so is a run
+     through sudo by `yoda-ops` itself (`self`; Yoda also refuses `yoda-ops` as the login, `login_is_ops`). Then it
+     writes its
      `authorized_keys` with only the site key, `restrict` and `from=` the site's
      runner addresses plus the address the runner connects from (`$SSH_CONNECTION`), write or remove
      `/etc/sudoers.d/yoda-ops` (checked with `visudo -cf`; with no sudo, an account that sudo still lets in through
@@ -2783,8 +2786,8 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
      changes is recorded first in a root-only folder per run, `/var/lib/yoda-ops-setup/<bootstrap id>` (the runner's
      undo says `nostate` when the record is gone). The runner then logs in as
      `yoda-ops` with the site key (and `sudo -n` for full). Any failure puts everything back from that record (the
-     account removed if the script made it, keeping a home that was there before; otherwise the earlier
-     `authorized_keys`, password, shell and sudoers; ended processes and removed jobs are not brought back) and reports
+     account and its record removed if the script made it, keeping a home that was there before; otherwise the
+     earlier `authorized_keys`, password and sudoers) and reports
      a code only (`auth_failed`, `sudo_refused`,
      `script_failed`, `new_login_failed`, `sealed_mismatch`, …; a step ending in `undo_failed` when the account could
      not be removed: check it by hand); the server's output never leaves the runner. Prefer a
@@ -2798,10 +2801,12 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
    kept, `yoda-ops` is not used (`infra.bootstrap.not_attached`), and the page says so. The first fact run skips the
    project rule only when it is the first fact run of the Add server run that **created** the server, asked by the
    person who started that run, within two hours; every other fact run follows the usual project rule. The page
-   follows both, notes when an existing `yoda-ops` was reset, and links to the server.
+   follows both, notes when the `yoda-ops` an earlier run made was used again, and links to the server. Only the
+   runner that made the site key takes the bootstrap: while it waits and that runner is offline or removed, the page
+   names it; start it again, or revoke the site key in Infra → Vault so an online runner makes a new one.
 
 Everything is audited: `infra.add_server.started`, `infra.hostkey.pinned`, `infra.bootstrap.requested` (the account
-name, never the password), `infra.bootstrap.done` (with `reset` for an existing account) or `.failed`,
+name, never the password), `infra.bootstrap.done` (`created: false` when the account an earlier run made was used again) or `.failed`,
 `infra.bootstrap.password_discarded`, `infra.hostkey.compared`, and the fact run.
 
 **Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has

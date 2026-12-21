@@ -932,8 +932,10 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   (**yoda-ops** for full sudo, **yoda-ops (no sudo)** for none) limited by `from=`, and a first fact run follows. The
   site needs its runner addresses (for `from=`) and a runner of 1.115.0 or later. Prefer a temporary account over
   your personal admin password. A key pinned before is shown with who pinned it and confirmed again (with the tick
-  on production and patient-data servers). An existing `yoda-ops` is reset (password locked, its other keys
-  removed; put back if the setup fails). A server that already uses another login keeps it unless you tick
+  on production and patient-data servers). A `yoda-ops` already on the server that Yoda did not create stops the
+  setup (`exists`): remove or rename it first; one Yoda created on an earlier run is used again. The account you enter
+  cannot be `yoda-ops` itself. If the bootstrap waits because the runner that made the site key is offline, the page
+  says so: start that runner, or revoke the site key in Infra → Vault so an online runner makes a new one. A server that already uses another login keeps it unless you tick
   **Replace**, and its first fact run follows the usual project rule unless your own Add server run just created it.
   The page shows the site key's fingerprint and the runner addresses; the first time (or when they change) compare
   them with the runner's log before you tick and seal.

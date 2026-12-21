@@ -21,7 +21,8 @@ import {
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
-import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraOpsAudit, infraSites, infraSshHosts, infraSshJobs } from '../../db/schema.js'
+import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraOpsAudit, infraSites, infraSshHosts, infraSshJobs, runners } from '../../db/schema.js'
+import { ONLINE_MS } from '../../runners/queue.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
 import { createAsset } from '../service.js'
@@ -256,6 +257,8 @@ export async function addServerKey(ctx: WorkCtx, me: Me, assetId: string, mode: 
 /** Step 3a: the one-time password, sealed in the browser. Needs a host key a vault manager pinned. */
 export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, input: AddServerBootstrap): Promise<string> {
   await requireManager(ctx.tx, me)
+  // Re-check of #233, N-B: the run would end the login it runs in.
+  if (input.loginUser === OPS_USER) throw refused('login_is_ops')
   const { a, h, k } = await hostOf(ctx.tx, assetId)
   if (a.state !== 'active') throw hostRefused('retired')
   if (k?.status !== 'confirmed' || !k.confirmedByManager || !k.fingerprint) throw refused('host_key_unconfirmed')
@@ -337,10 +340,18 @@ export async function addServerProgress(db: Conn, me: Me, assetId: string): Prom
   const has = sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`
   const [b] = await db.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), has)).orderBy(desc(infraSshJobs.createdAt)).limit(1)
   const [f] = await db.select({ id: infraSshJobs.id, createdAt: infraSshJobs.createdAt }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'facts'), has, sql`(${infraSshJobs.payload}->>'wizard' = 'true' or ${infraSshJobs.payload}->>'addServer' = 'true')`)).orderBy(desc(infraSshJobs.createdAt)).limit(1)
-  const r = (b?.result ?? {}) as { outcome?: string; step?: string; factsJobId?: string | null; attached?: boolean; reset?: boolean }
+  const r = (b?.result ?? {}) as { outcome?: string; step?: string; factsJobId?: string | null; attached?: boolean; created?: boolean | null }
   // A finished bootstrap names its own fact run (none when it was not attached: re-review R4), never an older one; a
   // Check after it (the snippet way) has a newer one.
   const ownFacts = b && b.status === 'done' && 'factsJobId' in r && !(f && f.createdAt > b.createdAt)
+  // Re-check of #233, N-C: only the runner that made the site key takes the job; say when it is not there.
+  let maker: NonNullable<AddServerProgress['bootstrap']>['maker'] = null
+  const credentialId = (b?.payload as { credentialId?: string } | undefined)?.credentialId
+  if (b?.status === 'queued' && credentialId) {
+    const id = await siteKeyMaker(db, credentialId)
+    const [m] = id ? await db.select({ name: runners.name, lastSeenAt: runners.lastSeenAt, revokedAt: runners.revokedAt }).from(runners).where(eq(runners.id, id)) : []
+    maker = m ? { name: m.name, online: !m.revokedAt && !!m.lastSeenAt && Date.now() - m.lastSeenAt.getTime() < ONLINE_MS, removed: !!m.revokedAt } : { name: null, online: false, removed: true }
+  }
   return {
     assetId,
     bootstrap: b
@@ -350,7 +361,8 @@ export async function addServerProgress(db: Conn, me: Me, assetId: string): Prom
           outcome: r.outcome ?? (b.status === 'failed' || b.status === 'cancelled' ? (b.error ?? 'failed') : null),
           step: r.step ?? null,
           attached: typeof r.attached === 'boolean' ? r.attached : null,
-          reset: r.reset === true,
+          reused: b.status === 'done' && r.created === false,
+          maker,
         }
       : null,
     factsJobId: ownFacts ? (r.factsJobId ?? null) : (f?.id ?? null),
@@ -456,7 +468,7 @@ export async function applyBootstrapReport(ctx: WorkCtx, rc: RunnerCtx, job: Job
     return { status: 'failed', result: { outcome: input.outcome === 'ok' ? 'failed' : input.outcome, step: input.step ?? null }, error: input.outcome === 'ok' ? 'failed' : input.outcome }
   }
   const credentialId = String(job.payload.credentialId)
-  await opsAudit(ctx.tx, { ...base, credentialId, action: 'infra.bootstrap.done', summary: `สร้าง ${OPS_USER} แล้ว (sudo ${String(job.payload.sudoMode)})${input.created ? '' : ' (มีบัญชีอยู่แล้ว: ล้างรหัสผ่านและกุญแจเดิม)'}`, payload: { created: input.created ?? null, reset: input.reset ?? false, sudoMode: job.payload.sudoMode, loginUser: job.payload.loginUser } })
+  await opsAudit(ctx.tx, { ...base, credentialId, action: 'infra.bootstrap.done', summary: `สร้าง ${OPS_USER} แล้ว (sudo ${String(job.payload.sudoMode)})${input.created === false ? ' (ใช้บัญชีที่ Yoda สร้างไว้ครั้งก่อน)' : ''}`, payload: { created: input.created ?? null, sudoMode: job.payload.sudoMode, loginUser: job.payload.loginUser } })
   const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, credentialId))
   let factsJobId: string | null = null
   // Another login set on the host since the request is kept unless the person asked to replace one (review of #233, M4).
@@ -473,5 +485,5 @@ export async function applyBootstrapReport(ctx: WorkCtx, rc: RunnerCtx, job: Job
       payload: { current: other?.id ?? null, replaces: job.payload.replaces ?? null },
     })
   }
-  return { status: 'done', result: { outcome: 'ok', step: input.step ?? null, created: input.created ?? null, reset: input.reset ?? false, attached: attach, factsJobId }, error: null }
+  return { status: 'done', result: { outcome: 'ok', step: input.step ?? null, created: input.created ?? null, attached: attach, factsJobId }, error: null }
 }

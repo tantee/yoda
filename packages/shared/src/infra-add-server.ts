@@ -62,7 +62,8 @@ export type AddServerTrust = z.infer<typeof AddServerTrust>
  */
 export const AddServerBootstrap = z.object({
   bootstrapId: uuid,
-  loginUser: LoginUser,
+  /** Not `yoda-ops` itself (re-check of #233, N-B): the run would end its own login. */
+  loginUser: LoginUser.refine((u) => u !== OPS_USER, { message: 'login_is_ops' }),
   sudoMode: WizardSudoMode,
   seals: z.array(SealInput).min(1).max(10),
   sudoSeals: z.array(SealInput).max(10).default([]),
@@ -98,8 +99,13 @@ export const AddServerProgress = z.object({
       step: z.string().nullable(),
       /** Done, but the server's login was changed meanwhile, so `yoda-ops` is not used (re-review of #233, R4). */
       attached: z.boolean().nullable(),
-      /** An existing `yoda-ops` was reset. */
-      reset: z.boolean(),
+      /** The `yoda-ops` an earlier wizard run made was used again. */
+      reused: z.boolean(),
+      /**
+       * While queued: the runner that made the site key, the only one that takes the job (re-check of #233, N-C).
+       * `removed`: revoked or gone; another runner makes a new key after a rotation.
+       */
+      maker: z.object({ name: z.string().nullable(), online: z.boolean(), removed: z.boolean() }).nullable(),
     })
     .nullable(),
   factsJobId: uuid.nullable(),
@@ -120,26 +126,28 @@ export const BOOTSTRAP_STATE_DIR = '/var/lib/yoda-ops-setup'
 const RUN_ID_CHECK = `case "$run" in '' | *[!A-Za-z0-9-]*) printf '@@fail run@@\\n'; exit 1 ;; esac`
 
 /**
+ * The record that the wizard made `yoda-ops` (re-check of #233, N-A): a root-owned file in the state folder holding the
+ * account's uid, its home's inode and its home. Not a run id (it has a dot), so no run removes it; the undo of the run
+ * that made the account does.
+ */
+export const BOOTSTRAP_MADE_FILE = `${BOOTSTRAP_STATE_DIR}/account.made`
+
+/**
  * Shared by the script and the undo: run a command as `yoda-ops` (never root in its home, whose links it controls),
- * end everything an existing account had running or scheduled, and put back what the run recorded in its state folder.
- * Sets `undone=no` when an account it made is still there. Needs `run` set.
+ * and put back what the run recorded in its state folder. Sets `undone=no` when an account it made is still there.
+ * Needs `run` set.
  */
 const SETUP_FUNCTIONS = `u=${OPS_USER}
 sd=/etc/sudoers.d
 f=$sd/$u
 B=${BOOTSTRAP_STATE_DIR}
 S=$B/$run
+M=$B/account.made
 undone=yes
 as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
 home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
-shell_of() { awk -F: -v u="$u" '$1 == u { print $7 }' /etc/passwd; }
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
 set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
-set_shell() {
-  usermod -s "$1" "$u" >/dev/null 2>&1 && return 0
-  awk -F: -v OFS=: -v u="$u" -v s="$1" '$1 == u { $7 = s } { print }' /etc/passwd > /etc/passwd.yoda-ops &&
-    cat /etc/passwd.yoda-ops > /etc/passwd && rm -f /etc/passwd.yoda-ops
-}
 # The account's live processes (zombies aside), read from /proc: procps may be missing.
 user_procs() {
   n=$(id -u "$u" 2>/dev/null) || return 0
@@ -158,18 +166,13 @@ kill_user() {
   done
   [ -z "$(user_procs)" ]
 }
-# Everything an existing account could run later (re-review of #233, R1): cron, at, systemd user units and lingering.
-end_schedules() {
-  for d in /var/spool/cron/crontabs /var/spool/cron/tabs /var/spool/cron /etc/crontabs; do
-    [ -d "$d" ] && [ ! -L "$d" ] && rm -f "$d/$u"
-  done
-  if command -v atq >/dev/null 2>&1; then
-    for j in $(atq 2>/dev/null | awk -v u="$u" '$NF == u { print $1 }'); do atrm "$j" 2>/dev/null; done
-    [ -z "$(atq 2>/dev/null | awk -v u="$u" '$NF == u')" ] || return 1
-  fi
-  if command -v loginctl >/dev/null 2>&1; then loginctl disable-linger "$u" >/dev/null 2>&1; fi
-  rm -f "/var/lib/systemd/linger/$u"
-  as_user "cd $hq && rm -rf .config/systemd/user .local/share/systemd/user .config/autostart" </dev/null
+# Who the account is: its uid, home and the home's inode (an account removed and made again by hand gets a new home).
+ident() { h=$(home_of); [ -d "$h" ] && [ ! -L "$h" ] && printf '%s %s %s\n' "$(id -u "$u")" "$(stat -c %i "$h")" "$h"; }
+# The account is the one the wizard made: the root-owned record says who it was.
+made_here() {
+  [ -d "$B" ] && [ ! -L "$B" ] && [ -f "$M" ] && [ ! -L "$M" ] || return 1
+  [ "$(stat -c %u "$B")" = 0 ] && [ "$(stat -c %u "$M")" = 0 ] || return 1
+  i=$(ident) && [ -n "$i" ] && [ "$(cat "$M")" = "$i" ]
 }
 undo() {
   [ -d "$S" ] && [ ! -L "$S" ] || return 0
@@ -181,34 +184,33 @@ undo() {
     if [ -f "$S/home_existed" ]; then userdel "$u" >/dev/null 2>&1 || deluser "$u" >/dev/null 2>&1
     else userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1
     fi
-    ! id "$u" >/dev/null 2>&1 || undone=no
+    if id "$u" >/dev/null 2>&1; then undone=no; else rm -f "$M"; fi
   elif id "$u" >/dev/null 2>&1; then
     hq=$(q "$(home_of)")
     if [ -f "$S/ak" ]; then as_user "umask 077; cd $hq && cat > .ssh/.authorized_keys.yoda && mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" < "$S/ak"
     elif [ -f "$S/ak_none" ]; then as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null
     fi
     [ ! -f "$S/pw" ] || set_pw "$(cat "$S/pw")"
-    [ ! -s "$S/shell" ] || set_shell "$(cat "$S/shell")"
   fi
   rm -rf "$S"
   rmdir "$B" 2>/dev/null
 }`
 
 /**
- * Creates `yoda-ops`, or resets the one that exists (never uid 0): its password locked, every other `authorized_keys`
- * line removed, its login shell set to `/bin/sh`, its cron and at jobs, systemd user units and lingering removed, and
- * every process it runs ended (refused, `busy`, when one survives) before any sudo is granted (re-review of #233, R1).
- * Then it writes `authorized_keys` with the site key, `restrict` and `from=`, writes or removes
- * `/etc/sudoers.d/yoda-ops` for the mode (checked with `visudo -cf`; with no sudo, refuses an account sudo still lets
- * in through another rule), and checks that sshd lets `yoda-ops` in. Root never writes, reads or chowns in the
- * account's home: that is done as the account. What it changes is recorded first in a root-only folder, and any failure
- * puts back the account's keys, password, shell and sudoers (or removes the account it made). Ended processes and
- * removed schedules are not brought back.
+ * Creates `yoda-ops` (never uid 0). An existing `yoda-ops` is used again only when an earlier run of this script made
+ * it (the root-owned record in the state folder holds its uid); any other is refused, `exists`, and the admin removes or
+ * renames it first (re-check of #233, N-A: what such an account left behind, a setuid file or a mail hook, cannot be
+ * cleaned reliably). Refused, `self`, when run through sudo by `yoda-ops` itself (N-B). Then it locks the password,
+ * writes `authorized_keys` with the site key, `restrict` and `from=` (the only line), writes or removes
+ * `/etc/sudoers.d/yoda-ops` for the mode (checked with `visudo -cf`; with no sudo, refuses an account sudo still lets in
+ * through another rule), and checks that sshd lets `yoda-ops` in. Root never writes, reads or chowns in the account's
+ * home: that is done as the account. What it changes is recorded first in a root-only folder, and any failure puts back
+ * the account's keys, password and sudoers (or removes the account it made, and the record).
  *
  * Arguments: mode (none|full), the from list (comma-separated addresses), the public key line, the client address the
  * runner connects from (may be empty), `keep` when a runner will finish or undo it afterwards (the snippet leaves
- * nothing behind), and the run id (the bootstrap id; the snippet uses its process id). Prints `@@created yes|no@@`,
- * `@@reset yes@@` for an account that existed, then `@@ok@@` or `@@fail <code>@@`.
+ * nothing behind), and the run id (the bootstrap id; the snippet uses its process id). Prints `@@created yes|no@@`
+ * (no: the account an earlier run made, used again), then `@@ok@@` or `@@fail <code>@@`.
  */
 export const BOOTSTRAP_SCRIPT = `set -u
 umask 077
@@ -226,10 +228,12 @@ case "$key" in *[!A-Za-z0-9+/=@._\\ -]*) early key ;; esac
 [ -z "$client" ] || from="$from\${from:+,}$client"
 [ -n "$from" ] || early from
 line="restrict,from=\\"$from\\" $key"
+[ "\${SUDO_USER:-}" != "$u" ] || early self
 existing=no
 if id "$u" >/dev/null 2>&1; then
   existing=yes
   [ "$(id -u "$u")" != 0 ] || early uid_zero
+  made_here || early exists
 fi
 { [ -d "$B" ] && [ ! -L "$B" ]; } || { rm -f "$B" && mkdir -m 700 "$B"; } || early state
 rm -rf "$S" && mkdir -m 700 "$S" || early state
@@ -240,13 +244,14 @@ if [ "$existing" = no ]; then
   else adduser -D -s /bin/sh "$u" >/dev/null 2>&1 || fail useradd
   fi
   : > "$S/created"
+  rm -f "$M"
+  ident > "$M.tmp" && mv -f "$M.tmp" "$M" || fail state
 else
   awk -F: -v u="$u" '$1 == u { print $2 }' /etc/shadow > "$S/pw" 2>/dev/null || rm -f "$S/pw"
   [ -s "$S/pw" ] || rm -f "$S/pw"
 fi
 set_pw '*' || fail password
 printf '@@created %s@@\\n' "$([ "$existing" = no ] && echo yes || echo no)"
-[ "$existing" = no ] || printf '@@reset yes@@\\n'
 h=$(home_of)
 case "$h" in /?*) ;; *) fail home ;; esac
 [ -d "$h" ] || fail home
@@ -258,13 +263,6 @@ else
   : > "$S/ak_none"
 fi
 printf '%s\\n' "$line" | as_user "umask 077; cd $hq && mkdir -p .ssh && chmod 700 .ssh && cat > .ssh/.authorized_keys.yoda && chmod 600 .ssh/.authorized_keys.yoda && mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" || fail authorized_keys
-if [ "$existing" = yes ]; then
-  shell_of > "$S/shell"
-  [ "$(shell_of)" = /bin/sh ] || set_shell /bin/sh || fail shell
-  [ "$(shell_of)" = /bin/sh ] || fail shell
-  end_schedules || fail schedules
-  kill_user || fail busy
-fi
 if [ "$mode" = full ]; then
   command -v visudo >/dev/null 2>&1 || fail no_sudo
   [ -d "$sd" ] || fail no_sudoers_d
