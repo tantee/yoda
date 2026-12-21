@@ -2327,7 +2327,14 @@
       "nameRequired": "Name (required)",
       "showToken": "Show the token instead of a pairing code",
       "pairHint": "Next you get a one-time pairing code: one command on the machine installs the runner and connects it, no token to copy.",
-      "showTokenHint": "For a server runner configured by hand (YODA_RUNNER_TOKEN): the token is shown once."
+      "showTokenHint": "For a server runner configured by hand (YODA_RUNNER_TOKEN): the token is shown once.",
+      "pairInfra": "Also server operations over SSH on this machine",
+      "pairInfraHint": "The same code may also register an infra runner, as its own OS user on that machine (Linux). The installer asks.",
+      "pairInfraApply": "It may also run approved changes (infra-apply)",
+      "pairInfraApplyHint": "Off: it gets infra and infra-ssh only. On: the installer may also give it infra-apply. Nothing on the machine can get more than this code allows.",
+      "pairSite": "Site for the infra runner's key",
+      "pairSiteNew": "A new site, named after the runner's network",
+      "pairSiteHint": "The key is confirmed by this pairing code. A new site gets the runner's address for from=; rename or edit it later under Infrastructure → Vault."
     },
     "days": {
       "0": "Sun",
@@ -2397,7 +2404,9 @@
       "newMachine": "A new machine (installs the runner, then pairs):",
       "installed": "The runner is already installed:",
       "after": "Setup then asks for the coding agent and the repositories, and offers to run in the background. Check with yoda-runner doctor.",
-      "replaces": "Pairing replaces this runner's token: a machine still using the old one stops working."
+      "replaces": "Pairing replaces this runner's token: a machine still using the old one stops working.",
+      "infraHint": "This code also lets the installer set up server operations over SSH on the machine (Linux): it makes a separate OS user (yoda-infra) and a system service, and the infra runner's key is confirmed by this code.",
+      "infraOnly": "An infra runner (Linux): the installer makes a separate OS user (yoda-infra) and a system service. Its SSH sealing key is confirmed by this code and it joins a site by itself; the fingerprint shows in the installer and under Infrastructure → Vault."
     },
     "session": {
       "translate": "Translate to the team language",
@@ -6712,7 +6721,8 @@
         "typeFingerprintHint": "Must match exactly",
         "pendingKeys": "A runner key is waiting to be confirmed: see Sites and runners",
         "rotateAfterRemove": "The key of {name} left its site and its sealed copies were deleted. That machine could open these {n} credentials: rotate them.",
-        "readOnRunner": "fingerprint: read it on the runner machine"
+        "readOnRunner": "fingerprint: read it on the runner machine",
+        "viaPairing": "confirmed by the pairing code"
       },
       "authorize": "Authorize hosts",
       "authorizedHosts": "Authorized hosts",

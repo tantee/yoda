@@ -855,6 +855,13 @@
       "when": 1797806958779,
       "tag": "0121_request_triage_c",
       "breakpoints": true
+    },
+    {
+      "idx": 122,
+      "version": "7",
+      "when": 1797839763568,
+      "tag": "0122_infra_easy_setup",
+      "breakpoints": true
     }
   ]
 }

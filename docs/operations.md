@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.113.6` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.114.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.113.6 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.114.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.113.6` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.114.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.113.6/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.113.6/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.113.6/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.114.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.114.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.114.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.113.6' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.114.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.113.6 --dir /srv/yoda
+     sh install.sh --version 1.114.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.113.6`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.114.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.113.6 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.114.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.113.6`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.114.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.113.6`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.114.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.113.6` pins the release; without it, the latest):
+   (`--version 1.114.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2664,8 +2664,73 @@ Phase 1 of [server operations over SSH](design/2026-12-19-infra-ssh-operations.m
 infra runners, host key pinning, and read-only fact runs with a profile per server. Nothing in this phase changes a
 server.
 
-**Turn it on for an infra runner** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
-it):
+**Set up an infra runner the easy way (1.114.0).** A Linux machine or VM in the servers' network, a user with sudo,
+and an admin to make the code ([design](design/2026-12-21-infra-easy-setup.md), decisions E1–E4):
+
+1. **Runners → Add runner** (an admin). Either kind **Infra** with **Server operations over SSH** ticked, or a task
+   runner with **Also server operations over SSH on this machine** switched on (one code then registers both, E3).
+   With the companion switch on, **It may also run approved changes (infra-apply)** sets the code's ceiling: off, the
+   infra runner gets `infra` and `infra-ssh` only, whatever the machine asks for. **Site for the infra runner's key**:
+   leave it on "a new site, named after the runner's network", or pick an existing site for a second runner of that
+   site. The portal shows a one-time code (15 minutes) and the one-liner.
+2. On the machine, as your user (not root), run the one-liner. The installer asks for the address and the code when
+   they are not on the command line, reads what the code allows (`yoda-runner pair-info`), and asks whether to set up
+   server operations over SSH here (and `infra-apply` when the code allows it, and tasks as you). Then it:
+   - as root, downloads Node.js from its official site (checked against its `SHASUMS256.txt`) and the runner from the release
+     (its signature and checksum checked again, with that Node.js) into a directory only root can write, and installs
+     both in `/opt/yoda-runner` (owned by root, no symlinks). Nothing comes from your home, your PATH or your own
+     download: anything running as you, an agent task included, could have changed those, and the infra user holds
+     the sealing key. A wrong checksum stops it before the OS user is made;
+   - creates the OS user **`yoda-infra`** (`useradd --system`, home `/var/lib/yoda-infra` 0700, no login shell, no
+     sudo) unless it exists, so the sealing key is not readable by your user, your agent runs or any other runner.
+     `--infra-user` never takes root or you; an existing account must be a system account (uid below `UID_MIN`) with
+     no login shell and its home under `/var/lib`;
+   - pairs **as `yoda-infra`**: the runner makes its sealing key first and sends the public half with the code. The
+     admin who made the code vouches for it, so core **confirms the key in the same step** (`confirmed_via` `pairing`,
+     audited `infra.runner_key.paired`) and puts it in the code's site, or in a new site named after the network of the
+     address the runner reaches core from (`10.20.0.0/24`), with that address as the site's `from=` (audited
+     `infra.site.created`). A runner that reports no such address gets no new site (a site never starts without
+     `from=`): its key stays pending (`no_address`) until an admin confirms it into a site. A second runner on the same network gets a site of its own (`10.20.0.0/24 (2)`) unless the
+     code named a site: a runner never joins a site with credentials without someone choosing it;
+   - writes `/etc/systemd/system/yoda-runner-infra.service` (`User=yoda-infra`, `ProtectSystem=strict`,
+     `ProtectHome=yes`, `NoNewPrivileges`, `PrivateTmp`, no capabilities, `RestrictAddressFamilies`,
+     `RestrictNamespaces`, `SystemCallFilter=@system-service`, `ProtectProc=invisible`, writes only under its home)
+     and starts it.
+
+   It prints the key's fingerprint and the site. Comparing it with **Infrastructure → คลังกุญแจเซิร์ฟเวอร์ → ไซต์และ
+   รันเนอร์** (marked "confirmed by the pairing code") is optional. Rename the site and check its addresses there.
+3. Install `openssh-client` if the installer warned it is missing. Then create a credential (**สร้างกุญแจใหม่**) and
+   add servers as below.
+
+Without questions (automation): `install-runner.sh --pair URL CODE --abilities tasks,infra-ssh,infra-apply --yes`
+(`--abilities infra-ssh` alone sets up only the infra runner and installs no coding agent; `--infra-user NAME` another
+user; `--no-service` writes the unit without starting it). With a task runner's code, `--yes` never adds the infra
+runner by itself; with an infra runner's code it sets it up, as the admin made the code for that. The infra part runs
+on Linux only: on macOS or WSL it stops before creating the user or the service (with `--abilities infra-ssh`, before
+installing anything). `yoda-runner pair` with an infra code refuses macOS, WSL and root too, and a login account
+unless `--dedicated-user` says it is kept for that runner alone. What the code confirms, and what not:
+
+- Only a code made by an **admin** confirms a key. A code an owner who is not an admin made for their infra runner,
+  or a runner without `infra-ssh`, leaves the key **pending** for the manual confirmation below; so does a key the
+  runner registers later with its token alone (it lost its key file): pair it again (**Pair a machine…**, a new code)
+  or confirm the fingerprint by hand. A re-paired runner with a new key keeps its site; the old key's sealed copies
+  are deleted and its credentials listed to rotate, as for any key change. The same key paired with a code naming
+  another site stays where it is.
+- Only an admin's code allows an infra runner next to a task runner (E3), once per code; a code whose maker is no
+  longer an admin when it is used adds none. That runner is **owned by the admin who made the code**, not by the task
+  runner's owner, and gets `infra-apply` only when the code allows it (the admin's switch) and the machine asks for
+  it. Only an admin adds or removes `infra`, `infra-ssh` or `infra-apply` on any runner (`PATCH /runners/:id`: 403
+  for its owner otherwise).
+- **Pair again** cancels the runner's older codes, including the infra half of a code whose task half was used: that
+  is how an admin kills a code that was seen.
+- **Upgrades:** run the one-liner again as your user: it upgrades your runner, downloads and checks the copy in
+  `/opt/yoda-runner` again as root (Node.js only when its version changed), and restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
+  the `yoda-infra` user does not do this.
+- A site with **two or more runners** still needs `infra.sshPeers` on each (step 5 below); the peer invite is a later
+  phase.
+
+**Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
+it): for a runner in a container, an existing config, or a machine the installer does not cover.
 
 0. **Required:** run the SSH runner as **its own OS user, or on its own machine or container**, with no other runner,
    Codex, Claude Code or shell work under that account. Its sealing key opens the site's credentials, and any program
@@ -2683,7 +2748,8 @@ it):
    the runner cannot open what was sealed to it) and logs `ssh sealing key … fingerprint SHA256:…`.
 4. An admin opens **Infrastructure → คลังกุญแจเซิร์ฟเวอร์ → ไซต์และรันเนอร์**, creates the site (with the addresses the
    runners connect from, used for `from=`), and confirms the runner's key: they type the fingerprint read **on the
-   runner machine itself** (the page does not show it for a pending key). A key whose fingerprint does not match is
+   runner machine itself** (the page does not show it for a pending key). (Or pair it with
+   `yoda-runner pair URL CODE` as the runner's user, with an admin's code: the key is confirmed by the code.) A key whose fingerprint does not match is
    never confirmed. A key already in one site must be removed there before it joins another.
 5. With two or more runners in a site, list on each runner the fingerprints of the **other** runners of the site in
    `infra.sshPeers` (`["SHA256:…"]`, read on those runners) and restart it. A runner seals a generated key or a re-seal

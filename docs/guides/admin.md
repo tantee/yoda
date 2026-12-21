@@ -914,9 +914,18 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
 ([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). **Infrastructure → คลังกุญแจเซิร์ฟเวอร์**
 (`/infra/vault`):
 
-- **ไซต์และรันเนอร์**: create a site per server room or network and confirm each infra runner's sealing key there.
-  Type the fingerprint the runner logs at start, read on the runner machine itself (Yoda does not show a pending
-  key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,
+- **Setting up an infra runner (1.114.0):** **Runners → Add runner**, an **Infra** runner with **Server operations
+  over SSH** (or a task runner with **Also server operations over SSH on this machine**), then the one-liner on a
+  Linux machine in the servers' network ([install guide](install.md#server-operations-over-ssh-11140)). Your pairing
+  code confirms the runner's sealing key, and the runner joins the site you picked or a new site named after its
+  network, with its address for `from=`: no site to create and no fingerprint to type. Keys confirmed this way show
+  "confirmed by the pairing code". Only an admin's code confirms a key. The companion runner of a task runner's code
+  is owned by you (not the task runner's owner) and gets **infra-apply** only when you switch on **It may also run
+  approved changes** for that code. Only admins add or remove the infra abilities of any runner. **Pair again**
+  cancels a code that was seen, its infra half included.
+- **ไซต์และรันเนอร์**: rename the sites and check their addresses here. The manual path stays: create a site per
+  server room or network and confirm each infra runner's sealing key there by typing the fingerprint the runner logs
+  at start, read on the runner machine itself (Yoda does not show a pending key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,
   `"ssh": true` in its config, its own OS user or machine, and, with several runners in a site, the other runners'
   fingerprints in `infra.sshPeers`. **Remove key** deletes what was sealed to that runner and lists the credentials to
   rotate; also delete its fingerprint from `infra.sshPeers` on the site's other runners and restart them. The first

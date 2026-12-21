@@ -2704,6 +2704,14 @@ export const runnerPairings = pgTable(
       .notNull()
       .references(() => people.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** 1.114.0 (E3): an admin's code may also register one infra runner on the same machine (`role: 'infra'`). */
+    infraAllowed: boolean('infra_allowed').notNull().default(false),
+    /** The code's ceiling for that infra runner: whether it may run approved changes (`infra-apply`); an admin's choice. */
+    infraApply: boolean('infra_apply').notNull().default(false),
+    /** When that infra runner was registered (the code then allows no other). */
+    infraUsedAt: timestamp('infra_used_at', { withTimezone: true }),
+    /** The site an infra runner's key joins (E2); null: a site made from its network. */
+    siteId: uuid('site_id').references((): AnyPgColumn => infraSites.id, { onDelete: 'set null' }),
   },
   (t) => [index('runner_pairings_runner_idx').on(t.runnerId)],
 )
@@ -6370,10 +6378,13 @@ export const infraRunnerKeys = pgTable(
     status: text('status').notNull().default('pending'),
     confirmedBy: uuid('confirmed_by').references(() => people.id, { onDelete: 'set null' }),
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
+    /** 1.114.0 (E1): `pairing` (sent with the pairing code its maker vouches for) or `fingerprint` (typed by an admin). */
+    confirmedVia: text('confirmed_via'),
     registeredAt: timestamp('registered_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check('infra_runner_keys_status_check', sql`${t.status} in ('pending', 'confirmed')`),
+    check('infra_runner_keys_confirmed_via_check', sql`${t.confirmedVia} is null or ${t.confirmedVia} in ('pairing', 'fingerprint')`),
     check('infra_runner_keys_confirmed_check', sql`${t.status} = 'pending' or (${t.siteId} is not null and ${t.confirmedAt} is not null)`),
     index('infra_runner_keys_site_idx').on(t.siteId),
   ],

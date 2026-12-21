@@ -1,4 +1,4 @@
-import { RunnerInfo, RunnerPaired } from '@yoda/shared'
+import { RunnerInfo, RunnerPaired, RunnerPairingInfo, type RunnerPairRequest } from '@yoda/shared'
 import { RUNNER_VERSION, RUNNER_VERSION_HEADER } from './version.js'
 
 /** A failed call to core's REST API: `code` is core's `error` (or `http_<status>`, `unreachable`, `bad_response`). */
@@ -59,6 +59,7 @@ export async function pairRunner(
   urlInput: string,
   code: string,
   f: Fetch = fetch,
+  extra: Omit<RunnerPairRequest, 'code'> = {},
 ): Promise<RunnerPaired & { coreUrl: string }> {
   const base = normalizeUrl(urlInput)
   const bases = base.endsWith('/api') ? [base] : [`${base}/api`, base]
@@ -66,8 +67,9 @@ export async function pairRunner(
     const { status, body } = await call(f, `${b}/runner-pairing`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ code }),
+      body: JSON.stringify({ code, ...extra }),
     })
+    if (status === 400 && extra.role === 'infra') throw new ApiError(errorOf(status, body), 'core refused the infra runner (is core 1.114.0 or later?)', 400)
     // Not core's route here (core itself has no /api, or a core without pairing): try the next base.
     if (status === 404) continue
     if (status === 401) throw new ApiError('invalid_code', 'the pairing code is wrong, used or expired: make a new one in the portal (Runners → Pair a machine)', 401)
@@ -78,6 +80,30 @@ export async function pairRunner(
     return { ...parsed.data, coreUrl: parsed.data.coreUrl ?? b }
   }
   throw new ApiError('not_found', `no Yoda pairing endpoint at ${base} (is it the portal's address? Is MCP_ENABLED on?)`, 404)
+}
+
+/**
+ * What a pairing code would pair, without using it (core 1.114.0+): the runner's kind and capabilities, and whether
+ * the code also allows an infra runner. A core without the route answers 404 for both bases (`not_found`).
+ */
+export async function pairingInfo(urlInput: string, code: string, f: Fetch = fetch): Promise<RunnerPairingInfo> {
+  const base = normalizeUrl(urlInput)
+  const bases = base.endsWith('/api') ? [base] : [`${base}/api`, base]
+  for (const b of bases) {
+    const { status, body } = await call(f, `${b}/runner-pairing/info`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    if (status === 404) continue
+    if (status === 401) throw new ApiError('invalid_code', 'the pairing code is wrong, used or expired: make a new one in the portal (Runners → Pair a machine)', 401)
+    if (status === 429) throw new ApiError('rate_limited', 'too many pairing attempts from this address: wait a few minutes', 429)
+    if (status !== 200) throw new ApiError(errorOf(status, body), `core answered HTTP ${status}`, status)
+    const parsed = RunnerPairingInfo.safeParse(body)
+    if (!parsed.success) throw new ApiError('bad_response', `${b} did not answer as Yoda does`)
+    return parsed.data
+  }
+  throw new ApiError('not_found', `no pairing information at ${base} (core older than 1.114.0, or not the portal's address)`, 404)
 }
 
 /** `GET <coreUrl>/runner/info` with the runner token: the runner, the repos it may work, and core's clock. */

@@ -300,7 +300,7 @@ async function exportCsv() {
                   <v-chip size="x-small" :color="k.status === 'confirmed' ? 'success' : 'warning'" variant="tonal" class="ml-1">{{ t(`infra.vault.sites.keyStatus.${k.status}`) }}</v-chip>
                   <v-chip v-if="!k.sshCapable" size="x-small" variant="tonal" class="ml-1">{{ t('infra.vault.sites.noCapability') }}</v-chip>
                   <!-- A pending key's fingerprint is not shown: the admin reads it on the runner (security review of #205, L3). -->
-                  <div class="text-caption text-medium-emphasis"><code v-if="k.status === 'confirmed'">{{ k.fingerprint }}</code><span v-else>{{ t('infra.vault.sites.readOnRunner') }}</span><template v-if="k.siteName"> · {{ k.siteName }}</template><template v-if="k.confirmedByName"> · {{ t('infra.vault.sites.confirmedBy', { name: k.confirmedByName }) }}</template></div>
+                  <div class="text-caption text-medium-emphasis"><code v-if="k.status === 'confirmed'">{{ k.fingerprint }}</code><span v-else>{{ t('infra.vault.sites.readOnRunner') }}</span><template v-if="k.siteName"> · {{ k.siteName }}</template><template v-if="k.confirmedByName"> · {{ t('infra.vault.sites.confirmedBy', { name: k.confirmedByName }) }}</template><template v-if="k.confirmedVia === 'pairing'"> ({{ t('infra.vault.sites.viaPairing') }})</template></div>
                 </div>
                 <v-btn v-if="k.status === 'pending'" size="small" color="primary" variant="tonal" data-testid="infra-runner-key-confirm" @click="openConfirm(k)">{{ t('infra.vault.sites.confirm') }}</v-btn>
                 <v-btn size="small" variant="text" color="error" @click="removingKey = k">{{ t('infra.vault.sites.removeKey') }}</v-btn>

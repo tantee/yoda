@@ -21,6 +21,8 @@ import {
   type Me,
   type RegisterRunnerKeyResult,
   type ReplaceCredentialInput,
+  type RunnerPairAddress,
+  type RunnerPairedSsh,
   type SealInput,
   type SealKey,
 } from '@yoda/shared'
@@ -110,7 +112,7 @@ export async function registerRunnerKey(deps: WorkDeps, rc: RunnerCtx, publicKey
       rotate = await dropSealsOf(ctx.tx, row.fingerprint)
       await ctx.tx
         .update(infraRunnerKeys)
-        .set({ publicKey, fingerprint, status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null, registeredAt: new Date() })
+        .set({ publicKey, fingerprint, status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null, confirmedVia: null, registeredAt: new Date() })
         .where(eq(infraRunnerKeys.runnerId, rc.runner.id))
     } else {
       await ctx.tx.insert(infraRunnerKeys).values({ runnerId: rc.runner.id, publicKey, fingerprint })
@@ -148,6 +150,7 @@ export async function listRunnerKeys(db: Conn): Promise<InfraRunnerKey[]> {
       status: r.k.status as 'pending' | 'confirmed',
       confirmedByName: r.confirmedByName,
       confirmedAt: iso(r.k.confirmedAt),
+      confirmedVia: r.k.status === 'confirmed' ? ((r.k.confirmedVia as 'pairing' | 'fingerprint' | null) ?? 'fingerprint') : null,
       registeredAt: r.k.registeredAt.toISOString(),
       online: online(r.lastSeenAt),
       sshCapable: r.capabilities.includes('infra-ssh'),
@@ -165,8 +168,177 @@ export async function confirmRunnerKey(ctx: WorkCtx, runnerId: string, input: { 
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
   if (row.siteId && row.siteId !== site.id) throw vaultRefused('key_in_other_site')
-  await ctx.tx.update(infraRunnerKeys).set({ status: 'confirmed', siteId: site.id, confirmedBy: ctx.actorId, confirmedAt: new Date() }).where(eq(infraRunnerKeys.runnerId, runnerId))
+  await ctx.tx
+    .update(infraRunnerKeys)
+    .set({ status: 'confirmed', siteId: site.id, confirmedBy: ctx.actorId, confirmedAt: new Date(), confirmedVia: 'fingerprint' })
+    .where(eq(infraRunnerKeys.runnerId, runnerId))
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.runner_key.confirmed', siteId: site.id, runnerId, summary: `ยืนยันกุญแจเครื่องรันในไซต์ ${site.name}`, payload: { fingerprint: row.fingerprint } })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Pairing (1.114.0, docs/design/2026-12-21-infra-easy-setup.md E1, E2)
+// ---------------------------------------------------------------------------------------------------------------
+
+/** The network an address is in (`10.20.0.0/24`, `fd00:1::/64`), or null for one that is not an address. */
+export function networkOf(a: Pick<RunnerPairAddress, 'address' | 'prefix' | 'family'>): string | null {
+  if (a.family === 'IPv4') {
+    const parts = a.address.split('.').map(Number)
+    if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255) || a.prefix > 32) return null
+    const n = parts.reduce((acc, p) => acc * 256 + p, 0)
+    const size = 2 ** (32 - a.prefix)
+    const net = Math.floor(n / size) * size
+    return `${[24, 16, 8, 0].map((sh) => Math.floor(net / 2 ** sh) % 256).join('.')}/${a.prefix}`
+  }
+  if (a.prefix > 128) return null
+  const [head, tail] = a.address.toLowerCase().split('::') as [string, string | undefined]
+  const h = head ? head.split(':') : []
+  const t = tail ? tail.split(':') : []
+  if (tail === undefined && h.length !== 8) return null
+  const groups = [...h, ...Array(8 - h.length - t.length).fill('0'), ...t]
+  if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null
+  let v = groups.reduce((acc, g) => (acc << 16n) | BigInt(parseInt(g, 16)), 0n)
+  const keep = BigInt(a.prefix)
+  v = keep === 0n ? 0n : (v >> (128n - keep)) << (128n - keep)
+  const out: string[] = []
+  for (let i = 7; i >= 0; i--) out.push(((v >> BigInt(i * 16)) & 0xffffn).toString(16))
+  // The longest run of zero groups (two or more) becomes `::`, as addresses are written.
+  let best = { at: -1, len: 0 }
+  for (let i = 0; i < 8; ) {
+    let j = i
+    while (j < 8 && out[j] === '0') j++
+    if (j - i > best.len) best = { at: i, len: j - i }
+    i = j > i ? j : i + 1
+  }
+  const text = best.len >= 2 ? `${out.slice(0, best.at).join(':')}::${out.slice(best.at + best.len).join(':')}` : out.join(':')
+  return `${text}/${a.prefix}`
+}
+
+const linkLocal = (a: RunnerPairAddress) => (a.family === 'IPv4' ? a.address.startsWith('169.254.') : /^fe[89ab]/i.test(a.address))
+
+/** The address the runner reaches core from (its default route), else its first IPv4, else its first address. */
+export function routeAddress(addresses: RunnerPairAddress[]): RunnerPairAddress | null {
+  const usable = addresses.filter((a) => !linkLocal(a))
+  return usable.find((a) => a.route) ?? usable.find((a) => a.family === 'IPv4') ?? usable[0] ?? null
+}
+
+/** A free site name: `base`, else `base (2)`, `base (3)`… */
+async function freeSiteName(tx: Conn, base: string): Promise<string> {
+  const name = base.slice(0, 70)
+  for (let i = 1; i <= 50; i++) {
+    const candidate = i === 1 ? name : `${name} (${i})`
+    const [same] = await tx.select({ id: infraSites.id }).from(infraSites).where(sql`lower(${infraSites.name}) = lower(${candidate})`)
+    if (!same) return candidate
+  }
+  return `${name} (${Date.now()})`
+}
+
+export type PairKeyInput = {
+  runner: { id: string; name: string; capabilities: string[] }
+  publicKey: string
+  hostname?: string
+  addresses: RunnerPairAddress[]
+  /** The person who made the pairing code: they vouch for the key (E1) when they are an admin. */
+  vouchedBy: { id: string; isAdmin: boolean }
+  /** The site the code named, if any; none: the key's previous site, else a new site made from its network (E2). */
+  siteId: string | null
+}
+
+/**
+ * The sealing key an infra runner sent with its pairing code. The code's maker (an admin, who could confirm the key by
+ * hand) vouches for it, so it is confirmed here, in the pairing's transaction, into the code's site, the key's previous
+ * site, or a site made from the runner's network. A new key drops every seal of the old one, as a key change does. A
+ * key whose code was made by someone who is not an admin, or whose runner lacks `infra-ssh`, is only registered:
+ * pending, as when the runner registers it on start. So is one that would need a new site but reports no address it
+ * reaches core from (`no_address`): a site never starts without `from=`.
+ */
+export async function pairRunnerKey(tx: Tx, input: PairKeyInput): Promise<RunnerPairedSsh> {
+  const fingerprint = await runnerKeyFingerprint(input.publicKey)
+  const { runner, vouchedBy } = input
+  const [row] = await tx.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, runner.id)).for('update')
+  const changed = !!row && row.publicKey !== input.publicKey
+  const rotate = changed ? await dropSealsOf(tx, row.fingerprint) : []
+  let reason: string | null = !vouchedBy.isAdmin ? 'not_admin' : !runner.capabilities.includes('infra-ssh') ? 'not_infra_ssh' : null
+  const route = routeAddress(input.addresses)
+  const hostname = input.hostname?.replace(/[^A-Za-z0-9._-]/g, '') || null
+  const seen = { hostname, route: route?.address ?? null }
+
+  // Where the key would go: the code's site, else (a new key) its previous site, else a new site from its network.
+  let siteId: string | null = null
+  let siteName: string | null = null
+  const alreadyConfirmed = !!row && !changed && row.status === 'confirmed' && !!row.siteId
+  if (!reason && !alreadyConfirmed) {
+    const want = input.siteId ?? (changed ? row.siteId : null)
+    if (want) {
+      const [site] = await tx.select().from(infraSites).where(eq(infraSites.id, want))
+      if (site) [siteId, siteName] = [site.id, site.name]
+    }
+    // A new site's `from=` is the address the runner reaches core from. With none, no site is made: a site without
+    // `from=` would let its generated keys log in from anywhere. The key waits for an admin, who picks the site.
+    if (!siteId && !route) reason = 'no_address'
+  }
+
+  if (reason) {
+    if (!row) await tx.insert(infraRunnerKeys).values({ runnerId: runner.id, publicKey: input.publicKey, fingerprint })
+    else if (changed)
+      await tx
+        .update(infraRunnerKeys)
+        .set({ publicKey: input.publicKey, fingerprint, status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null, confirmedVia: null, registeredAt: new Date() })
+        .where(eq(infraRunnerKeys.runnerId, runner.id))
+    if (!row || changed) {
+      await opsAudit(tx, {
+        actorId: null,
+        actorKind: 'runner',
+        runnerId: runner.id,
+        siteId: row?.siteId ?? null,
+        action: row ? 'infra.runner_key.changed' : 'infra.runner_key.registered',
+        summary: `${runner.name}: ${row ? 'กุญแจเครื่องรันเปลี่ยน รอผู้ดูแลยืนยันใหม่' : 'ลงทะเบียนกุญแจเครื่องรัน รอผู้ดูแลยืนยัน'}`,
+        payload: { fingerprint, previous: row?.fingerprint ?? null, previousSiteId: row?.siteId ?? null, rotate, pairing: true, reason },
+      })
+    }
+    const keptSite = row && !changed && row.status === 'confirmed' ? row.siteId : null
+    const [site] = keptSite ? await tx.select().from(infraSites).where(eq(infraSites.id, keptSite)) : []
+    return { fingerprint, status: keptSite ? 'confirmed' : 'pending', siteId: keptSite, siteName: site?.name ?? null, siteCreated: false, reason }
+  }
+
+  // The same key already confirmed: it stays where it is (a key in one site never moves to another by itself).
+  if (row && !changed && row.status === 'confirmed' && row.siteId) {
+    const [site] = await tx.select().from(infraSites).where(eq(infraSites.id, row.siteId))
+    const other = input.siteId && input.siteId !== row.siteId
+    return { fingerprint, status: 'confirmed', siteId: row.siteId, siteName: site?.name ?? null, siteCreated: false, ...(other ? { reason: 'key_in_other_site' } : {}) }
+  }
+
+  let siteCreated = false
+  if (!siteId) {
+    const net = route ? networkOf(route) : null
+    siteName = await freeSiteName(tx, net ?? hostname ?? runner.name)
+    const fromAddresses = route ? [route.address] : []
+    const [created] = await tx.insert(infraSites).values({ name: siteName, note: `สร้างจากการจับคู่เครื่องรัน ${runner.name}`.slice(0, 500), fromAddresses, createdBy: vouchedBy.id }).returning({ id: infraSites.id })
+    siteId = created!.id
+    siteCreated = true
+    await opsAudit(tx, {
+      actorId: vouchedBy.id,
+      actorKind: 'person',
+      action: 'infra.site.created',
+      siteId,
+      runnerId: runner.id,
+      summary: `สร้างไซต์ ${siteName} จากเครือข่ายของเครื่องรัน ${runner.name} (จับคู่)`,
+      payload: { fromAddresses, pairing: true, ...seen },
+    })
+  }
+  const now = new Date()
+  const values = { publicKey: input.publicKey, fingerprint, status: 'confirmed', siteId, confirmedBy: vouchedBy.id, confirmedAt: now, confirmedVia: 'pairing', registeredAt: now }
+  if (row) await tx.update(infraRunnerKeys).set(values).where(eq(infraRunnerKeys.runnerId, runner.id))
+  else await tx.insert(infraRunnerKeys).values({ runnerId: runner.id, ...values })
+  await opsAudit(tx, {
+    actorId: vouchedBy.id,
+    actorKind: 'person',
+    action: 'infra.runner_key.paired',
+    siteId,
+    runnerId: runner.id,
+    summary: `${runner.name}: ยืนยันกุญแจเครื่องรันด้วยรหัสจับคู่ ในไซต์ ${siteName}${rotate.length ? ` กุญแจเดิมถูกแทน ควรเปลี่ยนค่า ${rotate.length} รายการ` : ''}`,
+    payload: { fingerprint, previous: row?.fingerprint ?? null, previousSiteId: row?.siteId ?? null, rotate, ...seen },
+  })
+  return { fingerprint, status: 'confirmed', siteId, siteName, siteCreated }
 }
 
 /**
@@ -192,7 +364,7 @@ export async function removeRunnerKey(ctx: WorkCtx, runnerId: string): Promise<{
   const [row] = await ctx.tx.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, runnerId)).for('update')
   if (!row) throw notFound()
   const rotate = await dropSealsOf(ctx.tx, row.fingerprint)
-  await ctx.tx.update(infraRunnerKeys).set({ status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null }).where(eq(infraRunnerKeys.runnerId, runnerId))
+  await ctx.tx.update(infraRunnerKeys).set({ status: 'pending', siteId: null, confirmedBy: null, confirmedAt: null, confirmedVia: null }).where(eq(infraRunnerKeys.runnerId, runnerId))
   await opsAudit(ctx.tx, {
     ...actor(ctx),
     action: 'infra.runner_key.removed',

@@ -74,6 +74,8 @@ export const InfraRunnerKey = z.object({
   status: RunnerKeyStatus,
   confirmedByName: z.string().nullable(),
   confirmedAt: z.string().nullable(),
+  /** How it was confirmed (1.114.0): by the pairing code its runner was paired with, or by a typed fingerprint. */
+  confirmedVia: z.enum(['pairing', 'fingerprint']).nullable(),
   registeredAt: z.string(),
   online: z.boolean(),
   /** Has the `infra-ssh` capability (runs SSH jobs). */

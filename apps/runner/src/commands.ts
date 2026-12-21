@@ -1,5 +1,5 @@
 import { scanHost } from './setup-scan.js'
-import type { Fetch } from './api.js'
+import { pairingInfo, type Fetch } from './api.js'
 import {
   ConfigError,
   loadConfig,
@@ -45,6 +45,7 @@ import {
 } from './tool-detect.js'
 
 import { RUNNER_VERSION } from './version.js'
+import { runInfraPair, runPairInfo, type InfraPairDeps } from './infra-pair.js'
 
 export { RUNNER_VERSION }
 
@@ -52,7 +53,14 @@ export const USAGE = `Usage: yoda-runner <command>
 
 Set up:
   setup                          Connect this machine to Yoda (pairing code or token), pick the agent and repos
-  pair <url> <code>              Pair with the code the portal shows (Runners → Add runner), then setup
+  pair <url> <code>              Pair with the code the portal shows (Runners → Add runner), then setup. The code of
+                                 an infra runner pairs it with its SSH sealing key (confirmed by the code)
+  pair <url> <code> --infra [--apply] [--runner-name NAME]
+                                 Register the infra runner the code also allows (server operations over SSH), in
+                                 this OS user, which must hold no other runner (install-runner.sh makes one). An SSH
+                                 runner pairs on Linux only, never as root, and in a login account only with
+                                 --dedicated-user (the account is kept for this runner alone)
+  pair-info <url> <code>         What a code would pair, without using it (key=value lines)
   instance add|list|remove NAME  Manage the Yoda instances this runner works for
   doctor                         Check the config, tokens, agent CLI and login, git access and the clock
   tools [list]                   The tool tags (agentTools): what is enabled and what this machine has (only looks:
@@ -95,6 +103,8 @@ export type CommandIo = {
   upgrade?: Pick<UpgradeDeps, 'script' | 'home' | 'latestUrl' | 'runInstaller'>
   /** Tool detection (tests replace it: no engine, PATH or image is touched). */
   detect?: Pick<DetectDeps, 'run' | 'ensureImage' | 'uid' | 'gid' | 'platform'>
+  /** Infra pairing: this machine's addresses and name (tests replace them). */
+  infraPair?: Pick<InfraPairDeps, 'addresses' | 'hostname' | 'host'>
   /** Core and the collectors' reach (tests replace them). */
   connect?: (cfg: RunnerConfig) => Promise<CoreClient>
   collectors?: (cfg: RunnerConfig) => CollectorDeps
@@ -177,13 +187,33 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     return 0
   }
 
+  if (cmd === 'pair-info') {
+    if (!rest[0] || !rest[1]) {
+      log('usage: yoda-runner pair-info <yoda url> <pairing code>')
+      return 1
+    }
+    return runPairInfo({ fetch: io.fetch, out: (l) => io.stdout(`${l}\n`), say: log }, rest[0], rest[1])
+  }
+
   if (cmd === 'setup' || cmd === 'pair' || (cmd === 'instance' && rest[0] === 'add')) {
     const opts: SetupOptions = { name: instance }
     if (cmd === 'pair') {
+      // 1.114.0: --infra registers the infra runner the code allows next to its task runner (E3); --apply gives it
+      // infra-apply; --runner-name names it in Yoda. A code for an infra runner pairs it with its sealing key (E1).
+      const infra = takeFlag(rest, '--infra')
+      const apply = takeFlag(rest, '--apply')
+      const runnerName = takeOption(rest, '--runner-name')
+      const dedicatedUser = takeFlag(rest, '--dedicated-user')
       if (!rest[0] || !rest[1]) {
-        log('usage: yoda-runner pair <yoda url> <pairing code> [--instance NAME]')
+        log('usage: yoda-runner pair <yoda url> <pairing code> [--instance NAME] [--infra [--apply] [--runner-name NAME]] [--dedicated-user]')
         return 1
       }
+      const pairDeps = { env: io.env, say: log, fetch: io.fetch, ...io.infraPair }
+      if (infra) return runInfraPair(pairDeps, { url: rest[0], code: rest[1], role: 'infra', apply, name: instance, runnerName, dedicatedUser })
+      // The code of an infra runner: pair it with its sealing key, no agent or repos to ask. A core that cannot say
+      // (older than 1.114.0) or a code it does not know goes on as before (setup reports the error).
+      const kind = await pairingInfo(rest[0], rest[1], io.fetch).then((i) => i.runner.kind, () => null)
+      if (kind === 'infra') return runInfraPair(pairDeps, { url: rest[0], code: rest[1], role: 'main', name: instance, dedicatedUser })
       opts.url = rest[0]
       opts.code = rest[1]
     }

@@ -2588,6 +2588,10 @@ marked as AI work done for you, and every code change arrives as a GitLab merge 
   *รอรันเนอร์กลับมา* (waiting for the runner) with since when and until when. A PM or admin can press
   **เลิกรอ ให้รันเนอร์อื่นทำ** to give the task to another runner now; that run is told what the earlier one did.
 - On a failed run, hover over the run chip or press **ดูสาเหตุ** to see why it failed.
+- **Add runner** gives a one-time pairing code and a command to run on the machine; the installer asks for the rest.
+  Server operations over SSH (an infra runner, Linux) need a code from an admin: the installer then makes a separate
+  OS user for it ([install guide](install.md#server-operations-over-ssh-11140), since 1.114.0). That runner belongs
+  to the admin who made the code, and only an admin changes its server operations abilities.
 - Installing and configuring the runner program: [development guide, Runners](../development.md#runners).
 
 ### Ask a runner for help
