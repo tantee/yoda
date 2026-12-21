@@ -18,6 +18,7 @@ const show = computed(() => props.state !== 'ready' || props.unitless > 0 || !!p
       <span class="flex-grow-1">
         <template v-if="state === 'module_off'">{{ t('units.notice.moduleOff') }}</template>
         <template v-else-if="state === 'no_units'">{{ t('units.notice.noUnits') }}</template>
+        <template v-else-if="filled && !filled.left">{{ t('units.notice.filledAll', { filled: filled.filled }) }}</template>
         <template v-else-if="filled">{{ t('units.notice.filled', { filled: filled.filled, left: filled.left }) }}</template>
         <template v-else>{{ t('units.notice.unitless', { n: unitless }) }}</template>
       </span>

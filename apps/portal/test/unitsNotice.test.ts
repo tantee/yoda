@@ -29,6 +29,7 @@ describe('no owning unit yet', () => {
 
     expect(await render(UnitsNotice, { state: 'ready', unitless: 0 })).not.toContain('units-notice')
     expect(await render(UnitsNotice, { state: 'ready', unitless: 1, filled: { filled: 2, left: 1 } })).toContain('units.notice.filled')
+    expect(await render(UnitsNotice, { state: 'ready', unitless: 0, filled: { filled: 2, left: 0 } })).toContain('units.notice.filledAll')
   })
 
   it('the filter stays, disabled with the reason, while there is no unit to pick', async () => {

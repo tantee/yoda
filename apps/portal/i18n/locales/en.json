@@ -13291,13 +13291,14 @@
       "closed": "That unit is closed. Choose an open unit.",
       "unknown": "That unit was not found; it may have been deleted."
     },
-    "filterModuleOff": "Unit: the staff directory is off",
-    "filterNoUnits": "Unit: no units yet",
+    "filterModuleOff": "Units: directory off",
+    "filterNoUnits": "Units: none yet",
     "notice": {
       "moduleOff": "Projects show no owning unit because the staff directory is off: units come from it. Once it is on, projects without a unit get their PMs' unit automatically (when all PMs are in the same unit).",
       "noUnits": "No units yet. An HR admin adds units and staff members' units under People → Units; then press \"Fill from PMs\" here.",
       "unitless": "{n} projects have no owning unit. Fill them from their PMs' unit (when all PMs are in the same unit), or set each one with \"Set owning unit\".",
       "filled": "Filled {filled} projects from their PMs' unit; {left} still have none (PMs in different units, no staff record, or no PM). Set those one by one.",
+      "filledAll": "Filled {filled} projects from their PMs' unit; every project now has an owning unit.",
       "openModule": "Turn on the staff directory",
       "openUnits": "Go to units",
       "fill": "Fill from PMs"
