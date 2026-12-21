@@ -42,6 +42,8 @@ const pairing = ref<RunnerPairing | null>(null)
 const showToken = ref(false)
 /** 1.114.0 (admins): the same code may also register an infra runner (E3), and names the site its key joins (E2). */
 const pairingInfra = ref(false)
+/** Whether that infra runner may run approved changes (`infra-apply`): the code's ceiling, off unless the admin asks. */
+const pairingInfraApply = ref(false)
 const pairingSiteId = ref<string | null>(null)
 const sites = ref<InfraSite[]>([])
 const pairsInfra = computed(() => props.isAdmin && !showToken.value && (kind.value === 'infra' || pairingInfra.value))
@@ -78,6 +80,7 @@ watch(() => props.modelValue, (open) => {
   showToken.value = false
   pairing.value = null
   pairingInfra.value = false
+  pairingInfraApply.value = false
   pairingSiteId.value = null
   name.value = ''
   kind.value = 'dev-machine'
@@ -114,7 +117,10 @@ async function submit() {
     if (props.isAdmin && ownerId.value) body.ownerId = ownerId.value
     if (!showToken.value) {
       body.pairing = true
-      if (props.isAdmin && kind.value !== 'infra' && pairingInfra.value) body.pairingInfra = true
+      if (props.isAdmin && kind.value !== 'infra' && pairingInfra.value) {
+        body.pairingInfra = true
+        if (pairingInfraApply.value) body.pairingInfraApply = true
+      }
       if (pairsInfra.value && pairingSiteId.value) body.pairingSiteId = pairingSiteId.value
     }
     const created = await api<RunnerCreated>('/runners', { method: 'POST', body })
@@ -181,6 +187,10 @@ const dirty = computed(() => !done.value && !!name.value.trim())
         <template v-if="kind !== 'infra'">
           <v-switch v-model="pairingInfra" :label="t('runners.dialog.pairInfra')" color="primary" hide-details inset density="compact" data-testid="runner-pair-infra" />
           <div class="text-caption text-medium-emphasis">{{ t('runners.dialog.pairInfraHint') }}</div>
+          <template v-if="pairingInfra">
+            <v-switch v-model="pairingInfraApply" :label="t('runners.dialog.pairInfraApply')" color="primary" hide-details inset density="compact" data-testid="runner-pair-infra-apply" />
+            <div class="text-caption text-medium-emphasis">{{ t('runners.dialog.pairInfraApplyHint') }}</div>
+          </template>
         </template>
         <v-select v-if="pairsInfra" v-model="pairingSiteId" :items="siteItems" :label="t('runners.dialog.pairSite')" :hint="t('runners.dialog.pairSiteHint')" persistent-hint data-testid="runner-pair-site" />
       </template>

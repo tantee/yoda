@@ -1,6 +1,7 @@
 import { createSocket } from 'node:dgram'
 import { lookup } from 'node:dns/promises'
-import { hostname as osHostname, networkInterfaces } from 'node:os'
+import { readFileSync } from 'node:fs'
+import { hostname as osHostname, networkInterfaces, platform as osPlatform, release as osRelease, userInfo } from 'node:os'
 import { dirname } from 'node:path'
 import type { RunnerPairAddress, RunnerPairingInfo } from '@yoda/shared'
 import { ApiError, normalizeUrl, pairingInfo, pairRunner, type Fetch } from './api.js'
@@ -22,6 +23,46 @@ export type InfraPairDeps = {
   /** This machine's addresses (tests replace it): every non-internal one, the one that reaches core marked `route`. */
   addresses?: (coreUrl: string) => Promise<RunnerPairAddress[]>
   hostname?: () => string
+  /** The OS and the account this runs as (tests replace it). */
+  host?: () => HostAccount
+}
+
+/** What decides whether this account may hold an SSH runner. */
+export type HostAccount = { platform: NodeJS.Platform; release: string; uid: number; shell: string | null; uidMin: number }
+
+/** The first uid of a person's account (`UID_MIN` in /etc/login.defs, 1000 when it does not say). */
+function uidMin(): number {
+  try {
+    const m = /^\s*UID_MIN\s+(\d+)/m.exec(readFileSync('/etc/login.defs', 'utf8'))
+    if (m) return Number(m[1])
+  } catch {
+    // no login.defs
+  }
+  return 1000
+}
+
+export function thisHost(): HostAccount {
+  const u = userInfo()
+  return { platform: osPlatform(), release: osRelease(), uid: u.uid, shell: u.shell, uidMin: uidMin() }
+}
+
+const NO_LOGIN = /(^|\/)(nologin|false)$/
+
+/**
+ * Why this account may not hold an SSH runner, or null (1.114.0, review L4). The sealing key opens the site's
+ * credentials, so it lives with an account nothing else runs as: Linux only (macOS and WSL share the person's account
+ * with their agents and tools), never root, and a person's login account only when `--dedicated-user` says it is
+ * kept for this runner alone. install-runner.sh makes such an account (yoda-infra, a system user with no shell).
+ */
+export function accountRefusal(h: HostAccount, dedicated: boolean): string | null {
+  const manual = 'set it up by hand as its own user instead (runbook §8l, "Set it up by hand")'
+  if (h.platform !== 'linux') return `pairing an SSH runner is for Linux, where install-runner.sh gives it its own user; on ${h.platform === 'darwin' ? 'macOS' : h.platform} ${manual}`
+  if (/microsoft|wsl/i.test(h.release)) return `pairing an SSH runner is not for WSL, which shares the Windows person's files; ${manual}`
+  if (h.uid === 0) return 'an SSH runner never runs as root: install-runner.sh --abilities infra-ssh makes its own user (yoda-infra)'
+  if (!dedicated && h.uid >= h.uidMin && !NO_LOGIN.test(h.shell ?? '')) {
+    return 'this is a login account (a person, or their agents, may run as it). install-runner.sh --abilities infra-ssh makes the SSH runner its own user (yoda-infra); if this account really is kept for this runner alone, add --dedicated-user'
+  }
+  return null
 }
 
 export type InfraPairOptions = {
@@ -35,6 +76,8 @@ export type InfraPairOptions = {
   name?: string
   /** The runner's name in Yoda (`role: 'infra'`; default `<the code's runner>-infra`). */
   runnerName?: string
+  /** `--dedicated-user`: this login account is kept for this runner alone (see `accountRefusal`). */
+  dedicatedUser?: boolean
 }
 
 /** The source address the system would use to reach `host` (a UDP "connect" sends nothing). */
@@ -92,6 +135,8 @@ export function pairInfoLines(info: RunnerPairingInfo): string[] {
     `name=${info.runner.name}`,
     `capabilities=${info.runner.capabilities.join(',')}`,
     `infra_allowed=${info.infra.allowed && !info.infra.used ? 'yes' : 'no'}`,
+    // The code's ceiling for that infra runner (a core before the ceiling: unknown, so no).
+    `infra_apply=${info.infra.allowed && info.infra.apply ? 'yes' : 'no'}`,
     `main_kind=${info.runner.kind === 'infra' ? 'infra' : 'tasks'}`,
     `site=${info.siteName ?? ''}`,
   ]
@@ -101,11 +146,17 @@ const REASONS: Record<string, string> = {
   not_admin: 'the pairing code was not made by an admin',
   not_infra_ssh: 'the runner does not have the infra-ssh capability (Runners → edit)',
   key_in_other_site: 'this key is already confirmed in another site; it stays there',
+  no_address: 'no address of this machine was found for a new site\'s from= (an admin picks the site)',
 }
 
 /** Pairs this OS user's infra runner. Returns the exit code. */
 export async function runInfraPair(deps: InfraPairDeps, opts: InfraPairOptions): Promise<number> {
   const { say } = deps
+  const refused = accountRefusal((deps.host ?? thisHost)(), !!opts.dedicatedUser)
+  if (refused) {
+    say(`yoda-runner: ${refused}`)
+    return 1
+  }
   const loaded = readConfigFile(deps.env)
   const path = configPath(deps.env)
   // The sealing key opens the site's credentials: no other runner may share this OS user (runbook §8l).

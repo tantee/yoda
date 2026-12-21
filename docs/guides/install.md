@@ -331,15 +331,18 @@ as **its own OS user**: its sealing key opens the site's server credentials. The
 - An admin makes the code (**Runners → Add runner**): an **Infra** runner with **Server operations over SSH**, or a
   task runner with **Also server operations over SSH on this machine**, and optionally the site.
 - Run the one-liner as your user. With a code that allows it, the installer asks whether to set up server operations
-  here (and whether the runner also applies infra changes, and works tasks as you); `--abilities` answers instead
-  (`tasks`, `infra-ssh`, `infra-apply`; `--yes` alone never adds it).
-- It creates the user `yoda-infra` (`--infra-user` for another name), copies the runner and Node.js to
-  `/opt/yoda-runner`, pairs as that user and installs the system service `yoda-runner-infra` (sudo). The runner's
+  here (and, when the code allows it, whether the runner also applies infra changes; and whether it works tasks as
+  you); `--abilities` answers instead (`tasks`, `infra-ssh`, `infra-apply`). With a task runner's code `--yes` alone
+  never adds it; with an infra runner's code it does.
+- As root it downloads Node.js and the runner again and checks them (nodejs.org's checksum, the release's signature
+  and checksum), installs them in `/opt/yoda-runner`, then creates the user `yoda-infra` (`--infra-user` for another
+  name: never root or you, and an existing one must be a system account with no login shell), pairs as that user and installs the system service `yoda-runner-infra` (sudo). The runner's
   sealing key is made first and confirmed by the code: no fingerprint to type. It joins the code's site, or a new
   site named after its network (rename it under **Infrastructure → คลังกุญแจเซิร์ฟเวอร์**). The installer prints the
   fingerprint; comparing it with the vault page is optional.
 - `sudo systemctl status yoda-runner-infra` and `sudo journalctl -u yoda-runner-infra` show it; running the one-liner
-  again upgrades it. On macOS or WSL the installer refuses the infra part.
+  again upgrades it (checked again as root). On macOS or WSL the installer refuses the infra part before it creates
+  the user or the service, and `yoda-runner pair` refuses an infra runner's code there.
 
 ### Tool tags (1.99)
 

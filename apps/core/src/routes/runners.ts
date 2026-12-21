@@ -42,20 +42,22 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
   const db = () => app.deps.db
 
   /**
-   * The pairing options (1.114.0): only an admin's code may add an infra runner (E3, for a runner that is not one) or
-   * name the site an infra runner's key joins (E2). The site must exist.
+   * The pairing options (1.114.0): only an admin's code may add an infra runner (E3, for a runner that is not one),
+   * allow it `infra-apply` (the code's ceiling), or name the site an infra runner's key joins (E2). The site must exist.
    */
-  async function pairingOptions(request: FastifyRequest, kind: string, opts: RunnerPairingOptions): Promise<{ infra: boolean; siteId: string | null }> {
+  async function pairingOptions(request: FastifyRequest, kind: string, opts: RunnerPairingOptions): Promise<{ infra: boolean; infraApply: boolean; siteId: string | null }> {
     const infra = !!opts.infra
+    const infraApply = !!opts.infraApply
     const siteId = opts.siteId ?? null
-    if (!infra && !siteId) return { infra, siteId }
+    if (!infra && !infraApply && !siteId) return { infra, infraApply, siteId }
     if (!request.me.isAdmin) throw forbidden()
     if (infra && kind === 'infra') throw new HttpError(400, { error: 'bad_request', reason: 'infra_runner_needs_no_companion' })
+    if (infraApply && !infra) throw new HttpError(400, { error: 'bad_request', reason: 'infra_apply_without_infra' })
     if (siteId) {
       const [site] = await db().select({ id: infraSites.id }).from(infraSites).where(eq(infraSites.id, siteId))
       if (!site) throw notFound()
     }
-    return { infra, siteId }
+    return { infra, infraApply, siteId }
   }
 
   /** The runner, if the signed-in staff person owns it or is an admin; otherwise 404. */
@@ -92,8 +94,8 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     const body = RunnerCreate.parse(request.body)
     checkInfraCapabilities(body.kind, body.capabilities)
     const me = request.me
-    const pairOpts = body.pairing ? await pairingOptions(request, body.kind, { infra: body.pairingInfra, siteId: body.pairingSiteId }) : null
-    if (!body.pairing && (body.pairingInfra || body.pairingSiteId)) throw new HttpError(400, { error: 'bad_request', reason: 'pairing_options_without_pairing' })
+    const pairOpts = body.pairing ? await pairingOptions(request, body.kind, { infra: body.pairingInfra, infraApply: body.pairingInfraApply, siteId: body.pairingSiteId }) : null
+    if (!body.pairing && (body.pairingInfra || body.pairingInfraApply || body.pairingSiteId)) throw new HttpError(400, { error: 'bad_request', reason: 'pairing_options_without_pairing' })
     const ownerId = body.ownerId ?? me.id
     if (!me.isAdmin) {
       // Staff register their own machines; server runners and runners for others are an admin's call.
@@ -203,7 +205,11 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     const patch = RunnerPatch.parse(request.body)
     if (Object.keys(patch).length === 0) throw emptyPatch()
     if (row.revokedAt) throw invalidState()
-    if (patch.capabilities) checkInfraCapabilities(row.kind, patch.capabilities)
+    if (patch.capabilities) {
+      checkInfraCapabilities(row.kind, patch.capabilities)
+      // Server operations abilities are an admin's call (1.114.0): an owner who is not one adds or removes none of them.
+      if (!request.me.isAdmin && INFRA_ABILITIES.some((c) => row.capabilities.includes(c) !== patch.capabilities!.includes(c))) throw forbidden()
+    }
     const changes = diffRunner(row, patch)
     await db().transaction(async (tx) => {
       await tx.update(runners).set(patch).where(eq(runners.id, row.id))
@@ -254,6 +260,9 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     return readSettings(app)
   })
 }
+
+/** The capabilities only an admin adds to or removes from a runner. */
+const INFRA_ABILITIES = ['infra', 'infra-ssh', 'infra-apply'] as const
 
 /**
  * An infra runner only collects infrastructure facts (infra assets §6.5), and with `infra-apply` (phase C) also runs

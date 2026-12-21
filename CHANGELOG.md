@@ -9,7 +9,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 **Server operations over SSH, set up in a few clicks: phase 1** ([design](docs/design/2026-12-21-infra-easy-setup.md),
 decisions E1–E4 as approved). An admin makes one pairing code; on a Linux machine the installer does the rest:
 the separate OS user, the runner's config and sealing key, the system service, and the key confirmed into a site.
-Migration `0122_infra_easy_setup` (`runner_pairings.infra_allowed`, `infra_used_at`, `site_id`;
+Migration `0122_infra_easy_setup` (`runner_pairings.infra_allowed`, `infra_apply`, `infra_used_at`, `site_id`;
 `infra_runner_keys.confirmed_via`, `fingerprint` for keys confirmed before). Runners: 1.114.0 for `pair-info` and
 pairing with the sealing key; older runners and runbook §8l's manual path keep working.
 
@@ -21,19 +21,33 @@ pairing with the sealing key; older runners and runbook §8l's manual path keep 
   a new key keeps its site; the old key's sealed copies are deleted, as for any key change.
 - **A site by itself (E2).** The key joins the site the code names, else a new site named after the network of the
   address the runner reaches core from (`10.20.0.0/24`, then `10.20.0.0/24 (2)`), with that address as its `from=`
-  (audited `infra.site.created`). It never joins an existing site unless the code names it.
+  (audited `infra.site.created`). It never joins an existing site unless the code names it. A runner that reports no
+  such address gets no new site (one never starts without `from=`): its key stays pending (`no_address`). The host
+  name a runner reports keeps only host name characters.
 - **One code, two runners (E3).** An admin's code for a task runner may also allow one infra runner on the same
   machine (**Also server operations over SSH on this machine** in Add runner): `POST /runner-pairing` with
-  `role: "infra"` and the key creates it (`<runner>-infra`, `infra` and `infra-ssh`, `infra-apply` when asked, owned
-  like the task runner). `POST /runner-pairing/info` says what a code would pair without using it (same rate limits).
-  `POST /runners/:id/pairing` takes `{ infra, siteId }` (admins).
+  `role: "infra"` and the key creates it (`<runner>-infra`, `infra` and `infra-ssh`, owned by the admin who made the
+  code). It gets `infra-apply` only when the code allows it (**It may also run approved changes**, the code's ceiling,
+  `pairingInfraApply` / `infraApply`) and the machine asks. `POST /runner-pairing/info` says what a code would pair
+  without using it (same rate limits). `POST /runners/:id/pairing` takes `{ infra, infraApply, siteId }` (admins).
+  **Pair again** cancels the runner's older codes, the infra half of a used one included. Only an admin adds or
+  removes `infra`, `infra-ssh` or `infra-apply` on a runner (`PATCH /runners/:id`, 403 for its owner otherwise).
 - **The installer (E4).** `install-runner.sh` asks for the address and the code, reads what the code allows, and asks
-  whether to set up server operations (and `infra-apply`, and tasks); `--abilities tasks,infra-ssh,infra-apply` and
-  `--infra-user` answer without questions, and `--yes` never adds it. On Linux it creates `yoda-infra` (system user,
-  home `/var/lib/yoda-infra` 0700, no shell, no sudo), copies the runner and Node.js to `/opt/yoda-runner`, pairs as
-  that user and installs `yoda-runner-infra.service` (`ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges`). A
-  rerun upgrades it. macOS and WSL are refused. New runner commands: `yoda-runner pair <url> <code> --infra [--apply]`
-  and `yoda-runner pair-info`.
+  whether to set up server operations (and `infra-apply` when the code allows it, and tasks);
+  `--abilities tasks,infra-ssh,infra-apply` and `--infra-user` answer without questions. With a task runner's code
+  `--yes` never adds it (with an infra runner's code it does). On Linux, as root, it downloads Node.js (nodejs.org's
+  checksum) and the runner (the release's signature and checksum, checked again) into a directory only root can write
+  and installs them in `/opt/yoda-runner`: nothing comes from the installing user's home, PATH or downloads, no
+  symlinks are kept, and every upgrade checks again. Then it creates `yoda-infra` (system user, home
+  `/var/lib/yoda-infra` 0700, no shell, no sudo; `--infra-user` is never root or the installing user, and an existing
+  one must be a system account with no shell, home under `/var/lib`), pairs as that user and installs
+  `yoda-runner-infra.service` (`ProtectSystem=strict`, `ProtectHome=yes`, `NoNewPrivileges`, no capabilities,
+  restricted address families, namespaces and system calls). A rerun upgrades it. macOS and WSL are refused before
+  the user or the service is made (with `--abilities infra-ssh`, before anything is installed). New runner commands:
+  `yoda-runner pair <url> <code> --infra [--apply]` and `yoda-runner pair-info`; `yoda-runner pair` with an infra code
+  refuses macOS, WSL, root, and a login account without `--dedicated-user`.
+- **Security review fixes** ([review](https://github.com/tantee/yoda/pull/231)): B1 the infra runtime is root's own
+  download, M1 the `infra-apply` ceiling and the companion's owner, M2 Pair again, L1–L5 and the docs above.
 - **Docs.** Runbook §8l starts with the easy path; the manual one stays as "by hand (advanced)". Install guide
   *Server operations over SSH*, admin and staff guides.
 

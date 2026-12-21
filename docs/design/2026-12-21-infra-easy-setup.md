@@ -5,6 +5,13 @@ the automatic site, one code for a task and an infra runner, the interactive ins
 shipped in 1.114.0; runbook: [operations.md §8l](../operations.md#8l-server-operations-over-ssh-11010). The Add server
 wizard and the peer invite are still to come. Based on main at 1.113.2.
 
+As built in 1.114.0 (after its security review): the code's ceiling is one flag, `runner_pairings.infra_apply` (an
+admin's switch; the companion infra runner gets `infra-apply` only when the code allows it and the installer asks),
+not a general `ceiling` column; the companion runner is owned by the admin who made the code; only admins change the
+infra abilities of a runner. The source address core saw (§4.2's hint) is deferred: `from=` comes only from the
+address the runner reports, and no new site is made without one. The installer downloads the infra runner's Node.js
+and runner again as root instead of copying the installing user's.
+
 Owner feedback (2026-12-21), after following runbook §8l by hand: the setup is too complicated.
 
 - The runner installer should be interactive like GitLab Runner's: ask for the Yoda address and the pairing code, let

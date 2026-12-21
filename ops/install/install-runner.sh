@@ -24,11 +24,13 @@
 #
 # 6. (1.114.0) Server operations over SSH, on Linux: with a pairing code that is for an infra runner, or that also
 #    allows one (an admin ticks it when making the code; the installer asks, or --abilities infra-ssh), it creates a
-#    separate OS user (yoda-infra; --infra-user), copies the runner and its Node.js to /opt/yoda-runner (root's),
-#    pairs the infra runner as that user (its SSH sealing key made first and confirmed by the code; core puts it in a
+#    separate OS user (yoda-infra; --infra-user: a new name, or an existing system account), installs Node.js and the
+#    runner in /opt/yoda-runner as root (downloaded and checked again by root: nothing from this user's files), pairs
+#    the infra runner as that user (its SSH sealing key made first and confirmed by the code; core puts it in a
 #    site named after this network) and installs a system service, yoda-runner-infra, running as that user. The
 #    sealing key opens the site's credentials, so no other runner, agent or shell work shares that user. macOS and WSL:
-#    refused (use a Linux machine or VM in the servers' network).
+#    refused (use a Linux machine or VM in the servers' network), before the user or the service is made. An upgrade
+#    downloads and checks the infra runner's copy again as root.
 #
 # Run again to upgrade in place: with a config that has an instance (~/.config/yoda-runner/config.json, or
 # YODA_RUNNER_CONFIG), it verifies and installs the new version only. No setup, no pairing and no questions about the
@@ -86,9 +88,11 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
                       detect the tags this machine can do and enable them (yoda-runner tools lists them)
   --abilities LIST    what this machine does, instead of asking: tasks (code, tests, agent), infra-ssh (server
                       operations over SSH, as its own OS user; Linux), infra-apply (it also runs approved infra
-                      changes), comma-separated. Without it: tasks, or what an infra runner's code is for; --yes never
-                      adds infra-ssh
-  --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing)
+                      changes, when the code allows it), comma-separated. Without it: tasks, or what an infra runner's
+                      code is for (with such a code, --yes sets it up); with a task runner's code, --yes never adds
+                      infra-ssh
+  --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing). Never root or you; an
+                      existing one must be a system account with no login shell and its home under /var/lib
   --check             only report what is missing, install nothing
 EOF
   exit "${1:-0}"
@@ -435,12 +439,14 @@ detect_tools() {
 # --- server operations over SSH (1.114.0) -------------------------------------------------------------------------
 # What the pairing code is for (yoda-runner pair-info; a runner before 1.114.0 or a core that cannot say: unknown).
 read_code() {
-  code_kind='' code_infra=no
+  code_kind='' code_infra=no code_apply=no
   [ -n "$pair_url" ] || return 0
   info=$("$wrapper" pair-info "$pair_url" "$pair_code" </dev/null 2>/dev/null) || info=''
   code_kind=$(printf '%s\n' "$info" | sed -n 's/^main_kind=//p' | head -n 1)
   code_infra=$(printf '%s\n' "$info" | sed -n 's/^infra_allowed=//p' | head -n 1)
   [ -n "$code_infra" ] || code_infra=no
+  code_apply=$(printf '%s\n' "$info" | sed -n 's/^infra_apply=//p' | head -n 1)
+  [ "$code_apply" = yes ] || code_apply=no
 }
 has_ability() {
   case ",$abilities," in *",$1,"*) return 0 ;; esac
@@ -462,7 +468,10 @@ plan_abilities() {
       [ -n "$pair_url" ] || die '--abilities infra-ssh needs --pair URL CODE (a code that allows an infra runner)'
       [ "$code_infra" = yes ] || die 'the pairing code does not allow an infra runner: an admin ticks "also server operations over SSH" when making it (Runners → Add runner)'
       want_infra=yes infra_role=infra
-      ! has_ability infra-apply || want_apply=yes
+      if has_ability infra-apply; then
+        [ "$code_apply" = yes ] || die 'the pairing code does not allow infra-apply: an admin ticks "it may also run approved changes" when making it, or leave infra-apply out'
+        want_apply=yes
+      fi
     fi
     [ "$want_tasks" = yes ] || [ "$want_infra" = yes ] || die '--abilities: nothing to set up'
     return 0
@@ -471,7 +480,7 @@ plan_abilities() {
   say "this code also allows a runner for server operations over SSH (infra) on this machine, as its own OS user ($infra_user)"
   if ask_explicit 'set up server operations over SSH here too (a separate OS user and a system service; Linux, sudo)?'; then
     want_infra=yes infra_role=infra
-    ! ask_explicit 'may it also run approved infra changes (infra-apply)?' || want_apply=yes
+    if [ "$code_apply" = yes ]; then ! ask_explicit 'may it also run approved infra changes (infra-apply)?' || want_apply=yes; fi
     ask_explicit 'and work on tasks (code, tests, agent) as you, too?' || want_tasks=no
   fi
 }
@@ -482,43 +491,108 @@ infra_platform_ok() {
 }
 NOT_LINUX="server operations over SSH run on Linux only (not macOS or WSL): install the infra runner on a Linux machine or VM in the servers' network"
 infra_paths() {
+  [ -z "$infra_root" ] || plain_path "$infra_root" 'YODA_INFRA_ROOT'
   infra_dir="$infra_root/opt/yoda-runner"
   infra_unit="$infra_root/etc/systemd/system/yoda-runner-infra.service"
   infra_home="$infra_root/var/lib/$infra_user"
 }
-# The runner and a Node.js the infra user can run, in /opt/yoda-runner (root's). A Node.js under this user's home is
-# copied there: the infra user cannot read this home.
-copy_runtime() {
+# Root's own downloads: into a directory only root can write (rtmp), so nothing this user runs can swap a file
+# between the check and its use.
+root_fetch() {
+  case "$1" in
+    https://*) as_root curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$2" "$1" ;;
+    *) as_root curl -fsSL --retry 2 -o "$2" "$1" ;;
+  esac || die "download failed: $1"
+}
+root_sha256() {
+  if have sha256sum; then as_root sha256sum "$1" | awk '{ print $1 }'; else as_root shasum -a 256 "$1" | awk '{ print $1 }'; fi
+}
+# Paths written into the unit and passed to root: plain characters only (no spaces, quotes or systemd's %).
+plain_path() {
+  case "$1" in *[!A-Za-z0-9/._-]* | '') die "$2 ($1): only letters, digits, /, ., _ and - are allowed" ;; esac
+}
+# The infra runner's Node.js and runner in /opt/yoda-runner, root's: Node.js from nodejs.org checked against its
+# SHASUMS256.txt, the runner from the release checked against the signed SHA256SUMS (with that Node.js), both
+# downloaded and checked by root on every install and upgrade. Nothing comes from this user's home, PATH or downloads:
+# an agent task running as this user could have changed any of them, and the infra user holds the sealing key.
+# No symlinks are kept (Node.js's npm, npx and corepack links: the infra runner needs node only).
+infra_runtime() {
+  plat=$(node_platform) || die "no Node.js build for $uname_s $uname_m: the infra runner cannot be installed here"
+  rtmp=$(as_root mktemp -d) || die 'could not make a temporary directory as root'
   as_root mkdir -p "$infra_dir"
-  [ -n "$infra_node" ] || infra_node=$node
-  case "$node" in
-    "$HOME"/*)
-      node_root=$(dirname "$(dirname "$node")")
-      # Only a Node.js distribution folder (nodejs.org's, nvm's), never a folder of this home that merely holds a node.
-      [ "$node_root" != "$HOME" ] && [ -d "$node_root/include/node" ] ||
-        die "Node.js ($node) is under your home but not in a Node.js folder the infra user can be given: install Node.js $NODE_MIN+ system-wide"
-      as_root rm -rf "$infra_dir/node.new"
-      as_root cp -R "$node_root" "$infra_dir/node.new"
-      as_root rm -rf "$infra_dir/node"
-      as_root mv "$infra_dir/node.new" "$infra_dir/node"
-      infra_node="$infra_dir/node/bin/node"
-      ;;
-  esac
-  as_root cp "$lib/yoda-runner.mjs" "$infra_dir/yoda-runner.mjs.new"
+  as_root chown 0:0 "$infra_dir"
+  as_root chmod 0755 "$infra_dir"
+  nname="node-v$NODE_VERSION-$plat"
+  # The same Node.js release stays (root's, unchanged since it was checked); a new one is downloaded and checked.
+  if [ "$(as_root cat "$infra_dir/node/.yoda-node" 2>/dev/null || :)" != "$nname" ]; then
+    nbase="$node_dist/v$NODE_VERSION"
+    root_fetch "$nbase/SHASUMS256.txt" "$rtmp/SHASUMS256.txt"
+    root_fetch "$nbase/$nname.tar.gz" "$rtmp/$nname.tar.gz"
+    nwant=$(as_root cat "$rtmp/SHASUMS256.txt" | awk -v f="$nname.tar.gz" '$2 == f { print $1 }')
+    [ -n "$nwant" ] && [ "$nwant" = "$(root_sha256 "$rtmp/$nname.tar.gz")" ] ||
+      die "checksum mismatch for $nname.tar.gz: the infra runner was not installed"
+    as_root rm -rf "$infra_dir/node.new"
+    as_root mkdir "$infra_dir/node.new"
+    as_root tar -xzf "$rtmp/$nname.tar.gz" -C "$infra_dir/node.new" --strip-components 1 --no-same-owner || die 'could not unpack Node.js'
+    as_root find "$infra_dir/node.new" -type l -exec rm -f {} +
+    # shellcheck disable=SC2016
+    as_root sh -c '[ -f "$1/bin/node" ] && [ ! -L "$1/bin/node" ] && printf "%s\n" "$2" >"$1/.yoda-node"' sh "$infra_dir/node.new" "$nname" ||
+      die "$nname.tar.gz holds no bin/node: the infra runner was not installed"
+    as_root chown -R 0:0 "$infra_dir/node.new"
+    as_root chmod -R go-w "$infra_dir/node.new"
+    as_root rm -rf "$infra_dir/node"
+    as_root mv "$infra_dir/node.new" "$infra_dir/node"
+    say "Node.js $NODE_VERSION for the infra runner: checked against nodejs.org's SHASUMS256.txt and installed in $infra_dir/node (root's)"
+  fi
+  infra_node="$infra_dir/node/bin/node"
+  rbase=$(printf '%s' "$base_url" | sed "s/{version}/$version/g")
+  case "$rbase" in */) ;; *) rbase="$rbase/" ;; esac
+  root_fetch "${rbase}SHA256SUMS" "$rtmp/SHA256SUMS"
+  root_fetch "${rbase}SHA256SUMS.minisig" "$rtmp/SHA256SUMS.minisig"
+  rcomment=$(as_root "$infra_node" -e "$MINISIGN_VERIFY" "$pubkey" "$rtmp/SHA256SUMS" "$rtmp/SHA256SUMS.minisig") ||
+    die 'signature check FAILED for SHA256SUMS (the infra runner): refusing to install it'
+  [ "$rcomment" = "yoda release $version" ] || die "signature check FAILED: SHA256SUMS was not signed for release $version ($rcomment)"
+  rwant=$(as_root cat "$rtmp/SHA256SUMS" | awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }')
+  [ -n "$rwant" ] || die "SHA256SUMS of $version lists no $asset"
+  root_fetch "$rbase$asset" "$rtmp/$asset"
+  [ "$rwant" = "$(root_sha256 "$rtmp/$asset")" ] || die "checksum mismatch for $asset (the infra runner): refusing to install it"
+  as_root cp "$rtmp/$asset" "$infra_dir/yoda-runner.mjs.new"
+  # Checked again where it lands, before it replaces the copy the service runs.
+  [ "$rwant" = "$(root_sha256 "$infra_dir/yoda-runner.mjs.new")" ] || die "checksum mismatch for $infra_dir/yoda-runner.mjs.new: not installed"
+  as_root chown 0:0 "$infra_dir/yoda-runner.mjs.new"
   as_root chmod 0644 "$infra_dir/yoda-runner.mjs.new"
   as_root mv "$infra_dir/yoda-runner.mjs.new" "$infra_dir/yoda-runner.mjs"
-  printf '%s\n' "$infra_node" >"$tmp/node-path"
-  as_root cp "$tmp/node-path" "$infra_dir/node-path"
-  as_root chmod 0644 "$infra_dir/node-path"
-  as_root chown -R 0:0 "$infra_dir"
+  as_root rm -f "$infra_dir/node-path"
+  as_root rm -rf "$rtmp"
+  rtmp=''
+  say "the infra runner's copy ($infra_dir): signature and checksum checked again as root"
+}
+# The infra runner's user: a new one (made later), or an existing system account with no login shell and its home
+# under /var/lib. Never root, this user, or a person's account: the sealing key would be theirs (review L1).
+check_infra_user() {
+  [ "$infra_user" != root ] || die '--infra-user: not root: the infra runner needs its own unprivileged user'
+  [ "$infra_user" != "$(id -un)" ] || die "--infra-user: not $infra_user, the user running this: the infra runner needs its own user"
+  have getent || die 'getent is needed to look up the infra runner user'
+  infra_exists=no
+  entry=$(getent passwd "$infra_user" 2>/dev/null) || entry=''
+  [ -n "$entry" ] || return 0
+  infra_exists=yes
+  u_uid=$(printf '%s\n' "$entry" | cut -d: -f3)
+  u_home=$(printf '%s\n' "$entry" | cut -d: -f6)
+  u_shell=$(printf '%s\n' "$entry" | cut -d: -f7)
+  [ "$u_uid" != 0 ] || die "--infra-user: $infra_user has uid 0 (root)"
+  uid_min=$(sed -n 's/^[[:space:]]*UID_MIN[[:space:]][[:space:]]*\([0-9][0-9]*\).*/\1/p' /etc/login.defs 2>/dev/null | head -n 1)
+  [ -n "$uid_min" ] || uid_min=1000
+  [ "$u_uid" -lt "$uid_min" ] 2>/dev/null ||
+    die "--infra-user: $infra_user is a person's account (uid $u_uid): name a new user (the installer makes it) or a system account"
+  case "$u_shell" in */nologin | */false) ;; *) die "--infra-user: $infra_user has a login shell ($u_shell): the infra runner's user has none" ;; esac
+  case "$u_home" in /var/lib/?*) ;; *) die "--infra-user: the home of $infra_user ($u_home) is not under /var/lib: name a new user (the installer makes it)" ;; esac
+  plain_path "$u_home" "--infra-user: the home of $infra_user"
+  infra_home="$infra_root$u_home"
 }
 write_unit() {
-  # Other users' homes stay out of reach; a home under /home or /root (an existing user) is bound back in.
-  case "${infra_home#"$infra_root"}" in
-    /home/* | /root | /root/*) protect_home="ProtectHome=tmpfs
-BindPaths=$infra_home" ;;
-    *) protect_home='ProtectHome=yes' ;;
-  esac
+  # The home is under /var/lib (check_infra_user), so ProtectHome=yes hides every person's home. The paths are plain
+  # (plain_path): nothing in them is a systemd specifier or needs quoting.
   cat >"$tmp/unit" <<UNIT
 # Written by install-runner.sh: the Yoda infra runner (server operations over SSH) as its own OS user.
 [Unit]
@@ -530,9 +604,9 @@ Wants=network-online.target
 Type=simple
 User=$infra_user
 Group=$infra_user
-Environment=HOME=$infra_home
+Environment="HOME=$infra_home"
 WorkingDirectory=$infra_home
-ExecStart=$infra_node $infra_dir/yoda-runner.mjs start
+ExecStart="$infra_node" "$infra_dir/yoda-runner.mjs" start
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=1 2
@@ -541,14 +615,27 @@ UMask=0077
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=$infra_home
-$protect_home
+ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
+ProtectKernelLogs=yes
 ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RemoveIPC=yes
 
 [Install]
 WantedBy=multi-user.target
@@ -560,24 +647,23 @@ UNIT
 install_infra() {
   infra_platform_ok || die "$NOT_LINUX"
   infra_paths
+  check_infra_user
   { have ssh && have ssh-keyscan; } || say 'warning: openssh-client (ssh, ssh-keyscan) is missing: install it before server operations run'
   have runuser || die 'runuser (util-linux) is needed to pair the infra runner as its own user'
   ask "create the OS user $infra_user (if missing) and the system service yoda-runner-infra for the infra runner (sudo)?" 'or leave infra-ssh out of --abilities' ||
     die 'the infra runner needs its own OS user: nothing was set up for it'
-  if ! id -u "$infra_user" >/dev/null 2>&1; then
+  # Its Node.js and runner first: a failed check leaves no user behind.
+  infra_runtime
+  if [ "$infra_exists" = no ]; then
     as_root useradd --system --user-group --create-home --home-dir "$infra_home" --shell /usr/sbin/nologin "$infra_user" ||
       die "could not create the user $infra_user"
     say "created the OS user $infra_user (home $infra_home, no login shell, no sudo)"
   else
-    h=$(getent passwd "$infra_user" 2>/dev/null | cut -d: -f6) || h=''
-    [ -z "$h" ] || infra_home="$infra_root$h"
-    say "the OS user $infra_user exists (home $infra_home)"
+    say "the OS user $infra_user exists (a system account, home $infra_home)"
   fi
   as_root mkdir -p "$infra_home"
   as_root chown "$infra_user:$infra_user" "$infra_home"
   as_root chmod 0700 "$infra_home"
-  infra_node=''
-  copy_runtime
   set -- pair "$pair_url" "$pair_code"
   [ "$infra_role" != infra ] || set -- "$@" --infra
   [ "$want_apply" = no ] || set -- "$@" --apply
@@ -606,8 +692,7 @@ upgrade_infra() {
     say "the infra runner in $infra_dir was not upgraded (it needs sudo): run install-runner.sh on a terminal"
     return 0
   fi
-  infra_node=$(cat "$infra_dir/node-path" 2>/dev/null) || infra_node=''
-  copy_runtime
+  infra_runtime
   if [ -f "$infra_unit" ] && as_root systemctl restart yoda-runner-infra.service; then
     say 'the infra runner (yoda-runner-infra) was upgraded and restarted'
   else
@@ -697,8 +782,11 @@ main() {
     fi
   fi
 
+  # Before anything is installed: server operations asked for on a system that cannot have them.
+  if has_ability infra-ssh || has_ability infra-apply; then infra_platform_ok || die "$NOT_LINUX"; fi
   tmp=$(mktemp -d)
-  trap 'rm -rf "$tmp"' EXIT
+  rtmp=''
+  trap 'rm -rf "$tmp"; [ -z "$rtmp" ] || as_root rm -rf "$rtmp"' EXIT
   ensure_deps
   if [ "$check_only" = yes ]; then
     say "everything the runner needs is here (node $node)"

@@ -69,6 +69,11 @@ export const RunnerCreate = Runner.pick({
   pairing: z.boolean().optional(),
   /** With `pairing` (admins): the same install may also register an infra runner for server operations (1.114.0, E3). */
   pairingInfra: z.boolean().optional(),
+  /**
+   * With `pairingInfra` (admins): that infra runner may run approved changes (`infra-apply`). The code's ceiling: the
+   * installer may ask for less, never more.
+   */
+  pairingInfraApply: z.boolean().optional(),
   /** With `pairing` (admins): the site the infra runner's key joins; none makes a site from its network (E2). */
   pairingSiteId: uuid.optional(),
 })
@@ -128,7 +133,7 @@ export const RunnerChange = z.object({
 export type RunnerChange = z.infer<typeof RunnerChange>
 
 /** A one-time pairing code (`ABCD-1234`): `yoda-runner pair <portal url> <code>` trades it for the token. */
-export const RunnerPairing = z.object({ code: z.string(), expiresAt: z.string(), infra: z.boolean().optional() })
+export const RunnerPairing = z.object({ code: z.string(), expiresAt: z.string(), infra: z.boolean().optional(), infraApply: z.boolean().optional() })
 export type RunnerPairing = z.infer<typeof RunnerPairing>
 
 /** The token is shown once, at creation; with `pairing`, no token is shown, only the pairing code. */
@@ -136,7 +141,7 @@ export const RunnerCreated = z.object({ runner: Runner, token: z.string().option
 export type RunnerCreated = z.infer<typeof RunnerCreated>
 
 /** `POST /runners/:id/pairing`: a new code; admins may let it also register an infra runner, and pick its site. */
-export const RunnerPairingOptions = z.object({ infra: z.boolean().optional(), siteId: uuid.optional() }).strict()
+export const RunnerPairingOptions = z.object({ infra: z.boolean().optional(), infraApply: z.boolean().optional(), siteId: uuid.optional() }).strict()
 export type RunnerPairingOptions = z.infer<typeof RunnerPairingOptions>
 
 /** One address of the machine as the runner sees it (1.114.0): for the site's name and its `from=` addresses. */
@@ -155,7 +160,12 @@ export type RunnerPairAddress = z.infer<typeof RunnerPairAddress>
  */
 export const RunnerPairSsh = z.object({
   publicKey: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'a raw X25519 public key, base64url'),
-  hostname: z.string().trim().max(253).optional(),
+  /** A host name as the machine reports it; only its letters, digits, dots, dashes and underscores are kept. */
+  hostname: z
+    .string()
+    .max(253)
+    .transform((h) => h.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 253))
+    .optional(),
   addresses: z.array(RunnerPairAddress).max(32).default([]),
 })
 export type RunnerPairSsh = z.infer<typeof RunnerPairSsh>
@@ -177,7 +187,7 @@ export type RunnerPairRequest = z.input<typeof RunnerPairRequest>
 export const RunnerPairingInfo = z.object({
   runner: z.object({ name: z.string(), kind: RunnerKind, capabilities: z.array(RunnerCapability) }),
   /** Whether the code also allows an infra runner (E3), and whether that was already registered. */
-  infra: z.object({ allowed: z.boolean(), used: z.boolean() }),
+  infra: z.object({ allowed: z.boolean(), used: z.boolean(), apply: z.boolean().optional() }),
   /** The site an infra runner's key joins (the code's), or null: a site made from its network. */
   siteName: z.string().nullable(),
   expiresAt: z.string(),

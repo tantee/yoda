@@ -1,4 +1,4 @@
-import { b64uEncode, runnerKeyFingerprint, type WebKey } from '@yoda/shared'
+import { b64uEncode, RunnerPairSsh, runnerKeyFingerprint, type WebKey } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -133,6 +133,21 @@ describe('an infra runner paired with its sealing key (E1, E2)', () => {
     expect((await db.select().from(infraRunnerKeys)).map((k) => k.status)).toEqual(['pending', 'pending'])
   })
 
+  it('makes no site without an address for its from=: the key waits for an admin, unless the code names a site (review L2)', async () => {
+    const made = (await create(admin, { ...infraRunner, pairing: true })).json()
+    const linkLocalOnly = [{ address: 'fe80::1', prefix: 64, family: 'IPv6' }]
+    const p = (await pair({ code: made.pairing.code, ssh: ssh((await sealingKey()).pub, { addresses: linkLocalOnly }) })).json()
+    expect(p.ssh).toMatchObject({ status: 'pending', siteId: null, siteCreated: false, reason: 'no_address' })
+    const db = await testDb()
+    expect(await db.select().from(infraSites)).toHaveLength(0)
+    const [site] = await db.insert(infraSites).values({ name: 'DC A', fromAddresses: ['10.20.0.0/24'] }).returning()
+    const named = (await create(admin, { ...infraRunner, name: 'dc-a-2', pairing: true, pairingSiteId: site!.id })).json()
+    const q = (await pair({ code: named.pairing.code, ssh: ssh((await sealingKey()).pub, { addresses: [] }) })).json()
+    expect(q.ssh).toMatchObject({ status: 'confirmed', siteId: site!.id, siteCreated: false })
+    // A host name keeps only the characters a host name has.
+    expect(RunnerPairSsh.parse({ publicKey: 'a'.repeat(43), hostname: 'dc-a\n\u001b[31m.example org' }).hostname).toBe('dc-a31m.exampleorg')
+  })
+
   it('ignores a key sent with the code of a runner that is not an infra runner', async () => {
     const made = (await create(dev, { ...devRunner, pairing: true })).json()
     const p = (await pair({ code: made.pairing.code, ssh: ssh((await sealingKey()).pub) })).json()
@@ -142,10 +157,10 @@ describe('an infra runner paired with its sealing key (E1, E2)', () => {
 })
 
 describe('one code, a task runner and an infra runner (E3)', () => {
-  it('registers the infra runner the code allows once, owned like the task runner, with its key confirmed', async () => {
-    const made = (await create(admin, { ...devRunner, ownerId: dev.id, pairing: true, pairingInfra: true })).json()
-    expect(made.pairing.infra).toBe(true)
-    expect((await info(made.pairing.code)).json()).toMatchObject({ runner: { kind: 'dev-machine' }, infra: { allowed: true, used: false } })
+  it('registers the infra runner the code allows once, owned by the admin who made the code, with its key confirmed', async () => {
+    const made = (await create(admin, { ...devRunner, ownerId: dev.id, pairing: true, pairingInfra: true, pairingInfraApply: true })).json()
+    expect(made.pairing).toMatchObject({ infra: true, infraApply: true })
+    expect((await info(made.pairing.code)).json()).toMatchObject({ runner: { kind: 'dev-machine' }, infra: { allowed: true, used: false, apply: true } })
 
     const task = await pair({ code: made.pairing.code })
     expect(task.statusCode).toBe(200)
@@ -159,7 +174,8 @@ describe('one code, a task runner and an infra runner (E3)', () => {
     expect(p.ssh).toMatchObject({ fingerprint: key.fp, status: 'confirmed', siteName: '10.20.0.0/24', siteCreated: true })
     const db = await testDb()
     const [row] = await db.select().from(runners).where(eq(runners.id, p.runner.id))
-    expect(row).toMatchObject({ ownerId: dev.id, createdBy: admin.id, accountType: 'org-plan' })
+    // Not the task runner's owner (staff): they could otherwise change the infra runner.
+    expect(row).toMatchObject({ ownerId: admin.id, createdBy: admin.id, accountType: 'org-plan' })
     expect((await authenticateRunner(db, `Bearer ${p.token}`))?.runner.id).toBe(p.runner.id)
     const [change] = await db.select().from(runnerChanges).where(and(eq(runnerChanges.runnerId, p.runner.id), eq(runnerChanges.action, 'created')))
     expect(change!.actorId).toBe(admin.id)
@@ -171,10 +187,11 @@ describe('one code, a task runner and an infra runner (E3)', () => {
   })
 
   it('the infra runner may come first; without infra-apply asked it gets infra and infra-ssh only; names do not clash', async () => {
-    await create(dev, { ...devRunner, name: 'build-02-infra' })
+    await create(admin, { ...devRunner, name: 'build-02-infra' })
     const made = (await create(admin, { ...devRunner, ownerId: dev.id, pairing: true, pairingInfra: true })).json()
     const p = (await pair({ code: made.pairing.code, role: 'infra', ssh: ssh((await sealingKey()).pub) })).json()
     expect(p.runner).toMatchObject({ name: 'build-02-infra-2', capabilities: ['infra', 'infra-ssh'] })
+    expect((await info(made.pairing.code)).json().infra.apply).toBe(false)
     expect((await info(made.pairing.code)).json()).toMatchObject({ infra: { allowed: true, used: true } })
     expect((await pair({ code: made.pairing.code })).statusCode).toBe(200)
   })
@@ -202,6 +219,41 @@ describe('one code, a task runner and an infra runner (E3)', () => {
     expect(infraOne.json().reason).toBe('infra_runner_needs_no_companion')
     expect((await create(admin, { ...devRunner, pairingInfra: true })).json().reason).toBe('pairing_options_without_pairing')
     expect((await create(admin, { ...infraRunner, pairing: true, pairingSiteId: '00000000-0000-4000-8000-000000000000' })).statusCode).toBe(404)
+  })
+
+  it('infra-apply is the code\'s ceiling: asking for it with a code that does not allow it gives none (review M1)', async () => {
+    const made = (await create(admin, { ...devRunner, ownerId: dev.id, pairing: true, pairingInfra: true })).json()
+    expect(made.pairing.infraApply).toBeUndefined()
+    const p = (await pair({ code: made.pairing.code, role: 'infra', infra: { apply: true }, ssh: ssh((await sealingKey()).pub) })).json()
+    expect(p.runner.capabilities).toEqual(['infra', 'infra-ssh'])
+    // The ceiling needs the infra runner, and an admin.
+    expect((await create(admin, { ...devRunner, name: 'b3', pairing: true, pairingInfraApply: true })).json().reason).toBe('infra_apply_without_infra')
+    const mine = (await create(dev, { ...devRunner, name: 'b4', pairing: true })).json()
+    const url = `/runners/${mine.runner.id}/pairing`
+    expect((await app.inject({ method: 'POST', url, headers: auth(dev), payload: { infra: true, infraApply: true } })).statusCode).toBe(403)
+  })
+
+  it('only an admin adds or removes the server operations abilities of a runner, even its owner (review M1)', async () => {
+    const owned = (await create(admin, { ...infraRunner, ownerId: dev.id })).json()
+    const url = `/runners/${owned.runner.id}`
+    const add = await app.inject({ method: 'PATCH', url, headers: auth(dev), payload: { capabilities: ['infra', 'infra-ssh', 'infra-apply'] } })
+    expect(add.statusCode).toBe(403)
+    expect((await app.inject({ method: 'PATCH', url, headers: auth(dev), payload: { capabilities: ['infra'] } })).statusCode).toBe(403)
+    // The owner still changes the rest, and the same abilities are no change.
+    expect((await app.inject({ method: 'PATCH', url, headers: auth(dev), payload: { name: 'renamed', capabilities: ['infra-ssh', 'infra'] } })).statusCode).toBe(200)
+    const ok = await app.inject({ method: 'PATCH', url, headers: auth(admin), payload: { capabilities: ['infra', 'infra-ssh', 'infra-apply'] } })
+    expect(ok.statusCode, ok.body).toBe(200)
+    expect(ok.json().capabilities).toEqual(['infra', 'infra-ssh', 'infra-apply'])
+  })
+
+  it('Pair again cancels the infra half of a code whose task half was used (review M2)', async () => {
+    const made = (await create(admin, { ...devRunner, pairing: true, pairingInfra: true })).json()
+    expect((await pair({ code: made.pairing.code })).statusCode).toBe(200)
+    const again = await app.inject({ method: 'POST', url: `/runners/${made.runner.id}/pairing`, headers: auth(admin), payload: {} })
+    expect(again.statusCode).toBe(200)
+    expect((await info(made.pairing.code)).statusCode).toBe(401)
+    expect((await pair({ code: made.pairing.code, role: 'infra', ssh: ssh((await sealingKey()).pub) })).statusCode).toBe(401)
+    expect(await (await testDb()).select().from(runners).where(eq(runners.kind, 'infra'))).toHaveLength(0)
   })
 
   it('counts a wrong code at /runner-pairing/info as a failed attempt', async () => {

@@ -1,10 +1,10 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runnerKeyFingerprint } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Fetch } from '../src/api.js'
 import { runCommand } from '../src/commands.js'
-import { machineAddresses, pairInfoLines, runInfraPair } from '../src/infra-pair.js'
+import { accountRefusal, machineAddresses, pairInfoLines, runInfraPair, type HostAccount } from '../src/infra-pair.js'
 import { tempDir, TOKEN } from './helpers.js'
 
 // 1.114.0 (docs/design/2026-12-21-infra-easy-setup.md E1–E3): the infra runner's sealing key goes with the pairing code.
@@ -58,7 +58,9 @@ afterEach(() => {
   tmp.remove()
 })
 
-const deps = (f: Fetch) => ({ env: { YODA_RUNNER_CONFIG: cfg }, say: (l: string) => void said.push(l), fetch: f, addresses: async () => ADDRS, hostname: () => 'dc-a-ssh' })
+/** A system account on Linux, as install-runner.sh makes (yoda-infra). */
+const SYSTEM_USER: HostAccount = { platform: 'linux', release: '6.1.0-28-amd64', uid: 998, shell: '/usr/sbin/nologin', uidMin: 1000 }
+const deps = (f: Fetch, host: HostAccount = SYSTEM_USER) => ({ env: { YODA_RUNNER_CONFIG: cfg }, say: (l: string) => void said.push(l), fetch: f, addresses: async () => ADDRS, hostname: () => 'dc-a-ssh', host: () => host })
 const keyPath = (name = 'yoda') => join(tmp.dir, '.config', 'yoda-runner', `infra-ssh-${name}.key.json`)
 
 describe('runInfraPair', () => {
@@ -120,28 +122,28 @@ describe('runInfraPair', () => {
   })
 })
 
-describe('yoda-runner pair and pair-info', () => {
-  const io = (f: Fetch) => {
-    const out: string[] = []
-    return {
-      out,
-      io: {
-        env: { YODA_RUNNER_CONFIG: cfg },
-        stdout: (s: string) => void out.push(s),
-        stderr: (s: string) => void said.push(s),
-        fetch: f,
-        infraPair: { addresses: async () => ADDRS, hostname: () => 'dc-a-ssh' },
-        // Setup's tool detection finds no container engine here (nothing is run on this machine).
-        detect: { run: async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, aborted: false, spawnError: 'ENOENT' }), platform: 'linux' as const },
-        prompter: { interactive: false, ask: async (_q: string, d?: string) => d ?? '', confirm: async (_q: string, d?: boolean) => !!d, close: () => undefined },
-      },
-    }
+const io = (f: Fetch, host: HostAccount = SYSTEM_USER) => {
+  const out: string[] = []
+  return {
+    out,
+    io: {
+      env: { YODA_RUNNER_CONFIG: cfg },
+      stdout: (s: string) => void out.push(s),
+      stderr: (s: string) => void said.push(s),
+      fetch: f,
+      infraPair: { addresses: async () => ADDRS, hostname: () => 'dc-a-ssh', host: () => host },
+      // Setup's tool detection finds no container engine here (nothing is run on this machine).
+      detect: { run: async () => ({ code: null, signal: null, stdout: '', stderr: '', timedOut: false, aborted: false, spawnError: 'ENOENT' }), platform: 'linux' as const },
+      prompter: { interactive: false, ask: async (_q: string, d?: string) => d ?? '', confirm: async (_q: string, d?: boolean) => !!d, close: () => undefined },
+    },
   }
+}
 
+describe('yoda-runner pair and pair-info', () => {
   it('pair-info prints what the code would pair', async () => {
     const t = io(fakeCore(TASK).f)
     expect(await runCommand(['pair-info', 'https://yoda.example.invalid', 'ABCD-2345'], t.io as never)).toBe(0)
-    expect(t.out.join('')).toBe('kind=dev-machine\nname=build-02\ncapabilities=code-change\ninfra_allowed=yes\nmain_kind=tasks\nsite=\n')
+    expect(t.out.join('')).toBe('kind=dev-machine\nname=build-02\ncapabilities=code-change\ninfra_allowed=yes\ninfra_apply=no\nmain_kind=tasks\nsite=\n')
     expect(pairInfoLines({ runner: { name: 'x', kind: 'infra', capabilities: ['infra'] }, infra: { allowed: true, used: true }, siteName: 'DC-A', expiresAt: '' })).toContain('infra_allowed=no')
     expect(await runCommand(['pair-info', 'https://yoda.example.invalid', 'WXYZ-2345'], io(fakeCore(TASK).f).io as never)).toBe(1)
   })
@@ -171,6 +173,35 @@ describe('yoda-runner pair and pair-info', () => {
     expect(saved.infra).toBeUndefined()
     expect(saved.instances[0]).toMatchObject({ name: 'yoda', token: TOKEN })
     expect(said.join('')).toContain('paired with the runner "build-02"')
+  })
+})
+
+describe('which account may hold an SSH runner (review L4)', () => {
+  it('refuses macOS, WSL, root and a login account without --dedicated-user, before anything is made', async () => {
+    const mac: HostAccount = { platform: 'darwin', release: '25.6.0', uid: 501, shell: '/bin/zsh', uidMin: 500 }
+    const t = io(fakeCore(INFRA).f, mac)
+    expect(await runCommand(['pair', 'https://yoda.example.invalid', 'ABCD-2345'], t.io as never)).toBe(1)
+    expect(said.join('')).toContain('pairing an SSH runner is for Linux')
+    expect(existsSync(cfg)).toBe(false)
+    expect(existsSync(keyPath())).toBe(false)
+    const companion = io(fakeCore(TASK).f, mac)
+    expect(await runCommand(['pair', 'https://yoda.example.invalid', 'ABCD-2345', '--infra', '--dedicated-user'], companion.io as never)).toBe(1)
+    expect(existsSync(cfg)).toBe(false)
+
+    expect(accountRefusal({ ...SYSTEM_USER, release: '5.15.153.1-microsoft-standard-WSL2' }, true)).toContain('WSL')
+    expect(accountRefusal({ ...SYSTEM_USER, uid: 0, shell: '/bin/bash' }, true)).toContain('never runs as root')
+    const person: HostAccount = { ...SYSTEM_USER, uid: 1000, shell: '/bin/bash' }
+    expect(accountRefusal(person, false)).toContain('--dedicated-user')
+    expect(accountRefusal(person, true)).toBeNull()
+    expect(accountRefusal({ ...person, shell: '/usr/bin/false' }, false)).toBeNull()
+    expect(accountRefusal(SYSTEM_USER, false)).toBeNull()
+
+    said = []
+    const login = io(fakeCore(INFRA).f, person)
+    expect(await runCommand(['pair', 'https://yoda.example.invalid', 'ABCD-2345'], login.io as never)).toBe(1)
+    expect(existsSync(cfg)).toBe(false)
+    expect(await runCommand(['pair', 'https://yoda.example.invalid', 'ABCD-2345', '--dedicated-user'], login.io as never), said.join('')).toBe(0)
+    expect(JSON.parse(readFileSync(cfg, 'utf8')).infra).toEqual({ ssh: true })
   })
 })
 

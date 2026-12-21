@@ -2706,6 +2706,8 @@ export const runnerPairings = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     /** 1.114.0 (E3): an admin's code may also register one infra runner on the same machine (`role: 'infra'`). */
     infraAllowed: boolean('infra_allowed').notNull().default(false),
+    /** The code's ceiling for that infra runner: whether it may run approved changes (`infra-apply`); an admin's choice. */
+    infraApply: boolean('infra_apply').notNull().default(false),
     /** When that infra runner was registered (the code then allows no other). */
     infraUsedAt: timestamp('infra_used_at', { withTimezone: true }),
     /** The site an infra runner's key joins (E2); null: a site made from its network. */

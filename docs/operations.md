@@ -2669,22 +2669,33 @@ and an admin to make the code ([design](design/2026-12-21-infra-easy-setup.md), 
 
 1. **Runners → Add runner** (an admin). Either kind **Infra** with **Server operations over SSH** ticked, or a task
    runner with **Also server operations over SSH on this machine** switched on (one code then registers both, E3).
-   **Site for the infra runner's key**: leave it on "a new site, named after the runner's network", or pick an
-   existing site for a second runner of that site. The portal shows a one-time code (15 minutes) and the one-liner.
+   With the companion switch on, **It may also run approved changes (infra-apply)** sets the code's ceiling: off, the
+   infra runner gets `infra` and `infra-ssh` only, whatever the machine asks for. **Site for the infra runner's key**:
+   leave it on "a new site, named after the runner's network", or pick an existing site for a second runner of that
+   site. The portal shows a one-time code (15 minutes) and the one-liner.
 2. On the machine, as your user (not root), run the one-liner. The installer asks for the address and the code when
    they are not on the command line, reads what the code allows (`yoda-runner pair-info`), and asks whether to set up
-   server operations over SSH here (and `infra-apply`, and tasks as you). Then it:
+   server operations over SSH here (and `infra-apply` when the code allows it, and tasks as you). Then it:
+   - as root, downloads Node.js from its official site (checked against its `SHASUMS256.txt`) and the runner from the release
+     (its signature and checksum checked again, with that Node.js) into a directory only root can write, and installs
+     both in `/opt/yoda-runner` (owned by root, no symlinks). Nothing comes from your home, your PATH or your own
+     download: anything running as you, an agent task included, could have changed those, and the infra user holds
+     the sealing key. A wrong checksum stops it before the OS user is made;
    - creates the OS user **`yoda-infra`** (`useradd --system`, home `/var/lib/yoda-infra` 0700, no login shell, no
-     sudo) unless it exists, so the sealing key is not readable by your user, your agent runs or any other runner;
-   - copies the runner and its Node.js to `/opt/yoda-runner` (owned by root);
+     sudo) unless it exists, so the sealing key is not readable by your user, your agent runs or any other runner.
+     `--infra-user` never takes root or you; an existing account must be a system account (uid below `UID_MIN`) with
+     no login shell and its home under `/var/lib`;
    - pairs **as `yoda-infra`**: the runner makes its sealing key first and sends the public half with the code. The
      admin who made the code vouches for it, so core **confirms the key in the same step** (`confirmed_via` `pairing`,
      audited `infra.runner_key.paired`) and puts it in the code's site, or in a new site named after the network of the
      address the runner reaches core from (`10.20.0.0/24`), with that address as the site's `from=` (audited
-     `infra.site.created`). A second runner on the same network gets a site of its own (`10.20.0.0/24 (2)`) unless the
+     `infra.site.created`). A runner that reports no such address gets no new site (a site never starts without
+     `from=`): its key stays pending (`no_address`) until an admin confirms it into a site. A second runner on the same network gets a site of its own (`10.20.0.0/24 (2)`) unless the
      code named a site: a runner never joins a site with credentials without someone choosing it;
    - writes `/etc/systemd/system/yoda-runner-infra.service` (`User=yoda-infra`, `ProtectSystem=strict`,
-     `ProtectHome=yes`, `NoNewPrivileges`, `PrivateTmp`, writes only under its home) and starts it.
+     `ProtectHome=yes`, `NoNewPrivileges`, `PrivateTmp`, no capabilities, `RestrictAddressFamilies`,
+     `RestrictNamespaces`, `SystemCallFilter=@system-service`, `ProtectProc=invisible`, writes only under its home)
+     and starts it.
 
    It prints the key's fingerprint and the site. Comparing it with **Infrastructure → คลังกุญแจเซิร์ฟเวอร์ → ไซต์และ
    รันเนอร์** (marked "confirmed by the pairing code") is optional. Rename the site and check its addresses there.
@@ -2693,9 +2704,11 @@ and an admin to make the code ([design](design/2026-12-21-infra-easy-setup.md), 
 
 Without questions (automation): `install-runner.sh --pair URL CODE --abilities tasks,infra-ssh,infra-apply --yes`
 (`--abilities infra-ssh` alone sets up only the infra runner and installs no coding agent; `--infra-user NAME` another
-user; `--no-service` writes the unit without starting it). `--yes` never adds the infra runner by itself. The infra part
-runs on Linux only: on macOS or WSL the installer stops before changing anything. What the code confirms, and what
-not:
+user; `--no-service` writes the unit without starting it). With a task runner's code, `--yes` never adds the infra
+runner by itself; with an infra runner's code it sets it up, as the admin made the code for that. The infra part runs
+on Linux only: on macOS or WSL it stops before creating the user or the service (with `--abilities infra-ssh`, before
+installing anything). `yoda-runner pair` with an infra code refuses macOS, WSL and root too, and a login account
+unless `--dedicated-user` says it is kept for that runner alone. What the code confirms, and what not:
 
 - Only a code made by an **admin** confirms a key. A code an owner who is not an admin made for their infra runner,
   or a runner without `infra-ssh`, leaves the key **pending** for the manual confirmation below; so does a key the
@@ -2704,9 +2717,14 @@ not:
   are deleted and its credentials listed to rotate, as for any key change. The same key paired with a code naming
   another site stays where it is.
 - Only an admin's code allows an infra runner next to a task runner (E3), once per code; a code whose maker is no
-  longer an admin when it is used adds none.
-- **Upgrades:** run the one-liner again as your user: it upgrades your runner and the copy in `/opt/yoda-runner` and
-  restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
+  longer an admin when it is used adds none. That runner is **owned by the admin who made the code**, not by the task
+  runner's owner, and gets `infra-apply` only when the code allows it (the admin's switch) and the machine asks for
+  it. Only an admin adds or removes `infra`, `infra-ssh` or `infra-apply` on any runner (`PATCH /runners/:id`: 403
+  for its owner otherwise).
+- **Pair again** cancels the runner's older codes, including the infra half of a code whose task half was used: that
+  is how an admin kills a code that was seen.
+- **Upgrades:** run the one-liner again as your user: it upgrades your runner, downloads and checks the copy in
+  `/opt/yoda-runner` again as root (Node.js only when its version changed), and restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
   the `yoda-infra` user does not do this.
 - A site with **two or more runners** still needs `infra.sshPeers` on each (step 5 below); the peer invite is a later
   phase.

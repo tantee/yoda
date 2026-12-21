@@ -32,23 +32,29 @@ export function newPairingCode(): { code: string; hash: string } {
 
 /**
  * Replaces any open pairing of the runner with a new code. Returns the code, shown once. `infra` (an admin's code for
- * a runner that is not itself an infra runner, 1.114.0 E3) lets the same install register one infra runner too;
- * `siteId` is the site an infra runner's key joins (E2). The caller checks who may ask for either.
+ * a runner that is not itself an infra runner, 1.114.0 E3) lets the same install register one infra runner too, and
+ * `infraApply` lets that runner have `infra-apply` (the code's ceiling); `siteId` is the site an infra runner's key
+ * joins (E2). The caller checks who may ask for any of them.
+ *
+ * A new code cancels every older one of the runner that can still pair something: unused, or used by the runner but
+ * with its infra runner not yet registered (Pair again is how an admin kills a code that was seen).
  */
 export async function createPairing(
   db: Db,
   runnerId: string,
   createdBy: string,
   now: Date,
-  opts: { infra?: boolean; siteId?: string | null } = {},
-): Promise<{ code: string; expiresAt: string; infra?: boolean }> {
+  opts: { infra?: boolean; infraApply?: boolean; siteId?: string | null } = {},
+): Promise<{ code: string; expiresAt: string; infra?: boolean; infraApply?: boolean }> {
   const { code, hash } = newPairingCode()
   const expiresAt = new Date(now.getTime() + PAIRING_TTL_MS)
   await db.transaction(async (tx) => {
-    await tx.delete(runnerPairings).where(and(eq(runnerPairings.runnerId, runnerId), isNull(runnerPairings.usedAt)))
-    await tx.insert(runnerPairings).values({ runnerId, codeHash: hash, expiresAt, createdBy, infraAllowed: !!opts.infra, siteId: opts.siteId ?? null })
+    await tx
+      .delete(runnerPairings)
+      .where(and(eq(runnerPairings.runnerId, runnerId), or(isNull(runnerPairings.usedAt), and(eq(runnerPairings.infraAllowed, true), isNull(runnerPairings.infraUsedAt)))))
+    await tx.insert(runnerPairings).values({ runnerId, codeHash: hash, expiresAt, createdBy, infraAllowed: !!opts.infra, infraApply: !!opts.infra && !!opts.infraApply, siteId: opts.siteId ?? null })
   })
-  return { code, expiresAt: expiresAt.toISOString(), ...(opts.infra ? { infra: true } : {}) }
+  return { code, expiresAt: expiresAt.toISOString(), ...(opts.infra ? { infra: true, ...(opts.infraApply ? { infraApply: true } : {}) } : {}) }
 }
 
 /** A code that may still pair something: its own runner (unused), or the infra runner it allows (not yet registered). */
@@ -71,7 +77,7 @@ export async function pairingInfo(db: Db, input: string, now: Date): Promise<Run
   if (!row) return null
   return {
     runner: { name: row.r.name, kind: row.r.kind as RunnerPairingInfo['runner']['kind'], capabilities: row.r.capabilities as RunnerPairingInfo['runner']['capabilities'] },
-    infra: { allowed: row.p.infraAllowed, used: !!row.p.infraUsedAt },
+    infra: { allowed: row.p.infraAllowed, used: !!row.p.infraUsedAt, apply: row.p.infraApply },
     siteName: row.siteName ?? null,
     expiresAt: row.p.expiresAt.toISOString(),
   }
@@ -112,7 +118,10 @@ export const runnerSelf = (r: RunnerRow): RunnerSelf => ({
  *
  * 1.114.0: an infra runner's sealing key sent with the code is confirmed by it (E1, `pairRunnerKey`). With
  * `role: 'infra'` the code registers the infra runner it allows (E3) instead: a new runner of kind `infra` with
- * `infra` and `infra-ssh` (and `infra-apply` when asked), owned like the code's runner, its key confirmed the same way.
+ * `infra` and `infra-ssh`, and `infra-apply` only when the code allows it and the request asks for it. It is owned by
+ * the admin who made the code, not the code's runner's owner: staff who own the task runner could otherwise change
+ * the infra runner (its abilities are admin-only to change anyway, see PATCH /runners/:id). Its key is confirmed the
+ * same way.
  */
 export async function redeemPairing(db: Db, input: string, now: Date, req: RedeemRequest = {}): Promise<Omit<RunnerPaired, 'coreUrl'> | null> {
   const code = normalizeCode(input)
@@ -154,12 +163,12 @@ export async function redeemPairing(db: Db, input: string, now: Date, req: Redee
     const vouchedBy = await maker(tx, pairing.createdBy)
     // Only an admin's code allows an infra runner (checked when it was made); one who is no longer an admin adds none.
     if (!vouchedBy.isAdmin) return null
-    const capabilities = ['infra', 'infra-ssh', ...(req.infra?.apply ? ['infra-apply'] : [])]
-    const name = await freeRunnerName(tx, main.ownerId, req.infra?.name ?? `${main.name}-infra`)
+    const capabilities = ['infra', 'infra-ssh', ...(pairing.infraApply && req.infra?.apply ? ['infra-apply'] : [])]
+    const name = await freeRunnerName(tx, vouchedBy.id, req.infra?.name ?? `${main.name}-infra`)
     const { token, hash, prefix } = newRunnerToken()
     const [runner] = await tx
       .insert(runners)
-      .values({ name, kind: 'infra', ownerId: main.ownerId, accountType: main.accountType, capabilities, mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: vouchedBy.id })
+      .values({ name, kind: 'infra', ownerId: vouchedBy.id, accountType: main.accountType, capabilities, mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: vouchedBy.id })
       .returning()
     await recordRunnerChange(tx, {
       runnerId: runner!.id,

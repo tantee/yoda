@@ -2330,6 +2330,8 @@
       "showTokenHint": "For a server runner configured by hand (YODA_RUNNER_TOKEN): the token is shown once.",
       "pairInfra": "Also server operations over SSH on this machine",
       "pairInfraHint": "The same code may also register an infra runner, as its own OS user on that machine (Linux). The installer asks.",
+      "pairInfraApply": "It may also run approved changes (infra-apply)",
+      "pairInfraApplyHint": "Off: it gets infra and infra-ssh only. On: the installer may also give it infra-apply. Nothing on the machine can get more than this code allows.",
       "pairSite": "Site for the infra runner's key",
       "pairSiteNew": "A new site, named after the runner's network",
       "pairSiteHint": "The key is confirmed by this pairing code. A new site gets the runner's address for from=; rename or edit it later under Infrastructure → Vault."

@@ -24732,6 +24732,13 @@
           "notNull": true,
           "default": false
         },
+        "infra_apply": {
+          "name": "infra_apply",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "infra_used_at": {
           "name": "infra_used_at",
           "type": "timestamp with time zone",

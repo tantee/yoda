@@ -248,7 +248,8 @@ export type PairKeyInput = {
  * hand) vouches for it, so it is confirmed here, in the pairing's transaction, into the code's site, the key's previous
  * site, or a site made from the runner's network. A new key drops every seal of the old one, as a key change does. A
  * key whose code was made by someone who is not an admin, or whose runner lacks `infra-ssh`, is only registered:
- * pending, as when the runner registers it on start.
+ * pending, as when the runner registers it on start. So is one that would need a new site but reports no address it
+ * reaches core from (`no_address`): a site never starts without `from=`.
  */
 export async function pairRunnerKey(tx: Tx, input: PairKeyInput): Promise<RunnerPairedSsh> {
   const fingerprint = await runnerKeyFingerprint(input.publicKey)
@@ -256,9 +257,25 @@ export async function pairRunnerKey(tx: Tx, input: PairKeyInput): Promise<Runner
   const [row] = await tx.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, runner.id)).for('update')
   const changed = !!row && row.publicKey !== input.publicKey
   const rotate = changed ? await dropSealsOf(tx, row.fingerprint) : []
-  const reason = !vouchedBy.isAdmin ? 'not_admin' : !runner.capabilities.includes('infra-ssh') ? 'not_infra_ssh' : null
+  let reason: string | null = !vouchedBy.isAdmin ? 'not_admin' : !runner.capabilities.includes('infra-ssh') ? 'not_infra_ssh' : null
   const route = routeAddress(input.addresses)
-  const seen = { hostname: input.hostname ?? null, route: route?.address ?? null }
+  const hostname = input.hostname?.replace(/[^A-Za-z0-9._-]/g, '') || null
+  const seen = { hostname, route: route?.address ?? null }
+
+  // Where the key would go: the code's site, else (a new key) its previous site, else a new site from its network.
+  let siteId: string | null = null
+  let siteName: string | null = null
+  const alreadyConfirmed = !!row && !changed && row.status === 'confirmed' && !!row.siteId
+  if (!reason && !alreadyConfirmed) {
+    const want = input.siteId ?? (changed ? row.siteId : null)
+    if (want) {
+      const [site] = await tx.select().from(infraSites).where(eq(infraSites.id, want))
+      if (site) [siteId, siteName] = [site.id, site.name]
+    }
+    // A new site's `from=` is the address the runner reaches core from. With none, no site is made: a site without
+    // `from=` would let its generated keys log in from anywhere. The key waits for an admin, who picks the site.
+    if (!siteId && !route) reason = 'no_address'
+  }
 
   if (reason) {
     if (!row) await tx.insert(infraRunnerKeys).values({ runnerId: runner.id, publicKey: input.publicKey, fingerprint })
@@ -290,17 +307,10 @@ export async function pairRunnerKey(tx: Tx, input: PairKeyInput): Promise<Runner
     return { fingerprint, status: 'confirmed', siteId: row.siteId, siteName: site?.name ?? null, siteCreated: false, ...(other ? { reason: 'key_in_other_site' } : {}) }
   }
 
-  let siteId = input.siteId ?? (changed ? row.siteId : null)
-  let siteName: string | null = null
-  if (siteId) {
-    const [site] = await tx.select().from(infraSites).where(eq(infraSites.id, siteId))
-    if (site) siteName = site.name
-    else siteId = null
-  }
   let siteCreated = false
   if (!siteId) {
     const net = route ? networkOf(route) : null
-    siteName = await freeSiteName(tx, net ?? input.hostname?.trim() ?? runner.name)
+    siteName = await freeSiteName(tx, net ?? hostname ?? runner.name)
     const fromAddresses = route ? [route.address] : []
     const [created] = await tx.insert(infraSites).values({ name: siteName, note: `สร้างจากการจับคู่เครื่องรัน ${runner.name}`.slice(0, 500), fromAddresses, createdBy: vouchedBy.id }).returning({ id: infraSites.id })
     siteId = created!.id
