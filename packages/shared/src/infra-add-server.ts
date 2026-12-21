@@ -91,7 +91,16 @@ export type AddServerKey = z.infer<typeof AddServerKey>
 export const AddServerProgress = z.object({
   assetId: uuid,
   bootstrap: z
-    .object({ jobId: uuid, status: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']), outcome: z.string().nullable(), step: z.string().nullable() })
+    .object({
+      jobId: uuid,
+      status: z.enum(['queued', 'running', 'done', 'failed', 'cancelled']),
+      outcome: z.string().nullable(),
+      step: z.string().nullable(),
+      /** Done, but the server's login was changed meanwhile, so `yoda-ops` is not used (re-review of #233, R4). */
+      attached: z.boolean().nullable(),
+      /** An existing `yoda-ops` was reset. */
+      reset: z.boolean(),
+    })
     .nullable(),
   factsJobId: uuid.nullable(),
 })
@@ -101,29 +110,74 @@ export type AddServerProgress = z.infer<typeof AddServerProgress>
 // The fixed scripts (run as root on the server; the runner's own copy, never built by core or a model)
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Root's own record of one run (security review of #233, M3, L2, N2): made fresh each run, removed when it is over. */
+/**
+ * Root's own records of the runs (security review of #233, M3, L2, N2): one folder per run under this one (re-review
+ * R8: named by the bootstrap id, or the snippet's process id), made fresh, removed when the run is over.
+ */
 export const BOOTSTRAP_STATE_DIR = '/var/lib/yoda-ops-setup'
+
+/** A run id: the bootstrap id, or the snippet's own process id. */
+const RUN_ID_CHECK = `case "$run" in '' | *[!A-Za-z0-9-]*) printf '@@fail run@@\\n'; exit 1 ;; esac`
 
 /**
  * Shared by the script and the undo: run a command as `yoda-ops` (never root in its home, whose links it controls),
- * and put back what the run recorded in the state folder. Sets `undone=no` when an account it made is still there.
+ * end everything an existing account had running or scheduled, and put back what the run recorded in its state folder.
+ * Sets `undone=no` when an account it made is still there. Needs `run` set.
  */
 const SETUP_FUNCTIONS = `u=${OPS_USER}
 sd=/etc/sudoers.d
 f=$sd/$u
-S=${BOOTSTRAP_STATE_DIR}
+B=${BOOTSTRAP_STATE_DIR}
+S=$B/$run
 undone=yes
 as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
 home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
+shell_of() { awk -F: -v u="$u" '$1 == u { print $7 }' /etc/passwd; }
 q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
 set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
+set_shell() {
+  usermod -s "$1" "$u" >/dev/null 2>&1 && return 0
+  awk -F: -v OFS=: -v u="$u" -v s="$1" '$1 == u { $7 = s } { print }' /etc/passwd > /etc/passwd.yoda-ops &&
+    cat /etc/passwd.yoda-ops > /etc/passwd && rm -f /etc/passwd.yoda-ops
+}
+# The account's live processes (zombies aside), read from /proc: procps may be missing.
+user_procs() {
+  n=$(id -u "$u" 2>/dev/null) || return 0
+  for p in /proc/[0-9]*; do
+    [ "$(stat -c %u "$p" 2>/dev/null)" = "$n" ] || continue
+    st=$(sed -n 's/^State:[[:space:]]*\\([A-Z]\\).*/\\1/p' "$p/status" 2>/dev/null)
+    [ "$st" = Z ] || [ -z "$st" ] || printf '%s\\n' "\${p#/proc/}"
+  done
+}
+kill_user() {
+  for i in 1 2 3; do
+    l=$(user_procs)
+    [ -n "$l" ] || return 0
+    for p in $l; do kill -KILL "$p" 2>/dev/null; done
+    sleep 1
+  done
+  [ -z "$(user_procs)" ]
+}
+# Everything an existing account could run later (re-review of #233, R1): cron, at, systemd user units and lingering.
+end_schedules() {
+  for d in /var/spool/cron/crontabs /var/spool/cron/tabs /var/spool/cron /etc/crontabs; do
+    [ -d "$d" ] && [ ! -L "$d" ] && rm -f "$d/$u"
+  done
+  if command -v atq >/dev/null 2>&1; then
+    for j in $(atq 2>/dev/null | awk -v u="$u" '$NF == u { print $1 }'); do atrm "$j" 2>/dev/null; done
+    [ -z "$(atq 2>/dev/null | awk -v u="$u" '$NF == u')" ] || return 1
+  fi
+  if command -v loginctl >/dev/null 2>&1; then loginctl disable-linger "$u" >/dev/null 2>&1; fi
+  rm -f "/var/lib/systemd/linger/$u"
+  as_user "cd $hq && rm -rf .config/systemd/user .local/share/systemd/user .config/autostart" </dev/null
+}
 undo() {
   [ -d "$S" ] && [ ! -L "$S" ] || return 0
   if [ -f "$S/sudoers" ]; then cp "$S/sudoers" "$f.tmp" && chmod 440 "$f.tmp" && mv -f "$f.tmp" "$f"
   elif [ -f "$S/sudoers_none" ]; then rm -f "$f"
   fi
   if [ -f "$S/created" ]; then
-    pkill -KILL -u "$u" >/dev/null 2>&1 && sleep 1
+    kill_user
     if [ -f "$S/home_existed" ]; then userdel "$u" >/dev/null 2>&1 || deluser "$u" >/dev/null 2>&1
     else userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1
     fi
@@ -134,28 +188,34 @@ undo() {
     elif [ -f "$S/ak_none" ]; then as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null
     fi
     [ ! -f "$S/pw" ] || set_pw "$(cat "$S/pw")"
+    [ ! -s "$S/shell" ] || set_shell "$(cat "$S/shell")"
   fi
   rm -rf "$S"
+  rmdir "$B" 2>/dev/null
 }`
 
 /**
- * Creates `yoda-ops`, or resets the one that exists (password locked, every other `authorized_keys` line removed;
- * never uid 0), writes its `authorized_keys` with the site key, `restrict` and `from=`, writes or removes
+ * Creates `yoda-ops`, or resets the one that exists (never uid 0): its password locked, every other `authorized_keys`
+ * line removed, its login shell set to `/bin/sh`, its cron and at jobs, systemd user units and lingering removed, and
+ * every process it runs ended (refused, `busy`, when one survives) before any sudo is granted (re-review of #233, R1).
+ * Then it writes `authorized_keys` with the site key, `restrict` and `from=`, writes or removes
  * `/etc/sudoers.d/yoda-ops` for the mode (checked with `visudo -cf`; with no sudo, refuses an account sudo still lets
  * in through another rule), and checks that sshd lets `yoda-ops` in. Root never writes, reads or chowns in the
  * account's home: that is done as the account. What it changes is recorded first in a root-only folder, and any failure
- * puts it all back (the account removed if it made it, the keys file, sudoers and password as they were).
+ * puts back the account's keys, password, shell and sudoers (or removes the account it made). Ended processes and
+ * removed schedules are not brought back.
  *
  * Arguments: mode (none|full), the from list (comma-separated addresses), the public key line, the client address the
- * runner connects from (may be empty), and `keep` when a runner will finish or undo it afterwards (the snippet leaves
- * nothing behind). Prints `@@created yes|no@@`, `@@reset yes@@` for an account that existed, then `@@ok@@` or
- * `@@fail <code>@@`.
+ * runner connects from (may be empty), `keep` when a runner will finish or undo it afterwards (the snippet leaves
+ * nothing behind), and the run id (the bootstrap id; the snippet uses its process id). Prints `@@created yes|no@@`,
+ * `@@reset yes@@` for an account that existed, then `@@ok@@` or `@@fail <code>@@`.
  */
 export const BOOTSTRAP_SCRIPT = `set -u
 umask 077
-PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
+mode=$1 from=$2 key=$3 client=\${4:-} keep=\${5:-} run=\${6:-$$}
+${RUN_ID_CHECK}
 ${SETUP_FUNCTIONS}
-mode=$1 from=$2 key=$3 client=\${4:-} keep=\${5:-}
 fail() { undo; printf '@@fail %s@@\\n' "$1"; exit 1; }
 early() { printf '@@fail %s@@\\n' "$1"; exit 1; }
 case "$mode" in none | full) ;; *) early mode ;; esac
@@ -166,12 +226,13 @@ case "$key" in *[!A-Za-z0-9+/=@._\\ -]*) early key ;; esac
 [ -z "$client" ] || from="$from\${from:+,}$client"
 [ -n "$from" ] || early from
 line="restrict,from=\\"$from\\" $key"
-rm -rf "$S" && mkdir -m 700 "$S" || early state
 existing=no
 if id "$u" >/dev/null 2>&1; then
   existing=yes
   [ "$(id -u "$u")" != 0 ] || early uid_zero
 fi
+{ [ -d "$B" ] && [ ! -L "$B" ]; } || { rm -f "$B" && mkdir -m 700 "$B"; } || early state
+rm -rf "$S" && mkdir -m 700 "$S" || early state
 if [ -f "$f" ]; then cp "$f" "$S/sudoers" || fail state; else : > "$S/sudoers_none"; fi
 if [ "$existing" = no ]; then
   [ ! -e "/home/$u" ] || : > "$S/home_existed"
@@ -197,6 +258,13 @@ else
   : > "$S/ak_none"
 fi
 printf '%s\\n' "$line" | as_user "umask 077; cd $hq && mkdir -p .ssh && chmod 700 .ssh && cat > .ssh/.authorized_keys.yoda && chmod 600 .ssh/.authorized_keys.yoda && mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" || fail authorized_keys
+if [ "$existing" = yes ]; then
+  shell_of > "$S/shell"
+  [ "$(shell_of)" = /bin/sh ] || set_shell /bin/sh || fail shell
+  [ "$(shell_of)" = /bin/sh ] || fail shell
+  end_schedules || fail schedules
+  kill_user || fail busy
+fi
 if [ "$mode" = full ]; then
   command -v visudo >/dev/null 2>&1 || fail no_sudo
   [ -d "$sd" ] || fail no_sudoers_d
@@ -224,20 +292,30 @@ if [ -x "$s" ]; then
     for x in $(id -Gn "$u"); do printf '%s\\n' "$cfg" | sed -n 's/^denygroups //p' | tr ' ' '\\n' | grep -qx "$x" && fail sshd_denygroups; done
   fi
 fi
-[ "$keep" = keep ] || rm -rf "$S"
+[ "$keep" = keep ] || { rm -rf "$S"; rmdir "$B" 2>/dev/null; }
 printf '@@ok@@\\n'
 `
 
-/** After the new login failed: put back what the script recorded. Prints `@@undone@@`, or `@@fail userdel@@` when an account it made could not be removed. */
+/**
+ * After the new login failed: put back what the run recorded. Argument: the run id. Prints `@@undone@@`;
+ * `@@fail userdel@@` when an account it made could not be removed, or `@@fail nostate@@` when the run's record is gone
+ * (another run removed it; re-review of #233, R8).
+ */
 export const BOOTSTRAP_UNDO_SCRIPT = `set -u
-PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
+run=\${1:-}
+${RUN_ID_CHECK}
 ${SETUP_FUNCTIONS}
+if [ ! -d "$S" ] || [ -L "$S" ]; then printf '@@fail nostate@@\\n'; exit 1; fi
 undo
 if [ "$undone" = yes ]; then printf '@@undone@@\\n'; else printf '@@fail userdel@@\\n'; fi
 `
 
-/** After the new login worked: the record of the run is no longer needed. */
-export const BOOTSTRAP_FINISH_SCRIPT = `rm -rf ${BOOTSTRAP_STATE_DIR}; printf '@@finished@@\\n'`
+/** After the new login worked: the record of the run is no longer needed. Argument: the run id. */
+export const BOOTSTRAP_FINISH_SCRIPT = `run=\${1:-}
+${RUN_ID_CHECK}
+rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"; rmdir ${BOOTSTRAP_STATE_DIR} 2>/dev/null; printf '@@finished@@\\n'
+`
 
 /** Quotes `text` for a POSIX shell. */
 export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`

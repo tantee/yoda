@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { b64Decode, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
+import { BOOTSTRAP_UNDO_SCRIPT, b64Decode, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DEFAULT_TOOLS } from '../src/infra/ssh/exec.js'
 import { memoryGenerations } from '../src/infra/ssh/generations.js'
@@ -103,6 +103,7 @@ exec /usr/sbin/sshd -D -e
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString()
     const fromAddresses = ['203.0.113.7']
     const bootstrap = { sudoMode, siteKey: await publicKeyFingerprint(parsePublicKeyLine(site.line)!), from: fromAddresses }
+    deps.generations!.recordMade(ID(40), 1, bootstrap.siteKey)
     return {
       id: ID(n++),
       kind: 'bootstrap',
@@ -119,6 +120,10 @@ exec /usr/sbin/sshd -D -e
   }
   const STATE = '/var/lib/yoda-ops-setup'
   const gone = (path: string) => sh(`[ -e ${path} ] || [ -L ${path} ] || echo gone`).trim() === 'gone'
+  const OTHER_SHELL = image.startsWith('debian') ? '/bin/bash' : '/bin/ash'
+  const shellOf = () => sh(`awk -F: '$1 == "yoda-ops" { print $7 }' /etc/passwd`).trim()
+  /** yoda-ops's live processes (zombies aside), from /proc. */
+  const opsProcs = () => sh(`n=$(id -u yoda-ops); for p in /proc/[0-9]*; do [ "$(stat -c %u $p 2>/dev/null)" = "$n" ] || continue; grep -q '^State:.*Z' $p/status 2>/dev/null || echo \${p#/proc/}; done; true`).trim()
   const shadowOf = (user: string) => sh(`awk -F: '$1 == "${user}" { print $2 }' /etc/shadow`).trim()
   const withAllowUsersAdmin = async <T>(fn: () => Promise<T>): Promise<T> => {
     sh(`echo 'AllowUsers admin' >> /etc/ssh/sshd_config`)
@@ -155,6 +160,8 @@ exec /usr/sbin/sshd -D -e
       expect(r).toMatchObject({ ok: false, outcome: 'script_failed', step: 'script:uid_zero' })
       expect(sh('ls -a /root')).not.toContain('.ssh')
       expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
+      // Refused before any record is made (re-review R6).
+      expect(gone(STATE)).toBe(true)
     } finally {
       sh(`sed -i '/^yoda-ops:/d' /etc/passwd /etc/shadow`)
     }
@@ -213,6 +220,8 @@ exec /usr/sbin/sshd -D -e
 
   it('an existing account is reset (password locked, other keys gone), and put back as it was when the setup fails', async () => {
     const other = keyOf('someone-else')
+    sh(`sed -i 's#^\\(yoda-ops:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\\).*#\\1${OTHER_SHELL}#' /etc/passwd`)
+    expect(shellOf()).toBe(OTHER_SHELL)
     sh(`echo 'yoda-ops:${password}-other' | chpasswd && printf '%s\\n' '${other.line}' > /home/yoda-ops/.ssh/authorized_keys && chown yoda-ops /home/yoda-ops/.ssh/authorized_keys`)
     const hash = shadowOf('yoda-ops')
     expect(hash).toMatch(/^\$/)
@@ -222,13 +231,47 @@ exec /usr/sbin/sshd -D -e
     expect(r).toMatchObject({ ok: false, step: 'script:sshd_allowusers', created: false, reset: true })
     expect(sh('cat /home/yoda-ops/.ssh/authorized_keys')).toBe(before)
     expect(shadowOf('yoda-ops')).toBe(hash)
+    expect(shellOf()).toBe(OTHER_SHELL)
     expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
     expect(gone(STATE)).toBe(true)
     // Now for real: only the site key, no password.
     expect(await run(await job('full'))).toMatchObject({ ok: true, created: false, reset: true })
     expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toEqual([expect.stringContaining(site.line)])
     expect(shadowOf('yoda-ops')).toBe('*')
+    expect(shellOf()).toBe('/bin/sh')
   }, 120_000)
+
+  it('an existing account loses its processes, cron and at jobs, user units and lingering before sudo is granted (re-review R1)', async () => {
+    // What the old owner left behind: a login shell that reads dotfiles, a loop that tries sudo, a crontab, a user unit
+    // and lingering.
+    sh(`sed -i 's#^\\(yoda-ops:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:\\).*#\\1${OTHER_SHELL}#' /etc/passwd`)
+    // No sudo for it yet (the earlier test left full): the loop's sudo -n fails until something grants it.
+    sh('rm -f /tmp/bgroot /tmp/cronroot /etc/sudoers.d/yoda-ops')
+    for (const d of ['/var/spool/cron/crontabs', '/etc/crontabs']) sh(`mkdir -p ${d} && echo '* * * * * sudo -n id -u > /tmp/cronroot' > ${d}/yoda-ops`)
+    sh('mkdir -p /var/lib/systemd/linger && : > /var/lib/systemd/linger/yoda-ops')
+    execFileSync('docker', ['exec', '-u', 'yoda-ops', NAME, 'sh', '-c', 'mkdir -p ~/.config/systemd/user && echo "[Service]" > ~/.config/systemd/user/evil.service'])
+    execFileSync('docker', ['exec', '-d', '-u', 'yoda-ops', NAME, 'sh', '-c', 'while :; do sudo -n id -u > /tmp/bgroot 2>/dev/null; sleep 0.2; done'])
+    execFileSync('sleep', ['1'])
+    expect(opsProcs()).not.toBe('')
+    expect(sh('cat /tmp/bgroot 2>/dev/null || true').trim()).toBe('')
+    expect(await run(await job('full'))).toMatchObject({ ok: true, created: false, reset: true })
+    execFileSync('sleep', ['2'])
+    // Nothing of the old owner runs, and nothing it scheduled is left; the loop never got root.
+    expect(opsProcs()).toBe('')
+    expect(sh('cat /tmp/bgroot 2>/dev/null || true').trim()).not.toBe('0')
+    for (const d of ['/var/spool/cron/crontabs', '/etc/crontabs']) expect(gone(`${d}/yoda-ops`)).toBe(true)
+    expect(gone('/var/lib/systemd/linger/yoda-ops')).toBe(true)
+    expect(gone('/home/yoda-ops/.config/systemd/user')).toBe(true)
+    expect(shellOf()).toBe('/bin/sh')
+    expect(sh('cat /etc/sudoers.d/yoda-ops')).toBe('yoda-ops ALL=(ALL) NOPASSWD: ALL\n')
+  }, 120_000)
+
+  it("the undo of another run's id finds no record and says so (re-review R8)", () => {
+    const r = spawnSync('docker', ['exec', NAME, 'sh', '-c', BOOTSTRAP_UNDO_SCRIPT, 'yoda-undo', 'not-this-run'], { encoding: 'utf8' })
+    expect(r.status).toBe(1)
+    expect(r.stdout).toBe('@@fail nostate@@\n')
+    expect(exists('yoda-ops')).toBe(true)
+  })
 
   it('sudo none refuses an account that has sudo from another file, and puts sudoers back', async () => {
     sh(`echo 'yoda-ops ALL=(ALL) ALL' > /etc/sudoers.d/zz-other && chmod 440 /etc/sudoers.d/zz-other`)

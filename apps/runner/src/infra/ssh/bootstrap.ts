@@ -32,7 +32,8 @@ import { bundleHostProblem, open, reason, type SshJobDeps } from './jobs.js'
  * - the sudo mode, the site key and the `from=` list are the ones sealed with it (what the person chose in the browser);
  * - it goes only to the address, port, user and host key the browser sealed it for (ssh insists on that key);
  * - a bootstrap id is used once on this runner (the generations file remembers it);
- * - the site key is a key this runner can open, and its public half is the one installed;
+ * - the site key is a key this runner made itself (its generations file says so) and can open, and its public half is
+ *   the one installed;
  * - the script is the runner's own copy; nothing from the host or core is run.
  *
  * Only short codes are reported (never the server's output).
@@ -105,6 +106,13 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
   const parsed = parsePublicKeyLine(pub)
   if (!parsed || parsed.type !== 'ssh-ed25519') return fail(job, 'no_login', 'key')
   const siteKey = await publicKeyFingerprint(parsed)
+  // Re-review of #233, R2: only a key this runner made itself (core routes the job to that runner). A key core made,
+  // sealed to this runner under a credential id of its own, is not in the record, whatever the browser sealed.
+  const made = deps.generations?.made(job.key.id)
+  if (!made || made.generation !== job.key.generation || made.fingerprint !== siteKey) {
+    deps.log(`yoda-runner: ssh bootstrap ${job.bootstrapId} refused: the site key ${job.key.id} (${siteKey}) was not made by this runner`)
+    return fail(job, 'site_key_unverified', 'key')
+  }
 
   // One use per bootstrap id on this runner: a core that kept the seals cannot have them used again.
   if ((deps.generations?.seen(job.bootstrapId).generation ?? 0) >= 1) {
@@ -142,9 +150,9 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
   let created: boolean | undefined
   let reset: boolean | undefined
   const codes = () => ({ ...(created === undefined ? {} : { created }), ...(reset ? { reset } : {}) })
-  /** The runner's undo, as root (no arguments: the script reads what it changed from its root-only state). */
+  /** The runner's undo, as root: the run id names the root-only record of what the script changed. */
   const undo = async (sudo: string, stdin: string | undefined): Promise<boolean> => {
-    const u = await first!.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-undo </dev/null`)} ${shQuote(BOOTSTRAP_UNDO_SCRIPT)}`, { stdin, timeoutMs: 60_000 }).catch(() => null)
+    const u = await first!.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-undo "$1" </dev/null`)} ${shQuote(BOOTSTRAP_UNDO_SCRIPT)} ${shQuote(job.bootstrapId)}`, { stdin, timeoutMs: 60_000 }).catch(() => null)
     return !!u && /@@undone@@/.test(u.stdout)
   }
   try {
@@ -166,8 +174,8 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     // The runner's own script, as root. The client address (this runner as the server sees it) joins `from=`.
     // Root's script gets no stdin (review of #233, N1): sudo reads the password, then `</dev/null` for the rest.
     // `keep`: the script leaves its root-only state for the runner's undo or finish below.
-    const inner = `c=\${SSH_CONNECTION%% *}; exec ${sudo}/bin/sh -c 'exec /bin/sh -c "$0" yoda-bootstrap "$@" </dev/null' "$0" "$1" "$2" "$3" "$c" keep`
-    const cmd = `/bin/sh -c ${shQuote(inner)} ${shQuote(BOOTSTRAP_SCRIPT)} ${shQuote(job.sudoMode)} ${shQuote(job.fromAddresses.join(','))} ${shQuote(pub)}`
+    const inner = `c=\${SSH_CONNECTION%% *}; exec ${sudo}/bin/sh -c 'exec /bin/sh -c "$0" yoda-bootstrap "$@" </dev/null' "$0" "$1" "$2" "$3" "$c" keep "$4"`
+    const cmd = `/bin/sh -c ${shQuote(inner)} ${shQuote(BOOTSTRAP_SCRIPT)} ${shQuote(job.sudoMode)} ${shQuote(job.fromAddresses.join(','))} ${shQuote(pub)} ${shQuote(job.bootstrapId)}`
     const r = await first.exec(cmd, { stdin, timeoutMs: 120_000 })
     const madeMark = marker(r.stdout, /@@created (yes|no)@@/)
     if (madeMark) created = madeMark === 'yes'
@@ -194,7 +202,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
       if (!undone) deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: the undo did not finish; check ${OPS_USER} by hand`)
       return { ...fail(job, outcome, undone ? 'check' : 'check:undo_failed'), ...codes() }
     }
-    await first.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-finish </dev/null`)} ${shQuote(BOOTSTRAP_FINISH_SCRIPT)}`, { stdin, timeoutMs: 30_000 }).catch(() => undefined)
+    await first.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-finish "$1" </dev/null`)} ${shQuote(BOOTSTRAP_FINISH_SCRIPT)} ${shQuote(job.bootstrapId)}`, { stdin, timeoutMs: 30_000 }).catch(() => undefined)
     deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: ${OPS_USER} ready (sudo ${job.sudoMode}${reset ? ', existing account reset' : ''})`)
     return { jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', ...codes() }
   } catch (e) {

@@ -5,6 +5,8 @@ import {
   ed25519OpenSshPrivateKey,
   ed25519PublicLine,
   openSeal,
+  parsePublicKeyLine,
+  publicKeyFingerprint,
   runnerKeyFingerprint,
   scrubFacts,
   sealAad,
@@ -285,7 +287,13 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
         const seals = await Promise.all(
           job.recipients.map(async (r) => ({ fingerprint: r.fingerprint, blob: await sealTo(r.publicKey, { kind: 'ssh_key', privateKey: pem }, sealAad(job.credentialId, 'ssh_key', r.fingerprint, job.generation)) })),
         )
-        return { jobId: job.id, kind: 'generate_key', ok: true, publicKey: ed25519PublicLine(pub, job.comment), seals }
+        const publicKey = ed25519PublicLine(pub, job.comment)
+        // Re-review of #233, R2: remember the keys made here; Add server installs only those. The fingerprint is
+        // logged so a person can compare it with what the page shows.
+        const fp = await publicKeyFingerprint(parsePublicKeyLine(publicKey)!)
+        deps.generations?.recordMade(job.credentialId, job.generation, fp)
+        deps.log(`yoda-runner: ssh made key ${job.credentialId} (generation ${job.generation}): ${fp}`)
+        return { jobId: job.id, kind: 'generate_key', ok: true, publicKey, seals }
       } catch (e) {
         return { jobId: job.id, kind: 'generate_key', ok: false, error: reason(e) }
       }

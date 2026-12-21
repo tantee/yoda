@@ -53,6 +53,16 @@ it); everything else keeps working with older runners.
   and `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` (`--base-url` stays fine). Nits: root's
   script gets no stdin, the snippet leaves no state behind, a home that existed before is kept on undo, and the page
   shows a known server's stored settings.
+- **Re-review of #233.** R1: an existing `yoda-ops` also loses its login shell (`/bin/sh`), cron and at jobs, systemd
+  user units, lingering and every running process before sudo is granted (`busy` when one survives); proven in debian
+  and alpine containers. R2: a site key is made only by a runner of 1.115.0 or later, which records it; only that
+  runner takes the bootstrap and installs only a key it made (`site_key_unverified`); the page shows the key's
+  fingerprint and `from=` and asks to compare them when new to the browser or changed. R3: only the first fact run of
+  the Add server run that created a server, by its starter, within two hours, skips the project rule. R4: a bootstrap
+  not attached is shown and audited (`infra.bootstrap.not_attached`), and the page notes a reset. R5:
+  `yoda-runner upgrade` refuses `YODA_RELEASE_PUBKEY` and `YODA_RELEASE_BASE_URL` from the environment unless
+  `--allow-test-hooks`. Nits: no state left by a refused run, `LC_ALL=C`, one root-only record per run (`nostate`),
+  and consent to replace one login does not replace another.
 - **Re-review fixes of 1.114.0.** L6: the installer's infra part refuses `YODA_INFRA_ROOT` and `YODA_NODE_DIST` from
   the environment unless `--allow-test-hooks`. N1: an infra user's home with `.` or `..` in it is refused. N2: a
   re-pairing that keeps a key confirmed reports it with no site (`siteId: null`), and the SSH runner refuses a key

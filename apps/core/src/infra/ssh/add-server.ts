@@ -128,14 +128,30 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   }
 }
 
-/** Whether Add server made this asset (an audit with `created: true`); only then may its first fact run skip the project rule. */
-async function madeByAddServer(db: Conn, assetId: string): Promise<boolean> {
-  const [r] = await db
-    .select({ id: infraOpsAudit.id })
+/** How long a wizard run that created a server may still run its first facts outside the project rule. */
+const WIZARD_RUN_MS = 2 * 3600_000
+
+/**
+ * Whether this is the first fact run of the wizard run that created the asset, asked by the person who started it
+ * (re-review of #233, R3): the latest `infra.add_server.started` for the asset says `created: true`, is by `personId`,
+ * is recent, and no wizard fact run exists for it yet. Anything else follows the project rule.
+ */
+async function ownWizardRun(db: Conn, assetId: string, personId: string | null): Promise<boolean> {
+  if (!personId) return false
+  const [started] = await db
+    .select({ actorId: infraOpsAudit.actorId, at: infraOpsAudit.at, payload: infraOpsAudit.payload })
     .from(infraOpsAudit)
-    .where(and(eq(infraOpsAudit.assetId, assetId), eq(infraOpsAudit.action, 'infra.add_server.started'), sql`${infraOpsAudit.payload}->>'created' = 'true'`))
+    .where(and(eq(infraOpsAudit.assetId, assetId), eq(infraOpsAudit.action, 'infra.add_server.started')))
+    .orderBy(desc(infraOpsAudit.at), desc(infraOpsAudit.id))
     .limit(1)
-  return !!r
+  if (!started || (started.payload as { created?: unknown }).created !== true || started.actorId !== personId) return false
+  if (Date.now() - started.at.getTime() > WIZARD_RUN_MS) return false
+  const [earlier] = await db
+    .select({ id: infraSshJobs.id })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'facts'), sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`, sql`${infraSshJobs.payload}->>'wizard' = 'true'`))
+    .limit(1)
+  return !earlier
 }
 
 /**
@@ -201,11 +217,18 @@ async function siteKey(ctx: WorkCtx, me: Me, siteId: string, mode: WizardSudoMod
         eq(infraCredentials.sudoMode, keySudo(mode)),
         inArray(infraCredentials.status, ['pending', 'active']),
         sql`${infraCredentials.scope}->>'kind' = 'site'`,
+        // Only a key Add server asked for (re-review R2: made by a runner that records it), never another vault key.
+        sql`exists (select 1 from ${infraSshJobs} where ${infraSshJobs.kind} = 'generate_key' and ${infraSshJobs.payload}->>'credentialId' = ${infraCredentials.id}::text and ${infraSshJobs.payload}->>'addServer' = 'true')`,
       ),
     )
     .orderBy(desc(infraCredentials.createdAt))
   if (rows[0]) return rows[0]
   const id = await generateCredential(ctx, me, { siteId, name: keyName(mode), scope: { kind: 'site' }, rotateDays: 365, loginUser: OPS_USER, sudoMode: keySudo(mode), allowAnyAddress: false })
+  // The key's generate job: for a runner that records the keys it makes (1.115.0+; jobs.ts).
+  await ctx.tx
+    .update(infraSshJobs)
+    .set({ payload: sql`${infraSshJobs.payload} || '{"addServer": true}'::jsonb` })
+    .where(and(eq(infraSshJobs.kind, 'generate_key'), eq(infraSshJobs.status, 'queued'), sql`${infraSshJobs.payload}->>'credentialId' = ${id}`))
   const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, id))
   return c!
 }
@@ -257,7 +280,7 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
     siteId: h.siteId,
     requestedBy: me.id,
     assetIds: [assetId],
-    payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replace: !!other },
+    payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replaces: other?.id ?? null },
   })
   await opsAudit(ctx.tx, {
     ...actor(ctx),
@@ -274,12 +297,12 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
 
 /**
  * Attach the site key to the host and queue the first fact run. `wizard` (a vault manager's request may run it without
- * being in the owning project) only for a server Add server made, or one with no login yet (review of #233, M4); any
- * other server follows the usual project rule. `replaced`: the login it had before (the person asked for this).
+ * being in the owning project) only for the first fact run of the wizard run that created the server, for the person
+ * who started it (re-review of #233, R3); every other fact run follows the usual project rule. `replaced`: the login it
+ * had before (the person asked for this).
  */
 async function attachAndCheck(ctx: WorkCtx, assetId: string, credentialId: string, requestedBy: string | null, siteId: string, replaced: { id: string; name: string } | null): Promise<string> {
-  const [h] = await ctx.tx.select({ credentialId: infraSshHosts.credentialId }).from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId))
-  const wizard = !h?.credentialId || (await madeByAddServer(ctx.tx, assetId))
+  const wizard = await ownWizardRun(ctx.tx, assetId, requestedBy)
   await ctx.tx.update(infraSshHosts).set({ credentialId, updatedBy: requestedBy, updatedAt: new Date() }).where(eq(infraSshHosts.assetId, assetId))
   await opsAudit(ctx.tx, {
     ...actor(ctx),
@@ -313,12 +336,24 @@ export async function addServerProgress(db: Conn, me: Me, assetId: string): Prom
   await hostOf(db, assetId)
   const has = sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`
   const [b] = await db.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), has)).orderBy(desc(infraSshJobs.createdAt)).limit(1)
-  const [f] = await db.select({ id: infraSshJobs.id }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'facts'), has, sql`(${infraSshJobs.payload}->>'wizard' = 'true' or ${infraSshJobs.payload}->>'addServer' = 'true')`)).orderBy(desc(infraSshJobs.createdAt)).limit(1)
-  const r = (b?.result ?? {}) as { outcome?: string; step?: string; factsJobId?: string }
+  const [f] = await db.select({ id: infraSshJobs.id, createdAt: infraSshJobs.createdAt }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'facts'), has, sql`(${infraSshJobs.payload}->>'wizard' = 'true' or ${infraSshJobs.payload}->>'addServer' = 'true')`)).orderBy(desc(infraSshJobs.createdAt)).limit(1)
+  const r = (b?.result ?? {}) as { outcome?: string; step?: string; factsJobId?: string | null; attached?: boolean; reset?: boolean }
+  // A finished bootstrap names its own fact run (none when it was not attached: re-review R4), never an older one; a
+  // Check after it (the snippet way) has a newer one.
+  const ownFacts = b && b.status === 'done' && 'factsJobId' in r && !(f && f.createdAt > b.createdAt)
   return {
     assetId,
-    bootstrap: b ? { jobId: b.id, status: b.status as NonNullable<AddServerProgress['bootstrap']>['status'], outcome: r.outcome ?? (b.status === 'failed' || b.status === 'cancelled' ? (b.error ?? 'failed') : null), step: r.step ?? null } : null,
-    factsJobId: r.factsJobId ?? f?.id ?? null,
+    bootstrap: b
+      ? {
+          jobId: b.id,
+          status: b.status as NonNullable<AddServerProgress['bootstrap']>['status'],
+          outcome: r.outcome ?? (b.status === 'failed' || b.status === 'cancelled' ? (b.error ?? 'failed') : null),
+          step: r.step ?? null,
+          attached: typeof r.attached === 'boolean' ? r.attached : null,
+          reset: r.reset === true,
+        }
+      : null,
+    factsJobId: ownFacts ? (r.factsJobId ?? null) : (f?.id ?? null),
   }
 }
 
@@ -343,6 +378,30 @@ export async function dropBootstrap(ctx: WorkCtx, job: JobRow, reason: string): 
 
 type Seal = { fingerprint: string; blob: string }
 
+/** The runner that made a generated key (its latest finished `generate_key` job). */
+export async function siteKeyMaker(db: Conn, credentialId: string): Promise<string | null> {
+  const [g] = await db
+    .select({ runnerId: infraSshJobs.runnerId })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'generate_key'), eq(infraSshJobs.status, 'done'), sql`${infraSshJobs.payload}->>'credentialId' = ${credentialId}`))
+    .orderBy(desc(infraSshJobs.finishedAt))
+    .limit(1)
+  return g?.runnerId ?? null
+}
+
+/**
+ * A site key Add server asked for (its first generate job says so): made, and made again on rotation, only by a
+ * runner that records the keys it makes (re-review R2).
+ */
+export async function isAddServerKey(db: Conn, credentialId: string): Promise<boolean> {
+  const [j] = await db
+    .select({ id: infraSshJobs.id })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'generate_key'), sql`${infraSshJobs.payload}->>'credentialId' = ${credentialId}`, sql`${infraSshJobs.payload}->>'addServer' = 'true'`))
+    .limit(1)
+  return !!j
+}
+
 /** What a runner gets; `later` when another runner (or a newer one, or the key) must come first; `dropped` when it ended here. */
 export async function buildBootstrapJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'dropped'> {
   const p = job.payload as { bootstrapId?: string; loginUser?: string; sudoMode?: WizardSudoMode; credentialId?: string; seals?: Seal[]; sudoSeals?: Seal[]; expiresAt?: string }
@@ -363,6 +422,9 @@ export async function buildBootstrapJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
   const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, p.credentialId))
   if (!c || c.status === 'revoked' || c.siteId !== job.siteId) return drop('no_login')
   if (c.status !== 'active' || !c.publicKey) return 'later'
+  // Re-review of #233, R2: only the runner that made the site key installs it (it checks its own record of the keys it
+  // made); another runner of the site waits.
+  if ((await siteKeyMaker(ctx.tx, c.id)) !== rc.runner.id) return 'later'
   const [keySeal] = await ctx.tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, c.id), eq(infraCredentialSeals.fingerprint, fingerprint)))
   const pw = p.seals.find((s) => s.fingerprint === fingerprint)
   if (!keySeal || !pw) return 'later'
@@ -398,8 +460,18 @@ export async function applyBootstrapReport(ctx: WorkCtx, rc: RunnerCtx, job: Job
   const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, credentialId))
   let factsJobId: string | null = null
   // Another login set on the host since the request is kept unless the person asked to replace one (review of #233, M4).
+  // Re-review R9: the consent was to replace that one login; another set meanwhile is kept too.
   const other = await otherLogin(ctx.tx, assetId, credentialId)
-  const attach = c?.status === 'active' && (!other || job.payload.replace === true)
+  const attach = c?.status === 'active' && (!other || (typeof job.payload.replaces === 'string' && other.id === job.payload.replaces))
   if (attach) factsJobId = await attachAndCheck(ctx, assetId, credentialId, job.requestedBy, job.siteId, other)
+  else {
+    await opsAudit(ctx.tx, {
+      ...base,
+      credentialId,
+      action: 'infra.bootstrap.not_attached',
+      summary: `สร้าง ${OPS_USER} แล้ว แต่ไม่ได้ใช้: บัญชีเข้าเครื่องถูกเปลี่ยนระหว่างรอ`,
+      payload: { current: other?.id ?? null, replaces: job.payload.replaces ?? null },
+    })
+  }
   return { status: 'done', result: { outcome: 'ok', step: input.step ?? null, created: input.created ?? null, reset: input.reset ?? false, attached: attach, factsJobId }, error: null }
 }

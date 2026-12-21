@@ -14,6 +14,7 @@ import {
   type SshJob,
   type SshJobKind,
   type SshJobView,
+  BOOTSTRAP_RUNNER_VERSION,
   olderVersion,
   targetAllowed,
 } from '@yoda/shared'
@@ -28,7 +29,7 @@ import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit }
 import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
-import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap } from './add-server.js'
+import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap, isAddServerKey } from './add-server.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
@@ -243,6 +244,8 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
     case 'generate_key': {
       const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, String(job.payload.credentialId)))
       if (!c || c.status !== 'pending') return 'nothing'
+      // Add server installs a site key only on the runner that made it, which must remember it (re-review of #233, R2).
+      if ((!rc.runner.version || olderVersion(rc.runner.version, BOOTSTRAP_RUNNER_VERSION)) && (await isAddServerKey(ctx.tx, c.id))) return 'later'
       const recipients = (await sealKeys(ctx.tx, job.siteId)).map((k) => ({ fingerprint: k.fingerprint, publicKey: k.publicKey }))
       if (!recipients.length) return 'nothing'
       await ctx.tx.update(infraSshJobs).set({ payload: { ...job.payload, recipients: recipients.map((r) => r.fingerprint) } }).where(eq(infraSshJobs.id, job.id))

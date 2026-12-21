@@ -133,6 +133,39 @@ export function rememberSealedTargets(credentialId: string, targets: readonly Se
   store.setItem(TARGETS_KEY, JSON.stringify(all))
 }
 
+const SITE_KEY_PIN = 'yoda.infra.addServerKeys'
+type SiteKeyRecord = { fingerprint: string; from: string[] }
+const sameFrom = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().join(',') === [...b].sort().join(',')
+
+/**
+ * Re-review of #233, R2: the site key and the `from=` list Add server seals come from core. The runner installs only a
+ * key it made itself; this browser also remembers, per site and sudo mode, the fingerprint and `from=` list it sealed
+ * before. `new` (never sealed here) or `changed` needs the person to compare them (the runner logs the fingerprint of
+ * each key it makes; `from=` is the site's runner addresses) before sealing.
+ */
+export function siteKeyChange(siteId: string, mode: string, now: SiteKeyRecord, store: PinStore | null = pinStore()): 'same' | 'changed' | 'new' {
+  let prev: SiteKeyRecord | undefined
+  try {
+    prev = (JSON.parse(store?.getItem(SITE_KEY_PIN) ?? '{}') as Record<string, SiteKeyRecord>)[`${siteId}/${mode}`]
+  } catch {
+    prev = undefined
+  }
+  if (!prev) return 'new'
+  return prev.fingerprint === now.fingerprint && sameFrom(prev.from, now.from) ? 'same' : 'changed'
+}
+
+export function rememberSiteKey(siteId: string, mode: string, now: SiteKeyRecord, store: PinStore | null = pinStore()): void {
+  if (!store) return
+  let all: Record<string, SiteKeyRecord> = {}
+  try {
+    all = JSON.parse(store.getItem(SITE_KEY_PIN) ?? '{}') as Record<string, SiteKeyRecord>
+  } catch {
+    all = {}
+  }
+  all[`${siteId}/${mode}`] = { fingerprint: now.fingerprint, from: [...now.from] }
+  store.setItem(SITE_KEY_PIN, JSON.stringify(all))
+}
+
 export const CREDENTIAL_ICONS: Record<CredentialKind, string> = { ssh_key: 'mdi-key-variant', password: 'mdi-form-textbox-password', sudo: 'mdi-shield-key-outline' }
 
 /** A job is over: nothing more to poll. */

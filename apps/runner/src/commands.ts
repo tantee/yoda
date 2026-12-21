@@ -269,11 +269,12 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
   if (cmd === 'upgrade') {
     const version = takeOption(rest, '--version')
     const baseUrl = takeOption(rest, '--base-url')
+    const allowTestHooks = takeFlag(rest, '--allow-test-hooks')
     if (rest.length) {
       log(UPGRADE_USAGE)
       return 1
     }
-    return runUpgrade({ version, baseUrl }, { env: io.env, say: log, fetch: io.fetch, current: RUNNER_VERSION, script: io.upgrade?.script, home: io.upgrade?.home, latestUrl: io.upgrade?.latestUrl, runInstaller: io.upgrade?.runInstaller })
+    return runUpgrade({ version, baseUrl, allowTestHooks }, { env: io.env, say: log, fetch: io.fetch, current: RUNNER_VERSION, script: io.upgrade?.script, home: io.upgrade?.home, latestUrl: io.upgrade?.latestUrl, runInstaller: io.upgrade?.runInstaller })
   }
 
   if (cmd === 'service') {

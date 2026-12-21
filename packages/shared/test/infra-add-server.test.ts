@@ -51,7 +51,10 @@ describe('Add server (1.115.0)', () => {
   it('review of #233, M3/L2: the script keeps its state where only root reaches, and works in the home as the account', () => {
     expect(BOOTSTRAP_STATE_DIR).toBe('/var/lib/yoda-ops-setup')
     for (const s of [BOOTSTRAP_SCRIPT, BOOTSTRAP_UNDO_SCRIPT]) {
-      expect(s).toContain(`S=${BOOTSTRAP_STATE_DIR}`)
+      expect(s).toContain(`B=${BOOTSTRAP_STATE_DIR}`)
+      // One record per run (re-review R8), and messages sudo prints in English (R7).
+      expect(s).toContain('S=$B/$run')
+      expect(s).toContain('LC_ALL=C')
       // No root chown, no root write into the account's home.
       expect(s).not.toMatch(/chown/)
       expect(s).not.toMatch(/>>?\s*"?\$h/)
@@ -59,6 +62,12 @@ describe('Add server (1.115.0)', () => {
     expect(BOOTSTRAP_SCRIPT).toContain('early uid_zero')
     expect(BOOTSTRAP_SCRIPT).toContain('fail ssh_link')
     expect(BOOTSTRAP_SCRIPT).toContain('fail sudo_elsewhere')
-    expect(BOOTSTRAP_FINISH_SCRIPT).toContain(`rm -rf ${BOOTSTRAP_STATE_DIR}`)
+    expect(BOOTSTRAP_FINISH_SCRIPT).toContain(`rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"`)
+    // Re-review R1: an existing account's processes and schedules end before sudo is granted.
+    const reset = BOOTSTRAP_SCRIPT.indexOf('kill_user || fail busy')
+    expect(reset).toBeGreaterThan(0)
+    expect(BOOTSTRAP_SCRIPT.indexOf('end_schedules || fail schedules')).toBeLessThan(reset)
+    expect(reset).toBeLessThan(BOOTSTRAP_SCRIPT.indexOf('NOPASSWD: ALL'))
+    expect(BOOTSTRAP_UNDO_SCRIPT).toContain('@@fail nostate@@')
   })
 })

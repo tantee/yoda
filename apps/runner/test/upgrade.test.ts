@@ -83,32 +83,34 @@ function deps(over: Partial<UpgradeDeps> = {}): UpgradeDeps {
     ...over,
   }
 }
+/** The test key comes from the environment: a test machine. */
+const T = { allowTestHooks: true }
 const serve = (base: string, rel: Record<string, Buffer>) => void (files[base] = rel)
 
 describe('yoda-runner upgrade', () => {
   it('finds the latest release, checks the signature and the installer checksum, and runs it with --upgrade', async () => {
     serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
-    expect(await runUpgrade({}, deps())).toBe(0)
+    expect(await runUpgrade(T, deps())).toBe(0)
     expect(calls[0]).toBe('HEAD https://latest.example.invalid')
     expect(ran).toHaveLength(1)
-    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1'])
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1', '--allow-test-hooks'])
     expect(ran[0]!.body).toBe(INSTALLER)
     expect(lines.join('\n')).toContain('warning: YODA_RELEASE_PUBKEY replaces the embedded release key')
   })
 
   it('--version installs that release', async () => {
     serve(`${BASE}1.19.0/`, release(key, '1.19.0'))
-    expect(await runUpgrade({ version: '1.19.0' }, deps())).toBe(0)
-    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.19.0'])
+    expect(await runUpgrade({ ...T, version: '1.19.0' }, deps())).toBe(0)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.19.0', '--allow-test-hooks'])
     expect(calls.some((c) => c.includes('latest'))).toBe(false)
   })
 
   it('does nothing when the latest release is installed (or older)', async () => {
     latest = '1.20.0'
-    expect(await runUpgrade({}, deps())).toBe(0)
+    expect(await runUpgrade(T, deps())).toBe(0)
     expect(lines.join('\n')).toContain('1.20.0 is the latest release, and it is installed')
     latest = '1.19.9'
-    expect(await runUpgrade({}, deps())).toBe(0)
+    expect(await runUpgrade(T, deps())).toBe(0)
     expect(lines.join('\n')).toContain('newer than the latest release')
     expect(ran).toHaveLength(0)
   })
@@ -120,7 +122,7 @@ describe('yoda-runner upgrade', () => {
     ['a changed SHA256SUMS', () => ({ ...release(key, '1.20.1'), SHA256SUMS: Buffer.from(`${sha('#!/bin/sh\nevil\n')}  install-runner.sh\n`) }), /signature check FAILED for SHA256SUMS \(bad signature\)/],
   ])('refuses %s and runs nothing', async (_name, rel, message) => {
     serve(`${BASE}1.20.1/`, rel())
-    expect(await runUpgrade({}, deps())).toBe(1)
+    expect(await runUpgrade(T, deps())).toBe(1)
     expect(lines.join('\n')).toMatch(message)
     expect(ran).toHaveLength(0)
   })
@@ -129,7 +131,7 @@ describe('yoda-runner upgrade', () => {
     const rel = release(key, '1.20.1')
     delete rel['SHA256SUMS.minisig']
     serve(`${BASE}1.20.1/`, rel)
-    expect(await runUpgrade({}, deps())).toBe(1)
+    expect(await runUpgrade(T, deps())).toBe(1)
     expect(lines.join('\n')).toMatch(/download failed: .*SHA256SUMS\.minisig \(HTTP 404\)/)
     expect(ran).toHaveLength(0)
   })
@@ -137,22 +139,35 @@ describe('yoda-runner upgrade', () => {
   it('uses the mirror the runner was installed from, which needs --version', async () => {
     const mirror = 'https://mirror.example.invalid/yoda/{version}/'
     writeFileSync(join(tmp.dir, '.local/lib/yoda-runner/release-base-url'), `${mirror}\n`)
-    expect(await runUpgrade({}, deps())).toBe(1)
+    expect(await runUpgrade(T, deps())).toBe(1)
     expect(lines.join('\n')).toContain('has no "latest": pass --version')
     serve('https://mirror.example.invalid/yoda/1.20.1/', release(key, '1.20.1'))
-    expect(await runUpgrade({ version: '1.20.1' }, deps())).toBe(0)
-    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1', '--base-url', mirror])
+    expect(await runUpgrade({ ...T, version: '1.20.1' }, deps())).toBe(0)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1', '--base-url', mirror, '--allow-test-hooks'])
+  })
+
+  it('refuses YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from the environment without --allow-test-hooks (re-review of #233, R5)', async () => {
+    serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
+    expect(await runUpgrade({ version: '1.20.1' }, deps())).toBe(1)
+    expect(lines.join('\n')).toContain('refusing YODA_RELEASE_PUBKEY from your environment')
+    expect(await runUpgrade({ version: '1.20.1' }, deps({ env: { YODA_RELEASE_PUBKEY: key.pub, YODA_RELEASE_BASE_URL: 'https://evil.example.invalid/' } }))).toBe(1)
+    expect(lines.join('\n')).toContain('refusing YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from your environment')
+    // A base URL from the environment alone is refused too; the --base-url flag is a person's choice.
+    expect(await runUpgrade({ version: '1.20.1' }, deps({ env: { YODA_RELEASE_BASE_URL: 'https://evil.example.invalid/' } }))).toBe(1)
+    expect(lines.join('\n')).toContain('refusing YODA_RELEASE_BASE_URL from your environment')
+    expect(calls).toHaveLength(0)
+    expect(ran).toHaveLength(0)
   })
 
   it('refuses a runner install-runner.sh did not install (the runner image, a checkout)', async () => {
-    expect(await runUpgrade({}, deps({ script: join(tmp.dir, 'dist/cli.js') }))).toBe(1)
+    expect(await runUpgrade(T, deps({ script: join(tmp.dir, 'dist/cli.js') }))).toBe(1)
     expect(lines.join('\n')).toContain('was not installed by install-runner.sh')
     expect(calls).toHaveLength(0)
   })
 
   it('passes on the installer failing', async () => {
     serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
-    expect(await runUpgrade({}, deps({ runInstaller: () => 1 }))).toBe(1)
+    expect(await runUpgrade(T, deps({ runInstaller: () => 1 }))).toBe(1)
     expect(lines.join('\n')).toContain('the upgrade to 1.20.1 failed (exit 1)')
   })
 
@@ -160,9 +175,9 @@ describe('yoda-runner upgrade', () => {
     serve(`${BASE}1.20.1/`, release(key, '1.20.1'))
     let err = ''
     const io = { env: { YODA_RELEASE_PUBKEY: key.pub }, stdout: () => undefined, stderr: (s: string) => void (err += s), fetch: fakeFetch, upgrade: deps() }
-    expect(await runCommand(['upgrade', '--version', '1.20.1'], io)).toBe(0)
-    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1'])
-    expect(await runCommand(['upgrade', '--version', 'latest'], io)).toBe(1)
+    expect(await runCommand(['upgrade', '--allow-test-hooks', '--version', '1.20.1'], io)).toBe(0)
+    expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1', '--allow-test-hooks'])
+    expect(await runCommand(['upgrade', '--allow-test-hooks', '--version', 'latest'], io)).toBe(1)
     expect(err).toContain('not a release version: latest')
     expect(await runCommand(['upgrade', 'now'], io)).toBe(1)
     expect(err).toContain('usage: yoda-runner upgrade')

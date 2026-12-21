@@ -1,13 +1,13 @@
 import { b64uEncode, bootstrapAad, ed25519PublicLine, openSeal, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { infraAssets, infraCredentials, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, people, projectMembers, projects, runners } from '../src/db/schema.js'
 import { addServerKey, addServerProgress, checkAddedServer, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
 import { claimSshJob, reportSshJob } from '../src/infra/ssh/jobs.js'
 import { createAsset } from '../src/infra/service.js'
 import { setSshHost } from '../src/infra/ssh/hosts.js'
-import { confirmRunnerKey, createSite, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
+import { confirmRunnerKey, createSite, generateCredential, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import type { RunnerCtx } from '../src/runners/claims.js'
 import { meFromPerson } from '../src/runners/records.js'
@@ -164,7 +164,11 @@ describe('Add server: the one-time password', () => {
     const seals = await passwordSeals(siteId, bootstrapId, 'ubuntu')
     // The site key comes first (made by any runner): the page seals its fingerprint with the password.
     await expect(as(operator, (ctx) => requestBootstrap(ctx, operator, assetId, { bootstrapId, loginUser: 'ubuntu', sudoMode: 'full', seals, sudoSeals: [], replace: false }))).rejects.toMatchObject({ body: { reason: 'key_pending' } })
-    const key = await siteKeyFor(operator, assetId, 'full', old)
+    // An old runner never makes the site key (it would not remember it: re-review R2); the new one does.
+    expect(await as(operator, (ctx) => addServerKey(ctx, operator, assetId, 'full'))).toMatchObject({ status: 'pending' })
+    expect(await claimSshJob(deps, old)).toBeNull()
+    await generate(r)
+    const key = await as(operator, (ctx) => addServerKey(ctx, operator, assetId, 'full'))
     expect(key).toMatchObject({ status: 'active', fromAddresses: ['10.20.0.15'] })
     expect(key.fingerprint).toMatch(/^SHA256:/)
     await expect(as(ops, (ctx) => requestBootstrap(ctx, ops, assetId, { bootstrapId, loginUser: 'ubuntu', sudoMode: 'full', seals, sudoSeals: [], replace: false }))).rejects.toMatchObject({ statusCode: 403 })
@@ -369,3 +373,104 @@ describe('Add server: review of #233', () => {
     expect(await ask()).toBeTruthy()
   })
 })
+
+describe('Add server: re-review of #233', () => {
+  async function wizardHost(me: Me, siteId: string, r: TestRunner) {
+    const { assetId } = await start(me, siteId, { environment: 'test' })
+    await scan(r)
+    await as(me, (ctx) => trustHostKey(ctx, me, assetId, { fingerprint: FP, compared: false }))
+    await siteKeyFor(me, assetId, 'none', r)
+    return assetId
+  }
+  const factsPayload = async (jobId: string) => (await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId)))[0]!.payload
+
+  it('R3: only the first fact run of the run that created the server, by its starter, skips the project rule', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await wizardHost(admin, siteId, r)
+    // Another manager's Check in that run: the project rule.
+    expect(await factsPayload(await as(operator, (ctx) => checkAddedServer(ctx, operator, assetId, 'none')))).not.toHaveProperty('wizard')
+    // The starter's first: the wizard's; a second one: the project rule.
+    expect(await factsPayload(await as(admin, (ctx) => checkAddedServer(ctx, admin, assetId, 'none')))).toMatchObject({ wizard: true })
+    expect(await factsPayload(await as(admin, (ctx) => checkAddedServer(ctx, admin, assetId, 'none')))).not.toHaveProperty('wizard')
+    // Add server started again on the same server (by anyone) is not the run that created it.
+    await start(operator, siteId, { environment: 'test' })
+    // (Even with the earlier fact runs gone.)
+    await deps.db.delete(infraSshJobs).where(eq(infraSshJobs.kind, 'facts'))
+    expect(await factsPayload(await as(operator, (ctx) => checkAddedServer(ctx, operator, assetId, 'none')))).not.toHaveProperty('wizard')
+  })
+
+  it('R3: a wizard run that is over (hours later) no longer skips the project rule', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await wizardHost(admin, siteId, r)
+    const later = Date.now() + 3 * 3600_000
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => later)
+    try {
+      expect(await factsPayload(await as(admin, (ctx) => checkAddedServer(ctx, admin, assetId, 'none')))).not.toHaveProperty('wizard')
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('R3: a server with no login that the wizard did not create follows the project rule', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const [p] = await deps.db.insert(projects).values({ name: 'Billing' }).returning()
+    const assetId = await as(admin, (ctx) =>
+      createAsset(ctx, admin, { kind: 'host', name: 'billing-db', title: null, environment: 'test', criticality: 'normal', holdsPatientData: false, noAi: false, owners: [], projects: [{ projectId: p!.id, relation: 'owns' }], repos: [], attributes: {}, secretRefs: [], notes: '' }),
+    )
+    await as(admin, (ctx) => setSshHost(ctx, admin, assetId, { siteId, address: ADDRESS, port: 22, credentialId: null }))
+    await start(operator, siteId, { environment: 'test' })
+    await scan(r)
+    await as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: FP, compared: false }))
+    await siteKeyFor(operator, assetId, 'none', r)
+    const jobId = await as(operator, (ctx) => checkAddedServer(ctx, operator, assetId, 'none'))
+    expect(await factsPayload(jobId)).not.toHaveProperty('wizard')
+    const facts = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'facts' }> | null
+    expect(facts?.hosts ?? []).toEqual([])
+  })
+
+  it('R2: Add server never reuses a yoda-ops key made outside it (an older runner may have made that one)', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const manual = await as(admin, (ctx) => generateCredential(ctx, admin, { siteId, name: 'yoda-ops by hand', loginUser: 'yoda-ops', sudoMode: 'nopasswd', scope: { kind: 'site' }, rotateDays: 180, allowAnyAddress: false }))
+    await generate(r)
+    const { assetId } = await start(admin, siteId, { environment: 'test' })
+    const key = await as(admin, (ctx) => addServerKey(ctx, admin, assetId, 'full'))
+    expect(key.credentialId).not.toBe(manual)
+  })
+
+  it('R2: only the runner that made the site key takes the bootstrap', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const maker = await pairedRunner('infra-a', siteId)
+    const other = await pairedRunner('infra-b', siteId)
+    const assetId = await wizardHost(admin, siteId, maker)
+    const b = crypto.randomUUID()
+    const jobId = await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: b, loginUser: 'ubuntu', sudoMode: 'none', seals: await passwordSeals(siteId, b, 'ubuntu'), sudoSeals: [], replace: false }))
+    expect(await claimSshJob(deps, other)).toBeNull()
+    expect(await claimSshJob(deps, maker)).toMatchObject({ id: jobId, kind: 'bootstrap' })
+  })
+
+  it('R4/R9: a bootstrap not attached says so; consent to replace one login does not replace another', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await wizardHost(admin, siteId, r)
+    const full = await siteKeyFor(admin, assetId, 'full', r)
+    // Login X (the full key) is set; the person agrees to replace it.
+    await deps.db.update(infraSshHosts).set({ credentialId: full.credentialId }).where(eq(infraSshHosts.assetId, assetId))
+    const b = crypto.randomUUID()
+    const jobId = await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: b, loginUser: 'ubuntu', sudoMode: 'none', seals: await passwordSeals(siteId, b, 'ubuntu'), sudoSeals: [], replace: true }))
+    // Meanwhile someone sets login Y.
+    const [y] = await deps.db.insert(infraCredentials).values({ ...(await deps.db.select().from(infraCredentials).where(eq(infraCredentials.id, full.credentialId)))[0]!, id: crypto.randomUUID(), name: 'team key' }).returning()
+    await deps.db.update(infraSshHosts).set({ credentialId: y!.id }).where(eq(infraSshHosts.assetId, assetId))
+    const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'bootstrap' }>
+    expect(job.id).toBe(jobId)
+    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false, reset: true })
+    expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)))[0]!.credentialId).toBe(y!.id)
+    expect(await audit('infra.bootstrap.not_attached')).toHaveLength(1)
+    // The page hears it, and gets no older fact run instead.
+    expect(await addServerProgress(deps.db, admin, assetId)).toMatchObject({ bootstrap: { status: 'done', attached: false, reset: true }, factsJobId: null })
+  })
+})
+

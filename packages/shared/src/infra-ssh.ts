@@ -524,6 +524,8 @@ export const BootstrapOutcome = z.enum([
   'new_sudo_failed',
   /** The job's sudo mode, site key or `from=` list is not what was sealed with the password (review of #233, M2). */
   'sealed_mismatch',
+  /** The site key was not made by this runner (re-review of #233, R2): core cannot hand in a key of its own. */
+  'site_key_unverified',
   'failed',
 ])
 export type BootstrapOutcome = z.infer<typeof BootstrapOutcome>

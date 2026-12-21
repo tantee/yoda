@@ -16,13 +16,27 @@ export type GenerationStore = {
   seen: (credentialId: string) => GenerationMark
   /** Records a generation that opened, with the digest of its value; keeps the highest. */
   record: (credentialId: string, generation: number, digest: string) => void
+  /**
+   * Keys this runner made itself (re-review of #233, R2): the fingerprint of each generated key's public half, by
+   * credential and generation. Add server installs only a key found here, so core cannot hand in a key of its own.
+   */
+  made: (credentialId: string) => KeyMade | null
+  recordMade: (credentialId: string, generation: number, fingerprint: string) => void
 }
+
+export type KeyMade = { generation: number; fingerprint: string }
 
 const NONE: GenerationMark = { generation: 0, digest: null }
 
-export function memoryGenerations(initial: Record<string, GenerationMark | number> = {}): GenerationStore {
+export function memoryGenerations(initial: Record<string, GenerationMark | number> = {}, initialMade: Record<string, KeyMade> = {}): GenerationStore {
   const marks = new Map<string, GenerationMark>(Object.entries(initial).map(([id, m]) => [id, typeof m === 'number' ? { generation: m, digest: null } : m]))
+  const made = new Map<string, KeyMade>(Object.entries(initialMade))
   return {
+    made: (id) => made.get(id) ?? null,
+    recordMade: (id, generation, fingerprint) => {
+      const cur = made.get(id)
+      if (!cur || generation >= cur.generation) made.set(id, { generation, fingerprint })
+    },
     seen: (id) => marks.get(id) ?? NONE,
     record: (id, g, digest) => {
       const cur = marks.get(id) ?? NONE
@@ -31,7 +45,7 @@ export function memoryGenerations(initial: Record<string, GenerationMark | numbe
   }
 }
 
-type GenerationsFile = { version: 1; seen: Record<string, number> } | { version: 2; seen: Record<string, GenerationMark> }
+type GenerationsFile = { version: 1; seen: Record<string, number> } | { version: 2; seen: Record<string, GenerationMark>; made?: Record<string, KeyMade> }
 
 /** Kept in a 0600 file next to the sealing key (written whole, through a rename). A 1.101.0 file (numbers only) is read too. */
 export function fileGenerations(path: string): GenerationStore {
@@ -47,21 +61,39 @@ export function fileGenerations(path: string): GenerationStore {
       }
     }
   }
-  const mem = memoryGenerations(initial)
+  const initialMade: Record<string, KeyMade> = {}
+  if (existsSync(path)) {
+    const raw = JSON.parse(readFileSync(path, 'utf8')) as { made?: Record<string, unknown> }
+    for (const [id, m] of Object.entries(raw.made ?? {})) {
+      const { generation, fingerprint } = (m ?? {}) as Partial<KeyMade>
+      if (Number.isInteger(generation) && generation! > 0 && typeof fingerprint === 'string') initialMade[id] = { generation: generation!, fingerprint }
+    }
+  }
+  const mem = memoryGenerations(initial, initialMade)
   const marks: Record<string, GenerationMark> = { ...initial }
+  const made: Record<string, KeyMade> = { ...initialMade }
+  const write = () => {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+    const tmp = `${path}.tmp-${process.pid}`
+    writeFileSync(tmp, JSON.stringify({ version: 2, seen: marks, made } satisfies GenerationsFile), { mode: 0o600 })
+    chmodSync(tmp, 0o600)
+    renameSync(tmp, path)
+  }
   return {
     seen: mem.seen,
+    made: mem.made,
+    recordMade: (id, generation, fingerprint) => {
+      mem.recordMade(id, generation, fingerprint)
+      made[id] = mem.made(id)!
+      write()
+    },
     record: (id, g, digest) => {
       const before = mem.seen(id)
       mem.record(id, g, digest)
       const after = mem.seen(id)
       if (after.generation === before.generation && after.digest === before.digest) return
       marks[id] = after
-      mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-      const tmp = `${path}.tmp-${process.pid}`
-      writeFileSync(tmp, JSON.stringify({ version: 2, seen: marks } satisfies GenerationsFile), { mode: 0o600 })
-      chmodSync(tmp, 0o600)
-      renameSync(tmp, path)
+      write()
     },
   }
 }

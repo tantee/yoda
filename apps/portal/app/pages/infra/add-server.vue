@@ -15,7 +15,7 @@ import {
   type SshJobView,
   type WizardSudoMode,
 } from '@yoda/shared'
-import { SealKeyMismatch, bootstrapSeals, checkSealKeys, rememberRunnerKeys, runnerKeyChanges, shortFingerprint } from '~/utils/infraSsh'
+import { SealKeyMismatch, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, siteKeyChange, runnerKeyChanges, shortFingerprint } from '~/utils/infraSsh'
 
 /**
  * Servers → Add server (1.115.0, design 2026-12-21 §4.4, E6–E9). Admins and infra operators only.
@@ -118,6 +118,10 @@ const keys = ref<SealKey[]>([])
 const keyMismatch = ref<string | null>(null)
 const keyChanges = ref<{ known: boolean; changed: SealKey[] }>({ known: false, changed: [] })
 const keysAck = ref(false)
+// Re-review of #233, R2: the site key and from= come from core; this browser asks to compare them when they are new
+// to it or changed (the runner that made the key logs its fingerprint).
+const siteKeyAck = ref(false)
+const siteKeyState = computed(() => (key.value?.fingerprint && form.siteId ? siteKeyChange(form.siteId, sudoMode.value, { fingerprint: key.value.fingerprint, from: key.value.fromAddresses }) : 'new'))
 const key = ref<AddServerKey | null>(null)
 const copied = ref(false)
 const replace = ref(false)
@@ -137,7 +141,7 @@ const keyReady = computed(() => key.value?.status === 'active' && !!key.value.fi
 /** The server's current login, when it is another one than the site key this would attach (review of #233, M4). */
 const otherLogin = computed(() => (started.value?.credential && started.value.credential.id !== key.value?.credentialId ? started.value.credential : null))
 const canBootstrap = computed(
-  () => keyReady.value && (!otherLogin.value || replace.value) && !!keys.value.length && !keyMismatch.value && (!keyChanges.value.changed.length || keysAck.value) && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!password.value && (!otherSudo.value || !!sudoPassword.value),
+  () => keyReady.value && (siteKeyState.value === 'same' || siteKeyAck.value) && (!otherLogin.value || replace.value) && !!keys.value.length && !keyMismatch.value && (!keyChanges.value.changed.length || keysAck.value) && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!password.value && (!otherSudo.value || !!sudoPassword.value),
 )
 async function bootstrap() {
   if (!canBootstrap.value || !host.value?.hostKey.fingerprint || !key.value?.fingerprint) return
@@ -153,6 +157,7 @@ async function bootstrap() {
     sudoPassword.value = ''
     await api(`/infra/add-server/${started.value!.assetId}/bootstrap`, { method: 'POST', body: { bootstrapId, loginUser: target.user, sudoMode: sudoMode.value, seals, sudoSeals, replace: replace.value } })
     rememberRunnerKeys(form.siteId!, keys.value)
+    rememberSiteKey(form.siteId!, decision.sudoMode, { fingerprint: decision.siteKey, from: decision.from })
     step.value = 4
   })
 }
@@ -163,6 +168,7 @@ async function loadKey() {
 }
 watch([way, sudoMode], () => {
   key.value = null
+  siteKeyAck.value = false
   if (step.value === 3) void loadKey()
 })
 async function copySnippet() {
@@ -189,6 +195,8 @@ async function loadProgress() {
 const finished = computed(() => {
   const b = progress.value?.bootstrap
   if (b && (b.status === 'failed' || b.status === 'cancelled')) return true
+  // Made but not used: the server's login changed while it waited (re-review R4).
+  if (b?.status === 'done' && b.attached === false) return true
   return !!facts.value && (facts.value.status === 'done' || facts.value.status === 'failed' || facts.value.status === 'cancelled')
 })
 
@@ -315,6 +323,20 @@ async function run(fn: () => Promise<unknown>) {
           <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('infra.addServer.passwordNote', { min: BOOTSTRAP_TTL_MINUTES }) }}</v-alert>
           <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.resetNote') }}</p>
           <p v-if="!keyReady" class="text-medium-emphasis mb-2"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
+          <template v-else>
+            <p class="text-caption text-medium-emphasis mb-1">{{ t('infra.addServer.siteKey') }}</p>
+            <p class="mb-1"><code class="fp" data-testid="add-server-site-key">{{ key?.fingerprint }}</code></p>
+            <p class="text-caption mb-2" data-testid="add-server-from">{{ t('infra.addServer.fromList', { from: key?.fromAddresses.join(', ') }) }}</p>
+            <v-checkbox
+              v-if="siteKeyState !== 'same'"
+              v-model="siteKeyAck"
+              density="compact"
+              hide-details
+              class="mb-2"
+              :label="t(siteKeyState === 'changed' ? 'infra.addServer.siteKeyChanged' : 'infra.addServer.siteKeyNew')"
+              data-testid="add-server-site-key-ack"
+            />
+          </template>
           <v-text-field v-model="loginUser" :label="t('infra.addServer.loginUser')" :hint="t('infra.addServer.loginUserHint')" persistent-hint spellcheck="false" autocapitalize="off" class="mb-2" data-testid="add-server-login-user" />
           <v-text-field v-model="password" type="password" autocomplete="new-password" :label="t('infra.addServer.password')" data-testid="add-server-password" />
           <v-checkbox v-model="otherSudo" density="compact" hide-details :label="t('infra.addServer.otherSudo')" />
@@ -367,6 +389,8 @@ async function run(fn: () => Promise<unknown>) {
           {{ t('infra.addServer.bootstrapStatus') }}:
           <v-chip size="small" variant="tonal" :color="progress.bootstrap.status === 'done' ? 'success' : progress.bootstrap.status === 'failed' || progress.bootstrap.status === 'cancelled' ? 'error' : undefined">{{ t(`infra.ssh.jobStatus.${progress.bootstrap.status}`) }}</v-chip>
           <p v-if="progress.bootstrap.outcome && progress.bootstrap.outcome !== 'ok'" class="text-error mt-2" data-testid="add-server-outcome">{{ t(`infra.addServer.outcome.${progress.bootstrap.outcome}`, progress.bootstrap.outcome) }}</p>
+          <v-alert v-if="progress.bootstrap.status === 'done' && progress.bootstrap.attached === false" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="add-server-not-attached">{{ t('infra.addServer.notAttached') }}</v-alert>
+          <p v-if="progress.bootstrap.reset" class="text-caption text-medium-emphasis mt-2" data-testid="add-server-reset">{{ t('infra.addServer.wasReset') }}</p>
         </div>
         <div v-if="facts" class="mb-2">
           {{ t('infra.addServer.factsStatus') }}:

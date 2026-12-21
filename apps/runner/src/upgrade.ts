@@ -22,9 +22,10 @@ export const VERSION_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/
 /** The one-line upgrade the portal shows. */
 export const UPGRADE_COMMAND = 'yoda-runner upgrade'
 
-export const UPGRADE_USAGE = 'usage: yoda-runner upgrade [--version X.Y.Z] [--base-url URL]'
+export const UPGRADE_USAGE = 'usage: yoda-runner upgrade [--version X.Y.Z] [--base-url URL] [--allow-test-hooks]'
 
-export type UpgradeOptions = { version?: string; baseUrl?: string }
+/** `allowTestHooks`: a test machine; YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from the environment count only then. */
+export type UpgradeOptions = { version?: string; baseUrl?: string; allowTestHooks?: boolean }
 export type UpgradeDeps = {
   env: NodeJS.ProcessEnv
   say: (line: string) => void
@@ -113,6 +114,12 @@ export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promi
     return 1
   }
   try {
+    // Re-review of #233, R5 (as install-runner.sh's infra part, L6/L4): what decides the installer this runs, and so
+    // what root may install, is not taken from the environment (a planted ~/.profile) unless this is a test machine.
+    const fromEnv = [env.YODA_RELEASE_PUBKEY ? 'YODA_RELEASE_PUBKEY' : '', env.YODA_RELEASE_BASE_URL && opts.baseUrl === undefined ? 'YODA_RELEASE_BASE_URL' : ''].filter(Boolean)
+    if (fromEnv.length && !opts.allowTestHooks) {
+      throw new UpgradeError(`refusing ${fromEnv.join(' and ')} from your environment (unset them, pass --base-url for a mirror, or --allow-test-hooks on a test machine)`)
+    }
     let baseUrl = opts.baseUrl ?? env.YODA_RELEASE_BASE_URL ?? ''
     if (!baseUrl) {
       try {
@@ -165,7 +172,7 @@ export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promi
     try {
       const path = join(dir, 'install-runner.sh')
       writeFileSync(path, installer, { mode: 0o600 })
-      const args = ['--upgrade', '--version', version, ...(mirror ? ['--base-url', baseUrl] : [])]
+      const args = ['--upgrade', '--version', version, ...(mirror ? ['--base-url', baseUrl] : []), ...(opts.allowTestHooks ? ['--allow-test-hooks'] : [])]
       // It checks the runner's signature and checksum again, and that it starts with this Node.js, before replacing it.
       const code = (deps.runInstaller ?? defaultRunInstaller)(path, args, env)
       if (code !== 0) say(`yoda-runner: the upgrade to ${version} failed (exit ${code}); the runner was left as it was unless it said otherwise`)

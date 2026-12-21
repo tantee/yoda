@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { bootstrapAad, ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { SealKeyMismatch, bootstrapSeals, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
+import { SealKeyMismatch, bootstrapSeals, rememberSiteKey, siteKeyChange, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
 
 /** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
 
@@ -104,5 +104,20 @@ describe('Add server in the browser (1.115.0)', () => {
     await expect(openSeal(seals[0]!.blob, a.privateKey, a.key.publicKey, bootstrapAad(crypto.randomUUID(), 'password', a.key.fingerprint))).rejects.toThrow()
     // A runner key that does not hash to its fingerprint is refused before anything is sealed.
     await expect(bootstrapSeals([{ ...a.key, fingerprint: b.key.fingerprint }], bootstrapId, 'password', pw, target, expiresAt, decision)).rejects.toBeInstanceOf(SealKeyMismatch)
+  })
+})
+
+describe('the Add server site key pin (re-review of #233, R2)', () => {
+  it('asks to compare a site key or from= list this browser has not sealed before, or that changed', () => {
+    const mem = new Map<string, string>()
+    const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) }
+    const now = { fingerprint: 'SHA256:aaaaaaaaaaaa', from: ['10.20.0.15', '10.20.0.16'] }
+    expect(siteKeyChange('s1', 'full', now, store)).toBe('new')
+    rememberSiteKey('s1', 'full', now, store)
+    expect(siteKeyChange('s1', 'full', { ...now, from: ['10.20.0.16', '10.20.0.15'] }, store)).toBe('same')
+    expect(siteKeyChange('s1', 'full', { ...now, fingerprint: 'SHA256:bbbbbbbbbbbb' }, store)).toBe('changed')
+    expect(siteKeyChange('s1', 'full', { ...now, from: ['10.20.0.15', '203.0.113.9'] }, store)).toBe('changed')
+    expect(siteKeyChange('s1', 'none', now, store)).toBe('new')
+    expect(siteKeyChange('s1', 'full', now, null)).toBe('new')
   })
 })

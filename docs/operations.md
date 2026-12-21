@@ -2726,7 +2726,9 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   is how an admin kills a code that was seen.
 - **Upgrades:** run the one-liner again as your user: it upgrades your runner, downloads and checks the copy in
   `/opt/yoda-runner` again as root (Node.js only when its version changed), and restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
-  the `yoda-infra` user does not do this.
+  the `yoda-infra` user does not do this. Neither the installer's infra part nor `yoda-runner upgrade` takes
+  `YODA_RELEASE_PUBKEY` or `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` is given (a test
+  machine); `--base-url` on the command line is fine.
 - A site with **two or more runners** still needs `infra.sshPeers` on each (step 5 below); the peer invite is a later
   phase.
 
@@ -2751,8 +2753,13 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
    **no sudo** (read-only facts as a plain user; E7). The site gets one generated key per mode, scope the whole site
    (**yoda-ops** and **yoda-ops (no sudo)**, made by a runner on first use). Either:
    - **An existing account's password, once (E9).** The account (one that may sudo, or root) and its password, and a
-     different sudo password if sudo asks for one. The page first gets the site key for the mode (a runner makes it
-     on first use: `key_pending` until then). The browser seals the password to every confirmed runner key of the
+     different sudo password if sudo asks for one. The page first gets the site key for the mode (a runner of 1.115.0
+     or later makes it on first use and logs its fingerprint: `key_pending` until then). The page shows the key's
+     fingerprint and the `from=` list; the first time from a browser, or when either changed since, the person ticks
+     that they compared them with the runner's log and the site's runners. Only **the runner that made the key** takes
+     the job, and it installs only a key its own record (the generations file) says it made, under that generation
+     (`site_key_unverified` otherwise), so a key core made cannot be installed. The browser seals the password to every
+     confirmed runner key of the
      site under the bootstrap's own AAD (`ys1|bootstrap|…`, so it never opens as a vault credential, and a runner
      refuses a vault credential carrying an expiry or a bootstrap decision), bound to a random bootstrap id and to
      this server only (address, port, account and the trusted fingerprint), with a 15-minute expiry and **what the
@@ -2764,17 +2771,21 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
      only), and a bootstrap id it has used before (kept with the generations file). It logs in once, checks sudo
      (`sudo -S -k`, the password on stdin), and runs **its own fixed script** as root (shown on the page; never a
      command from core; its stdin is closed): create `yoda-ops` (`useradd -m`, or `adduser -D`; no usable password)
-     or **reset the one that exists** (its password locked, every other `authorized_keys` line removed; one with uid 0
-     is refused, `uid_zero`), write its `authorized_keys` with only the site key, `restrict` and `from=` the site's
+     or **reset the one that exists** (its password locked, every other `authorized_keys` line removed, its login shell
+     set to `/bin/sh`, its cron and at jobs, systemd user units and lingering removed, and every process it runs ended
+     before any sudo is granted, `busy` when one survives; one with uid 0 is refused, `uid_zero`), write its
+     `authorized_keys` with only the site key, `restrict` and `from=` the site's
      runner addresses plus the address the runner connects from (`$SSH_CONNECTION`), write or remove
      `/etc/sudoers.d/yoda-ops` (checked with `visudo -cf`; with no sudo, an account that sudo still lets in through
      another rule is refused, `sudo_elsewhere`), and check `sshd -T` lets `yoda-ops` in (`AllowUsers`, `DenyUsers`,
      `AllowGroups`, `DenyGroups`, public keys). Root never reads, writes or chowns in the account's home (that is done
      as `yoda-ops` with `runuser` or `su`; a linked `~/.ssh` or `authorized_keys` is refused, `ssh_link`). What it
-     changes is recorded first in a root-only folder, `/var/lib/yoda-ops-setup`. The runner then logs in as
+     changes is recorded first in a root-only folder per run, `/var/lib/yoda-ops-setup/<bootstrap id>` (the runner's
+     undo says `nostate` when the record is gone). The runner then logs in as
      `yoda-ops` with the site key (and `sudo -n` for full). Any failure puts everything back from that record (the
      account removed if the script made it, keeping a home that was there before; otherwise the earlier
-     `authorized_keys`, password and sudoers) and reports a code only (`auth_failed`, `sudo_refused`,
+     `authorized_keys`, password, shell and sudoers; ended processes and removed jobs are not brought back) and reports
+     a code only (`auth_failed`, `sudo_refused`,
      `script_failed`, `new_login_failed`, `sealed_mismatch`, …; a step ending in `undo_failed` when the account could
      not be removed: check it by hand); the server's output never leaves the runner. Prefer a
      temporary account you remove afterwards: the password passes through the browser and one runner's memory once.
@@ -2783,10 +2794,11 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
      `authorized_keys` line on its own. Then **Check**. The snippet leaves no state folder behind.
 4. **Check:** the key is attached to the server and a fact run starts. A server that already uses another login keeps
    it unless **Replace its current login** is ticked (`credential_in_use` otherwise; the replaced credential is in
-   `infra.host.access_set`), also when that login was set while a password job waited. The first fact run runs for
-   the admin or infra operator who added it, even outside the server's project, only for a server Add server created
-   or one with no login before; any other server follows the usual project rule. The page follows both and links to
-   the server.
+   `infra.host.access_set`). Consent covers that one login: when another was set while a password job waited, it is
+   kept, `yoda-ops` is not used (`infra.bootstrap.not_attached`), and the page says so. The first fact run skips the
+   project rule only when it is the first fact run of the Add server run that **created** the server, asked by the
+   person who started that run, within two hours; every other fact run follows the usual project rule. The page
+   follows both, notes when an existing `yoda-ops` was reset, and links to the server.
 
 Everything is audited: `infra.add_server.started`, `infra.hostkey.pinned`, `infra.bootstrap.requested` (the account
 name, never the password), `infra.bootstrap.done` (with `reset` for an existing account) or `.failed`,

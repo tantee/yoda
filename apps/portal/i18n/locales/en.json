@@ -6800,7 +6800,8 @@
         "failed": "Something failed; nothing was kept.",
         "timed_out": "The runner did not answer in time.",
         "cancelled": "Cancelled.",
-        "sealed_mismatch": "The job was not what you chose here (sudo, key or runner addresses), so the runner refused it. Try again."
+        "sealed_mismatch": "The job was not what you chose here (sudo, key or runner addresses), so the runner refused it. Try again.",
+        "site_key_unverified": "The runner did not make this site key itself, so it refused to install it. Try again; if it repeats, tell an admin."
       },
       "reason": {
         "no_from_addresses": "This site lists no runner addresses: add them first (Infra → Vault → Sites)",
@@ -6827,7 +6828,13 @@
       "pinnedIntroUnknown": "This key was trusted before. Check that it is still the key on the server.",
       "confirmPinned": "Confirm",
       "replace": "Replace its current login ({name}) with yoda-ops",
-      "resetNote": "If yoda-ops already exists on the server it is reset: its password is locked and its other keys are removed (all put back if the setup fails)."
+      "resetNote": "If yoda-ops already exists on the server it is reset: its password is locked and its other keys are removed (all put back if the setup fails).",
+      "siteKey": "The site key yoda-ops gets (its fingerprint is in the log of the runner that made it):",
+      "fromList": "Usable only from: {from} (the site's runner addresses)",
+      "siteKeyNew": "I compared this fingerprint with the runner's log and these addresses with the site's runners (first time from this browser)",
+      "siteKeyChanged": "The site key or its addresses CHANGED since this browser last used them: I compared them with the runner's log and the site's runners",
+      "notAttached": "yoda-ops was made, but the server's login was changed while this waited, so Yoda does not use it. Replace the login from the server page, or remove yoda-ops from the server.",
+      "wasReset": "yoda-ops already existed: its password was locked, its other keys removed, its jobs and processes ended."
     }
   },
   "fileTemplates": {

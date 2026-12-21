@@ -72,7 +72,7 @@ const PASSWORD = ['once', 'only', 'pw'].join('-')
 const SUDO_PW = ['sudo', 'once', 'pw'].join('-')
 const HOST_KEY = ed25519PublicLine(new Uint8Array(32).fill(3), '').split(' ')[1]!
 
-type Opts = { expiresAt?: string; target?: Partial<{ address: string; port: number; user: string; hostKey: string }>; bootstrapId?: string; keyLine?: string; sudo?: boolean; decision?: Partial<BootstrapDecision> | null; aad?: 'vault' }
+type Opts = { expiresAt?: string; target?: Partial<{ address: string; port: number; user: string; hostKey: string }>; bootstrapId?: string; keyLine?: string; sudo?: boolean; decision?: Partial<BootstrapDecision> | null; aad?: 'vault'; notMadeHere?: boolean }
 
 async function setup(m: Mode, opts: Opts = {}) {
   const { tools, log } = fakeSsh(m)
@@ -87,6 +87,8 @@ async function setup(m: Mode, opts: Opts = {}) {
   const keyLine = opts.keyLine ?? site.line
   const siteKey = await publicKeyFingerprint(parsePublicKeyLine(keyLine)!)
   const bootstrap = opts.decision === null ? {} : { bootstrap: { sudoMode: 'full' as const, siteKey, from: ['10.20.0.15'], ...opts.decision } }
+  // The site key, as if this runner had made it (re-review of #233, R2).
+  if (!opts.notMadeHere) generations.recordMade(ID(40), 1, siteKey)
   const aad = (kind: 'password' | 'sudo') => (opts.aad === 'vault' ? sealAad(ID(30), kind, key.fingerprint, 1) : bootstrapAad(ID(30), kind, key.fingerprint))
   const job: Bootstrap = {
     id: ID(20),
@@ -126,7 +128,32 @@ describe('bootstrap (Add server) on the runner', () => {
     // Review of #233, N1: root's script reads nothing from stdin (sudo took the password); `keep` leaves the state for
     // the runner's own undo or finish.
     expect(args).toContain(`exec /bin/sh -c "$0" yoda-bootstrap "$@" </dev/null`)
-    expect(args).toMatch(/"\$c" keep/)
+    expect(args).toMatch(/"\$c" keep "\$4"/)
+    // The run id names root's record of the run (re-review R8): the bootstrap id, for the script and the finish.
+    expect(args.split(job.bootstrapId).length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('installs only a site key this runner made itself (re-review of #233, R2)', async () => {
+    // Core made a key pair, sealed it to this runner, and the browser sealed its fingerprint: still refused.
+    const s = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' }, { notMadeHere: true })
+    expect(await run(s.deps, s.job)).toMatchObject({ ok: false, outcome: 'site_key_unverified', step: 'key' })
+    expect(() => readFileSync(s.log, 'utf8')).toThrow()
+    expect(s.lines.join('\n')).toContain('was not made by this runner')
+    // Made here, but under another generation (a rotation this runner did not make): refused.
+    const g = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' })
+    expect(await run(g.deps, { ...g.job, key: { ...g.job.key, generation: 2 } })).toMatchObject({ ok: false, outcome: 'site_key_unverified' })
+  })
+
+  it('remembers the keys it generates, and logs their fingerprint', async () => {
+    const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'gen-key.json'))
+    const generations = memoryGenerations()
+    const lines: string[] = []
+    const deps: SshJobDeps = { key, tools: fakeSsh({}).tools, parallel: 1, log: (l) => lines.push(l), generations }
+    const r = (await runSshJob(deps, { id: ID(21), kind: 'generate_key', credentialId: ID(41), generation: 3, comment: 'yoda-ops@dc-a', recipients: [{ fingerprint: key.fingerprint, publicKey: key.publicKey }] })) as Extract<ReportSshJobInput, { kind: 'generate_key' }>
+    expect(r.ok).toBe(true)
+    const fp = await publicKeyFingerprint(parsePublicKeyLine(r.publicKey!)!)
+    expect(generations.made(ID(41))).toEqual({ generation: 3, fingerprint: fp })
+    expect(lines.join('\n')).toContain(fp)
   })
 
   it('reports an existing account that was reset (review of #233, M3)', async () => {
