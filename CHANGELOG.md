@@ -24,6 +24,14 @@ migration.
   Guides: [admin](docs/guides/admin.md#the-unit-that-owns-each-project-108), [staff](docs/guides/staff.md#the-unit-that-owns-a-project-108),
   [ภาษาไทย](docs/guides/staff.th.md).
 
+## 1.113.3 — 2026-12-21
+
+**CI only: the tests run in four parallel shards.** The one `test` job had grown to 33–45 minutes and was cut off at
+its 45-minute limit (main at 1.113.0). Now `test (1/4)` … `test (4/4)` each run a quarter of the test files
+(`vitest run --shard`), each with its own throwaway Postgres, under a 25-minute limit. Every test still runs. The
+typecheck and the bash 3.2 heredoc check moved to their own `typecheck` job. No migration; nothing changes for a
+running Yoda.
+
 ## 1.113.2 — 2026-12-21
 
 **Request triage phase C: the remaining points of its security re-review** (PR #223). No migration; no runner change.
