@@ -21,9 +21,25 @@ export type UnitRef = z.infer<typeof UnitRef>
 export const OrgUnitOption = UnitRef.extend({ parentId: uuid.nullable() })
 export type OrgUnitOption = z.infer<typeof OrgUnitOption>
 
+/**
+ * Why the unit list is what it is (1.113.4): `module_off` = the staff module is off (no unit is read), `no_units` = it
+ * is on but HR keeps no unit yet, `ready` = units are listed. The portal shows the filter either way, with a hint
+ * that says what to do while there is nothing to pick. An older core leaves it out (read as `ready`).
+ */
+export const OrgUnitState = z.enum(['ready', 'module_off', 'no_units'])
+export type OrgUnitState = z.infer<typeof OrgUnitState>
+
 /** `GET /org-units` (staff): every unit, and the reader's own staff unit (null without one). */
-export const OrgUnitList = z.object({ units: z.array(OrgUnitOption), mine: uuid.nullable() })
+export const OrgUnitList = z.object({ units: z.array(OrgUnitOption), mine: uuid.nullable(), state: OrgUnitState.default('ready') })
 export type OrgUnitList = z.infer<typeof OrgUnitList>
+
+/**
+ * `POST /org-units/backfill` (admin, 1.113.4): fills the owning unit of every project without one whose PMs all have an
+ * active staff record in the same open unit (what the 0116 upgrade did once). `filled` projects got a unit (each
+ * recorded on its timeline); `left` still have none (PMs in different units, a PM without a record, no PM).
+ */
+export const OwnerUnitBackfill = z.object({ filled: z.number().int(), left: z.number().int() })
+export type OwnerUnitBackfill = z.infer<typeof OwnerUnitBackfill>
 
 /** `?unit=<id>` on the project list, the directory, the to-do list and the request inbox: that unit and its sub-units. */
 export const UnitFilterQuery = z.object({ unit: uuid.optional() })

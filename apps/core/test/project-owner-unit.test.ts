@@ -277,7 +277,7 @@ describe('the project owning unit', () => {
     const u = await tree()
     await staffIn(admin, u.itDev)
     await staffModule(false)
-    expect((await call(pm, 'GET', '/org-units')).json()).toEqual({ units: [], mine: null })
+    expect((await call(pm, 'GET', '/org-units')).json()).toEqual({ units: [], mine: null, state: 'module_off' })
     expect((await create(admin)).ownerUnitId).toBeNull()
     await staffModule(true)
     expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList).units).toHaveLength(6)
@@ -296,5 +296,47 @@ describe('the project owning unit', () => {
     expect(unitSubtree(chain, 'c0').size).toBe(20_000)
     const wide = [{ id: 'r', parentId: null, code: 'R' }, ...Array.from({ length: 20_000 }, (_, i) => ({ id: `w${i}`, parentId: 'r', code: `W${i}` }))]
     expect(unitSubtree(wide, 'r').size).toBe(20_001)
+  })
+
+  it('says why no unit is listed, offers "set" per row to PMs and admins, and fills from PMs on demand or when the module is switched on (1.113.4)', async () => {
+    // The owner's case: upgraded with the staff module off, so the upgrade filled nothing and the list hid the filter.
+    await staffModule(false)
+    expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList).state).toBe('module_off')
+    await staffModule(true)
+    expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList)).toMatchObject({ units: [], state: 'no_units' })
+    await staffModule(false)
+    const u = await tree()
+    const same = await withMembers()
+    const split = await withMembers({}, [[pm, ['PM']], [dev, ['PM']]])
+    const none = await withMembers({}, [[dev, ['DEV']]])
+    await staffIn(pm, u.itDev)
+    await staffIn(dev, u.lab)
+    // Each row says whether the reader may set its unit: admins and its PMs.
+    const rows = (who: Who) => call(who, 'GET', '/projects').then((r) => r.json() as ProjectListItem[])
+    expect((await rows(admin)).every((r) => r.canManage && r.ownerUnit === null)).toBe(true)
+    expect(Object.fromEntries((await rows(pm)).map((r) => [r.id, r.canManage]))).toEqual({ [same]: true, [split]: true })
+    expect(Object.fromEntries((await rows(dev)).map((r) => [r.id, r.canManage]))).toEqual({ [same]: false, [split]: true, [none]: false })
+
+    // Only admins fill; with the module off nothing is read.
+    expect((await call(pm, 'POST', '/org-units/backfill')).statusCode).toBe(403)
+    expect((await call(admin, 'POST', '/org-units/backfill')).json()).toEqual({ filled: 0, left: 3 })
+    expect(await ownerOf(same)).toBeNull()
+
+    // Switching the module on fills what it can, recorded on the project's timeline.
+    expect((await call(admin, 'PUT', '/admin/staff-module', { enabled: true })).statusCode).toBe(200)
+    expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList).state).toBe('ready')
+    expect(await ownerOf(same)).toBe(u.itDev)
+    expect(await ownerOf(split)).toBeNull()
+    expect(await ownerOf(none)).toBeNull()
+    const ev = await (await testDb()).select().from(events).where(and(eq(events.projectId, same), eq(events.type, 'project.owner_unit_changed')))
+    expect(ev.map((e) => e.payload)).toEqual([{ from: null, to: u.itDev }])
+
+    // Later: HR moves dev into the same unit; the admin's "fill from PMs" picks up the split project, never one already set.
+    await (await testDb()).update(staffProfiles).set({ orgUnitId: u.itDev }).where(eq(staffProfiles.personId, dev.id))
+    await call(admin, 'PATCH', `/projects/${same}`, { ownerUnitId: u.lab })
+    expect((await call(admin, 'POST', '/org-units/backfill')).json()).toEqual({ filled: 1, left: 1 })
+    expect(await ownerOf(split)).toBe(u.itDev)
+    expect(await ownerOf(same)).toBe(u.lab)
+    expect((await call(admin, 'POST', '/org-units/backfill')).json()).toEqual({ filled: 0, left: 1 })
   })
 })

@@ -30,6 +30,7 @@ import { notify } from '../notifications/service.js'
 import { toCsv } from '../timesheet/export.js'
 import { exportCsv, importCsv } from '../staff/csv.js'
 import { runWork } from '../work/context.js'
+import { backfillOwnerUnits } from '../projects/owner-unit.js'
 import { credentialCooling } from '../auth/credential-cooling.js'
 import {
   allProfiles,
@@ -105,10 +106,14 @@ export function staffRoutes(app: FastifyInstance): void {
   app.put('/admin/staff-module', async (request) => {
     requireAdmin(request)
     const { enabled } = StaffModule.parse(request.body)
-    await db().transaction(async (tx) => {
+    await runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
+      const { tx } = ctx
+      const wasOn = await staffModuleOn(tx)
       const values = { staffModule: enabled, updatedBy: request.me.id, updatedAt: sql`now()` }
       await tx.insert(departmentSettings).values({ id: 1, ...values }).onConflictDoUpdate({ target: departmentSettings.id, set: values })
       await audit(tx, { actorId: request.me.id, action: 'module', objectKind: 'module', after: { enabled } })
+      // 1.113.4: switched on, projects without an owning unit get their PMs' unit (the upgrade did it only if it was on).
+      if (enabled && !wasOn) await backfillOwnerUnits(ctx)
     })
     return { enabled }
   })
