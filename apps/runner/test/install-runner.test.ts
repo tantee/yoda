@@ -175,6 +175,120 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
     expect(bad.out).toContain('--no-tool: not a tool tag')
   })
 
+  describe('server operations over SSH (1.114.0): the infra runner as its own OS user', () => {
+    // A stand-in runner that answers pair-info from FAKE_PAIR_INFO and prints how it was called (and as whom).
+    const body = (v = VERSION) =>
+      `#!/usr/bin/env node\nconst a = process.argv.slice(2)\nif (a[0] === 'version') console.log('${v}')\nelse if (a[0] === 'pair-info') console.log(process.env.FAKE_PAIR_INFO || '')\nelse console.log('runner ' + a.join(' ') + ' HOME=' + process.env.HOME + ' CFG=' + (process.env.YODA_RUNNER_CONFIG || ''))\n`
+    const TASK_CODE = 'kind=dev-machine\nmain_kind=tasks\ninfra_allowed=yes'
+    const INFRA_CODE = 'kind=infra\nmain_kind=infra\ninfra_allowed=no'
+    /** A Linux sandbox with sudo, useradd, runuser and systemctl stand-ins that log, and Node.js in a distribution folder. */
+    function linux(pairInfo: string) {
+      const log = join(tmp.dir, `log-${Math.random().toString(36).slice(2)}`)
+      const sb = sandbox({
+        claude: 'echo 2.1.332',
+        sudo: '[ "$1" = -n ] && shift\nexec "$@"',
+        useradd: `echo "useradd $*" >>${log}`,
+        runuser: `echo "runuser $1 $2" >>${log}\nshift 3\nexec "$@"`,
+        systemctl: `echo "systemctl $*" >>${log}`,
+        chown: `echo "chown $*" >>${log}`,
+        getent: 'exit 2',
+        ssh: 'exit 0',
+        'ssh-keyscan': 'exit 0',
+        true: 'exit 0',
+      })
+      // Node.js as nodejs.org ships it, in this home (the installer copies such a folder for the infra user).
+      const dist = join(sb.dir, 'nodedist')
+      mkdirSync(join(dist, 'bin'), { recursive: true })
+      mkdirSync(join(dist, 'include', 'node'), { recursive: true })
+      spawnSync('ln', ['-s', process.execPath, join(dist, 'bin', 'node')])
+      spawnSync('rm', [join(sb.dir, 'bin', 'node')])
+      const root = join(tmp.dir, `root-${Math.random().toString(36).slice(2)}`)
+      const env = { ...sb.env, PATH: `${join(dist, 'bin')}:${sb.env.PATH}`, YODA_UNAME_S: 'Linux', YODA_UNAME_R: '6.8.0-generic', YODA_INFRA_ROOT: root, FAKE_PAIR_INFO: pairInfo }
+      const logged = () => (existsSync(log) ? readFileSync(log, 'utf8') : '')
+      return { ...sb, env, root, logged }
+    }
+    const args = (name: string, ...more: string[]) => ['--yes', '--no-tool', 'browser', '--pair', 'https://yoda.example.invalid', 'ABCD-2345', ...more, '--base-url', base(release(name, { body: body() })), '--version', VERSION]
+
+    it('a code for an infra runner: makes the OS user, pairs as that user, and installs the system service; no task runner', async () => {
+      const m = linux(INFRA_CODE)
+      const r = await run(args(`infra-${Math.random()}`), m.env)
+      expect(r.code, r.out).toBe(0)
+      const home = join(m.root, 'var/lib/yoda-infra')
+      expect(m.logged()).toContain(`useradd --system --user-group --create-home --home-dir ${home} --shell /usr/sbin/nologin yoda-infra`)
+      expect(m.logged()).toContain('runuser -u yoda-infra')
+      expect(r.out).toContain(`runner pair https://yoda.example.invalid ABCD-2345 HOME=${home} CFG=${home}/.config/yoda-runner/config.json`)
+      expect(r.out).not.toMatch(/runner pair [^\n]*--infra/)
+      // The task runner of this user is not paired.
+      expect(r.out).not.toContain(`HOME=${m.dir} `)
+      expect(readFileSync(join(m.root, 'opt/yoda-runner/yoda-runner.mjs'), 'utf8')).toContain('pair-info')
+      expect(existsSync(join(m.root, 'opt/yoda-runner/node/bin/node'))).toBe(true)
+      const unit = readFileSync(join(m.root, 'etc/systemd/system/yoda-runner-infra.service'), 'utf8')
+      expect(unit).toContain('User=yoda-infra')
+      expect(unit).toContain(`ExecStart=${join(m.root, 'opt/yoda-runner/node/bin/node')} ${join(m.root, 'opt/yoda-runner')}/yoda-runner.mjs start`)
+      expect(unit).toMatch(/ProtectSystem=strict\nReadWritePaths=.*\nProtectHome=yes/)
+      expect(unit).toContain('NoNewPrivileges=yes')
+      expect(m.logged()).toContain('systemctl enable --now yoda-runner-infra.service')
+      expect(m.logged()).toContain(`chown yoda-infra:yoda-infra ${home}`)
+      expect(r.out).toContain('the infra runner runs as a system service')
+    })
+
+    it('a task runner code that allows one: --abilities tasks,infra-ssh,infra-apply pairs both, each as its own user', async () => {
+      const m = linux(TASK_CODE)
+      const r = await run(args(`both-${Math.random()}`, '--abilities', 'tasks,infra-ssh,infra-apply', '--no-service'), m.env)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('runner pair https://yoda.example.invalid ABCD-2345 --yes --no-tool browser HOME=')
+      expect(r.out).toMatch(/runner pair https:\/\/yoda\.example\.invalid ABCD-2345 --infra --apply HOME=.*var\/lib\/yoda-infra/)
+      expect(r.out).toContain('the system service is written')
+      expect(m.logged()).not.toContain('systemctl enable')
+    })
+
+    it('--yes alone never adds the infra runner; --abilities infra-ssh only, without tasks, installs no agent CLI', async () => {
+      const m = linux(TASK_CODE)
+      const r = await run(args(`yes-${Math.random()}`, '--no-service'), m.env)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).not.toContain('--infra')
+      expect(m.logged()).toBe('')
+      const only = linux(TASK_CODE)
+      spawnSync('rm', [join(only.dir, 'bin', 'claude')])
+      const o = await run(args(`only-${Math.random()}`, '--abilities', 'infra-ssh', '--no-service'), only.env)
+      expect(o.code, o.out).toBe(0)
+      expect(o.out).not.toContain('claude: not found')
+      expect(o.out).toMatch(/runner pair [^\n]*--infra HOME=/)
+      expect(o.out).not.toContain('--no-tool browser HOME=')
+    })
+
+    it('refuses infra-ssh when the code does not allow it, on macOS and WSL, and an unknown ability', async () => {
+      const no = linux('kind=dev-machine\nmain_kind=tasks\ninfra_allowed=no')
+      const r = await run(args(`no-${Math.random()}`, '--abilities', 'tasks,infra-ssh'), no.env)
+      expect(r.code).toBe(1)
+      expect(r.out).toContain('the pairing code does not allow an infra runner')
+      expect(existsSync(join(no.root, 'opt'))).toBe(false)
+      const mac = linux(INFRA_CODE)
+      const d = await run(args(`mac-${Math.random()}`), { ...mac.env, YODA_UNAME_S: 'Darwin' })
+      expect(d.code).toBe(1)
+      expect(d.out).toContain('server operations over SSH run on Linux only')
+      const wsl = linux(INFRA_CODE)
+      const w = await run(args(`wsl-${Math.random()}`), { ...wsl.env, YODA_UNAME_R: '5.15.153.1-microsoft-standard-WSL2' })
+      expect(w.code).toBe(1)
+      expect(wsl.logged()).toBe('')
+      const bad = await run(['--abilities', 'tasks,root', '--version', VERSION], wsl.env)
+      expect(bad.code).toBe(1)
+      expect(bad.out).toContain('--abilities: tasks, infra-ssh or infra-apply, not: root')
+    })
+
+    it('a rerun upgrades the infra runner copy and restarts its service, also with no task runner configured', async () => {
+      const m = linux(INFRA_CODE)
+      expect((await run(args(`first-${Math.random()}`), m.env)).code).toBe(0)
+      const r = await run(['--base-url', base(release(`up-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })), '--version', '9.8.8'], m.env)
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain('upgrading in place')
+      expect(readFileSync(join(m.root, 'opt/yoda-runner/yoda-runner.mjs'), 'utf8'), r.out).toContain("'9.8.8'")
+      expect(m.logged()).toContain('systemctl restart yoda-runner-infra.service')
+      expect(r.out).toContain('the infra runner (yoda-runner-infra) was upgraded and restarted')
+      expect(r.out).not.toContain('runner doctor')
+    })
+  })
+
   describe('a rerun on a configured runner upgrades in place', () => {
     const OLD = '9.8.6'
     /** A sandbox with OLD installed and a config with one instance. */

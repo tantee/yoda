@@ -22,6 +22,14 @@
 #    enabled. An upgrade only looks (tools detect --quick: no download, no container run). A tag set by hand is never
 #    removed; --no-tool TAG (repeatable) opts out of one for good.
 #
+# 6. (1.114.0) Server operations over SSH, on Linux: with a pairing code that is for an infra runner, or that also
+#    allows one (an admin ticks it when making the code; the installer asks, or --abilities infra-ssh), it creates a
+#    separate OS user (yoda-infra; --infra-user), copies the runner and its Node.js to /opt/yoda-runner (root's),
+#    pairs the infra runner as that user (its SSH sealing key made first and confirmed by the code; core puts it in a
+#    site named after this network) and installs a system service, yoda-runner-infra, running as that user. The
+#    sealing key opens the site's credentials, so no other runner, agent or shell work shares that user. macOS and WSL:
+#    refused (use a Linux machine or VM in the servers' network).
+#
 # Run again to upgrade in place: with a config that has an instance (~/.config/yoda-runner/config.json, or
 # YODA_RUNNER_CONFIG), it verifies and installs the new version only. No setup, no pairing and no questions about the
 # service or the agent CLI. The config is kept, a background service that is installed is restarted, and it prints
@@ -31,8 +39,9 @@
 #
 # Env (the options win): YODA_VERSION, YODA_RELEASE_BASE_URL, YODA_RELEASE_PUBKEY (a minisign public key replacing
 # the embedded one; tests and key rotation only). For tests: YODA_TTY (the terminal questions are read from,
-# /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M (uname -s / -m),
-# YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL.
+# /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M / YODA_UNAME_R (uname -s /
+# -m / -r), YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL, YODA_INFRA_ROOT (a directory the infra
+# runner's /opt, /var/lib and /etc/systemd paths are under).
 # POSIX sh; run it as the user the runner works as (not root: the config, the agent's login and the service are
 # per user). sudo only for what it asked about.
 set -eu
@@ -75,6 +84,11 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --no-service        do not offer the background service
   --no-tool TAG       never enable this tool tag (browser, office, python, node); repeatable. Setup and upgrade
                       detect the tags this machine can do and enable them (yoda-runner tools lists them)
+  --abilities LIST    what this machine does, instead of asking: tasks (code, tests, agent), infra-ssh (server
+                      operations over SSH, as its own OS user; Linux), infra-apply (it also runs approved infra
+                      changes), comma-separated. Without it: tasks, or what an infra runner's code is for; --yes never
+                      adds infra-ssh
+  --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing)
   --check             only report what is missing, install nothing
 EOF
   exit "${1:-0}"
@@ -94,6 +108,23 @@ ask() {
   IFS= read -r answer <"$tty" || :
   case "$answer" in [Yy] | [Yy][Ee][Ss]) return 0 ;; esac
   return 1
+}
+# A yes/no question that --yes never answers yes (what would create an OS user or a service unasked).
+ask_explicit() {
+  tty_ok || return 1
+  [ "$assume_yes" = no ] || return 1
+  printf 'install-runner: %s [y/N] ' "$1" >>"$tty"
+  answer=''
+  IFS= read -r answer <"$tty" || :
+  case "$answer" in [Yy] | [Yy][Ee][Ss]) return 0 ;; esac
+  return 1
+}
+# A line of text from the terminal, without spaces (empty: none).
+ask_text() {
+  printf 'install-runner: %s: ' "$1" >>"$tty"
+  answer=''
+  IFS= read -r answer <"$tty" || :
+  printf '%s' "$answer" | tr -d '[:space:]'
 }
 is_root() { [ "$(id -u)" = 0 ]; }
 as_root() {
@@ -365,6 +396,8 @@ finish_upgrade() {
   elif [ -n "$previous" ] && "$node" -e "$OLDER" "$installed" "$previous" 2>/dev/null; then say "downgraded yoda-runner $previous → $installed"
   else say "upgraded yoda-runner ${previous:-(unknown)} → $installed"
   fi
+  upgrade_infra
+  configured || return 0
   detect_tools
   if service_installed; then
     if "$wrapper" service restart </dev/null; then say 'the background service was restarted'
@@ -399,12 +432,197 @@ detect_tools() {
   fi
 }
 
+# --- server operations over SSH (1.114.0) -------------------------------------------------------------------------
+# What the pairing code is for (yoda-runner pair-info; a runner before 1.114.0 or a core that cannot say: unknown).
+read_code() {
+  code_kind='' code_infra=no
+  [ -n "$pair_url" ] || return 0
+  info=$("$wrapper" pair-info "$pair_url" "$pair_code" </dev/null 2>/dev/null) || info=''
+  code_kind=$(printf '%s\n' "$info" | sed -n 's/^main_kind=//p' | head -n 1)
+  code_infra=$(printf '%s\n' "$info" | sed -n 's/^infra_allowed=//p' | head -n 1)
+  [ -n "$code_infra" ] || code_infra=no
+}
+has_ability() {
+  case ",$abilities," in *",$1,"*) return 0 ;; esac
+  return 1
+}
+# Decides want_tasks, want_infra (with infra_role: main for an infra runner's code, infra for the one a task runner's
+# code allows) and want_apply, from --abilities, the code and the answers.
+plan_abilities() {
+  want_tasks=yes want_infra=no want_apply=no infra_role=''
+  read_code
+  if [ "$code_kind" = infra ]; then
+    ! has_ability tasks || die 'this pairing code is for an infra runner: a task runner on this machine needs its own code'
+    want_tasks=no want_infra=yes infra_role=main
+    return 0
+  fi
+  if [ -n "$abilities" ]; then
+    has_ability tasks || want_tasks=no
+    if has_ability infra-ssh || has_ability infra-apply; then
+      [ -n "$pair_url" ] || die '--abilities infra-ssh needs --pair URL CODE (a code that allows an infra runner)'
+      [ "$code_infra" = yes ] || die 'the pairing code does not allow an infra runner: an admin ticks "also server operations over SSH" when making it (Runners → Add runner)'
+      want_infra=yes infra_role=infra
+      ! has_ability infra-apply || want_apply=yes
+    fi
+    [ "$want_tasks" = yes ] || [ "$want_infra" = yes ] || die '--abilities: nothing to set up'
+    return 0
+  fi
+  [ "$code_infra" = yes ] || return 0
+  say "this code also allows a runner for server operations over SSH (infra) on this machine, as its own OS user ($infra_user)"
+  if ask_explicit 'set up server operations over SSH here too (a separate OS user and a system service; Linux, sudo)?'; then
+    want_infra=yes infra_role=infra
+    ! ask_explicit 'may it also run approved infra changes (infra-apply)?' || want_apply=yes
+    ask_explicit 'and work on tasks (code, tests, agent) as you, too?' || want_tasks=no
+  fi
+}
+infra_platform_ok() {
+  [ "$uname_s" = Linux ] || return 1
+  case "$uname_r" in *[Mm]icrosoft* | *WSL*) return 1 ;; esac
+  return 0
+}
+NOT_LINUX="server operations over SSH run on Linux only (not macOS or WSL): install the infra runner on a Linux machine or VM in the servers' network"
+infra_paths() {
+  infra_dir="$infra_root/opt/yoda-runner"
+  infra_unit="$infra_root/etc/systemd/system/yoda-runner-infra.service"
+  infra_home="$infra_root/var/lib/$infra_user"
+}
+# The runner and a Node.js the infra user can run, in /opt/yoda-runner (root's). A Node.js under this user's home is
+# copied there: the infra user cannot read this home.
+copy_runtime() {
+  as_root mkdir -p "$infra_dir"
+  [ -n "$infra_node" ] || infra_node=$node
+  case "$node" in
+    "$HOME"/*)
+      node_root=$(dirname "$(dirname "$node")")
+      # Only a Node.js distribution folder (nodejs.org's, nvm's), never a folder of this home that merely holds a node.
+      [ "$node_root" != "$HOME" ] && [ -d "$node_root/include/node" ] ||
+        die "Node.js ($node) is under your home but not in a Node.js folder the infra user can be given: install Node.js $NODE_MIN+ system-wide"
+      as_root rm -rf "$infra_dir/node.new"
+      as_root cp -R "$node_root" "$infra_dir/node.new"
+      as_root rm -rf "$infra_dir/node"
+      as_root mv "$infra_dir/node.new" "$infra_dir/node"
+      infra_node="$infra_dir/node/bin/node"
+      ;;
+  esac
+  as_root cp "$lib/yoda-runner.mjs" "$infra_dir/yoda-runner.mjs.new"
+  as_root chmod 0644 "$infra_dir/yoda-runner.mjs.new"
+  as_root mv "$infra_dir/yoda-runner.mjs.new" "$infra_dir/yoda-runner.mjs"
+  printf '%s\n' "$infra_node" >"$tmp/node-path"
+  as_root cp "$tmp/node-path" "$infra_dir/node-path"
+  as_root chmod 0644 "$infra_dir/node-path"
+  as_root chown -R 0:0 "$infra_dir"
+}
+write_unit() {
+  # Other users' homes stay out of reach; a home under /home or /root (an existing user) is bound back in.
+  case "${infra_home#"$infra_root"}" in
+    /home/* | /root | /root/*) protect_home="ProtectHome=tmpfs
+BindPaths=$infra_home" ;;
+    *) protect_home='ProtectHome=yes' ;;
+  esac
+  cat >"$tmp/unit" <<UNIT
+# Written by install-runner.sh: the Yoda infra runner (server operations over SSH) as its own OS user.
+[Unit]
+Description=Yoda infra runner (server operations over SSH)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=$infra_user
+Group=$infra_user
+Environment=HOME=$infra_home
+WorkingDirectory=$infra_home
+ExecStart=$infra_node $infra_dir/yoda-runner.mjs start
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=1 2
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=$infra_home
+$protect_home
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  as_root mkdir -p "$(dirname "$infra_unit")"
+  as_root cp "$tmp/unit" "$infra_unit"
+  as_root chmod 0644 "$infra_unit"
+}
+install_infra() {
+  infra_platform_ok || die "$NOT_LINUX"
+  infra_paths
+  { have ssh && have ssh-keyscan; } || say 'warning: openssh-client (ssh, ssh-keyscan) is missing: install it before server operations run'
+  have runuser || die 'runuser (util-linux) is needed to pair the infra runner as its own user'
+  ask "create the OS user $infra_user (if missing) and the system service yoda-runner-infra for the infra runner (sudo)?" 'or leave infra-ssh out of --abilities' ||
+    die 'the infra runner needs its own OS user: nothing was set up for it'
+  if ! id -u "$infra_user" >/dev/null 2>&1; then
+    as_root useradd --system --user-group --create-home --home-dir "$infra_home" --shell /usr/sbin/nologin "$infra_user" ||
+      die "could not create the user $infra_user"
+    say "created the OS user $infra_user (home $infra_home, no login shell, no sudo)"
+  else
+    h=$(getent passwd "$infra_user" 2>/dev/null | cut -d: -f6) || h=''
+    [ -z "$h" ] || infra_home="$infra_root$h"
+    say "the OS user $infra_user exists (home $infra_home)"
+  fi
+  as_root mkdir -p "$infra_home"
+  as_root chown "$infra_user:$infra_user" "$infra_home"
+  as_root chmod 0700 "$infra_home"
+  infra_node=''
+  copy_runtime
+  set -- pair "$pair_url" "$pair_code"
+  [ "$infra_role" != infra ] || set -- "$@" --infra
+  [ "$want_apply" = no ] || set -- "$@" --apply
+  say "pairing the infra runner as $infra_user (its SSH sealing key is made first; the pairing code confirms it)"
+  as_root runuser -u "$infra_user" -- env HOME="$infra_home" YODA_RUNNER_CONFIG="$infra_home/.config/yoda-runner/config.json" \
+    "$infra_node" "$infra_dir/yoda-runner.mjs" "$@" </dev/null ||
+    die 'pairing the infra runner failed (run this again with a new code)'
+  write_unit
+  if [ "$service" = no ]; then
+    say "the system service is written ($infra_unit), not started: sudo systemctl enable --now yoda-runner-infra"
+    return 0
+  fi
+  { as_root systemctl daemon-reload && as_root systemctl enable --now yoda-runner-infra.service; } ||
+    die 'the system service did not start: sudo systemctl status yoda-runner-infra'
+  say 'the infra runner runs as a system service: sudo systemctl status yoda-runner-infra, sudo journalctl -u yoda-runner-infra'
+}
+infra_installed() {
+  infra_paths
+  [ -f "$infra_dir/yoda-runner.mjs" ]
+}
+# An upgrade also replaces the infra runner's copy and restarts its service, when sudo needs no password, or on a
+# terminal unless --upgrade (which asks nothing).
+upgrade_infra() {
+  infra_installed || return 0
+  if ! is_root && ! { have sudo && sudo -n true 2>/dev/null; } && { [ "$upgrade_only" = yes ] || ! tty_ok; }; then
+    say "the infra runner in $infra_dir was not upgraded (it needs sudo): run install-runner.sh on a terminal"
+    return 0
+  fi
+  infra_node=$(cat "$infra_dir/node-path" 2>/dev/null) || infra_node=''
+  copy_runtime
+  if [ -f "$infra_unit" ] && as_root systemctl restart yoda-runner-infra.service; then
+    say 'the infra runner (yoda-runner-infra) was upgraded and restarted'
+  else
+    say 'the infra runner was upgraded; restart it: sudo systemctl restart yoda-runner-infra'
+  fi
+}
+
 main() {
   constants
   tty=${YODA_TTY-/dev/tty}
   os_release=${YODA_OS_RELEASE:-/etc/os-release}
   uname_s=${YODA_UNAME_S:-$(uname -s)}
   uname_m=${YODA_UNAME_M:-$(uname -m)}
+  uname_r=${YODA_UNAME_R:-$(uname -r 2>/dev/null || :)}
+  infra_root=${YODA_INFRA_ROOT:-}
   node_dist=${YODA_NODE_DIST:-$NODE_DIST}
   latest_url=${YODA_LATEST_URL:-$LATEST_URL}
   lib="$HOME/.local/lib/yoda-runner"
@@ -414,7 +632,7 @@ main() {
   [ -z "$base_url" ] || base_given=yes
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
-  upgrade=no upgrade_only=no no_tools=''
+  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -432,6 +650,20 @@ main() {
         no_tools="$no_tools --no-tool $2"
         shift
         ;;
+      --abilities)
+        [ $# -ge 2 ] || usage 2
+        abilities=$(printf '%s' "$2" | tr -d '[:space:]')
+        for a in $(printf '%s' "$abilities" | tr ',' ' '); do
+          case "$a" in tasks | infra-ssh | infra-apply) ;; *) die "--abilities: tasks, infra-ssh or infra-apply, not: $a" ;; esac
+        done
+        shift
+        ;;
+      --infra-user)
+        [ $# -ge 2 ] || usage 2
+        printf '%s\n' "$2" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$' || die "--infra-user: not a user name: $2"
+        infra_user=$2
+        shift
+        ;;
       --check) check_only=yes ;;
       -h | --help) usage 0 ;;
       *) say "unknown option: $1"; usage 2 ;;
@@ -439,6 +671,8 @@ main() {
     shift
   done
   case "$executor" in '' | claude | codex | none) ;; *) die "--executor: claude, codex or none" ;; esac
+  # Only server operations here: no coding agent to install.
+  if [ -n "$abilities" ] && ! has_ability tasks && [ -z "$executor" ]; then executor=none; fi
   if [ -z "$executor" ]; then
     if have claude; then executor=claude; elif have codex; then executor=codex; else executor=claude; fi
   fi
@@ -453,11 +687,15 @@ main() {
   # A rerun on a configured runner is an upgrade (unless --pair or --setup asks for setup again).
   node_found=''
   find_node
-  if [ "$check_only" = no ] && [ -z "$pair_url" ] && [ "$setup_given" = no ] && configured; then upgrade=yes; fi
+  if [ "$check_only" = no ] && [ -z "$pair_url" ] && [ "$setup_given" = no ] && { configured || infra_installed; }; then upgrade=yes; fi
   [ "$upgrade_only" = no ] || [ "$upgrade" = yes ] || die "--upgrade: no configured runner here ($config has no instance): install with install-runner.sh first"
   previous=''
   [ "$upgrade" = no ] || [ ! -x "$HOME/.local/bin/yoda-runner" ] || previous=$("$HOME/.local/bin/yoda-runner" version 2>/dev/null </dev/null) || previous=''
-  [ "$upgrade" = no ] || say "the runner is configured ($config): upgrading in place (setup again: --setup)"
+  if [ "$upgrade" = yes ]; then
+    if configured; then say "the runner is configured ($config): upgrading in place (setup again: --setup)"
+    else say "the infra runner is installed ($infra_dir): upgrading in place (setup again: --setup)"
+    fi
+  fi
 
   tmp=$(mktemp -d)
   trap 'rm -rf "$tmp"' EXIT
@@ -474,7 +712,18 @@ main() {
     exit 0
   fi
 
+  want_tasks=yes want_infra=no
   if [ "$setup" = yes ]; then
+    # The address and the code first: they decide what else to ask (1.114.0). Enter for a runner token instead.
+    if [ -z "$pair_url" ] && [ "$assume_yes" = no ] && tty_ok; then
+      pair_url=$(ask_text 'Yoda address (the portal URL, e.g. https://yoda.example.org)')
+      [ -z "$pair_url" ] || pair_code=$(ask_text 'Pairing code from the portal (Runners → Add runner), or Enter to use a runner token')
+      [ -n "$pair_code" ] || pair_url=''
+    fi
+    plan_abilities
+    [ "$want_infra" = no ] || infra_platform_ok || die "$NOT_LINUX"
+  fi
+  if [ "$setup" = yes ] && [ "$want_tasks" = yes ]; then
     if [ -n "$pair_url" ]; then
       set -- pair "$pair_url" "$pair_code"
     else
@@ -488,7 +737,8 @@ main() {
     else say "no terminal: run $cmd setup to connect it to Yoda"; setup=no
     fi
   fi
-  if [ "$setup" = yes ] && [ "$service" = ask ]; then
+  [ "$want_infra" = no ] || install_infra
+  if [ "$setup" = yes ] && [ "$want_tasks" = yes ] && [ "$service" = ask ]; then
     case "$uname_s" in
       Darwin | Linux)
         if { tty_ok || [ "$assume_yes" = yes ]; } && ask 'install the background service (works tasks after login and restarts; yoda-runner service install)?' "$cmd service install later"; then
@@ -497,9 +747,13 @@ main() {
         ;;
     esac
   fi
-  say "done. Check everything with: $cmd doctor"
-  cli=$(agent_cli)
-  [ -z "$cli" ] || say "sign the agent in once if you have not: $cli (or set its API key for the service)"
+  if [ "$want_tasks" = yes ]; then
+    say "done. Check everything with: $cmd doctor"
+    cli=$(agent_cli)
+    [ -z "$cli" ] || say "sign the agent in once if you have not: $cli (or set its API key for the service)"
+  else
+    say 'done.'
+  fi
 }
 
 main "$@"

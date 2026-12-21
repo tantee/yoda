@@ -1,6 +1,9 @@
 # Server operations over SSH: setup in a few clicks (proposal)
 
-Status: **proposal, waiting for the owner's decisions E1–E10 (§7).** Nothing is built yet. Based on main at 1.113.2.
+Status: **approved 2026-12-21, all decisions E1–E10 as recommended.** Phase 1 (E10: pairing carries the sealing key,
+the automatic site, one code for a task and an infra runner, the interactive installer with the `yoda-infra` user)
+shipped in 1.114.0; runbook: [operations.md §8l](../operations.md#8l-server-operations-over-ssh-11010). The Add server
+wizard and the peer invite are still to come. Based on main at 1.113.2.
 
 Owner feedback (2026-12-21), after following runbook §8l by hand: the setup is too complicated.
 

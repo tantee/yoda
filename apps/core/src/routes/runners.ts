@@ -1,13 +1,13 @@
-import { DEFAULT_AFFINITY_MINUTES, RunnerCreate, RunnerPairRequest, RunnerPatch, RunnerSettings, validInfraCapabilities, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
+import { DEFAULT_AFFINITY_MINUTES, RunnerCreate, RunnerPairingOptions, RunnerPairRequest, RunnerPatch, RunnerSettings, validInfraCapabilities, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
-import type { FastifyInstance, FastifyRequest } from 'fastify'
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { emptyPatch, forbidden, HttpError, invalidState, notFound, notStaff, requireAdmin, requireStaff } from '../auth/plugin.js'
-import { people, runners, runnerSettings } from '../db/schema.js'
+import { infraSites, people, runners, runnerSettings } from '../db/schema.js'
 import { nowOf, takeLimit } from '../local/http.js'
 import { releaseHeldRun } from '../runners/claims.js'
 import { diffRunner, listRunnerChanges, recordRunnerChange } from '../runners/changes.js'
-import { createPairing, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
+import { createPairing, pairingInfo, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
 import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, RUNNER_VERSION_HEADER, type RunnerRow } from '../runners/records.js'
 import { newRunnerToken } from '../runners/tokens.js'
 import { requeueRunnerWork, runnerQueue } from '../runners/queue.js'
@@ -40,6 +40,23 @@ export function pairingLimits(now: () => number = Date.now) {
 
 export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): void {
   const db = () => app.deps.db
+
+  /**
+   * The pairing options (1.114.0): only an admin's code may add an infra runner (E3, for a runner that is not one) or
+   * name the site an infra runner's key joins (E2). The site must exist.
+   */
+  async function pairingOptions(request: FastifyRequest, kind: string, opts: RunnerPairingOptions): Promise<{ infra: boolean; siteId: string | null }> {
+    const infra = !!opts.infra
+    const siteId = opts.siteId ?? null
+    if (!infra && !siteId) return { infra, siteId }
+    if (!request.me.isAdmin) throw forbidden()
+    if (infra && kind === 'infra') throw new HttpError(400, { error: 'bad_request', reason: 'infra_runner_needs_no_companion' })
+    if (siteId) {
+      const [site] = await db().select({ id: infraSites.id }).from(infraSites).where(eq(infraSites.id, siteId))
+      if (!site) throw notFound()
+    }
+    return { infra, siteId }
+  }
 
   /** The runner, if the signed-in staff person owns it or is an admin; otherwise 404. */
   async function ownRunner(request: FastifyRequest): Promise<RunnerRow> {
@@ -75,6 +92,8 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     const body = RunnerCreate.parse(request.body)
     checkInfraCapabilities(body.kind, body.capabilities)
     const me = request.me
+    const pairOpts = body.pairing ? await pairingOptions(request, body.kind, { infra: body.pairingInfra, siteId: body.pairingSiteId }) : null
+    if (!body.pairing && (body.pairingInfra || body.pairingSiteId)) throw new HttpError(400, { error: 'bad_request', reason: 'pairing_options_without_pairing' })
     const ownerId = body.ownerId ?? me.id
     if (!me.isAdmin) {
       // Staff register their own machines; server runners and runners for others are an admin's call.
@@ -112,7 +131,7 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
       ),
     })
     const runner = await getRunner(db(), row!.id)
-    if (body.pairing) return reply.status(201).send({ runner, pairing: await createPairing(db(), row!.id, me.id, nowOf(app)) })
+    if (pairOpts) return reply.status(201).send({ runner, pairing: await createPairing(db(), row!.id, me.id, nowOf(app), pairOpts) })
     // The only response that carries the token.
     return reply.status(201).send({ runner, token })
   })
@@ -122,12 +141,13 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     requireStaff(request)
     const row = await ownRunner(request)
     if (row.revokedAt) throw invalidState()
-    return { pairing: await createPairing(db(), row.id, request.me.id, nowOf(app)) }
+    const opts = await pairingOptions(request, row.kind, RunnerPairingOptions.parse(request.body ?? {}))
+    return { pairing: await createPairing(db(), row.id, request.me.id, nowOf(app), opts) }
   })
 
   // `yoda-runner pair <url> <code>`: public (the code is the credential), rate limited per address. A wrong,
   // used or expired code, or a revoked runner, all answer the same 401.
-  app.post('/runner-pairing', { config: { public: true } }, async (request, reply) => {
+  function pairingGate(request: FastifyRequest, reply: FastifyReply): void {
     if (!app.deps.config.mcpEnabled) throw notFound()
     takeLimit(limits.calls, request.ip, reply)
     const failed = limits.failures.check(request.ip)
@@ -135,13 +155,32 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
       reply.header('retry-after', String(failed.retryAfter))
       throw new HttpError(429, { error: 'rate_limited', retryAfter: failed.retryAfter })
     }
-    const { code } = RunnerPairRequest.parse(request.body)
-    const paired = await redeemPairing(db(), code, nowOf(app))
+  }
+
+  // What a code would pair, without using it (1.114.0: the installer asks whether to add the infra runner it allows).
+  // The same limits as pairing: a wrong code counts as a failure.
+  app.post('/runner-pairing/info', { config: { public: true } }, async (request, reply) => {
+    pairingGate(request, reply)
+    const { code } = z.object({ code: z.string().trim().min(1).max(32) }).parse(request.body)
+    const info = await pairingInfo(db(), code, nowOf(app))
+    if (!info) {
+      limits.failures.take(request.ip)
+      throw new HttpError(401, { error: 'invalid_code' })
+    }
+    reply.header('cache-control', 'no-store')
+    return info
+  })
+
+  app.post('/runner-pairing', { config: { public: true } }, async (request, reply) => {
+    pairingGate(request, reply)
+    const body = RunnerPairRequest.parse(request.body)
+    if (body.role === 'infra' && !body.ssh) throw new HttpError(400, { error: 'bad_request', reason: 'ssh_key_required' })
+    const paired = await redeemPairing(db(), body.code, nowOf(app), { role: body.role, infra: body.infra, ssh: body.ssh })
     if (!paired) {
       limits.failures.take(request.ip)
       throw new HttpError(401, { error: 'invalid_code' })
     }
-    request.log.info({ runnerId: paired.runner.id }, 'runner paired')
+    request.log.info({ runnerId: paired.runner.id, role: body.role, sshKey: paired.ssh?.status ?? null, siteCreated: paired.ssh?.siteCreated ?? false }, 'runner paired')
     reply.header('cache-control', 'no-store')
     return { ...paired, coreUrl: app.deps.config.runnerCoreUrl ?? null } satisfies RunnerPaired
   })

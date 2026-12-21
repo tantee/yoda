@@ -5,7 +5,7 @@ import { pairCommands } from '~/utils/runners'
  * A one-time pairing code and the commands that use it. The machine trades the code for its token
  * (`yoda-runner pair`), so nobody copies a token; the code works once, for 15 minutes.
  */
-const props = defineProps<{ code: string; expiresAt: string }>()
+const props = defineProps<{ code: string; expiresAt: string; infra?: 'also' | 'only' }>()
 const { t } = useI18n()
 const origin = typeof window === 'undefined' ? '' : window.location.origin
 const commands = computed(() => pairCommands(origin, props.code))
@@ -49,6 +49,7 @@ async function copy(which: 'install' | 'pair', text: string) {
         <v-btn size="small" variant="text" :icon="copied === 'pair' ? 'mdi-check' : 'mdi-content-copy'" :aria-label="t('runners.copy')" data-testid="pairing-copy-pair" @click="copy('pair', commands.pair)" />
       </div>
       <p class="text-caption text-medium-emphasis mt-3 mb-0">{{ t('runners.pairing.after') }}</p>
+      <p v-if="infra" class="text-caption text-medium-emphasis mt-2 mb-0" data-testid="pairing-infra-hint">{{ t(infra === 'also' ? 'runners.pairing.infraHint' : 'runners.pairing.infraOnly') }}</p>
     </template>
   </div>
 </template>
