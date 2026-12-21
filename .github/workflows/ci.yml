@@ -70,6 +70,8 @@ jobs:
       - name: installer test tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign shellcheck
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      # The portal's tests read apps/portal/.nuxt/tsconfig.json (the single job got it from `pnpm typecheck`).
+      - run: pnpm --filter @yoda/portal exec nuxt prepare
       - run: pnpm test --shard=${{ matrix.shard }}/4
 
   # The mock UI's sandboxed frame in a real Chromium (security review of PR #181, B1): no refresh, link, form, script or
