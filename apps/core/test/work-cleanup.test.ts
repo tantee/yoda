@@ -311,6 +311,48 @@ describe('cancelling a work item on GitLab', () => {
     ])
   })
 
+  it('says when the runner that pushed the branch is too old to report its push (1.113.1)', async () => {
+    await (await db()).update(runners).set({ name: 'mac-runner', version: '1.105.0' }).where(eq(runners.id, rc.runner.id))
+    const runId = await claim()
+    fake.pushBranch(GL_PROJECT, branch)
+    fake.branchShas.set(branch, SHA_A)
+    // A runner older than 1.110.0: no `commit`, no `created`.
+    await openMergeRequest(deps, rc, { runId, repoId, sourceBranch: branch, title: 'Fix lab report', description: 'Changes the parser.' })
+    expect((await timeline(['code.mr_requested']))[0]!.payload).toMatchObject({ branchRecord: 'no_commit' })
+    await cancel()
+    expect(fake.mergeRequests.get(GL_PROJECT)![0]!.state).toBe('closed')
+    expect(fake.deletedBranches).toEqual([])
+    expect((await cleanupEvents()).find((e) => e.type === 'work_item.branch_kept')?.payload).toMatchObject({ branch, why: 'runner_not_upgraded', runner: 'mac-runner', runnerVersion: '1.105.0' })
+  })
+
+  it('a merge request opened before 1.113.1: the runner\'s version now decides what the timeline says', async () => {
+    const runId = await claim()
+    fake.pushBranch(GL_PROJECT, branch)
+    await openMergeRequest(deps, rc, { runId, repoId, sourceBranch: branch, title: 'Fix lab report', description: 'Changes the parser.' })
+    // As recorded before 1.113.1: no `branchRecord`.
+    const d = await db()
+    const [ev] = await timeline(['code.mr_requested'])
+    const { branchRecord: _dropped, ...older } = ev!.payload as Payload
+    await d.update(events).set({ payload: older }).where(eq(events.id, ev!.id))
+    // An upgraded runner (it would have reported): Yoda has no record, nothing more is known.
+    await d.update(runners).set({ version: '1.111.0' }).where(eq(runners.id, rc.runner.id))
+    await cancel()
+    expect((await cleanupEvents()).find((e) => e.type === 'work_item.branch_kept')?.payload).toMatchObject({ why: 'not_created_by_yoda' })
+  })
+
+  it('a branch that was already there when the run started is not recorded, and says so', async () => {
+    await pushed(SHA_A, false)
+    expect((await timeline(['code.mr_requested']))[0]!.payload).toMatchObject({ branchRecord: 'not_created' })
+    await cancel()
+    expect(fake.deletedBranches).toEqual([])
+    expect((await cleanupEvents()).find((e) => e.type === 'work_item.branch_kept')?.payload).toMatchObject({ why: 'not_created_by_yoda' })
+  })
+
+  it('records the push on the merge request it opened (1.113.1)', async () => {
+    await pushed(SHA_A)
+    expect((await timeline(['code.mr_requested']))[0]!.payload).toMatchObject({ branchRecord: 'recorded' })
+  })
+
   it('keeps a protected branch, and one another open merge request still uses', async () => {
     await pushed(SHA_A)
     fake.protectedBranches.set(`${GL_PROJECT}/${branch}`, { allow_force_push: false })

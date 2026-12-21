@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
-import { agentRuns, events, mergeRequests, projectRepos, tasks, workItemBranches, workItemPhases, workItemRepos, workItems } from '../db/schema.js'
+import { olderVersion } from '@yoda/shared'
+import { agentRuns, events, mergeRequests, projectRepos, runners, tasks, workItemBranches, workItemPhases, workItemRepos, workItems } from '../db/schema.js'
 import { hostForRepo, repoRef, type CodeHostDeps } from '../code-hosts/connections.js'
 import { HostError, type CodeHost } from '../code-hosts/host.js'
 import { OutboundError } from '../settings/outbound.js'
@@ -20,7 +21,7 @@ import { recordEvent, runWork, type WorkCtx, type WorkDeps } from './context.js'
 export type CleanupDeps = WorkDeps & Partial<Pick<CodeHostDeps, 'gitlab' | 'settings' | 'outbound'>>
 
 /** Why a branch was kept (`work_item.branch_kept`, `payload.why`). */
-export type BranchKeptWhy = 'not_created_by_yoda' | 'imported' | 'moved' | 'protected' | 'default_branch' | 'in_use' | 'refused'
+export type BranchKeptWhy = 'not_created_by_yoda' | 'runner_not_upgraded' | 'imported' | 'moved' | 'protected' | 'default_branch' | 'in_use' | 'refused'
 
 /** How long the sweep keeps trying a host that cannot be reached. */
 export const CLEANUP_RETRY_DAYS = 14
@@ -71,8 +72,10 @@ export async function stopItemRuns(ctx: WorkCtx, workItemId: string, reason: str
 export async function recordYodaPush(
   tx: Tx,
   input: { workItemId: string; repoId: string; branch: string; sha: string | null | undefined; runId: string | null; created: boolean },
-): Promise<void> {
-  if (!input.sha || !runnerBranchPattern(input.workItemId).test(input.branch)) return
+): Promise<BranchRecord> {
+  if (!runnerBranchPattern(input.workItemId).test(input.branch)) return 'not_own'
+  // 1.113.1: no commit reported: a runner older than 1.110.0 (it never says what it pushed).
+  if (!input.sha) return 'no_commit'
   const sha = input.sha.toLowerCase()
   const key = and(eq(workItemBranches.workItemId, input.workItemId), eq(workItemBranches.repoId, input.repoId), eq(workItemBranches.branch, input.branch))
   const [row] = await tx.select({ id: workItemBranches.id, state: workItemBranches.state }).from(workItemBranches).where(key)
@@ -82,14 +85,26 @@ export async function recordYodaPush(
       .update(workItemBranches)
       .set({ lastPushedSha: sha, pushedAt: sql`now()`, ...(row.state === 'gone' ? { state: 'live', cleanedAt: null } : {}) })
       .where(and(eq(workItemBranches.id, row.id), inArray(workItemBranches.state, ['live', 'gone'])))
-    return
+    return 'recorded'
   }
-  if (!input.created) return
+  if (!input.created) return 'not_created'
   await tx
     .insert(workItemBranches)
     .values({ workItemId: input.workItemId, repoId: input.repoId, branch: input.branch, runId: input.runId, lastPushedSha: sha })
     .onConflictDoNothing()
+  return 'recorded'
 }
+
+/**
+ * 1.113.1: what became of a runner's push when its merge request was opened (`code.mr_requested`, `payload.branchRecord`):
+ * `recorded` (Yoda's branch, deleted on cancel while unmoved), `no_commit` (the runner did not report what it pushed:
+ * older than 1.110.0), `not_created` (the branch was already there when the run started), `not_own` (not the item's
+ * `yoda/…` branch).
+ */
+export type BranchRecord = 'recorded' | 'no_commit' | 'not_created' | 'not_own'
+
+/** Runners from this version report the commit they push and whether the push made the branch. */
+export const BRANCH_RECORD_RUNNER_VERSION = '1.110.0'
 
 /**
  * Yoda merged the target into the item's branch on the host (D4 "update from main", a person's or the coordinator's):
@@ -253,7 +268,11 @@ export async function cleanUpCancelledWork(deps: CleanupDeps, topId: string): Pr
     .orderBy(asc(mergeRequests.createdAt), asc(mergeRequests.id))
   const requested = linked.length
     ? await deps.db
-        .select({ id: sql<string>`${events.payload}->>'mergeRequestId'` })
+        .select({
+          id: sql<string>`${events.payload}->>'mergeRequestId'`,
+          record: sql<string | null>`${events.payload}->>'branchRecord'`,
+          runnerId: sql<string | null>`${events.payload}->>'runnerId'`,
+        })
         .from(events)
         .where(and(inArray(events.workItemId, ids), eq(events.type, 'code.mr_requested'), inArray(sql`${events.payload}->>'mergeRequestId'`, linked.map((l) => l.mr.id))))
     : []
@@ -328,7 +347,8 @@ export async function cleanUpCancelledWork(deps: CleanupDeps, topId: string): Pr
     const k = `${repo.id}\u0000${mr.sourceBranch}`
     if (seenUnmarked.has(k) || hasMark(itemId, repo.id, mr.sourceBranch)) continue
     seenUnmarked.add(k)
-    await keepOnce(deps, top, { ...base(repo, itemId), branch: mr.sourceBranch, why: imported(repo.id, mr.sourceBranch) ? 'imported' : 'not_created_by_yoda' }, scope.get(itemId)!.reason)
+    const why = imported(repo.id, mr.sourceBranch) ? null : await unrecordedWhy(deps, requested.filter((r) => r.id === mr.id))
+    await keepOnce(deps, top, { ...base(repo, itemId), branch: mr.sourceBranch, ...(why ?? { why: imported(repo.id, mr.sourceBranch) ? 'imported' : 'not_created_by_yoda' }) }, scope.get(itemId)!.reason)
   }
 
   for (const { b, repo } of marked) {
@@ -409,6 +429,22 @@ export async function cleanUpCancelledWork(deps: CleanupDeps, topId: string): Pr
 
   if (pending === 0) await clearMark(deps, topId)
   return pending
+}
+
+/**
+ * 1.113.1: a Yoda run opened the merge request but its branch has no record. When the runner did not report its push
+ * (older than 1.110.0; for a merge request opened before 1.113.1, a runner still older than that now), the timeline
+ * says so with the runner, so a person knows to upgrade it and delete the branch by hand.
+ */
+async function unrecordedWhy(deps: CleanupDeps, reqs: { record: string | null; runnerId: string | null }[]): Promise<{ why: BranchKeptWhy; runner?: string; runnerVersion?: string | null } | null> {
+  for (const r of reqs) {
+    if (!r.runnerId || (r.record !== null && r.record !== 'no_commit')) continue
+    const [runner] = await deps.db.select({ name: runners.name, version: runners.version }).from(runners).where(eq(runners.id, r.runnerId))
+    if (r.record === 'no_commit' || !runner || !runner.version || olderVersion(runner.version, BRANCH_RECORD_RUNNER_VERSION)) {
+      return { why: 'runner_not_upgraded', ...(runner ? { runner: runner.name, runnerVersion: runner.version } : {}) }
+    }
+  }
+  return null
 }
 
 /** Why a recorded branch is kept without asking the host (null: ask it). */

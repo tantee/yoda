@@ -255,7 +255,10 @@ development, testing, close), and each step holds tasks for people and AI.
   when you no longer need it. If the code host cannot be reached, Yoda tries again (every hour for two weeks; then the
   timeline says it gave up, and you clean up by hand). One limit: the code hosts cannot delete a branch only while it
   is still at a given commit, so a push that lands in the split second between Yoda's last check and the deletion is
-  lost with the branch. Do not push to a work item's `yoda/…` branch while you cancel it.
+  lost with the branch. Do not push to a work item's `yoda/…` branch while you cancel it. Runners do not upgrade with
+  Yoda: a branch pushed by a runner older than 1.110 is kept too, and since 1.113.1 the timeline names that runner
+  (*the runner that pushed it … is older than 1.110.0*). Ask an admin to run `yoda-runner upgrade` on it, then delete
+  the branch by hand.
 
 **Projects** lists the projects you can see. A project page has tabs for **Status**, **Work items**, **Members
 & settings**, **Repository**, **Knowledge** and **AI budget**.
