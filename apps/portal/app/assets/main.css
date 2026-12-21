@@ -83,7 +83,7 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
   > .v-input:has(> .v-input__details) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: 8px; }
 .d-flex.flex-wrap:has(> .v-text-field, > .v-file-input) { row-gap: var(--field-gap) !important; }
 
-/* Fields in one row share one height (1.113.3). Owner report: in project settings the "always review" select stood 22px
+/* Fields in one row share one height (1.113.5). Owner report: in project settings the "always review" select stood 22px
    taller than the "most waiting" field beside it. Every field takes its density and variant from the shared defaults
    (packages/shared/src/ui/vuetify-theme.ts; templates never set them), so a field box is --field-height tall. Three
    things still made boxes differ, all fixed here for every screen:

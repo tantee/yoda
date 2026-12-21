@@ -6,7 +6,7 @@ import { vuetifyDefaults } from '@yoda/shared/ui/vuetify-theme'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'vue/compiler-sfc'
 
-// Fields in one row share one height (1.113.3, owner report: in project settings the "always review" select stood
+// Fields in one row share one height (1.113.5, owner report: in project settings the "always review" select stood
 // 22px taller than the "most waiting" field beside it). Every field gets its density and variant from the shared
 // defaults, never from its own template, and main.css keeps a field's box from growing with its row. The 1.108.1 gap
 // between stacked fields is checked by fieldSpacing.test.ts.

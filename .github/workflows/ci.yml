@@ -22,10 +22,31 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 detect \
             --source /repo --config /repo/.gitleaks.toml --redact --verbose
 
-  test:
+  # Typecheck once, beside the test shards.
+  typecheck:
     runs-on: ubuntu-latest
-    # The suite takes 20-29 minutes on hosted runners (v1.75.0: 28.5); 30 cut off runs whose tests had all passed.
-    timeout-minutes: 45
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm typecheck
+      # Security re-review 2 of PR #161, R1: bash 3.2 (macOS) runs a command hidden in a heredoc; the reader reads none.
+      - name: bash 3.2 heredoc control
+        run: sh .github/scripts/heredoc-bash32.sh
+
+  # Every test file of every project, split by file into four shards that run side by side (vitest --shard), each with
+  # its own throwaway Postgres. One job ran 33-45 minutes by 1.113 and hit its 45-minute limit; a shard takes a quarter.
+  test:
+    name: test (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -49,11 +70,9 @@ jobs:
       - name: installer test tools
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends minisign shellcheck
       - run: pnpm install --frozen-lockfile --ignore-scripts
-      - run: pnpm typecheck
-      - run: pnpm test
-      # Security re-review 2 of PR #161, R1: bash 3.2 (macOS) runs a command hidden in a heredoc; the reader reads none.
-      - name: bash 3.2 heredoc control
-        run: sh .github/scripts/heredoc-bash32.sh
+      # The portal's tests read apps/portal/.nuxt/tsconfig.json (the single job got it from `pnpm typecheck`).
+      - run: pnpm --filter @yoda/portal exec nuxt prepare
+      - run: pnpm test --shard=${{ matrix.shard }}/4
 
   # The mock UI's sandboxed frame in a real Chromium (security review of PR #181, B1): no refresh, link, form, script or
   # sanitizer bypass navigates the frame or reaches the network (a 127.0.0.1 listener records every request).
@@ -141,7 +160,7 @@ jobs:
 
   build:
     if: github.event_name == 'push'
-    needs: [secrets, test, extension, keycloak-ldap]
+    needs: [secrets, typecheck, test, extension, keycloak-ldap]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

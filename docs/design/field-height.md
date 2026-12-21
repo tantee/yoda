@@ -1,4 +1,4 @@
-# Fields in one row share one height (1.113.3)
+# Fields in one row share one height (1.113.5)
 
 Owner report: in project settings, the triage rules row (เมื่อใด AI ข้ามการคัดแยกได้) showed the select "ประเภทที่ขอพิจารณาเองทุกครั้ง" visibly taller than the text field "จำนวนงานรอเริ่มสูงสุด" beside it. The owner asked for the whole portal to be checked for the same problem.
 

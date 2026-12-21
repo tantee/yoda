@@ -647,7 +647,22 @@ describe('.github/workflows/ci.yml', () => {
     expect(install).toBeGreaterThan(-1)
     expect(steps[install]).toMatch(/\bshellcheck\b/)
     expect(steps[install]).toMatch(/^sudo apt-get update && /)
-    expect(install).toBeLessThan(steps.indexOf('pnpm test'))
+    expect(install).toBeLessThan(steps.indexOf('pnpm test --shard=${{ matrix.shard }}/4'))
+  })
+
+  it('runs every test file in four parallel shards, after preparing the portal; typecheck runs once beside them (1.113.3)', () => {
+    const test = gh.jobs.test as unknown as { strategy: { 'fail-fast': boolean; matrix: { shard: number[] } }; 'timeout-minutes': number; steps: { run?: string }[] }
+    expect(test.strategy.matrix.shard).toEqual([1, 2, 3, 4])
+    expect(test.strategy['fail-fast']).toBe(false)
+    expect(test['timeout-minutes']).toBeLessThanOrEqual(25)
+    const runs = test.steps.map((s) => s.run ?? '')
+    const tests = runs.filter((r) => /\bpnpm test\b|vitest run/.test(r))
+    expect(tests).toEqual(['pnpm test --shard=${{ matrix.shard }}/4'])
+    expect(runs.indexOf('pnpm --filter @yoda/portal exec nuxt prepare')).toBeLessThan(runs.indexOf(tests[0]!))
+    const typecheck = gh.jobs.typecheck!.steps.map((s) => s.run ?? '')
+    expect(typecheck).toContain('pnpm typecheck')
+    expect(typecheck.some((r) => r.includes('heredoc-bash32.sh'))).toBe(true)
+    expect((gh.jobs.build as unknown as { needs: string[] }).needs).toEqual(expect.arrayContaining(['typecheck', 'test']))
   })
 
   it('cancels a superseded pull request run, never a run on main or a tag', () => {

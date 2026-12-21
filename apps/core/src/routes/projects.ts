@@ -9,7 +9,7 @@ import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { forgetProjectAi } from '../requests/similar.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
-import { listOrgUnits, openStaffUnitOf, requireOpenUnit, unitRefs, unitScope } from '../projects/owner-unit.js'
+import { backfillOwnerUnits, listOrgUnits, openStaffUnitOf, requireOpenUnit, unitRefs, unitScope } from '../projects/owner-unit.js'
 import { moveWorkItems } from '../projects/move.js'
 import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
@@ -159,6 +159,7 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
       memberCount: byProject.get(row.id)?.count ?? 0,
       lastActivityAt: lastAt.get(row.id) ?? null,
       ownerUnit: units.get(row.ownerUnitId ?? '') ?? null,
+      canManage: me.isAdmin || !!byProject.get(row.id)?.myPm,
     }),
   )
 }
@@ -183,6 +184,12 @@ export function projectRoutes(app: FastifyInstance): void {
   app.get('/org-units', async (request) => {
     requireStaff(request)
     return listOrgUnits(db(), request.me)
+  })
+
+  /** 1.113.4: fill the owning unit of projects without one from their PMs' staff unit (admin; recorded per project). */
+  app.post('/org-units/backfill', async (request) => {
+    requireAdmin(request)
+    return runWork(app.deps, { id: request.me.id, kind: 'person' }, (ctx) => backfillOwnerUnits(ctx))
   })
 
   app.get('/projects', async (request) => {

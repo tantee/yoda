@@ -4,7 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-## 1.113.3 — 2026-12-21
+## 1.113.5 — 2026-12-21
 
 **Fields in one row share one height.** In project settings, the triage rules select ("categories I always review")
 stood 22px taller than the "most waiting" field beside it. Checking the whole portal turned up the same problem on
@@ -46,6 +46,34 @@ Notes, the screens fixed and before/after shots: [docs/design/field-height.md](d
   - the `main.css` rules;
   - that no block body is itself a row of fields;
   - that no button beside a field is nudged.
+
+## 1.113.4 — 2026-12-21
+
+**The project list shows each project's owning unit, and says why when none shows.** After upgrading, an owner saw
+no unit chip and no unit filter on the project list. Units come from the staff directory: with the staff module off
+(or no unit kept yet) `GET /org-units` lists none, so the filter hid itself, the list showed a chip only where a unit
+was already set, and the 1.108.0 backfill had filled nothing because it ran only while the module was on. No
+migration.
+
+- **A unit column.** The project list (and the phone layout) shows each project's unit, or *ยังไม่ระบุหน่วยงาน*
+  (none) with **ระบุหน่วยงานเจ้าของ** (set) for its PMs and admins (`canManage` on each list row).
+- **The filter stays.** The unit filter on the project list, the directory and the to-do list is shown greyed out
+  with the reason while there is nothing to pick; `GET /org-units` now says why (`state`: `module_off`, `no_units`,
+  `ready`).
+- **A note for admins** above the project list: turn the staff directory on, add units, or **เติมจาก PM** (fill from
+  PMs, `POST /org-units/backfill`, admin): projects without a unit get their PMs' unit when every PM has an active
+  staff record in the same open unit, each fill recorded on the project's history; a unit already set is never
+  changed. Switching the staff module on runs the same fill.
+  Guides: [admin](docs/guides/admin.md#the-unit-that-owns-each-project-108), [staff](docs/guides/staff.md#the-unit-that-owns-a-project-108),
+  [ภาษาไทย](docs/guides/staff.th.md).
+
+## 1.113.3 — 2026-12-21
+
+**CI only: the tests run in four parallel shards.** The one `test` job had grown to 33–45 minutes and was cut off at
+its 45-minute limit (main at 1.113.0). Now `test (1/4)` … `test (4/4)` each run a quarter of the test files
+(`vitest run --shard`), each with its own throwaway Postgres, under a 25-minute limit. Every test still runs. The
+typecheck and the bash 3.2 heredoc check moved to their own `typecheck` job. No migration; nothing changes for a
+running Yoda.
 
 ## 1.113.2 — 2026-12-21
 

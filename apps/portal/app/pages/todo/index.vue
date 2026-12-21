@@ -37,7 +37,7 @@ watch(groupBy, (v) => {
 const GROUP_ICONS: Record<TodoGroupBy, string> = { none: 'mdi-format-list-bulleted', project: 'mdi-folder-outline', work: 'mdi-clipboard-text-outline' }
 const CONFIRMATION_ROWS = 8
 // 1.108.0: the unit filter (sub-units included) for the rows and the request inbox card, remembered per person.
-const { unit, ready: unitReady, units } = useUnitFilter('todo')
+const { unit, ready: unitReady, units, state: unitState } = useUnitFilter('todo')
 
 let seq = 0
 async function load() {
@@ -163,7 +163,7 @@ const createIsMember = computed(() => !!createProject.value?.members.some(m => m
   <div>
     <PageHeader :title="t('nav.todo')">
       <template #actions>
-        <ProjectUnitFilter v-model="unit" :units="units" />
+        <ProjectUnitFilter v-model="unit" :units="units" :state="unitState" />
         <v-select
           v-if="projects.length > 1"
           v-model="projectId"

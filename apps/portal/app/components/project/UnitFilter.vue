@@ -1,26 +1,31 @@
 <script setup lang="ts">
 import { unitOptions } from '~/utils/ownerUnits'
-import type { OrgUnitOption } from '@yoda/shared'
+import type { OrgUnitOption, OrgUnitState } from '@yoda/shared'
 
 /**
  * 1.108.0: the unit filter of the project list, the directory and the to-do list: one unit, its sub-units included
- * (the server walks the tree). Hidden while the department keeps no units.
+ * (the server walks the tree). 1.113.4: while there is no unit to pick (the staff module is off, or HR keeps none yet)
+ * it stays on the page, disabled, and says why, instead of hiding (an owner looking for it could not find it).
  */
 const model = defineModel<string | null>({ default: null })
-const props = defineProps<{ units: readonly OrgUnitOption[] }>()
+const props = withDefaults(defineProps<{ units: readonly OrgUnitOption[], state?: OrgUnitState | null }>(), { state: null })
 const { t, locale } = useI18n()
 const items = computed(() => unitOptions(props.units, locale.value))
+const empty = computed(() => !props.units.length)
+const emptyText = computed(() => (props.state === 'module_off' ? t('units.filterModuleOff') : t('units.filterNoUnits')))
 </script>
 
 <template>
   <v-select
-    v-if="units.length"
+    v-if="state"
     v-model="model"
     :items="items"
     item-title="title"
     item-value="value"
-    :placeholder="t('units.all')"
+    :placeholder="empty ? emptyText : t('units.all')"
     :aria-label="t('units.filter')"
+    :title="empty ? emptyText : undefined"
+    :disabled="empty"
     :hint="model ? t('units.filterHint') : undefined"
     :persistent-hint="!!model"
     prepend-inner-icon="mdi-domain"

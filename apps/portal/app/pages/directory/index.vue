@@ -17,7 +17,7 @@ const error = ref('')
 const failure = ref<unknown>(null)
 const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
 // 1.108.0: the unit filter (sub-units included), remembered per person on this browser.
-const { unit, ready: unitReady, units } = useUnitFilter('directory')
+const { unit, ready: unitReady, units, state: unitState } = useUnitFilter('directory')
 let seq = 0
 
 async function load() {
@@ -76,7 +76,7 @@ function askProject(c: DirectoryCard) {
         data-testid="dir-search"
         @click:clear="q = ''"
       />
-      <ProjectUnitFilter v-model="unit" :units="units" />
+      <ProjectUnitFilter v-model="unit" :units="units" :state="unitState" />
     </div>
     <ErrorState v-if="error && !cards" :error="failure" @retry="load" />
     <v-card v-else-if="!cards"><SkeletonList :rows="4" /></v-card>

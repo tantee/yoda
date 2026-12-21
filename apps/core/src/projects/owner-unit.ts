@@ -1,9 +1,10 @@
-import { unitSubtree, type Me, type OrgUnitList, type Todo, type UnitRef } from '@yoda/shared'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { unitSubtree, type Me, type OrgUnitList, type OwnerUnitBackfill, type Todo, type UnitRef } from '@yoda/shared'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { HttpError } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { orgUnits, projects, staffProfiles } from '../db/schema.js'
 import { staffModuleOn } from '../staff/service.js'
+import { recordEvent, type WorkCtx } from '../work/context.js'
 
 type Conn = Db | Tx
 type UnitRow = typeof orgUnits.$inferSelect
@@ -67,9 +68,45 @@ export async function unitScope(db: Conn, unitId: string): Promise<Set<string>> 
 
 /** `GET /org-units`: the tree for the picker and the filters, and the reader's own open staff unit; none with the staff module off. */
 export async function listOrgUnits(db: Conn, me: Me): Promise<OrgUnitList> {
-  if (!(await staffModuleOn(db))) return { units: [], mine: null }
+  // 1.113.4: the state says why the list is empty, so the portal can say what to do (the filter used to hide).
+  if (!(await staffModuleOn(db))) return { units: [], mine: null, state: 'module_off' }
   const rows = await db.select().from(orgUnits).orderBy(asc(orgUnits.code))
-  return { units: rows.map((u) => ({ ...toUnitRef(u), parentId: u.parentId })), mine: await openStaffUnitOf(db, me.id) }
+  if (!rows.length) return { units: [], mine: null, state: 'no_units' }
+  return { units: rows.map((u) => ({ ...toUnitRef(u), parentId: u.parentId })), mine: await openStaffUnitOf(db, me.id), state: 'ready' }
+}
+
+/**
+ * 1.113.4: the 0116 backfill again, on demand (an admin's "fill from PMs", and when the staff module is switched on).
+ * The upgrade filled units only if the staff module was already on and HR already kept the PMs' records, so a
+ * department that turned it on later had every project without a unit. A project without one gets its PMs' unit
+ * when every PM has an active staff record in the same open unit; each fill is recorded like a PM's change
+ * (`project.owner_unit_changed`, from null). Nothing while the module is off.
+ */
+export async function backfillOwnerUnits(ctx: WorkCtx): Promise<OwnerUnitBackfill> {
+  const { tx } = ctx
+  if (!(await staffModuleOn(tx))) {
+    const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(projects).where(isNull(projects.ownerUnitId))
+    return { filled: 0, left: n?.n ?? 0 }
+  }
+  const filled = await tx.execute<{ id: string; unit_id: string }>(sql`
+    UPDATE "projects" AS p SET "owner_unit_id" = x.unit_id
+    FROM (
+      SELECT pm.project_id, (array_agg(sp.org_unit_id))[1] AS unit_id
+      FROM "project_members" pm
+      LEFT JOIN "staff_profiles" sp ON sp.person_id = pm.person_id AND sp.employment = 'active'
+      WHERE 'PM' = ANY (pm.roles)
+      GROUP BY pm.project_id
+      HAVING count(*) = count(sp.org_unit_id) AND count(DISTINCT sp.org_unit_id) = 1
+    ) AS x
+    JOIN "org_units" u ON u.id = x.unit_id AND u.active_to IS NULL
+    WHERE p.id = x.project_id AND p.owner_unit_id IS NULL
+    RETURNING p.id, x.unit_id
+  `)
+  for (const r of filled) {
+    await recordEvent(ctx, { type: 'project.owner_unit_changed', projectId: r.id, workItemId: null, taskId: null, payload: { from: null, to: r.unit_id } })
+  }
+  const [n] = await tx.select({ n: sql<number>`count(*)::int` }).from(projects).where(isNull(projects.ownerUnitId))
+  return { filled: filled.length, left: n?.n ?? 0 }
 }
 
 /** The projects owned by the unit or one of its sub-units (any status; the caller's own rules decide what is seen). */
