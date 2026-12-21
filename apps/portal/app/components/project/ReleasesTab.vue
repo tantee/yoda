@@ -119,8 +119,8 @@ defineExpose({ reload: load })
         <v-card-title>{{ t('releases.new') }}</v-card-title>
         <v-card-text class="d-flex flex-column ga-3">
           <v-alert v-if="createError" type="error" variant="tonal" density="compact">{{ createError }}</v-alert>
-          <v-text-field v-model="name" :label="t('releases.name')" :hint="t('releases.nameHint')" persistent-hint density="compact" maxlength="120" data-testid="release-name" />
-          <v-text-field v-model="version" :label="t('releases.version')" :hint="t('releases.versionHint')" persistent-hint density="compact" placeholder="1.4.0" data-testid="release-version" />
+          <v-text-field v-model="name" :label="t('releases.name')" :hint="t('releases.nameHint')" persistent-hint maxlength="120" data-testid="release-name" />
+          <v-text-field v-model="version" :label="t('releases.version')" :hint="t('releases.versionHint')" persistent-hint placeholder="1.4.0" data-testid="release-version" />
         </v-card-text>
         <v-card-actions>
           <v-spacer />

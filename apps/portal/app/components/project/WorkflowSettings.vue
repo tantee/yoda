@@ -111,7 +111,6 @@ const defaultItems = computed(() => enabled.value.map(w => ({ value: w.key, titl
             :items="defaultItems"
             :placeholder="builtinFor(type) ? `${t('workflow.defaultFor')}: ${localized(builtinFor(type)!.name, locale)}` : t('workflow.defaultFor')"
             :disabled="!canManage || busy"
-            density="compact"
             hide-details
             clearable
             persistent-placeholder

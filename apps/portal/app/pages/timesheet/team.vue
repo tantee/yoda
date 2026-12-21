@@ -164,13 +164,15 @@ async function saveSettings() {
     <EmptyState v-else-if="!scope.canViewTeam" icon="mdi-account-lock-outline" :title="t('timesheet.team.noAccess')" :text="t('timesheet.team.noAccessText')" data-testid="team-no-access" />
     <template v-else>
       <v-card class="mb-4">
-        <div class="card-body ts-filters" data-testid="team-filters">
-          <v-text-field v-model="from" type="date" :label="t('timesheet.team.from')" density="compact" hide-details />
-          <v-text-field v-model="to" type="date" :label="t('timesheet.team.to')" density="compact" hide-details />
-          <v-autocomplete v-model="projectId" :items="scope.projects.map(p => ({ value: p.id, title: p.name }))" :label="t('timesheet.dialog.project')" density="compact" hide-details clearable />
-          <v-autocomplete v-if="streamOptions.length" v-model="streamId" :items="streamOptions" :label="t('timesheet.team.stream')" density="compact" hide-details clearable />
-          <v-autocomplete v-model="personId" :items="scope.people.map(p => ({ value: p.id, title: p.name }))" :label="t('timesheet.team.person')" density="compact" hide-details clearable />
-          <v-select v-model="category" :items="categories" :label="t('timesheet.dialog.category')" density="compact" hide-details clearable />
+        <div class="card-body">
+          <div class="ts-filters" data-testid="team-filters">
+            <v-text-field v-model="from" type="date" :label="t('timesheet.team.from')" hide-details />
+            <v-text-field v-model="to" type="date" :label="t('timesheet.team.to')" hide-details />
+            <v-autocomplete v-model="projectId" :items="scope.projects.map(p => ({ value: p.id, title: p.name }))" :label="t('timesheet.dialog.project')" hide-details clearable />
+            <v-autocomplete v-if="streamOptions.length" v-model="streamId" :items="streamOptions" :label="t('timesheet.team.stream')" hide-details clearable />
+            <v-autocomplete v-model="personId" :items="scope.people.map(p => ({ value: p.id, title: p.name }))" :label="t('timesheet.team.person')" hide-details clearable />
+            <v-select v-model="category" :items="categories" :label="t('timesheet.dialog.category')" hide-details clearable />
+          </div>
         </div>
         <div class="card-body pt-0 d-flex flex-wrap ga-2">
           <v-chip size="small" variant="outlined" @click="setRange('week')">{{ t('timesheet.team.thisWeek') }}</v-chip>
@@ -185,7 +187,7 @@ async function saveSettings() {
       <v-card class="mb-4" data-testid="team-pivot">
         <div class="card-head">
           <h2>{{ t('timesheet.team.hours') }}<span class="count-pill ml-2" data-testid="team-total">{{ hoursText(data?.totalMinutes ?? table.total) }}</span></h2>
-          <v-select v-model="pivotKind" :items="pivots" density="compact" hide-details variant="outlined" class="ts-pivot-select" :aria-label="t('timesheet.team.pivotLabel')" data-testid="team-pivot-kind" />
+          <v-select v-model="pivotKind" :items="pivots" hide-details class="ts-pivot-select" :aria-label="t('timesheet.team.pivotLabel')" data-testid="team-pivot-kind" />
         </div>
         <v-progress-linear v-if="loading" indeterminate color="primary" height="2" />
         <EmptyState v-if="!entries.length && !loading" data-testid="team-empty" icon="mdi-clock-outline" :title="t('timesheet.team.empty')" />

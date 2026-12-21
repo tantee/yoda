@@ -298,7 +298,6 @@ const savedEmbed = computed(() => !!view(ROLE_KEYS.embed)?.value)
           :label="t('settings.aiProviders.provider')"
           :disabled="!editable(ROLE_KEYS[role])"
           hide-details
-          density="comfortable"
           :data-testid="`ai-role-provider-${role}`"
           @update:model-value="(p: string | null) => pickRoleProvider(role, p)"
         >

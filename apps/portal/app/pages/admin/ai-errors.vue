@@ -65,10 +65,13 @@ onMounted(() => load())
     </PageHeader>
 
     <v-card class="mb-4">
-      <div class="card-body filters">
-        <v-text-field v-model="search" :label="t('aiErrors.search')" :placeholder="t('aiErrors.searchPlaceholder')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable data-testid="ai-errors-search" />
-        <v-select v-model="feature" :items="featureItems" :label="t('aiErrors.col.feature')" density="compact" hide-details clearable data-testid="ai-errors-feature" />
-        <v-select v-model="errorClass" :items="classItems" :label="t('aiErrors.col.class')" density="compact" hide-details clearable data-testid="ai-errors-class" />
+      <!-- The grid sits inside the card body: a block body spaces stacked fields (1.108.1) and would push this row apart. -->
+      <div class="card-body">
+        <div class="filters">
+          <v-text-field v-model="search" :label="t('aiErrors.search')" :placeholder="t('aiErrors.searchPlaceholder')" prepend-inner-icon="mdi-magnify" hide-details clearable data-testid="ai-errors-search" />
+          <v-select v-model="feature" :items="featureItems" :label="t('aiErrors.col.feature')" hide-details clearable data-testid="ai-errors-feature" />
+          <v-select v-model="errorClass" :items="classItems" :label="t('aiErrors.col.class')" hide-details clearable data-testid="ai-errors-class" />
+        </div>
       </div>
     </v-card>
 

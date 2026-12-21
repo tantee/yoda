@@ -123,7 +123,7 @@ const runRollover = () => run(() => api(`/hr/cycles/${cycleId.value}/rollover`, 
     <v-card v-else-if="!context"><SkeletonList :rows="4" /></v-card>
     <EmptyState v-else-if="!context.cycles.length" icon="mdi-timeline-clock-outline" :title="t('staff.plan.noCycle')" />
     <template v-else>
-      <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" hide-details class="mb-3" style="max-width: 420px" data-testid="results-cycle" />
+      <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" hide-details class="mb-3" style="max-width: 420px" data-testid="results-cycle" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
 
       <v-card v-if="manage" class="mb-4" data-testid="results-publishable">
@@ -143,8 +143,8 @@ const runRollover = () => run(() => api(`/hr/cycles/${cycleId.value}/rollover`, 
               </tbody>
             </v-table>
             <div class="d-flex flex-wrap ga-3 mt-3">
-              <v-select v-model="agendaId" :items="meetings" item-value="id" :item-title="(m: Agenda) => `${m.title} (${date(m.meetingAt)})`" :label="t('staff.assess.results.meeting')" density="compact" hide-details style="min-width: 320px" data-testid="results-meeting" />
-              <v-text-field v-model="pubReason" :label="t('staff.assess.reason')" density="compact" hide-details style="min-width: 220px" />
+              <v-select v-model="agendaId" :items="meetings" item-value="id" :item-title="(m: Agenda) => `${m.title} (${date(m.meetingAt)})`" :label="t('staff.assess.results.meeting')" hide-details style="min-width: 320px" data-testid="results-meeting" />
+              <v-text-field v-model="pubReason" :label="t('staff.assess.reason')" hide-details style="min-width: 220px" />
               <v-btn color="primary" variant="flat" :loading="busy" :disabled="!agendaId || !picked.length" data-testid="results-publish" @click="publish">{{ t('staff.assess.results.publish', { n: picked.length }) }}</v-btn>
             </div>
             <p class="text-caption text-medium-emphasis mt-2 mb-0">{{ t('staff.assess.results.publishHint') }}</p>
@@ -190,8 +190,8 @@ const runRollover = () => run(() => api(`/hr/cycles/${cycleId.value}/rollover`, 
             </tbody>
           </v-table>
           <div v-if="!rollover.id" class="d-flex flex-wrap ga-3 mt-3">
-            <v-select v-model="toCycleId" :items="laterCycles" item-value="id" item-title="label" :label="t('staff.assess.rollover.to')" density="compact" hide-details style="min-width: 260px" />
-            <v-text-field v-model="rollReason" :label="t('staff.assess.reason')" density="compact" hide-details style="min-width: 220px" />
+            <v-select v-model="toCycleId" :items="laterCycles" item-value="id" item-title="label" :label="t('staff.assess.rollover.to')" hide-details style="min-width: 260px" />
+            <v-text-field v-model="rollReason" :label="t('staff.assess.reason')" hide-details style="min-width: 220px" />
             <v-btn color="primary" variant="flat" :loading="busy" :disabled="!toCycleId || !rollReason.trim() || !!rollover.pending" data-testid="results-rollover-run" @click="runRollover">{{ t('staff.assess.rollover.run') }}</v-btn>
           </div>
         </v-card-text>
@@ -204,7 +204,7 @@ const runRollover = () => run(() => api(`/hr/cycles/${cycleId.value}/rollover`, 
       <v-checkbox v-model="fix.documentPassed" :label="t('staff.assess.results.documentPassed')" density="compact" hide-details />
       <v-checkbox v-model="fix.absent" :label="t('staff.assess.exam.absent')" density="compact" hide-details />
       <div v-if="fixComponents.length && fix.documentPassed && !fix.absent" class="d-flex flex-wrap ga-2 mt-2">
-        <v-text-field v-for="c in fixComponents" :key="c.id" v-model.number="fix.scores[c.id]" type="number" min="0" :max="c.maxScore" :label="c.name" density="compact" hide-details style="max-width: 140px" />
+        <v-text-field v-for="c in fixComponents" :key="c.id" v-model.number="fix.scores[c.id]" type="number" min="0" :max="c.maxScore" :label="c.name" hide-details style="max-width: 140px" />
       </div>
     </ConfirmDialog>
   </div>

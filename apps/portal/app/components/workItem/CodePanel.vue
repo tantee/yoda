@@ -140,7 +140,6 @@ onMounted(load)
             multiple
             chips
             closable-chips
-            density="compact"
             :label="t('gitlab.code.repos')"
             :hint="t('gitlab.code.pickHint')"
             persistent-hint

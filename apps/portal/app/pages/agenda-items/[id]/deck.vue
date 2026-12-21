@@ -226,7 +226,7 @@ onBeforeRouteLeave(() => (dirty.value ? window.confirm(t('deck.leaveUnsaved')) :
             <DeckSlideView :deck="deck" :slide="slide" :n="selected + 1" :images="images" data-testid="deck-slide" />
             <div class="deck-notes">
               <div class="text-caption text-medium-emphasis mb-1">{{ t('deck.notes') }}</div>
-              <v-textarea v-if="res.canEdit" :model-value="slide.notes" rows="2" auto-grow density="compact" hide-details :aria-label="t('deck.notes')" data-testid="deck-notes-edit" @update:model-value="(v: string) => edit(s => { s.notes = v.slice(0, 2000) })" />
+              <v-textarea v-if="res.canEdit" :model-value="slide.notes" rows="2" auto-grow hide-details :aria-label="t('deck.notes')" data-testid="deck-notes-edit" @update:model-value="(v: string) => edit(s => { s.notes = v.slice(0, 2000) })" />
               <p v-else class="pre mb-0">{{ slide.notes || t('deck.noNotes') }}</p>
             </div>
             <v-card v-if="res.canEdit" class="deck-panel" data-testid="deck-panel">
@@ -239,9 +239,9 @@ onBeforeRouteLeave(() => (dirty.value ? window.confirm(t('deck.leaveUnsaved')) :
                 </div>
               </div>
               <div class="card-body">
-                <v-text-field :model-value="slide.title" :label="t('deck.slideTitle')" density="compact" maxlength="120" data-testid="deck-title-edit" @update:model-value="(v: string) => edit(s => { s.title = v })" />
-                <v-text-field :model-value="slide.subtitle" :label="t('deck.slideSubtitle')" density="compact" maxlength="200" @update:model-value="(v: string) => edit(s => { s.subtitle = v })" />
-                <v-textarea v-if="!['options', 'table', 'image'].includes(slide.layout) || slide.bullets.length" v-model="bulletsText" :label="t('deck.bullets')" :hint="t('deck.bulletsHint')" persistent-hint rows="3" auto-grow density="compact" data-testid="deck-bullets-edit" />
+                <v-text-field :model-value="slide.title" :label="t('deck.slideTitle')" maxlength="120" data-testid="deck-title-edit" @update:model-value="(v: string) => edit(s => { s.title = v })" />
+                <v-text-field :model-value="slide.subtitle" :label="t('deck.slideSubtitle')" maxlength="200" @update:model-value="(v: string) => edit(s => { s.subtitle = v })" />
+                <v-textarea v-if="!['options', 'table', 'image'].includes(slide.layout) || slide.bullets.length" v-model="bulletsText" :label="t('deck.bullets')" :hint="t('deck.bulletsHint')" persistent-hint rows="3" auto-grow data-testid="deck-bullets-edit" />
                 <div class="d-flex flex-wrap ga-2 mt-3">
                   <v-btn color="primary" :disabled="!dirty" :loading="busy" prepend-icon="mdi-content-save-outline" data-testid="deck-save" @click="save">{{ t('deck.save') }}</v-btn>
                   <v-btn v-if="dirty" variant="text" @click="discard">{{ t('deck.discard') }}</v-btn>

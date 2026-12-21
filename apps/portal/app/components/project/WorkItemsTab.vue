@@ -84,13 +84,12 @@ const steps = (w: WorkItem) => itemSteps(props.templates, w)
           prepend-inner-icon="mdi-magnify"
           clearable
           hide-details
-          density="compact"
           class="items-filters__search"
           data-testid="items-search"
         />
-        <v-select v-model="state" :items="stateItems" :label="t('projects.items.state')" hide-details density="compact" class="items-filters__select" data-testid="items-filter-state" />
-        <v-select v-model="step" :items="stepItems" :label="t('projects.items.step')" clearable hide-details density="compact" class="items-filters__select" data-testid="items-filter-step" />
-        <v-select v-model="priority" :items="priorityItems" :label="t('projects.items.priority')" clearable hide-details density="compact" class="items-filters__select" data-testid="items-filter-priority" />
+        <v-select v-model="state" :items="stateItems" :label="t('projects.items.state')" hide-details class="items-filters__select" data-testid="items-filter-state" />
+        <v-select v-model="step" :items="stepItems" :label="t('projects.items.step')" clearable hide-details class="items-filters__select" data-testid="items-filter-step" />
+        <v-select v-model="priority" :items="priorityItems" :label="t('projects.items.priority')" clearable hide-details class="items-filters__select" data-testid="items-filter-priority" />
         <v-select
           v-model="ownerId"
           :items="options.owners"
@@ -99,7 +98,6 @@ const steps = (w: WorkItem) => itemSteps(props.templates, w)
           :label="t('workItems.owner')"
           clearable
           hide-details
-          density="compact"
           class="items-filters__select"
           data-testid="items-filter-owner"
         />

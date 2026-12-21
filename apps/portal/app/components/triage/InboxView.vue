@@ -380,7 +380,6 @@ async function boardMoved(id: string, action: NonNullable<ReturnType<typeof boar
           prepend-inner-icon="mdi-magnify"
           clearable
           hide-details
-          density="compact"
           class="inbox-filters__search"
           data-testid="inbox-search"
           @click:clear="filters.q = ''"
@@ -397,23 +396,22 @@ async function boardMoved(id: string, action: NonNullable<ReturnType<typeof boar
             </v-btn>
           </template>
           <v-card class="pa-3 inbox-filter-card" data-testid="inbox-filter-card">
-            <v-autocomplete v-if="cross" v-model="filters.projectIds" :items="projectItems" :label="t('triage.c.filters.projects')" multiple chips closable-chips density="compact" hide-details data-testid="inbox-filter-projects" />
-            <v-autocomplete v-model="filters.requestTypes" :items="typeItems" :label="t('inbox.category')" multiple chips closable-chips density="compact" hide-details />
-            <v-autocomplete v-model="filters.labelIds" :items="labelItems" :label="t('triage.labels')" multiple chips closable-chips density="compact" hide-details data-testid="inbox-filter-labels" />
-            <v-autocomplete v-model="filters.sources" :items="sourceItems" :label="t('inbox.sourceLabel')" multiple chips closable-chips density="compact" hide-details />
-            <v-select v-model="filters.priorities" :items="priorityItems" :label="t('workItems.priority')" multiple chips density="compact" hide-details />
+            <v-autocomplete v-if="cross" v-model="filters.projectIds" :items="projectItems" :label="t('triage.c.filters.projects')" multiple chips closable-chips hide-details data-testid="inbox-filter-projects" />
+            <v-autocomplete v-model="filters.requestTypes" :items="typeItems" :label="t('inbox.category')" multiple chips closable-chips hide-details />
+            <v-autocomplete v-model="filters.labelIds" :items="labelItems" :label="t('triage.labels')" multiple chips closable-chips hide-details data-testid="inbox-filter-labels" />
+            <v-autocomplete v-model="filters.sources" :items="sourceItems" :label="t('inbox.sourceLabel')" multiple chips closable-chips hide-details />
+            <v-select v-model="filters.priorities" :items="priorityItems" :label="t('workItems.priority')" multiple chips hide-details />
             <div class="inbox-pair">
-              <v-select v-model="filters.impact" :items="levelItems" :label="t('triage.impact')" multiple chips density="compact" hide-details />
-              <v-select v-model="filters.urgency" :items="levelItems" :label="t('triage.urgency')" multiple chips density="compact" hide-details />
+              <v-select v-model="filters.impact" :items="levelItems" :label="t('triage.impact')" multiple chips hide-details />
+              <v-select v-model="filters.urgency" :items="levelItems" :label="t('triage.urgency')" multiple chips hide-details />
             </div>
-            <v-select v-model="filters.triager" :items="triagerItems" :label="t('triage.c.triager')" density="compact" hide-details data-testid="inbox-filter-triager" />
+            <v-select v-model="filters.triager" :items="triagerItems" :label="t('triage.c.triager')" hide-details data-testid="inbox-filter-triager" />
             <v-text-field
               :model-value="filters.olderThanDays ?? ''"
               type="number"
               min="1"
               max="365"
               :label="t('triage.c.filters.olderThan')"
-              density="compact"
               hide-details
               @update:model-value="v => (filters.olderThanDays = v ? Math.min(365, Math.max(1, Math.floor(Number(v)))) : null)"
             />

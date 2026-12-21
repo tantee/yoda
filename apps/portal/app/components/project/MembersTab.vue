@@ -365,8 +365,8 @@ async function remove() {
                 @update:model-value="(v: boolean | null) => patchWeb({ webEnabled: !!v })"
               />
               <template v-if="project.webEnabled && !project.noAi">
-                <v-text-field v-model="webBlocked" :label="t('projects.web.blocked')" :hint="t('projects.web.domainsHint')" persistent-hint density="compact" class="mt-2" data-testid="web-blocked" />
-                <v-text-field v-model="webAllowed" :label="t('projects.web.allowed')" :hint="t('projects.web.allowedHint')" persistent-hint density="compact" class="mt-2" data-testid="web-allowed" />
+                <v-text-field v-model="webBlocked" :label="t('projects.web.blocked')" :hint="t('projects.web.domainsHint')" persistent-hint class="mt-2" data-testid="web-blocked" />
+                <v-text-field v-model="webAllowed" :label="t('projects.web.allowed')" :hint="t('projects.web.allowedHint')" persistent-hint class="mt-2" data-testid="web-allowed" />
                 <v-btn v-if="webDirty" size="small" color="primary" variant="tonal" class="mt-2" data-testid="web-save" @click="saveWebDomains">{{ t('common.save') }}</v-btn>
               </template>
             </template>
@@ -397,7 +397,6 @@ async function remove() {
                   type="number"
                   :min="KNOWLEDGE_REVIEW_DAYS_MIN"
                   :max="KNOWLEDGE_REVIEW_DAYS_MAX"
-                  density="compact"
                   hide-details
                   class="review-days"
                   data-testid="review-days"
@@ -461,7 +460,6 @@ async function remove() {
               :label="t('projects.agentWrite.select')"
               :placeholder="t('projects.agentWrite.none')"
               persistent-placeholder
-              density="compact"
               hide-details
               data-testid="agent-write-select"
               @update:model-value="(v: string[]) => patchWeb({ agentWriteRepoIds: v })"
@@ -490,8 +488,6 @@ async function remove() {
           closable-chips
           :hide-no-data="true"
           :delimiters="[',']"
-          variant="outlined"
-          density="comfortable"
           :counter="20"
           :hint="t('projects.aliases.enter')"
           persistent-hint

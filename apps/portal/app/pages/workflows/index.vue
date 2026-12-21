@@ -90,7 +90,6 @@ const scopeIcon = (s: string) => (s === 'builtin' ? 'mdi-package-variant-closed'
           persistent-placeholder
           clearable
           hide-details
-          density="compact"
           data-testid="workflows-project"
         />
         <v-switch v-model="showArchived" :label="t('workflowEditor.showArchived')" color="primary" hide-details density="compact" inset />

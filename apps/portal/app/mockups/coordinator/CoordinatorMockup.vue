@@ -76,14 +76,14 @@ const now = 27
       <div class="grid2">
         <v-card class="pa-4 field-stack">
           <div class="text-subtitle-1 font-weight-medium mb-3">งบต่องาน</div>
-          <v-text-field label="AI สูงสุดต่องาน (USD)" model-value="15" density="comfortable" suffix="USD" class="mb-2" />
-          <v-text-field label="เวลา runner สูงสุดต่องาน" model-value="600" density="comfortable" suffix="นาที" class="mb-2" />
+          <v-text-field label="AI สูงสุดต่องาน (USD)" model-value="15" suffix="USD" class="mb-2" />
+          <v-text-field label="เวลา runner สูงสุดต่องาน" model-value="600" suffix="นาที" class="mb-2" />
           <div class="text-body-2 text-medium-emphasis">ถึง 80% แจ้ง PM · ถึง 100% ผู้ประสานงานหยุดเอง เหลือแค่เฝ้าดู</div>
         </v-card>
         <v-card class="pa-4 field-stack">
           <div class="text-subtitle-1 font-weight-medium mb-3">ผู้ตรวจอิสระ</div>
-          <v-select label="โมเดลผู้ตรวจ" :items="['Claude Sonnet 5.5 (ต่างจากผู้เขียน)']" model-value="Claude Sonnet 5.5 (ต่างจากผู้เขียน)" density="comfortable" class="mb-2" />
-          <v-select label="ตรวจเมื่อ" :items="['ทุกเฟสก่อนขอตรวจโค้ด']" model-value="ทุกเฟสก่อนขอตรวจโค้ด" density="comfortable" class="mb-2" />
+          <v-select label="โมเดลผู้ตรวจ" :items="['Claude Sonnet 5.5 (ต่างจากผู้เขียน)']" model-value="Claude Sonnet 5.5 (ต่างจากผู้เขียน)" class="mb-2" />
+          <v-select label="ตรวจเมื่อ" :items="['ทุกเฟสก่อนขอตรวจโค้ด']" model-value="ทุกเฟสก่อนขอตรวจโค้ด" class="mb-2" />
           <div class="text-body-2 text-medium-emphasis">ข้อบล็อก (ความปลอดภัย, ความถูกต้อง) ส่งกลับให้ AI แก้แล้วตรวจซ้ำ · ไม่แทนการตรวจโค้ดโดยคน</div>
         </v-card>
       </div>

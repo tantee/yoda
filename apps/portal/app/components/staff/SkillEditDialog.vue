@@ -127,7 +127,7 @@ async function save() {
 
     <div class="d-flex ga-3 align-center flex-wrap mb-3">
       <template v-if="!context.aiBlock">
-        <v-autocomplete v-model="trackId" :items="trackItems" :label="t('staff.skills.trackContext')" clearable density="compact" hide-details style="max-width: 260px" data-testid="skill-ai-track" />
+        <v-autocomplete v-model="trackId" :items="trackItems" :label="t('staff.skills.trackContext')" clearable hide-details style="max-width: 260px" data-testid="skill-ai-track" />
         <v-btn variant="tonal" color="secondary" prepend-icon="mdi-creation-outline" :loading="aiBusy" :disabled="!draft.title.trim()" data-testid="skill-ai-draft" @click="aiFill">{{ t('staff.skills.aiDraft') }}</v-btn>
         <span class="text-caption text-medium-emphasis">{{ t('staff.skills.aiPrivacy') }}</span>
       </template>
@@ -141,14 +141,14 @@ async function save() {
     <v-textarea v-model="draft.description" :label="t('staff.skills.field.description')" rows="2" auto-grow data-testid="skill-description" />
     <v-autocomplete v-model="linkedCodes" :items="fcItems" :label="t('staff.skills.field.fc')" multiple chips closable-chips data-testid="skill-fc" />
     <div v-for="l in draft.fcLinks" :key="l.code" class="mb-2">
-      <v-text-field v-model="l.rationale" :label="t('staff.skills.field.rationale', { fc: `${l.code} ${titleOf(l.code)}` })" density="compact" hide-details data-testid="skill-fc-rationale" />
+      <v-text-field v-model="l.rationale" :label="t('staff.skills.field.rationale', { fc: `${l.code} ${titleOf(l.code)}` })" hide-details data-testid="skill-fc-rationale" />
     </div>
 
     <h3 class="text-subtitle-2 mt-4 mb-2">{{ t('staff.skills.levels') }}</h3>
     <div v-for="(l, i) in draft.levels" :key="l.level" class="skill-level field-stack mb-3" data-testid="skill-level">
       <div class="text-body-2 font-weight-medium mb-1">{{ t(`staff.level.${l.level}`) }}</div>
-      <v-text-field v-model="l.expectation" :label="t('staff.skills.field.expectation')" density="compact" hide-details class="mb-2" />
-      <v-textarea v-model="evidence[i]!.value" :label="t('staff.skills.field.evidence')" density="compact" rows="1" auto-grow hide-details />
+      <v-text-field v-model="l.expectation" :label="t('staff.skills.field.expectation')" hide-details class="mb-2" />
+      <v-textarea v-model="evidence[i]!.value" :label="t('staff.skills.field.evidence')" rows="1" auto-grow hide-details />
     </div>
     <v-text-field v-model="reason" :label="t('staff.skills.field.reason')" :hint="t('staff.skills.reasonHint')" persistent-hint data-testid="skill-reason" />
 

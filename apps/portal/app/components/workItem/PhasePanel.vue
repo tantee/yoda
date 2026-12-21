@@ -291,11 +291,11 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
           <v-btn icon="mdi-delete-outline" size="x-small" variant="text" :disabled="r.locked" :aria-label="t('phases.remove')" :title="t('phases.remove')" @click="remove(i)" />
         </div>
         <div class="ph-fields">
-          <v-text-field v-model="r.title" :label="t('phases.fieldTitle')" :readonly="r.locked" maxlength="200" density="compact" data-testid="phase-title" />
-          <v-textarea v-model="r.scope" :label="t('phases.fieldScope')" :readonly="r.locked" rows="2" auto-grow density="compact" />
+          <v-text-field v-model="r.title" :label="t('phases.fieldTitle')" :readonly="r.locked" maxlength="200" data-testid="phase-title" />
+          <v-textarea v-model="r.scope" :label="t('phases.fieldScope')" :readonly="r.locked" rows="2" auto-grow />
           <div class="ph-two">
-            <v-textarea v-model="r.acceptance" :label="t('phases.fieldAcceptance')" :readonly="r.locked" rows="2" auto-grow density="compact" />
-            <v-textarea v-model="r.testCases" :label="t('phases.fieldTests')" :readonly="r.locked" rows="2" auto-grow density="compact" />
+            <v-textarea v-model="r.acceptance" :label="t('phases.fieldAcceptance')" :readonly="r.locked" rows="2" auto-grow />
+            <v-textarea v-model="r.testCases" :label="t('phases.fieldTests')" :readonly="r.locked" rows="2" auto-grow />
           </div>
           <v-select
             v-if="multiRepo"
@@ -306,14 +306,13 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
             persistent-hint
             :readonly="r.locked"
             :error-messages="repoOk(r) ? [] : [t('errors.repos.phase_repo_required')]"
-            density="compact"
             class="mb-2"
             data-testid="phase-repo"
             @update:model-value="(v: string | null) => (r.repoIds = v ? [v] : [])"
           />
           <div class="ph-two">
-            <v-select v-model="r.dependsOn" :items="depItems(i)" :label="t('phases.fieldDepends')" :hint="t('phases.dependsHint')" persistent-hint :readonly="r.locked" multiple chips density="compact" />
-            <v-select v-model="r.branchMode" :items="phaseBranchItems" :label="t('phases.fieldBranch')" :readonly="r.locked" density="compact" />
+            <v-select v-model="r.dependsOn" :items="depItems(i)" :label="t('phases.fieldDepends')" :hint="t('phases.dependsHint')" persistent-hint :readonly="r.locked" multiple chips />
+            <v-select v-model="r.branchMode" :items="phaseBranchItems" :label="t('phases.fieldBranch')" :readonly="r.locked" />
           </div>
           <div class="ph-two align-center">
             <v-switch v-model="r.shipsSeparately" :label="t('phases.fieldShips')" :readonly="r.locked" color="primary" inset hide-details density="compact" />
@@ -323,7 +322,6 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
               :label="t('phases.fieldFlag')"
               :readonly="r.locked"
               :error-messages="flagOk(r) ? [] : [t('phases.flagNeeded')]"
-              density="compact"
             />
           </div>
         </div>

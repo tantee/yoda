@@ -87,7 +87,7 @@ const label = computed(() =>
       <p v-if="!items.length" class="text-body-2 text-medium-emphasis mb-0" data-testid="ws-diagrams-empty">{{ t('workspace.diagram.empty') }}</p>
       <template v-else>
         <div class="ws-diagram-bar">
-          <v-select v-model="pick" :items="items" density="compact" hide-details :label="t('workspace.diagram.pick')" class="ws-diagram-pick" data-testid="ws-diagram-pick" />
+          <v-select v-model="pick" :items="items" hide-details :label="t('workspace.diagram.pick')" class="ws-diagram-pick" data-testid="ws-diagram-pick" />
           <v-btn v-if="element" size="small" variant="text" prepend-icon="mdi-form-select" @click="emit('open', element.id)">{{ canEdit ? t(machine ? 'workspace.diagram.editLifecycle' : 'workspace.diagram.editFlow') : t('workspace.diagram.viewFlow') }}</v-btn>
           <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" color="primary" class="ws-diagram-view" :aria-label="t('workspace.canvas.view')">
             <v-btn value="canvas" size="small" prepend-icon="mdi-vector-polyline" data-testid="ws-diagram-canvas">{{ t('workspace.canvas.canvas') }}</v-btn>

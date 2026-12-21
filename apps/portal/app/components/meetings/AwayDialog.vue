@@ -92,12 +92,12 @@ const span = (a: AwayPeriod) => (a.startDate === a.endDate ? fmtDate(a.startDate
   <AppDialog v-model="open" :title="t('calendar.awayTitle')" size="form" :busy="busy" data-testid="away-dialog">
     <p class="text-caption text-medium-emphasis mb-3">{{ t('calendar.awayHint') }}</p>
     <div class="away-form">
-      <v-text-field v-model="startDate" type="date" :label="t('calendar.awayFrom')" density="compact" :error-messages="tried && !valid ? [t('calendar.awayInvalid')] : []" data-testid="away-start" />
-      <v-text-field v-model="endDate" type="date" :label="t('calendar.awayTo')" :min="startDate" density="compact" data-testid="away-end" />
-      <v-select v-model="part" :items="partItems" :label="t('calendar.awayPartLabel')" :disabled="!oneDay" density="compact" data-testid="away-part" />
-      <v-select v-model="kind" :items="kindItems" :label="t('calendar.awayKindLabel')" density="compact" data-testid="away-kind" />
+      <v-text-field v-model="startDate" type="date" :label="t('calendar.awayFrom')" :error-messages="tried && !valid ? [t('calendar.awayInvalid')] : []" data-testid="away-start" />
+      <v-text-field v-model="endDate" type="date" :label="t('calendar.awayTo')" :min="startDate" data-testid="away-end" />
+      <v-select v-model="part" :items="partItems" :label="t('calendar.awayPartLabel')" :disabled="!oneDay" data-testid="away-part" />
+      <v-select v-model="kind" :items="kindItems" :label="t('calendar.awayKindLabel')" data-testid="away-kind" />
     </div>
-    <v-text-field v-model="note" :label="t('calendar.awayNote')" :hint="t('calendar.awayNoteHint')" persistent-hint maxlength="300" density="compact" class="mb-2" data-testid="away-note" />
+    <v-text-field v-model="note" :label="t('calendar.awayNote')" :hint="t('calendar.awayNoteHint')" persistent-hint maxlength="300" class="mb-2" data-testid="away-note" />
     <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :loading="busy" class="mb-3" data-testid="away-add" @click="add">{{ t('calendar.awayAdd') }}</v-btn>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-2">{{ error }}</v-alert>
     <p v-if="!list.length" class="text-body-2 text-medium-emphasis mb-0" data-testid="away-none">{{ t('calendar.awayNone') }}</p>

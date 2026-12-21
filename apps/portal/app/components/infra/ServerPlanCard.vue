@@ -202,7 +202,6 @@ function recheck() {
         <v-text-field
           v-if="full && p.can.approve && p.serialsNeeded"
           v-model="serialText"
-          density="compact"
           class="mt-2"
           :label="t('infra.ops.plan.serials', { n: p.serialsNeeded })"
           :hint="t('infra.ops.plan.serialsHint')"

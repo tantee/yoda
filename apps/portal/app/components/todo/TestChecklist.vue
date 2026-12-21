@@ -87,7 +87,6 @@ const color: Record<(typeof statuses)[number], string> = { pass: 'success', fail
       <v-text-field
         :model-value="markOf(c.id)?.note ?? ''"
         :label="t('task.checklist.note')"
-        density="compact"
         hide-details
         maxlength="2000"
         :disabled="disabled"

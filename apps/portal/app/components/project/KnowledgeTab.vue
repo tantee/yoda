@@ -339,21 +339,21 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
 
       <div class="kb__main">
         <div class="kb__toolbar">
-          <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" :loading="searching" class="kb__search" data-testid="knowledge-search" />
+          <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details :loading="searching" class="kb__search" data-testid="knowledge-search" />
           <div class="kb__actions">
             <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
             <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
           </div>
         </div>
         <div class="kb__filters">
-          <v-select v-model="type" :items="typeItems" :label="t('knowledge.type')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-type" />
-          <v-select v-if="type === 'decision'" v-model="decision" :items="decisionItems" :label="t('decisionRecords.filter')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-decision-state" />
-          <v-select v-model="status" :items="statusItems" :label="t('knowledge.status')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-status" />
-          <v-select v-if="repoItems.length" v-model="repo" :items="repoItems" :label="t('knowledge.list.repo')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-repo" />
-          <v-select v-model="author" :items="authorItems" :label="t('knowledge.list.author')" clearable hide-details density="compact" class="kb__filter" data-testid="knowledge-author" />
+          <v-select v-model="type" :items="typeItems" :label="t('knowledge.type')" clearable hide-details class="kb__filter" data-testid="knowledge-type" />
+          <v-select v-if="type === 'decision'" v-model="decision" :items="decisionItems" :label="t('decisionRecords.filter')" clearable hide-details class="kb__filter" data-testid="knowledge-decision-state" />
+          <v-select v-model="status" :items="statusItems" :label="t('knowledge.status')" clearable hide-details class="kb__filter" data-testid="knowledge-status" />
+          <v-select v-if="repoItems.length" v-model="repo" :items="repoItems" :label="t('knowledge.list.repo')" clearable hide-details class="kb__filter" data-testid="knowledge-repo" />
+          <v-select v-model="author" :items="authorItems" :label="t('knowledge.list.author')" clearable hide-details class="kb__filter" data-testid="knowledge-author" />
           <v-spacer class="d-none d-md-block" />
-          <v-select v-if="!hits" v-model="sort" :items="sortItems" :label="t('knowledge.list.sort')" hide-details density="compact" class="kb__filter" data-testid="knowledge-sort" />
-          <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details density="compact" class="kb__filter" data-testid="knowledge-group-by" />
+          <v-select v-if="!hits" v-model="sort" :items="sortItems" :label="t('knowledge.list.sort')" hide-details class="kb__filter" data-testid="knowledge-sort" />
+          <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details class="kb__filter" data-testid="knowledge-group-by" />
         </div>
 
         <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="onChanged" />

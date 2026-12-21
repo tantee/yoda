@@ -74,9 +74,7 @@ function onGoto(key: string) {
           :model-value="data.key"
           :items="data.screens.map((s, i) => ({ title: `${i + 1}. ${s.title}`, value: s.key }))"
           :label="t('agentTasks.mockup.prototype.screen')"
-          density="compact"
           hide-details
-          variant="outlined"
           class="proto__select"
           data-testid="prototype-screen"
           @update:model-value="(k: string) => show(k)"

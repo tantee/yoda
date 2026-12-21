@@ -385,7 +385,7 @@ useLiveEvents((e) => {
                     <v-checkbox v-model="p.skip" :label="t('releases.skip')" density="compact" hide-details :disabled="running" data-testid="release-plan-skip" @update:model-value="planDirty = true" />
                     <v-checkbox v-model="p.manual" :label="t('releases.manual')" density="compact" hide-details :disabled="running || p.skip" data-testid="release-plan-manual" @update:model-value="planDirty = true" />
                   </div>
-                  <v-text-field v-if="p.skip" v-model="p.skipReason" :label="t('releases.skipReason')" density="compact" hide-details="auto" maxlength="1000" class="mt-1" data-testid="release-plan-skip-reason" @update:model-value="planDirty = true" />
+                  <v-text-field v-if="p.skip" v-model="p.skipReason" :label="t('releases.skipReason')" hide-details="auto" maxlength="1000" class="mt-1" data-testid="release-plan-skip-reason" @update:model-value="planDirty = true" />
                 </li>
               </ol>
               <div class="d-flex justify-end mt-3">
@@ -416,8 +416,8 @@ useLiveEvents((e) => {
             </div>
             <div class="pa-4 d-flex flex-column ga-3">
               <p v-if="changelogAi !== null" class="text-caption text-medium-emphasis mb-0">{{ changelogAi ? t('releases.draftAi') : t('releases.draftList') }}</p>
-              <v-textarea v-model="changelogTh" :label="t('releases.changelogTh')" rows="5" auto-grow density="compact" :readonly="!view.can.plan || released" data-testid="release-changelog-th" />
-              <v-textarea v-model="changelogEn" :label="t('releases.changelogEn')" rows="5" auto-grow density="compact" :readonly="!view.can.plan || released" data-testid="release-changelog-en" />
+              <v-textarea v-model="changelogTh" :label="t('releases.changelogTh')" rows="5" auto-grow :readonly="!view.can.plan || released" data-testid="release-changelog-th" />
+              <v-textarea v-model="changelogEn" :label="t('releases.changelogEn')" rows="5" auto-grow :readonly="!view.can.plan || released" data-testid="release-changelog-en" />
               <div v-if="view.can.plan && !released" class="d-flex justify-end">
                 <v-btn size="small" variant="flat" color="primary" :disabled="!changelogDirty" :loading="busy === 'changelog'" data-testid="release-changelog-save" @click="saveChangelog">{{ t('common.save') }}</v-btn>
               </div>
@@ -479,7 +479,7 @@ useLiveEvents((e) => {
           <v-card-title>{{ t('releases.holdTitle') }}</v-card-title>
           <v-card-text>
             <p class="text-body-2">{{ holdItem?.title }}</p>
-            <v-textarea v-model="holdReason" :label="t('releases.holdReason')" rows="2" auto-grow density="compact" maxlength="1000" data-testid="release-hold-reason" />
+            <v-textarea v-model="holdReason" :label="t('releases.holdReason')" rows="2" auto-grow maxlength="1000" data-testid="release-hold-reason" />
             <p v-if="holdItem?.featureFlag" class="text-caption text-medium-emphasis mb-0">{{ t('releases.holdFlag', { flag: holdItem.featureFlag }) }}</p>
           </v-card-text>
           <v-card-actions>
@@ -500,7 +500,6 @@ useLiveEvents((e) => {
               v-model="addStream"
               :items="[{ value: null, title: t('releases.noStreamPick') }, ...streams.map(s => ({ value: s.id, title: s.nameTh }))]"
               :label="t('releases.addStream')"
-              density="compact"
               hide-details
               data-testid="release-add-stream"
             />
@@ -513,7 +512,6 @@ useLiveEvents((e) => {
               chips
               closable-chips
               :label="t('releases.addPick')"
-              density="compact"
               data-testid="release-add-items"
             />
           </v-card-text>
@@ -531,9 +529,9 @@ useLiveEvents((e) => {
           <v-card-title>{{ t('releases.tagTitle') }}</v-card-title>
           <v-card-text class="d-flex flex-column ga-3">
             <p class="text-body-2 mb-0">{{ t('releases.tagText', { at: release.branch ?? t('releases.defaultBranch') }) }}</p>
-            <v-text-field v-model="tagVersion" :label="t('releases.version')" :hint="t('releases.tagVersionHint', { version: view.suggestion.version })" persistent-hint density="compact" prefix="v" data-testid="release-tag-version" />
-            <v-textarea v-model="changelogTh" :label="t('releases.changelogTh')" rows="4" auto-grow density="compact" data-testid="release-tag-changelog-th" />
-            <v-textarea v-model="changelogEn" :label="t('releases.changelogEn')" rows="4" auto-grow density="compact" data-testid="release-tag-changelog-en" />
+            <v-text-field v-model="tagVersion" :label="t('releases.version')" :hint="t('releases.tagVersionHint', { version: view.suggestion.version })" persistent-hint prefix="v" data-testid="release-tag-version" />
+            <v-textarea v-model="changelogTh" :label="t('releases.changelogTh')" rows="4" auto-grow data-testid="release-tag-changelog-th" />
+            <v-textarea v-model="changelogEn" :label="t('releases.changelogEn')" rows="4" auto-grow data-testid="release-tag-changelog-en" />
             <p class="text-caption text-medium-emphasis mb-0">{{ t('releases.tagPinned') }}</p>
             <v-alert v-if="tagPublic.length" type="warning" variant="tonal" density="compact" data-testid="release-tag-public">
               {{ t('releases.fail.public_repo', { repos: tagPublic.join(', ') }) }}
@@ -557,8 +555,8 @@ useLiveEvents((e) => {
           <v-card-title>{{ t('releases.manualTag') }}</v-card-title>
           <v-card-text class="d-flex flex-column ga-3">
             <p class="text-body-2 mb-0">{{ t('releases.manualTagHint') }}</p>
-            <v-select v-model="manualRepo" :items="repos" item-title="pathWithNamespace" item-value="id" :label="t('releases.repo')" density="compact" />
-            <v-text-field v-model="manualTag" :label="t('releases.tagName')" density="compact" />
+            <v-select v-model="manualRepo" :items="repos" item-title="pathWithNamespace" item-value="id" :label="t('releases.repo')" />
+            <v-text-field v-model="manualTag" :label="t('releases.tagName')" />
           </v-card-text>
           <v-card-actions>
             <v-spacer />

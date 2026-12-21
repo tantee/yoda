@@ -98,10 +98,10 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
     </v-card>
 
     <div class="filters mb-4">
-      <v-text-field v-model="q" :placeholder="t('infra.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable data-testid="infra-q" />
-      <v-select v-model="environment" :items="envItems" :label="t('infra.field.environment')" density="compact" hide-details clearable />
-      <v-select v-model="kind" :items="kindItems" :label="t('infra.field.kind')" density="compact" hide-details clearable />
-      <v-select v-model="drift" :items="driftItems" :label="t('infra.field.drift')" density="compact" hide-details clearable data-testid="infra-drift-filter" />
+      <v-text-field v-model="q" :placeholder="t('infra.search')" prepend-inner-icon="mdi-magnify" hide-details clearable data-testid="infra-q" />
+      <v-select v-model="environment" :items="envItems" :label="t('infra.field.environment')" hide-details clearable />
+      <v-select v-model="kind" :items="kindItems" :label="t('infra.field.kind')" hide-details clearable />
+      <v-select v-model="drift" :items="driftItems" :label="t('infra.field.drift')" hide-details clearable data-testid="infra-drift-filter" />
       <v-checkbox v-model="due" :label="t('infra.filter.due')" density="compact" hide-details />
     </div>
 

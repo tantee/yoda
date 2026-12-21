@@ -275,13 +275,13 @@ const questionSent = ref('')
 
     <AppDialog v-model="declareOpen" :title="t('xp.declare')" :busy="busy === 'declare'" data-testid="xp-declare-dialog">
       <p class="text-body-2 text-medium-emphasis mb-3">{{ t('xp.declareHint') }}</p>
-      <v-autocomplete v-model="declare.providerProjectId" :items="choices" :label="t('xp.otherProject')" density="compact" class="mb-3" autofocus data-testid="xp-declare-project" />
+      <v-autocomplete v-model="declare.providerProjectId" :items="choices" :label="t('xp.otherProject')" class="mb-3" autofocus data-testid="xp-declare-project" />
       <v-radio-group v-model="declare.kind" :label="t('xp.kindLabel')" density="compact">
         <v-radio v-for="k in KINDS" :key="k" :value="k" :label="t(`xp.kind.${k}`)" :data-testid="`xp-kind-${k}`">
           <template #label><span>{{ t(`xp.kind.${k}`) }} <span class="text-medium-emphasis text-caption">— {{ t(`xp.kindHint.${k}`) }}</span></span></template>
         </v-radio>
       </v-radio-group>
-      <v-combobox v-if="declare.kind === 'uses_library'" v-model="declare.packages" :items="chosenPackages" :label="t('xp.packagesUsed')" multiple chips closable-chips density="compact" />
+      <v-combobox v-if="declare.kind === 'uses_library'" v-model="declare.packages" :items="chosenPackages" :label="t('xp.packagesUsed')" multiple chips closable-chips />
       <template #actions>
         <v-btn variant="text" @click="declareOpen = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :disabled="!declare.providerProjectId" :loading="busy === 'declare'" data-testid="xp-declare-submit" @click="submitDeclare">{{ t('xp.declareSubmit') }}</v-btn>
@@ -299,7 +299,7 @@ const questionSent = ref('')
 
     <AppDialog v-model="contactsOpen" :title="t('xp.setContacts')" data-testid="xp-contacts-dialog">
       <p class="text-body-2 text-medium-emphasis mb-3">{{ t('xp.contactsHint') }}</p>
-      <v-autocomplete v-model="contactIds" :items="memberItems" :label="t('xp.contacts')" multiple chips closable-chips density="compact" />
+      <v-autocomplete v-model="contactIds" :items="memberItems" :label="t('xp.contacts')" multiple chips closable-chips />
       <template #actions>
         <v-btn variant="text" @click="contactsFor = null">{{ t('common.cancel') }}</v-btn>
         <v-btn color="primary" variant="flat" :loading="!!busy" @click="submitContacts">{{ t('common.save') }}</v-btn>

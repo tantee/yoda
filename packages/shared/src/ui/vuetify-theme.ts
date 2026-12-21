@@ -86,6 +86,8 @@ export const vuetifyDefaults = {
   VSelect: field,
   VAutocomplete: field,
   VCombobox: field,
+  // 1.113.3: file inputs had no default, so they fell back to Vuetify's filled, 56px field beside outlined 40px ones.
+  VFileInput: field,
   VCheckbox: { density: 'compact', color: 'primary', hideDetails: 'auto' },
   VSwitch: { density: 'compact', color: 'primary', inset: true, hideDetails: 'auto' },
   VTable: { density: 'comfortable', hover: true },

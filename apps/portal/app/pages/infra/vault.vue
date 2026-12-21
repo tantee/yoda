@@ -243,9 +243,9 @@ async function exportCsv() {
 
                 <template v-if="selected.canManage && selected.status === 'active'">
                   <h3 class="text-subtitle-2 mt-4">{{ t('infra.vault.scopeLabel') }}</h3>
-                  <v-select v-model="scopeKind" :items="scopeItems" density="compact" hide-details class="mb-2" />
-                  <v-text-field v-if="scopeKind === 'tags'" v-model="scopeTags" density="compact" :label="t('infra.vault.tags')" hide-details class="mb-2" />
-                  <v-text-field v-model.number="rotateDays" type="number" min="7" max="3650" density="compact" :label="t('infra.vault.rotateDays')" :suffix="t('infra.vault.days')" hide-details class="mb-2 rotate" />
+                  <v-select v-model="scopeKind" :items="scopeItems" hide-details class="mb-2" />
+                  <v-text-field v-if="scopeKind === 'tags'" v-model="scopeTags" :label="t('infra.vault.tags')" hide-details class="mb-2" />
+                  <v-text-field v-model.number="rotateDays" type="number" min="7" max="3650" :label="t('infra.vault.rotateDays')" :suffix="t('infra.vault.days')" hide-details class="mb-2 rotate" />
                   <v-btn size="small" color="primary" variant="tonal" :disabled="busy" @click="saveScope">{{ t('common.save') }}</v-btn>
                   <div class="d-flex flex-wrap ga-2 mt-4">
                     <v-btn size="small" variant="tonal" prepend-icon="mdi-login-variant" :disabled="busy" @click="loginTest(selected)">{{ t('infra.vault.loginTest') }}</v-btn>

@@ -26,7 +26,6 @@ const items = computed(() => unitOptions(props.units, locale.value))
     prepend-inner-icon="mdi-domain"
     clearable
     persistent-placeholder
-    density="compact"
     class="unit-filter"
     data-testid="unit-filter"
   >

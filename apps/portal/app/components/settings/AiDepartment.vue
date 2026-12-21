@@ -219,7 +219,7 @@ onMounted(() => {
             data-testid="budget-input"
             @keyup.enter="save"
           />
-          <v-btn color="primary" class="mt-1" :loading="busy" :disabled="!dirty" data-testid="save-budget" @click="save">{{ t('ai.saveBudget') }}</v-btn>
+          <v-btn color="primary" :loading="busy" :disabled="!dirty" data-testid="save-budget" @click="save">{{ t('ai.saveBudget') }}</v-btn>
         </div>
         <p class="setting-meta">{{ t('ai.deptHint') }}</p>
         <p v-if="saved" class="text-caption text-success d-flex align-center ga-1 mt-1 mb-0" data-testid="ai-saved"><v-icon icon="mdi-check" size="14" aria-hidden="true" />{{ t('ai.saved') }}</p>
@@ -254,7 +254,7 @@ onMounted(() => {
             data-testid="dept-minutes-input"
             @keyup.enter="saveMinutes"
           />
-          <v-btn color="primary" class="mt-1" :loading="minutesBusy" :disabled="!minutesDirty" data-testid="save-dept-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
+          <v-btn color="primary" :loading="minutesBusy" :disabled="!minutesDirty" data-testid="save-dept-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
         </div>
         <p class="setting-meta">{{ t('ai.runnerMinutes.deptHint') }}</p>
         <p class="setting-meta tabular-nums" data-testid="dept-minutes-used">

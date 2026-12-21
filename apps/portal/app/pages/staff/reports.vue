@@ -69,7 +69,7 @@ async function downloadCsv() {
     <v-card v-else-if="!context"><SkeletonList :rows="4" /></v-card>
     <EmptyState v-else-if="!context.cycles.length" icon="mdi-timeline-clock-outline" :title="t('staff.plan.noCycle')" />
     <template v-else>
-      <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" hide-details class="mb-3" style="max-width: 420px" data-testid="reports-cycle" />
+      <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" hide-details class="mb-3" style="max-width: 420px" data-testid="reports-cycle" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
       <v-card class="mb-4" data-testid="reports-dashboard">
         <v-card-title class="text-subtitle-1">{{ t('staff.assess.reports.dashboard') }}</v-card-title>

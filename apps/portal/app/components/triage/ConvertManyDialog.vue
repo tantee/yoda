@@ -116,10 +116,10 @@ async function submit() {
       <div v-if="mode === 'each'" class="cm-rows">
         <div v-for="r in order" :key="r.id" class="cm-row" data-testid="convert-many-row">
           <div class="cm-row__head text-caption text-medium-emphasis"><span class="tabular-nums">{{ requestLabel(r.number) }}</span> · {{ r.requesters.map(p => p.name).join(', ') || '–' }}</div>
-          <v-text-field v-model="rows[r.id]!.title" :label="t('workItems.titleRequired')" maxlength="200" density="compact" hide-details="auto" />
+          <v-text-field v-model="rows[r.id]!.title" :label="t('workItems.titleRequired')" maxlength="200" hide-details="auto" />
           <div class="cm-pair">
-            <v-select v-model="rows[r.id]!.templateKey" :items="workflowItems" :label="t('workflow.label')" density="compact" hide-details :data-testid="`convert-many-workflow-${r.number}`" />
-            <v-select v-model="rows[r.id]!.priority" :items="priorityItems" :label="t('workItems.priority')" density="compact" hide-details />
+            <v-select v-model="rows[r.id]!.templateKey" :items="workflowItems" :label="t('workflow.label')" hide-details :data-testid="`convert-many-workflow-${r.number}`" />
+            <v-select v-model="rows[r.id]!.priority" :items="priorityItems" :label="t('workItems.priority')" hide-details />
           </div>
         </div>
       </div>

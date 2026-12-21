@@ -83,10 +83,10 @@ const shown = computed(() => {
     <EmptyState v-else-if="!context.cycles.length" icon="mdi-timeline-clock-outline" :title="t('staff.plan.noCycle')" data-testid="portfolios-no-cycle" />
     <template v-else>
       <div class="d-flex flex-wrap ga-3 mb-2">
-        <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" hide-details style="max-width: 420px" data-testid="portfolios-cycle" />
-        <v-text-field v-model="search" :label="t('staff.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details style="max-width: 280px" />
+        <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" hide-details style="max-width: 420px" data-testid="portfolios-cycle" />
+        <v-text-field v-model="search" :label="t('staff.search')" prepend-inner-icon="mdi-magnify" hide-details style="max-width: 280px" />
         <template v-if="retention !== null">
-          <v-text-field v-model.number="retention" type="number" min="1" max="10" :label="t('staff.portfolio.retention')" :title="t('staff.portfolio.retentionHint')" density="compact" hide-details style="max-width: 240px" data-testid="portfolios-retention" />
+          <v-text-field v-model.number="retention" type="number" min="1" max="10" :label="t('staff.portfolio.retention')" :title="t('staff.portfolio.retentionHint')" hide-details style="max-width: 240px" data-testid="portfolios-retention" />
           <v-btn size="small" variant="tonal" :loading="retentionBusy" :disabled="retention === retentionSaved" @click="saveRetention">{{ t('common.save') }}</v-btn>
         </template>
       </div>

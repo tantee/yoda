@@ -67,7 +67,6 @@ function save() {
         v-model="stream"
         :items="streamItems"
         :label="t('streams.stream')"
-        density="compact"
         class="mb-2"
         hide-details
         data-testid="item-stream-select"
@@ -79,7 +78,6 @@ function save() {
           :hint="t('streams.featureFlagHint')"
           persistent-hint
           :rules="[flagRule]"
-          density="compact"
           class="mb-2"
           maxlength="80"
           data-testid="item-flag"

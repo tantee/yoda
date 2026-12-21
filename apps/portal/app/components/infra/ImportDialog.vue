@@ -62,7 +62,7 @@ async function run() {
       {{ t('infra.import.done', { created: result.created, updated: result.updated, links: result.links }) }}
       <div v-if="result.skipped.length" class="text-caption mt-1">{{ t('infra.import.skipped', { names: result.skipped.join(', ') }) }}</div>
     </v-alert>
-    <v-file-input :label="t('infra.import.file')" accept=".csv,.json,text/csv,application/json" prepend-icon="mdi-file-upload-outline" density="compact" class="mb-2" @update:model-value="onFile" />
+    <v-file-input :label="t('infra.import.file')" accept=".csv,.json,text/csv,application/json" prepend-icon="mdi-file-upload-outline" class="mb-2" @update:model-value="onFile" />
     <v-textarea v-model="text" :label="t('infra.import.paste')" rows="8" spellcheck="false" class="mono" data-testid="infra-import-text" />
     <p v-if="summary" class="text-caption text-medium-emphasis" data-testid="infra-import-summary">{{ summary }}</p>
     <template #actions>

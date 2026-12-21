@@ -119,7 +119,7 @@ onMounted(load)
     <template v-if="tab === 'plan'">
       <v-alert v-if="planError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ planError }}</v-alert>
       <template v-if="context">
-        <v-select v-if="context.cycles.length" v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" style="max-width: 420px" data-testid="plan-cycle" />
+        <v-select v-if="context.cycles.length" v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" style="max-width: 420px" data-testid="plan-cycle" />
         <EmptyState v-if="!context.cycles.length" icon="mdi-clipboard-text-clock-outline" :title="t('staff.plan.noCycle')" data-testid="plan-no-cycle" />
         <TeamPlanView v-else-if="plan" :plan="plan" mode="supervisor" :context="context" :skills="skills" :tracks="tracks" @changed="(p) => (plan = p)" @reload="loadPlan" />
       </template>

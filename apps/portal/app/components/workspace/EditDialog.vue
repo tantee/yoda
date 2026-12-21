@@ -193,7 +193,7 @@ const fieldLabel = (k: string) => t(`workspace.field.${k === 'title' && kind.val
           <div class="ws-edit__label text-body-2 font-weight-medium">{{ t('workspace.field.ac') }}</div>
           <div v-for="(c, i) in (form.ac as { id?: string; text: string }[])" :key="i" class="ws-edit__row">
             <span class="ws-edit__id">{{ c.id ?? t('workspace.edit.newId') }}</span>
-            <v-text-field v-model="c.text" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.field.ac')" />
+            <v-text-field v-model="c.text" hide-details :readonly="!canEdit" :aria-label="t('workspace.field.ac')" />
             <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="(form.ac as unknown[]).splice(i, 1)" />
           </div>
           <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" @click="(form.ac as unknown[]).push({ text: '' })">{{ t('workspace.edit.addAc') }}</v-btn>
@@ -201,7 +201,7 @@ const fieldLabel = (k: string) => t(`workspace.field.${k === 'title' && kind.val
         <template v-else-if="k === 'steps'">
           <div class="ws-edit__label text-body-2 font-weight-medium">{{ t('workspace.field.steps') }}</div>
           <div v-for="(c, i) in (form.steps as { id?: string; title: string }[])" :key="i" class="ws-edit__row">
-            <v-text-field v-model="c.title" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.field.steps')" />
+            <v-text-field v-model="c.title" hide-details :readonly="!canEdit" :aria-label="t('workspace.field.steps')" />
             <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="(form.steps as unknown[]).splice(i, 1)" />
           </div>
           <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" @click="((form.steps ??= []) as unknown[]).push({ title: '' })">{{ t('workspace.edit.addStep') }}</v-btn>
@@ -211,8 +211,8 @@ const fieldLabel = (k: string) => t(`workspace.field.${k === 'title' && kind.val
           <div v-for="(r, i) in (form[k] as Record<string, unknown>[])" :key="`${k}${i}`" class="ws-edit__row ws-edit__row--grid" :style="{ gridTemplateColumns: rowDef(k).grid }" :data-testid="`ws-edit-${k}-${i}`">
             <div v-for="c in rowDef(k).cols" :key="c.k" class="ws-edit__cell" :class="{ 'ws-edit__code': c.k === 'name' && k !== 'attributes' || c.k === 'type' && c.type === 'text' }">
               <v-checkbox-btn v-if="c.type === 'check'" v-model="r[c.k]" class="flex-grow-0" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :title="t(`workspace.rowCol.${c.k}`)" />
-              <v-select v-else-if="c.type === 'select'" v-model="r[c.k]" :items="rowItems(k, c.k)" density="compact" hide-details :clearable="c.k === 'rule' || c.k === 'in'" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
-              <v-text-field v-else v-model="r[c.k]" density="compact" hide-details :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
+              <v-select v-else-if="c.type === 'select'" v-model="r[c.k]" :items="rowItems(k, c.k)" hide-details :clearable="c.k === 'rule' || c.k === 'in'" :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
+              <v-text-field v-else v-model="r[c.k]" hide-details :readonly="!canEdit" :aria-label="t(`workspace.rowCol.${c.k}`)" :placeholder="t(`workspace.rowCol.${c.k}`)" />
             </div>
             <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="(form[k] as unknown[]).splice(i, 1)" />
           </div>
@@ -225,26 +225,26 @@ const fieldLabel = (k: string) => t(`workspace.field.${k === 'title' && kind.val
           <div class="ws-edit__label text-body-2 font-weight-medium">{{ t(`workspace.field.${k}`) }}</div>
           <div v-for="(r, i) in rows(k)" :key="`${k}${i}`" class="ws-edit__row" :class="`ws-edit__row--${k}`" :data-testid="`ws-edit-${k}-row`">
             <template v-if="k === 'uses'">
-              <v-select v-model="r.to" :items="refItems.component" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
-              <v-text-field v-model="r.label" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.edgeLabel')" :placeholder="t('workspace.design.useLabel')" />
+              <v-select v-model="r.to" :items="refItems.component" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
+              <v-text-field v-model="r.label" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.edgeLabel')" :placeholder="t('workspace.design.useLabel')" />
             </template>
             <template v-else-if="k === 'messages'">
-              <v-select v-model="r.from" :items="participantItems" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.from')" :placeholder="t('workspace.edit.from')" />
-              <v-select v-model="r.to" :items="participantItems" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
-              <v-text-field v-model="r.label" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.messageLabel')" :placeholder="t('workspace.design.messageLabel')" />
-              <v-select v-model="r.kind" :items="messageKinds" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.messageKind')" />
-              <v-text-field v-model="r.group" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.group')" :placeholder="t('workspace.design.group')" />
+              <v-select v-model="r.from" :items="participantItems" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.from')" :placeholder="t('workspace.edit.from')" />
+              <v-select v-model="r.to" :items="participantItems" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
+              <v-text-field v-model="r.label" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.messageLabel')" :placeholder="t('workspace.design.messageLabel')" />
+              <v-select v-model="r.kind" :items="messageKinds" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.messageKind')" />
+              <v-text-field v-model="r.group" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.group')" :placeholder="t('workspace.design.group')" />
             </template>
             <template v-else-if="k === 'columns'">
-              <v-text-field v-model="r.name" density="compact" hide-details class="ws-edit__code" :readonly="!canEdit" :aria-label="t('workspace.design.column')" :placeholder="t('workspace.design.column')" />
-              <v-text-field v-model="r.type" density="compact" hide-details class="ws-edit__code" :readonly="!canEdit" :aria-label="t('workspace.design.columnType')" :placeholder="t('workspace.design.columnType')" />
-              <v-select v-model="r.key" :items="columnKeys" density="compact" hide-details clearable :readonly="!canEdit" :aria-label="t('workspace.design.key')" :placeholder="t('workspace.design.key')" />
-              <v-select v-model="r.mark" :items="columnMarks" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.markLabel')" />
-              <v-text-field v-model="r.note" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.note')" :placeholder="t('workspace.design.note')" />
+              <v-text-field v-model="r.name" hide-details class="ws-edit__code" :readonly="!canEdit" :aria-label="t('workspace.design.column')" :placeholder="t('workspace.design.column')" />
+              <v-text-field v-model="r.type" hide-details class="ws-edit__code" :readonly="!canEdit" :aria-label="t('workspace.design.columnType')" :placeholder="t('workspace.design.columnType')" />
+              <v-select v-model="r.key" :items="columnKeys" hide-details clearable :readonly="!canEdit" :aria-label="t('workspace.design.key')" :placeholder="t('workspace.design.key')" />
+              <v-select v-model="r.mark" :items="columnMarks" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.markLabel')" />
+              <v-text-field v-model="r.note" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.note')" :placeholder="t('workspace.design.note')" />
             </template>
             <template v-else>
-              <v-text-field v-model="r.title" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.option')" :placeholder="t('workspace.design.option')" />
-              <v-text-field v-model="r.why" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.why')" :placeholder="t('workspace.design.why')" />
+              <v-text-field v-model="r.title" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.option')" :placeholder="t('workspace.design.option')" />
+              <v-text-field v-model="r.why" hide-details :readonly="!canEdit" :aria-label="t('workspace.design.why')" :placeholder="t('workspace.design.why')" />
             </template>
             <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="rows(k).splice(i, 1)" />
           </div>
@@ -285,18 +285,18 @@ const fieldLabel = (k: string) => t(`workspace.field.${k === 'title' && kind.val
         <div class="ws-edit__label text-body-2 font-weight-medium mt-2">{{ t('workspace.edit.nodes') }}</div>
         <div v-for="(n, i) in nodes" :key="i" class="ws-edit__row ws-edit__row--node">
           <span class="ws-edit__id">{{ n.id }}</span>
-          <v-select v-model="n.type" :items="FLOW_NODE_TYPES.map((x) => ({ value: x, title: t(`workspace.node.${x}`) }))" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.nodeType')" />
-          <v-text-field v-model="n.label" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.nodeLabel')" :placeholder="t('workspace.edit.nodeLabel')" />
-          <v-select v-model="n.lane" :items="lanes" density="compact" hide-details clearable :readonly="!canEdit" :aria-label="t('workspace.edit.lane')" :placeholder="t('workspace.edit.lane')" />
+          <v-select v-model="n.type" :items="FLOW_NODE_TYPES.map((x) => ({ value: x, title: t(`workspace.node.${x}`) }))" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.nodeType')" />
+          <v-text-field v-model="n.label" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.nodeLabel')" :placeholder="t('workspace.edit.nodeLabel')" />
+          <v-select v-model="n.lane" :items="lanes" hide-details clearable :readonly="!canEdit" :aria-label="t('workspace.edit.lane')" :placeholder="t('workspace.edit.lane')" />
           <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="nodes.splice(i, 1)" />
         </div>
         <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" class="mb-3" @click="addNode">{{ t('workspace.edit.addNode') }}</v-btn>
         <div class="ws-edit__label text-body-2 font-weight-medium">{{ t('workspace.edit.edges') }}</div>
         <div v-for="(e, i) in edges" :key="`e${i}`" class="ws-edit__row ws-edit__row--edge">
-          <v-select v-model="e.from" :items="nodeIds" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.from')" :placeholder="t('workspace.edit.from')" />
+          <v-select v-model="e.from" :items="nodeIds" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.from')" :placeholder="t('workspace.edit.from')" />
           <v-icon icon="mdi-arrow-right" size="16" aria-hidden="true" />
-          <v-select v-model="e.to" :items="nodeIds" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
-          <v-text-field v-model="e.label" density="compact" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.edgeLabel')" :placeholder="t('workspace.edit.edgeLabel')" />
+          <v-select v-model="e.to" :items="nodeIds" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.to')" :placeholder="t('workspace.edit.to')" />
+          <v-text-field v-model="e.label" hide-details :readonly="!canEdit" :aria-label="t('workspace.edit.edgeLabel')" :placeholder="t('workspace.edit.edgeLabel')" />
           <v-btn v-if="canEdit" icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.edit.removeRow')" @click="edges.splice(i, 1)" />
         </div>
         <v-btn v-if="canEdit" size="small" variant="text" prepend-icon="mdi-plus" :disabled="nodes.length < 2" @click="edges.push({ from: '', to: '', label: '' })">{{ t('workspace.edit.addEdge') }}</v-btn>

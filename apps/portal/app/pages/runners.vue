@@ -254,7 +254,6 @@ useLiveEvents((e) => {
               max="120"
               :suffix="t('runners.settings.minutes')"
               :rules="[affinityValid]"
-              density="compact"
               hide-details="auto"
               class="runners-affinity"
               data-testid="runner-affinity"

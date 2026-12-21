@@ -205,8 +205,8 @@ onMounted(load)
       <v-textarea v-model="form.goalTemplate" :label="t('agentPresets.goalTemplate')" :hint="t('agentPresets.goalTemplateHint', { example: '{{area}}' })" persistent-hint rows="2" auto-grow maxlength="2000" class="mb-2" />
       <h3 class="text-subtitle-2 mt-2">{{ t('agentPresets.fields') }}</h3>
       <div v-for="(f, i) in form.fields" :key="i" class="d-flex flex-wrap align-center ga-2 mb-1">
-        <v-text-field v-model="f.key" :label="t('agentPresets.fieldKey')" density="compact" hide-details class="field-key" />
-        <v-text-field v-model="f.label.th" :label="t('agentPresets.fieldLabel')" density="compact" hide-details class="flex-1-1" />
+        <v-text-field v-model="f.key" :label="t('agentPresets.fieldKey')" hide-details class="field-key" />
+        <v-text-field v-model="f.label.th" :label="t('agentPresets.fieldLabel')" hide-details class="flex-1-1" />
         <v-checkbox v-model="f.required" :label="t('agentPresets.required')" density="compact" hide-details />
         <v-checkbox v-model="f.multiline" :label="t('agentPresets.multiline')" density="compact" hide-details />
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('agentPresets.removeField')" @click="form.fields.splice(i, 1)" />
@@ -240,8 +240,8 @@ onMounted(load)
       <v-checkbox v-model="form.exec" :label="t('agentTasks.dialog.exec')" density="compact" hide-details />
       <v-checkbox v-model="form.web" :label="t('agentTasks.dialog.web')" density="compact" hide-details />
       <div class="d-flex flex-wrap ga-2 mt-2">
-        <v-text-field v-model.number="form.timeoutMinutes" type="number" :min="AGENT_MIN_TIMEOUT_MINUTES" :max="AGENT_MAX_TIMEOUT_MINUTES" :label="t('agentTasks.dialog.timeout')" density="compact" class="num" />
-        <v-text-field v-model.number="form.maxCostUsd" type="number" min="0.1" :max="AGENT_MAX_COST_USD" step="0.5" :label="t('agentPresets.maxCost')" density="compact" class="num" />
+        <v-text-field v-model.number="form.timeoutMinutes" type="number" :min="AGENT_MIN_TIMEOUT_MINUTES" :max="AGENT_MAX_TIMEOUT_MINUTES" :label="t('agentTasks.dialog.timeout')" class="num" />
+        <v-text-field v-model.number="form.maxCostUsd" type="number" min="0.1" :max="AGENT_MAX_COST_USD" step="0.5" :label="t('agentPresets.maxCost')" class="num" />
       </div>
       <v-select v-model="form.startableBy" :items="starters.map(s => ({ value: s, title: t(`agentPresets.starter.${s}`) }))" multiple chips :label="t('agentPresets.startableBy')" />
       <p class="text-caption text-medium-emphasis mb-0">{{ t('agentPresets.ceiling') }}</p>

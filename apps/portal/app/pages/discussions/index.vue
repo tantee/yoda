@@ -101,12 +101,11 @@ const briefLabel = (d: Discussion) =>
         item-title="name"
         item-value="id"
         :label="t('discussions.filterProject')"
-        density="compact"
         hide-details
         prepend-inner-icon="mdi-folder-outline"
         data-testid="project-filter"
       />
-      <v-select v-model="sort" :items="sortItems" :label="t('discussions.sortBy')" density="compact" hide-details prepend-inner-icon="mdi-sort" data-testid="sort-select" />
+      <v-select v-model="sort" :items="sortItems" :label="t('discussions.sortBy')" hide-details prepend-inner-icon="mdi-sort" data-testid="sort-select" />
     </div>
 
     <ErrorState v-if="loadError && !loaded" :error="loadFailure" data-testid="load-error" @retry="load" />

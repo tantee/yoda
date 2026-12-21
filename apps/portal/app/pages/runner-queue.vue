@@ -145,7 +145,7 @@ onBeforeUnmount(() => {
               <v-btn value="waiting" size="small">{{ t('runnerQueue.filter.waiting') }}</v-btn>
               <v-btn value="running" size="small">{{ t('runnerQueue.filter.running') }}</v-btn>
             </v-btn-toggle>
-            <v-text-field v-model="search" :label="t('runnerQueue.search')" :placeholder="t('runnerQueue.searchPlaceholder')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="queue-search" data-testid="queue-search" />
+            <v-text-field v-model="search" :label="t('runnerQueue.search')" :placeholder="t('runnerQueue.searchPlaceholder')" prepend-inner-icon="mdi-magnify" hide-details clearable class="queue-search" data-testid="queue-search" />
           </div>
         </div>
         <EmptyState v-if="!items.length" icon="mdi-tray-remove" :title="t('runnerQueue.empty')" :text="t('runnerQueue.emptyText')" data-testid="queue-empty" />

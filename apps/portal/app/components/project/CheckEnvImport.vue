@@ -71,7 +71,7 @@ function apply() {
       <div v-for="r in rows" :key="r.name" class="check-env-import__row" :data-testid="`check-env-row-${r.name}`">
         <v-checkbox-btn v-model="r.checked" density="compact" class="check-env-import__tick" :data-testid="`check-env-tick-${r.name}`" />
         <code class="check-env-import__name">{{ r.name }}</code>
-        <v-text-field v-model="r.value" density="compact" hide-details variant="outlined" class="dev-profile__cmd check-env-import__value" :placeholder="r.secret ? t('devProfile.import.secretPlaceholder') : ''" :data-testid="`check-env-value-${r.name}`" />
+        <v-text-field v-model="r.value" hide-details class="dev-profile__cmd check-env-import__value" :placeholder="r.secret ? t('devProfile.import.secretPlaceholder') : ''" :data-testid="`check-env-value-${r.name}`" />
         <v-chip size="x-small" :color="r.status === 'new' ? 'primary' : r.status === 'changed' ? 'warning' : undefined" variant="tonal" :data-testid="`check-env-status-${r.name}`">
           {{ r.status === 'changed' ? t('devProfile.import.status.changed', { current: r.current ?? '' }) : t(`devProfile.import.status.${r.status}`) }}
         </v-chip>

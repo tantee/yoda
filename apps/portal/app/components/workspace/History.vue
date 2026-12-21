@@ -50,7 +50,6 @@ const counts = (v: WorkspaceVersionSummary) =>
         v-model="person"
         :items="authors"
         :label="t('workspace.history.byPerson')"
-        density="compact"
         clearable
         hide-details
         class="mb-2"

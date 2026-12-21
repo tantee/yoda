@@ -58,7 +58,6 @@ const empty = computed(() => props.modelValue.on && !props.modelValue.tags.lengt
         maxlength="500"
         counter="500"
         :disabled="disabled"
-        density="compact"
         class="mt-2"
         data-testid="kudos-note"
         @update:model-value="(v: string) => set({ note: v })"

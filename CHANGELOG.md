@@ -4,6 +4,49 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.113.3 — 2026-12-21
+
+**Fields in one row share one height.** In project settings, the triage rules select ("categories I always review")
+stood 22px taller than the "most waiting" field beside it. Checking the whole portal turned up the same problem on
+other screens. The fix is in the shared defaults and styles, not one-off patches. No migration, no runner change.
+Notes, the screens fixed and before/after shots: [docs/design/field-height.md](docs/design/field-height.md).
+
+- **Why.** Vuetify gives a field's box a `1fr` row, so in a stretching grid or flex row the box grew to the row's
+  height: next to a field with a hint, or next to a taller neighbour. Some fields also had their own height:
+  - 15 fields were set to `comfortable`;
+  - file inputs had no shared default (filled, 56px);
+  - Chrome draws date fields 2px taller;
+  - default buttons are 36px against 40px fields.
+- **One field default.** Text fields, text areas, selects, autocompletes, comboboxes and now file inputs share
+  `outlined` and `compact` (`packages/shared`). No template sets a field's `density` or `variant` any more (311
+  attributes removed).
+- **`main.css`.** `--field-height` (40px) is the height of a field box. Three rules:
+  - a field's box no longer grows with its row;
+  - date and time fields lose the extra padding;
+  - a default-size button among fields is `--field-height` tall, including a save button right under its fields.
+- **Screens fixed:**
+  - project triage rules;
+  - team timesheet and AI errors filters (whose card bodies were also grids, so the stacked-field margin from
+    1.108.1 pushed filters 16px down);
+  - working calendar holidays;
+  - request triage thresholds;
+  - AI budget, runner minutes and roles in System settings;
+  - project AI and repositories;
+  - webhook copy rows;
+  - project other names and bot;
+  - every file input (workflow import, vault, staff and catalogue imports, evidence, file templates, HTTPS and LDAP
+    certificates);
+  - the chat rename and knowledge capture dialogs.
+
+  The `mt-1` / `mt-2` nudges that faked centring a 36px button on a 40px field are gone. The 1.108.1 field gap is
+  unchanged.
+- **Test.** `apps/portal/test/fieldHeight.test.ts` checks:
+  - the shared defaults;
+  - that no template overrides a field's density or variant;
+  - the `main.css` rules;
+  - that no block body is itself a row of fields;
+  - that no button beside a field is nudged.
+
 ## 1.113.2 — 2026-12-21
 
 **Request triage phase C: the remaining points of its security re-review** (PR #223). No migration; no runner change.

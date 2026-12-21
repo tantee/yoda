@@ -567,20 +567,19 @@ defineExpose({ add, move, remove, select, undo, redo, save })
             :label="t('workspace.handEdit.text')"
             rows="2"
             auto-grow
-            density="compact"
             maxlength="2000"
             hide-details
             data-testid="ws-hand-text"
             @focus="beginField"
             @update:model-value="(v: string) => typeField('text', v)"
           />
-          <v-text-field v-if="info.placeholder !== null" :model-value="info.placeholder" :label="t('workspace.handEdit.placeholder')" density="compact" maxlength="200" hide-details class="mt-2" @focus="beginField" @update:model-value="(v: string) => typeField('placeholder', v)" />
-          <v-text-field v-if="info.alt !== null" :model-value="info.alt" :label="t('workspace.handEdit.alt')" density="compact" maxlength="200" hide-details class="mt-2" @focus="beginField" @update:model-value="(v: string) => typeField('alt', v)" />
+          <v-text-field v-if="info.placeholder !== null" :model-value="info.placeholder" :label="t('workspace.handEdit.placeholder')" maxlength="200" hide-details class="mt-2" @focus="beginField" @update:model-value="(v: string) => typeField('placeholder', v)" />
+          <v-text-field v-if="info.alt !== null" :model-value="info.alt" :label="t('workspace.handEdit.alt')" maxlength="200" hide-details class="mt-2" @focus="beginField" @update:model-value="(v: string) => typeField('alt', v)" />
           <p v-if="info.text === null && info.placeholder === null && info.alt === null" class="text-caption text-medium-emphasis mb-0">{{ t('workspace.handEdit.noText') }}</p>
 
           <div class="ws-ed__row mt-3">
-            <v-text-field :model-value="info.size.width ?? ''" :label="t('workspace.handEdit.width')" :placeholder="box ? String(Math.round(box.w)) : ''" type="number" min="8" max="4000" suffix="px" density="compact" hide-details persistent-placeholder data-testid="ws-hand-width" @change="(e: Event) => sizeField('width', (e.target as HTMLInputElement).value)" />
-            <v-text-field :model-value="info.size.height ?? ''" :label="t('workspace.handEdit.height')" :placeholder="box ? String(Math.round(box.h)) : ''" type="number" min="8" max="4000" suffix="px" density="compact" hide-details persistent-placeholder @change="(e: Event) => sizeField('height', (e.target as HTMLInputElement).value)" />
+            <v-text-field :model-value="info.size.width ?? ''" :label="t('workspace.handEdit.width')" :placeholder="box ? String(Math.round(box.w)) : ''" type="number" min="8" max="4000" suffix="px" hide-details persistent-placeholder data-testid="ws-hand-width" @change="(e: Event) => sizeField('width', (e.target as HTMLInputElement).value)" />
+            <v-text-field :model-value="info.size.height ?? ''" :label="t('workspace.handEdit.height')" :placeholder="box ? String(Math.round(box.h)) : ''" type="number" min="8" max="4000" suffix="px" hide-details persistent-placeholder @change="(e: Event) => sizeField('height', (e.target as HTMLInputElement).value)" />
           </div>
           <v-btn v-if="info.size.width !== null || info.size.height !== null" size="x-small" variant="text" class="mt-1" @click="resize({ width: null, height: null })">{{ t('workspace.handEdit.autoSize') }}</v-btn>
 
@@ -597,7 +596,6 @@ defineExpose({ add, move, remove, select, undo, redo, save })
             :model-value="info.goto || null"
             :items="screens.map((s) => ({ value: s.id, title: `${s.id} ${s.title}` }))"
             :label="t('workspace.handEdit.goto')"
-            density="compact"
             clearable
             hide-details
             @update:model-value="(v: string | null) => setGoto(v)"

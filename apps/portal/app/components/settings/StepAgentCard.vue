@@ -151,7 +151,6 @@ function save() {
             v-else
             v-model="rows[k].enabled"
             :items="switchItems(ceiling?.[k].enabled)"
-            density="compact"
             hide-details
             class="step-kind__switch"
             :disabled="!editable"
@@ -168,9 +167,9 @@ function save() {
 
       <div class="step-grid mt-2">
         <v-switch v-if="!project" v-model="ask" :label="t('stepAgent.ask')" color="primary" density="compact" hide-details :disabled="!editable" data-testid="step-agent-ask" />
-        <v-select v-else v-model="ask" :items="switchItems(ceiling?.ask)" :label="t('stepAgent.ask')" density="compact" hide-details :disabled="!editable" data-testid="step-agent-ask" />
+        <v-select v-else v-model="ask" :items="switchItems(ceiling?.ask)" :label="t('stepAgent.ask')" hide-details :disabled="!editable" data-testid="step-agent-ask" />
         <v-switch v-if="!project" v-model="runners" :label="t('stepAgent.runners')" color="primary" density="compact" hide-details :disabled="!editable" data-testid="step-agent-runners" />
-        <v-select v-else v-model="runners" :items="switchItems(ceiling?.runners)" :label="t('stepAgent.runners')" density="compact" hide-details :disabled="!editable" data-testid="step-agent-runners" />
+        <v-select v-else v-model="runners" :items="switchItems(ceiling?.runners)" :label="t('stepAgent.runners')" hide-details :disabled="!editable" data-testid="step-agent-runners" />
         <v-text-field v-if="!project" v-model="logDays" type="number" :label="t('stepAgent.logDays')" :suffix="t('stepAgent.daysUnit')" :disabled="!editable" hide-details data-testid="step-agent-log-days" />
       </div>
       <p class="setting-meta">{{ t('stepAgent.runnersHint') }} {{ t('stepAgent.askHint') }} {{ t('stepAgent.limitHint') }}</p>

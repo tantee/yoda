@@ -143,9 +143,9 @@ const cutoverOpen = ref(false)
     <v-card v-else-if="!context"><SkeletonList :rows="4" /></v-card>
     <template v-else>
       <div class="d-flex flex-wrap align-center ga-4 mb-2">
-        <v-select v-if="context.cycles.length" v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" style="max-width: 420px" hide-details data-testid="plans-cycle" />
+        <v-select v-if="context.cycles.length" v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" style="max-width: 420px" hide-details data-testid="plans-cycle" />
         <template v-if="manage">
-          <v-text-field v-model.number="minSkills" type="number" min="1" max="10" :label="t('staff.plans.minSkills')" density="compact" style="max-width: 220px" hide-details data-testid="plans-min-skills" />
+          <v-text-field v-model.number="minSkills" type="number" min="1" max="10" :label="t('staff.plans.minSkills')" style="max-width: 220px" hide-details data-testid="plans-min-skills" />
           <v-btn size="small" variant="tonal" :loading="settingsBusy" :disabled="minSkills === context.minSkills" @click="saveMinSkills">{{ t('common.save') }}</v-btn>
         </template>
       </div>

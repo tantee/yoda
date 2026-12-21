@@ -68,7 +68,6 @@ watch(() => props.canLoad, (can) => {
       :disabled="disabled"
       :error-messages="errorMessages"
       class="setting-mono"
-      density="comfortable"
       hide-details="auto"
       spellcheck="false"
       autocomplete="off"
@@ -111,7 +110,6 @@ watch(() => props.canLoad, (can) => {
           v-model="query"
           :placeholder="t('settings.aiProviders.searchModels')"
           prepend-inner-icon="mdi-magnify"
-          density="comfortable"
           hide-details
           clearable
           autofocus

@@ -86,10 +86,10 @@ const finalize = () => run(async () => {
       <v-expansion-panel :title="t(group.draft ? 'staff.assess.exam.draftOpen' : 'staff.assess.exam.newVersion')">
         <v-expansion-panel-text>
           <div v-for="(c, i) in draft.components" :key="i" class="d-flex flex-wrap ga-2 mb-2">
-            <v-text-field v-model="c.name" :label="t('staff.assess.exam.component')" density="compact" hide-details style="min-width: 200px" />
-            <v-text-field v-model.number="c.maxScore" type="number" :label="t('staff.assess.exam.maxScore')" density="compact" hide-details style="max-width: 120px" />
-            <v-text-field v-model.number="c.weight" type="number" :label="t('staff.assess.exam.weight')" density="compact" hide-details style="max-width: 120px" />
-            <v-text-field v-model.number="c.minPercent" type="number" :label="t('staff.assess.exam.minPercent')" density="compact" hide-details style="max-width: 140px" />
+            <v-text-field v-model="c.name" :label="t('staff.assess.exam.component')" hide-details style="min-width: 200px" />
+            <v-text-field v-model.number="c.maxScore" type="number" :label="t('staff.assess.exam.maxScore')" hide-details style="max-width: 120px" />
+            <v-text-field v-model.number="c.weight" type="number" :label="t('staff.assess.exam.weight')" hide-details style="max-width: 120px" />
+            <v-text-field v-model.number="c.minPercent" type="number" :label="t('staff.assess.exam.minPercent')" hide-details style="max-width: 140px" />
             <v-btn icon="mdi-close" size="small" variant="text" :aria-label="t('staff.portfolio.remove')" @click="draft.components.splice(i, 1)" />
           </div>
           <v-btn size="small" variant="text" prepend-icon="mdi-plus" @click="draft.components.push({ name: '', maxScore: 100, weight: 0, minPercent: null })">{{ t('staff.assess.exam.addComponent') }}</v-btn>
@@ -97,8 +97,8 @@ const finalize = () => run(async () => {
           <div class="font-weight-medium mt-2">{{ t('staff.assess.exam.passRules') }}</div>
           <div v-for="(r, l) in draft.rules" :key="l" class="d-flex flex-wrap align-center ga-2">
             <v-checkbox v-model="r.on" :label="t('staff.plan.levelN', { n: l })" density="compact" hide-details />
-            <v-select v-model="r.operator" :items="['>=', '>']" density="compact" hide-details style="max-width: 90px" :disabled="!r.on" />
-            <v-text-field v-model.number="r.minTotal" type="number" :label="t('staff.assess.exam.minTotal')" density="compact" hide-details style="max-width: 140px" :disabled="!r.on" />
+            <v-select v-model="r.operator" :items="['>=', '>']" hide-details style="max-width: 90px" :disabled="!r.on" />
+            <v-text-field v-model.number="r.minTotal" type="number" :label="t('staff.assess.exam.minTotal')" hide-details style="max-width: 140px" :disabled="!r.on" />
           </div>
           <v-text-field v-model="draft.reason" :label="t('staff.assess.reason')" class="mt-2" />
           <v-alert v-if="problem" type="info" variant="tonal" density="compact" class="mb-2">{{ t(problem) }}</v-alert>
@@ -112,9 +112,9 @@ const finalize = () => run(async () => {
         <v-expansion-panel-text>
           <div v-for="s in group.sessions" :key="s.id" class="text-body-2">{{ dateTime(s.startsAt) }} – {{ dateTime(s.endsAt) }} · {{ s.place || '–' }}</div>
           <div class="d-flex flex-wrap ga-2 mt-2">
-            <v-text-field v-model="session.startsAt" type="datetime-local" :label="t('staff.assess.exam.startsAt')" density="compact" hide-details />
-            <v-text-field v-model="session.endsAt" type="datetime-local" :label="t('staff.assess.exam.endsAt')" density="compact" hide-details />
-            <v-text-field v-model="session.place" :label="t('staff.assess.exam.place')" density="compact" hide-details />
+            <v-text-field v-model="session.startsAt" type="datetime-local" :label="t('staff.assess.exam.startsAt')" hide-details />
+            <v-text-field v-model="session.endsAt" type="datetime-local" :label="t('staff.assess.exam.endsAt')" hide-details />
+            <v-text-field v-model="session.place" :label="t('staff.assess.exam.place')" hide-details />
             <v-btn variant="tonal" :loading="busy" :disabled="!session.startsAt || !session.endsAt" @click="addSession">{{ t('staff.assess.exam.addSession') }}</v-btn>
           </div>
         </v-expansion-panel-text>
@@ -143,7 +143,7 @@ const finalize = () => run(async () => {
         <tr v-for="c in group.candidates" :key="c.applicationId" data-testid="exam-candidate">
           <td>{{ c.name }} <span class="text-caption text-medium-emphasis">{{ c.trackCode }} {{ t('staff.plan.levelN', { n: c.targetLevel }) }}</span></td>
           <td v-for="x in comps" :key="x.id">
-            <v-text-field v-if="committee && !c.finalized" v-model.number="scoresOf(c)[x.id]" type="number" min="0" :max="x.maxScore" density="compact" hide-details style="max-width: 100px" />
+            <v-text-field v-if="committee && !c.finalized" v-model.number="scoresOf(c)[x.id]" type="number" min="0" :max="x.maxScore" hide-details style="max-width: 100px" />
             <span v-else>{{ c.scores.find((s) => s.componentId === x.id)?.score ?? '–' }}<v-icon v-if="c.scores.find((s) => s.componentId === x.id)?.state === 'draft'" icon="mdi-pencil-outline" size="x-small" class="ms-1" :title="t('staff.assess.exam.draftScore')" /></span>
           </td>
           <td class="text-right">

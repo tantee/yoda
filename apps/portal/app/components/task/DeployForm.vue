@@ -65,7 +65,7 @@ function saveRollback() {
       <ol class="dp__steps">
         <li v-for="(s, i) in modelValue.steps" :key="i" :class="{ 'dp__step--done': s.doneAt }" data-testid="deploy-step">
           <v-checkbox-btn :model-value="!!s.doneAt" :disabled="disabled || !s.text.trim()" color="success" :aria-label="s.text || t('taskView.deploy.step')" data-testid="deploy-tick" @update:model-value="(v: boolean) => tick(i, v)" />
-          <v-text-field :model-value="s.text" :aria-label="t('taskView.deploy.step')" maxlength="500" :disabled="disabled || !!s.doneAt" hide-details density="compact" data-testid="deploy-step-text" @update:model-value="(v: string) => setStep(i, { text: v })" />
+          <v-text-field :model-value="s.text" :aria-label="t('taskView.deploy.step')" maxlength="500" :disabled="disabled || !!s.doneAt" hide-details data-testid="deploy-step-text" @update:model-value="(v: string) => setStep(i, { text: v })" />
           <span v-if="s.doneAt" class="dp__at tabular-nums" data-testid="deploy-step-at">{{ dateTime(s.doneAt) }}</span>
           <v-btn icon="mdi-close" size="small" variant="text" :disabled="disabled" :aria-label="t('taskView.remove')" @click="removeStep(i)" />
         </li>
@@ -84,8 +84,8 @@ function saveRollback() {
         </li>
       </ul>
       <div class="dp__add">
-        <v-text-field v-model="linkTitle" :label="t('taskView.deploy.linkTitle')" maxlength="200" :disabled="disabled" hide-details density="compact" />
-        <v-text-field v-model="linkUrl" :label="t('taskView.deploy.linkUrl')" placeholder="https://" maxlength="2000" :disabled="disabled" :error-messages="linkError ? [linkError] : []" density="compact" data-testid="deploy-link-url" @keydown.enter.prevent="addLink" />
+        <v-text-field v-model="linkTitle" :label="t('taskView.deploy.linkTitle')" maxlength="200" :disabled="disabled" hide-details />
+        <v-text-field v-model="linkUrl" :label="t('taskView.deploy.linkUrl')" placeholder="https://" maxlength="2000" :disabled="disabled" :error-messages="linkError ? [linkError] : []" data-testid="deploy-link-url" @keydown.enter.prevent="addLink" />
         <v-btn variant="outlined" size="small" :disabled="disabled || !safeUrl(linkUrl) || modelValue.links.length >= 10" data-testid="deploy-link-add" @click="addLink">{{ t('taskView.deploy.addLink') }}</v-btn>
       </div>
     </section>
