@@ -100,6 +100,14 @@ file (a slide deck, a report) to download. You get a notification when they do.
 The steps you see are: *Received*, *The team is gathering requirements*, *The team is designing*, *The team is
 building it*, *Testing*, and *Waiting for you to accept*. Not every request goes through all of them.
 
+### When others ask for the same thing (1.113)
+
+If the team finds that other people asked for the same thing, it may merge the requests into one. You then follow
+that request (or its work) on **My requests**, marked **Co-requester**, and you are told when it ends. If what is
+being built does not cover what you need, open it and press **Not yet what I need**: say what is missing, and the
+team gets it. **Withdraw** on a request you joined only takes you off it; the others still get theirs. If the person
+whose request yours was merged into withdraws theirs, yours goes back to the team on its own, and you are told.
+
 ## Answer a question
 
 When the team needs more information, the question shows on **Questions for me** (with a count in the menu), on

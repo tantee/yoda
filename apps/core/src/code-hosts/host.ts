@@ -84,6 +84,11 @@ export interface CodeHost {
   createIssue(repo: HostRepoRef, input: { title: string; body: string }): Promise<HostIssue>
   /** An issue (GitHub: a pull request number is `not_found`). */
   getIssue(repo: HostRepoRef, n: number): Promise<HostIssue>
+  /**
+   * Request triage phase C (1.113.0, D12): open issues, newest first, 20 a page, matching `search` in the title or body
+   * when given (the bulk import into the request inbox). Pull requests are never listed.
+   */
+  listOpenIssues?(repo: HostRepoRef, q: { search: string; page: number }): Promise<{ items: HostIssue[]; more: boolean }>
   updateIssueBody(repo: HostRepoRef, n: number, body: string): Promise<void>
   addIssueComment(repo: HostRepoRef, n: number, body: string): Promise<void>
   /** An issue whose body contains `q.contains` (the portal's marker), found by `q.search` and among the bot's own. */

@@ -7,6 +7,9 @@ import { PIPELINE_STATES, type BranchUpdate, type HostBranch, type HostReviewNot
  * The `CodeHost` adapter over `GitLabClient` (behaviour as before 1.14: the same calls, the same retries). GitLab
  * addresses a project by its numeric id; issue and merge request numbers are their `iid`s.
  */
+/** Issues per page of the bulk import's list. */
+const ISSUES_PER_PAGE = 20
+
 export class GitLabHost implements CodeHost {
   readonly type = 'gitlab' as const
 
@@ -40,6 +43,12 @@ export class GitLabHost implements CodeHost {
   async getIssue(repo: HostRepoRef, n: number) {
     const i = await this.client.getIssue(repo.externalId, n)
     return { number: i.iid, url: i.web_url, title: i.title ?? '', body: i.description ?? '' }
+  }
+
+  async listOpenIssues(repo: HostRepoRef, q: { search: string; page: number }) {
+    const list = await this.client.listOpenIssues(repo.externalId, { ...q, perPage: ISSUES_PER_PAGE })
+    // A full page says another may follow (an empty next page is shown as the end).
+    return { items: list.map((i) => ({ number: i.iid, url: i.web_url, title: i.title ?? '', body: i.description ?? '' })), more: list.length === ISSUES_PER_PAGE }
   }
 
   async updateIssueBody(repo: HostRepoRef, n: number, body: string) {

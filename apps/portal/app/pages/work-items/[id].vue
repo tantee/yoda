@@ -603,6 +603,10 @@ useLiveEvents((e) => {
                   <dt>{{ t('workItems.requester') }}</dt>
                   <dd data-testid="requester-chip">{{ item.requesterName }}</dd>
                 </template>
+                <template v-if="item.coRequesters.length">
+                  <dt>{{ t('workItems.coRequesters') }}</dt>
+                  <dd data-testid="co-requesters">{{ item.coRequesters.map(p => p.name).join(', ') }}</dd>
+                </template>
                 <dt>{{ t('workItems.targetDate') }}</dt>
                 <dd class="wi-facts__target" data-testid="target-date">
                   <span :class="{ 'text-error': overdue }">

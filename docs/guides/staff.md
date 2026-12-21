@@ -1447,6 +1447,69 @@ category and the description come from the requester.
 
 ![Triage rules and the project's labels](../images/triage-settings.webp)
 
+### Request triage: merge, split, the board and the inbox across projects (1.113)
+
+Phase C helps when the same thing arrives several times, when one request holds several, and when you triage for
+more than one project.
+
+![The board: requests by state](../images/triage-board.webp)
+
+**Layouts, filters and saved views.** The inbox has three layouts: **List**, **Board** and **Matrix**. The board has
+a column per state (*New*, *Triaging*, *Waiting for requester*, *Ready for work*, *Deferred & parked*); drag a
+request to another column, or use its **Move to** menu, to pick it up, mark it ready (an open AI suggestion is taken
+as it stands), ask the requester, defer it or bring it back. **Filters** narrows the list by project, category,
+label, source, priority, impact, urgency, triager (*Assigned to me*, *Nobody assigned*), possible duplicates, AI
+suggestions not yet confirmed and how long it has waited. **Saved views** keeps the filters and the layout under a
+name; a PM can share a view with the project's team.
+
+**Bulk actions.** Tick requests in the list (up to 100), then **Actions**: labels, category, impact and urgency,
+priority, accept the AI's suggestion, assign a triager, mark ready, ask the requesters, defer, park, reject or move to
+another project. Each request is changed on its own; one that cannot be (another project's rules, a state that does
+not allow it) is listed with the reason, and the rest go ahead.
+
+![Two requests ticked: the bulk bar with Actions, Merge and Make work](../images/triage-bulk.webp)
+
+**Merge.** When several requests ask for the same thing, tick them and press **Merge** (or **Merge** next to a
+possible duplicate in the panel). Pick the request that keeps its number (the oldest is offered first), let the AI
+write one summary that keeps what each request adds, and edit it. The dialog shows everyone who will be told. The
+other requests close as merged; their requesters follow the merged one as co-requesters, and their files and labels
+join it. **Undo merge** on the merged request puts each one back as it was, until it becomes work.
+
+![Merging two requests: the one that keeps its number, the AI's summary, who will be told](../images/triage-merge.webp)
+
+**Split.** When one request holds several, **More** → **Split** makes two to ten requests of it, each with the
+requesters, files and labels; **Let the AI propose the parts** drafts them. **Undo split** works until a part becomes
+work or moves to another project.
+
+**Make work from many requests.** Tick requests of one project and press **Make work**: *One work item each* (each
+with its own workflow) or *One work item, a phase each* (one work item whose phase plan has a phase per request, in
+the order you set; a person confirms the plan on the work item, and the workflow needs a step that repeats per
+phase). **Add to this work** next to a possible-duplicate work item adds the request to it.
+
+**Co-requesters.** Everyone who asked for the request a work item was made from (merged in, *me too*) follows the
+work item on **My requests** and is told when it ends. The work item page lists them under *Also asked by*. A
+co-requester can press **Not yet what I need** while the work is open; the project's PMs get it as a note. A request
+added to someone else's work (**Add to this work**, or the other requests of a work item with a phase per request)
+does not show that work to its requester: they keep seeing their own request and its state.
+
+**Assign and move.** **More** → **Assign triager** names the person who triages the request (the project's PMs, BAs
+and QCs); they are told, and *Assigned to me* finds it. **More** → **Move to another project** sends it to that
+project's inbox when you triage both; labels, stream and triager are cleared.
+
+**The inbox across projects.** **Request inbox** in the menu (`/inbox`) shows the requests of every inbox you can
+read, the newest 500, with the same layouts, filters, saved views and bulk actions. What you may do with each request
+is decided by its own project.
+
+![The inbox across projects: requests of every project you triage](../images/triage-cross.webp)
+
+**Issues into the inbox.** On the project's **Requests** tab, **Import issues** lists the open issues of a linked
+GitLab or GitHub repository. Tick the ones to bring in and press **Import as requests**: each becomes a request in
+this inbox (never twice, and never one a work item already links), and the triagers get one notification.
+
+![Importing open issues of a linked repository as requests](../images/triage-import.webp)
+
+Not in this release: the Yoda Tester defect inbox, and splitting a request straight into several work items.
+
 ### Relations between projects and the project directory (1.104)
 
 A library such as `@ramathibodi/nuxt-commons` or a backend registered on its own is a project of its own, with its own

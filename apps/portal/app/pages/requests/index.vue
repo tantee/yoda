@@ -138,6 +138,7 @@ function waitingAsk(r: MyRequest): string {
             <div class="req-row__main">
               <NuxtLink :to="`/requests/${r.workItemId}`" class="req-row__title">{{ r.title }}</NuxtLink>
               <div class="req-row__meta text-body-2">
+                <span v-if="r.coRequester" class="text-primary" data-testid="request-co-tag"><v-icon icon="mdi-account-multiple-outline" size="16" aria-hidden="true" />{{ t('requests.co.tag') }}</span>
                 <span v-if="r.contactName" class="req-row__contact" data-testid="request-contact">
                   <v-icon icon="mdi-account-outline" size="16" aria-hidden="true" />{{ t('requests.contact', { name: r.contactName }) }}
                 </span>
@@ -230,6 +231,7 @@ function waitingAsk(r: MyRequest): string {
                 <NuxtLink :to="`/requests/${r.workItemId}`" class="req-row__title">{{ r.title }}</NuxtLink>
                 <div class="req-row__meta text-body-2">
                   <span class="tabular-nums"><v-icon icon="mdi-update" size="16" aria-hidden="true" />{{ t('requests.updatedAt', { date: dateTime(r.updatedAt) }) }}</span>
+                  <span v-if="r.coRequester" class="text-primary" data-testid="request-co-tag"><v-icon icon="mdi-account-multiple-outline" size="16" aria-hidden="true" />{{ t('requests.co.tag') }}</span>
                   <span v-if="r.contactName" class="req-row__contact" data-testid="request-contact">
                     <v-icon icon="mdi-account-outline" size="16" aria-hidden="true" />{{ t('requests.contact', { name: r.contactName }) }}
                   </span>

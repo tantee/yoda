@@ -41,6 +41,7 @@ import {
   type ProjectTriage,
   type RequestSourceRef,
   type RequestAiSuggestion,
+  type InboxFilters,
   type RequestSimilarity,
   type IntakeTriage,
   type LocalizedText,
@@ -1335,9 +1336,16 @@ export const requests = pgTable(
     workItemId: uuid('work_item_id').references((): AnyPgColumn => workItems.id, { onDelete: 'set null' }),
     /** `auto`: became work without a person (an incident, a Tester defect, the AI in an auto-assign project). */
     convertedBy: text('converted_by'),
-    /** Phase C (merge and split); unused until then. */
+    /** Phase C (1.113.0, §9): the request this one was merged into, or split from. */
     mergedIntoId: uuid('merged_into_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
     splitFromId: uuid('split_from_id').references((): AnyPgColumn => requests.id, { onDelete: 'set null' }),
+    /**
+     * Phase C: on a merged request, what the merge changed, so "แยกออก" restores it: its state before, and the
+     * requesters, files and labels it brought to the primary that the primary did not have.
+     */
+    mergeUndo: jsonb('merge_undo').$type<RequestMergeUndo>(),
+    /** Phase C (§11): the person assigned to triage it. */
+    triagerId: uuid('triager_id').references(() => people.id, { onDelete: 'set null' }),
     /** Phase B (1.111.0, §6): labels (request_labels ids, the department's and the project's) and the stream. */
     labelIds: uuid('label_ids').array().notNull().default(sql`'{}'::uuid[]`),
     streamId: uuid('stream_id').references((): AnyPgColumn => streams.id, { onDelete: 'set null' }),
@@ -1371,6 +1379,78 @@ export const requests = pgTable(
     index('requests_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     // Review N3: a project's requests to others (the daily limit and the outgoing panel).
     index('requests_from_project_idx').on(sql`(${t.sourceRef}->>'fromProjectId')`).where(sql`${t.source} = 'project'`),
+    index('requests_merged_into_idx').on(t.mergedIntoId).where(sql`${t.mergedIntoId} is not null`),
+    index('requests_split_from_idx').on(t.splitFromId).where(sql`${t.splitFromId} is not null`),
+    // Phase C (D12): one request per code host issue imported into the inbox.
+    // One request per code host issue (D12 "never twice"; split parts carry no source issue).
+    uniqueIndex('requests_issue_idx').on(sql`(${t.sourceRef}->'issue'->>'repoId')`, sql`(${t.sourceRef}->'issue'->>'number')`).where(sql`${t.sourceRef} ? 'issue'`),
+  ],
+)
+
+/** What a merge changed on the primary (phase C), kept on the merged request until it is undone. */
+export type RequestMergeUndo = {
+  fromState: string
+  deferUntil: string | null
+  stateReason: string | null
+  requesters: string[]
+  attachmentIds: string[]
+  labelIds: string[]
+  /**
+   * The primary as it was before this merge (every request of one merge carries the same `mergeId`): restored when the
+   * last of them is undone, field by field, where the primary still has what the merge gave it.
+   */
+  primary?: {
+    mergeId: string
+    before: { title: string; summary: string; impact: number | null; urgency: number | null; priority: string }
+    after: { title: string; summary: string; impact: number | null; urgency: number | null; priority: string }
+  }
+}
+
+/**
+ * Request triage phase C (1.113.0, §12.3): the co-requesters of a work item: the people of the requests merged into it
+ * or added to it, besides its own requester (`work_items.requester_id`, the primary, who accepts the delivery: D9).
+ * They see the work on My requests and hear when it ends.
+ */
+export const workItemRequesters = pgTable(
+  'work_item_requesters',
+  {
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    fromRequestId: uuid('from_request_id').references(() => requests.id, { onDelete: 'set null' }),
+    addedAt: timestamp('added_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.workItemId, t.personId] }),
+    index('work_item_requesters_person_idx').on(t.personId),
+  ],
+)
+
+/**
+ * Saved inbox views (phase C, §11): a person's own filters, or one a PM shares with the project. `project_id` null: a
+ * view of the cross-project inbox (`/inbox`), never shared.
+ */
+export const requestViews = pgTable(
+  'request_views',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ownerId: uuid('owner_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    shared: boolean('shared').notNull().default(false),
+    filters: jsonb('filters').$type<InboxFilters>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('request_views_owner_idx').on(t.ownerId),
+    index('request_views_project_idx').on(t.projectId).where(sql`${t.shared}`),
+    check('request_views_shared_check', sql`not ${t.shared} or ${t.projectId} is not null`),
   ],
 )
 

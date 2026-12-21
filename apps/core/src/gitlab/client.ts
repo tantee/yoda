@@ -284,6 +284,12 @@ export class GitLabClient {
     return this.request('GET', `/projects/${this.proj(projectId)}/issues/${iid}`)
   }
 
+  /** Open issues, newest first (request triage phase C: the bulk import into the inbox). */
+  listOpenIssues(projectId: number, q: { search: string; page: number; perPage: number }): Promise<{ iid: number; title: string; description: string | null; web_url: string }[]> {
+    const search = q.search.trim() ? `&search=${encodeURIComponent(q.search.trim())}` : ''
+    return this.request('GET', `/projects/${this.proj(projectId)}/issues?state=opened&order_by=created_at&sort=desc&per_page=${q.perPage}&page=${q.page}${search}`)
+  }
+
   /** A merge request's head commit and changed paths (`/diffs`, paged; refused over `max` files). */
   async mergeRequestFiles(projectId: number, iid: number, max: number): Promise<{ headSha: string; files: string[] }> {
     const base = `/projects/${this.proj(projectId)}/merge_requests/${iid}`

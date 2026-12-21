@@ -9,7 +9,7 @@ import { CORE_PERMISSIONS, GitHubError, type GitHubAs, type GitHubClient } from 
  */
 
 type GhRepo = { id: number; full_name: string; html_url: string; default_branch?: string | null; pushed_at?: string | null; size?: number; private?: boolean; visibility?: string }
-type GhIssue = { number: number; html_url: string; title: string; body?: string | null; pull_request?: unknown; user?: { login?: string } | null }
+type GhIssue = { number: number; html_url: string; title: string; body?: string | null; pull_request?: unknown; user?: { login?: string } | null; repository_url?: string }
 type GhPull = {
   number: number
   html_url: string
@@ -29,6 +29,21 @@ type GhStatus = { state: string }
 
 /** `owner/repo`, each segment GitHub's characters, never `.` or `..` (a URL parser would collapse those). */
 export const GITHUB_REPO_PATH = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
+
+/**
+ * A person's words for GitHub's issue search, kept to plain words: every qualifier (`repo:`, `org:`, `user:`, `is:`, …,
+ * negated or quoted), the boolean operators and brackets are dropped, so the search cannot reach past the linked
+ * repository (the caller adds `repo:` itself).
+ */
+export function issueSearchWords(search: string): string {
+  return search
+    .replace(/[()]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w && !w.includes(':') && !/^(OR|AND|NOT)$/.test(w))
+    .join(' ')
+    .slice(0, 200)
+    .trim()
+}
 
 /** A repo path for a URL; anything but `owner/repo` (a `..` that would climb out of `/repos/`) is refused. */
 const enc = (path: string) => {
@@ -214,6 +229,23 @@ export class GitHubHost implements CodeHost {
     // Issues and pull requests share numbers; a pull request is not an issue here.
     if (i.pull_request) throw new GitHubError('not an issue', 404, 'not_found')
     return this.issueOf(i)
+  }
+
+  /** Open issues (not pull requests), newest first; with `search`, GitHub's issue search in the repository. */
+  async listOpenIssues(repo: HostRepoRef, q: { search: string; page: number }) {
+    const per = 20
+    const words = issueSearchWords(q.search)
+    if (words) {
+      enc(repo.path)
+      const query = `repo:${repo.path} is:issue is:open ${words}`
+      const found = (await this.client.request<{ items: GhIssue[]; total_count: number }>('GET', `/search/issues?q=${encodeURIComponent(query)}&sort=created&order=desc&per_page=${per}&page=${q.page}`, undefined, { as: this.as(repo) })).data
+      // Only this repository's issues, whatever the search matched.
+      const own = (i: GhIssue) => !!i.repository_url && i.repository_url.toLowerCase().endsWith(`/repos/${repo.path.toLowerCase()}`)
+      return { items: found.items.filter((i) => !i.pull_request && own(i)).map((i) => this.issueOf(i)), more: found.total_count > q.page * per }
+    }
+    // The list counts pull requests too: one more than a page says whether another page follows.
+    const list = (await this.client.request<GhIssue[]>('GET', `/repos/${enc(repo.path)}/issues?state=open&sort=created&direction=desc&per_page=${per}&page=${q.page}`, undefined, { as: this.as(repo) })).data
+    return { items: list.filter((i) => !i.pull_request).map((i) => this.issueOf(i)), more: list.length === per }
   }
 
   async updateIssueBody(repo: HostRepoRef, n: number, body: string) {

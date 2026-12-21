@@ -6,7 +6,8 @@ import { notFound, requireSignedIn } from '../auth/plugin.js'
 import { workflowTemplates, workItems } from '../db/schema.js'
 import { runWork } from '../work/context.js'
 import { answerRequest, myOpenRequests, withdrawRequest } from '../requests/service.js'
-import { RequestAnswer } from '@yoda/shared'
+import { RequestAnswer, RequesterFeedback } from '@yoda/shared'
+import { requesterFeedback } from '../requests/co-requesters.js'
 import { getMyAnswers, getMyPendingRequests, getMyRequestDetail, getMyRequests, listTemplates } from '../work/queries.js'
 import { projectWorkflows } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
@@ -92,6 +93,19 @@ export function requestRoutes(app: FastifyInstance): void {
       return switchWorkflow(ctx, { ...me, isAdmin: false }, id, body, { asRequester: true })
     })
     return WorkflowSwitchResult.parse(result)
+  })
+
+  /**
+   * Request triage phase C (§12.3, D9): a co-requester tells the team the work is not yet what they need. It reaches the
+   * PMs as a note on the work item, never as a rejection (only the requester accepts the delivery).
+   */
+  app.post('/me/requests/:id/feedback', async (request, reply) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const { text } = RequesterFeedback.parse(request.body)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => requesterFeedback(ctx, me, id, text))
+    return reply.status(204).send()
   })
 
   app.get('/me/answers', async (request) => {
