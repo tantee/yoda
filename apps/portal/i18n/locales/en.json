@@ -13290,19 +13290,36 @@
     "noneKept": "No units yet. An HR admin adds them under People → Units.",
     "errors": {
       "closed": "That unit is closed. Choose an open unit.",
-      "unknown": "That unit was not found; it may have been deleted."
+      "unknown": "That unit was not found; it may have been deleted.",
+      "codeTaken": "That unit code is taken; use another.",
+      "moduleOff": "The staff directory is off, so no unit can be added."
     },
     "filterModuleOff": "Units: directory off",
     "filterNoUnits": "Units: none yet",
     "notice": {
       "moduleOff": "Projects show no owning unit because the staff directory is off: units come from it. Once it is on, projects without a unit get their PMs' unit automatically (when all PMs are in the same unit).",
-      "noUnits": "No units yet. An HR admin adds units and staff members' units under People → Units; then press \"Fill from PMs\" here.",
+      "noUnits": "No units yet. Press \"Set owning unit\" on a project to add the first unit and pick it, or an HR admin adds units under People → Units.",
       "unitless": "{n} projects have no owning unit. Fill them from their PMs' unit (when all PMs are in the same unit), or set each one with \"Set owning unit\".",
       "filled": "Filled {filled} projects from their PMs' unit; {left} still have none (PMs in different units, no staff record, or no PM). Set those one by one.",
       "filledAll": "Filled {filled} projects from their PMs' unit; every project now has an owning unit.",
       "openModule": "Turn on the staff directory",
       "openUnits": "Go to units",
       "fill": "Fill from PMs"
+    },
+    "add": {
+      "open": "Add a new unit",
+      "title": "Add a unit",
+      "first": "There are no units yet. Add the first one here, and it becomes this project's owner.",
+      "name": "Unit name",
+      "code": "Unit code",
+      "parent": "Parent unit (optional)",
+      "audit": "The unit goes into the staff directory's unit tree (People → Units) and the HR access history.",
+      "save": "Add and select",
+      "none": "There are no units yet.",
+      "missing": "Unit not listed?",
+      "ask": "An admin or an HR admin can add units.",
+      "askNamed": "An admin or an HR admin ({names}) can add units.",
+      "moduleOff": "Units come from the staff directory, which is off. An admin turns it on under People → HR grants; then units can be added and picked."
     }
   },
   "triage": {

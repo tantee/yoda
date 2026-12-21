@@ -40,6 +40,7 @@ import {
   auditReads,
   checkLinkable,
   checkNotCertifier,
+  createOrgUnit,
   detailOf,
   GRANT_LABEL,
   hrAccess,
@@ -412,14 +413,7 @@ export function staffRoutes(app: FastifyInstance): void {
     const a = await hrGate(db(), request.me)
     requireHrAdmin(a)
     const input = OrgUnitInput.parse(request.body)
-    const row = await db().transaction(async (tx) => {
-      const [dup] = await tx.select({ id: orgUnits.id }).from(orgUnits).where(eq(orgUnits.code, input.code))
-      if (dup) throw invalidState('unit_code_taken')
-      await unitExists(tx, input.parentId)
-      const [r] = await tx.insert(orgUnits).values(input).returning()
-      await audit(tx, { actorId: request.me.id, action: 'unit_create', objectKind: 'unit', objectId: r!.id, after: { code: r!.code, nameTh: r!.nameTh } })
-      return r!
-    })
+    const row = await db().transaction((tx) => createOrgUnit(tx, request.me.id, input))
     return reply.status(201).send(toUnit(row))
   })
 

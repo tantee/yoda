@@ -30,7 +30,17 @@ export const OrgUnitState = z.enum(['ready', 'module_off', 'no_units'])
 export type OrgUnitState = z.infer<typeof OrgUnitState>
 
 /** `GET /org-units` (staff): every unit, and the reader's own staff unit (null without one). */
-export const OrgUnitList = z.object({ units: z.array(OrgUnitOption), mine: uuid.nullable(), state: OrgUnitState.default('ready') })
+export const OrgUnitList = z.object({
+  units: z.array(OrgUnitOption),
+  mine: uuid.nullable(),
+  state: OrgUnitState.default('ready'),
+  /**
+   * 1.113.6: the reader may add a unit from the owning-unit picker (`POST /org-units`): an admin or an HR admin, with
+   * the staff module on. Others are told who can (`hrAdmins`, the names every staff member already sees on /hr/me).
+   */
+  canAdd: z.boolean().default(false),
+  hrAdmins: z.array(z.string()).default([]),
+})
 export type OrgUnitList = z.infer<typeof OrgUnitList>
 
 /**

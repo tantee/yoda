@@ -3,7 +3,7 @@ import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { HttpError } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { orgUnits, projects, staffProfiles } from '../db/schema.js'
-import { staffModuleOn } from '../staff/service.js'
+import { hrAccess, hrAdminNames, staffModuleOn } from '../staff/service.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 
 type Conn = Db | Tx
@@ -69,10 +69,16 @@ export async function unitScope(db: Conn, unitId: string): Promise<Set<string>> 
 /** `GET /org-units`: the tree for the picker and the filters, and the reader's own open staff unit; none with the staff module off. */
 export async function listOrgUnits(db: Conn, me: Me): Promise<OrgUnitList> {
   // 1.113.4: the state says why the list is empty, so the portal can say what to do (the filter used to hide).
-  if (!(await staffModuleOn(db))) return { units: [], mine: null, state: 'module_off' }
-  const rows = await db.select().from(orgUnits).orderBy(asc(orgUnits.code))
-  if (!rows.length) return { units: [], mine: null, state: 'no_units' }
-  return { units: rows.map((u) => ({ ...toUnitRef(u), parentId: u.parentId })), mine: await openStaffUnitOf(db, me.id), state: 'ready' }
+  if (!(await staffModuleOn(db))) return { units: [], mine: null, state: 'module_off', canAdd: false, hrAdmins: [] }
+  // 1.113.6: who may add a unit from the picker, and who to ask otherwise.
+  const [rows, canAdd, hrAdmins] = await Promise.all([db.select().from(orgUnits).orderBy(asc(orgUnits.code)), mayAddUnits(db, me), hrAdminNames(db)])
+  if (!rows.length) return { units: [], mine: null, state: 'no_units', canAdd, hrAdmins }
+  return { units: rows.map((u) => ({ ...toUnitRef(u), parentId: u.parentId })), mine: await openStaffUnitOf(db, me.id), state: 'ready', canAdd, hrAdmins }
+}
+
+/** 1.113.6: an admin (with or without a staff record) or an HR admin may add a unit from the owning-unit picker. */
+export async function mayAddUnits(db: Conn, me: Me): Promise<boolean> {
+  return me.isAdmin || (await hrAccess(db, me)).hrAdmin
 }
 
 /**

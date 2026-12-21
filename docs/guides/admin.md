@@ -1253,13 +1253,22 @@ module is on. Any other project (PMs in different units, a PM without a record, 
 and you see a note on the project page asking to set it. To find them, open the project list with no unit filter and
 look for rows without a unit chip.
 
+**Adding a unit from a project (1.113.6).** You (with or without a staff record of your own) and HR admins see
+**เพิ่มหน่วยงานใหม่** in the owning-unit picker: a name, a code (letters, digits, `.`, `_`, `-`; it cannot change later)
+and an optional parent. The unit goes into the staff directory's tree like one added on People → *หน่วยงาน*: the same
+checks (a code used once, a parent that exists) and the same entry in the HR access history (`unit_create`), and it is
+selected for the project. Rename, move or close units on People → *หน่วยงาน* (HR admins). A PM without these rights is
+told that an admin or an HR admin can add units, with the HR admins' names. With the staff directory off, nothing can
+be added.
+
 **If the project list shows no unit (1.113.4).** The list has a **หน่วยงานเจ้าของ** column: each project's unit, or
 *ยังไม่ระบุหน่วยงาน* (none), with **ระบุหน่วยงานเจ้าของ** (set) for you and the project's PMs. The **หน่วยงาน** filter stays
 at the top even when there is nothing to pick, greyed out with the reason. A note above the list says what to do:
 
 - *the staff directory is off*: units come from it, so nothing shows. Turn it on (People → *สิทธิ์ HR*, the staff
   directory switch); switching it on fills the projects without a unit from their PMs' unit, as the upgrade would have.
-- *no units yet*: an HR admin adds the units and each staff member's unit (People → *หน่วยงาน*).
+- *no units yet*: press **ระบุหน่วยงานเจ้าของ** on any project and add the first unit right in the picker (1.113.6), or
+  an HR admin adds the units and each staff member's unit (People → *หน่วยงาน*).
 - *N projects have no owning unit*: **เติมจาก PM** (fill from PMs) fills every project without a unit whose PMs all have
   an active staff record in the same open unit (`POST /org-units/backfill`; each fill is on the project's history,
   and a unit already set is never changed). Set the rest one by one from the column.

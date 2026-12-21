@@ -1691,6 +1691,8 @@ projects keep their history.
   Other members only see it.
 - **No unit yet?** PMs and admins see a yellow note on the project page until one is set. On the project list (1.113.4)
   the **หน่วยงานเจ้าของ** column says *ยังไม่ระบุหน่วยงาน* (none), and PMs and admins can set it right there.
+- **The unit you need is not there?** Admins and HR admins add it in the picker (**เพิ่มหน่วยงานใหม่**: name, code,
+  optional parent) and it is selected (1.113.6). Anyone else sees who can add units.
 
 **Filter by unit.** The project list, the project directory and the to-do list (with its *คำขอรอคัดแยก* card) have a
 **หน่วยงาน** (unit) filter. Picking a unit also shows its sub-units' projects, for example *IT* includes *IT-DEV* and

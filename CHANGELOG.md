@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.113.6 — 2026-12-21
+
+**Set a project's owning unit from the project, even before any unit exists.** An owner with the staff directory on,
+no unit yet and no staff record of their own found no way to set a unit: the project list said *ยังไม่ระบุหน่วยงาน*
+with no button, and the project header showed neither the chip nor the yellow note, because both hid while the unit
+tree was empty. No migration.
+
+- **Always offered.** The project list column, the project header and the yellow note show **ระบุหน่วยงานเจ้าของ**
+  (set) to the project's PMs and admins whatever the tree holds.
+- **Add a unit in the picker.** Admins and HR admins get **เพิ่มหน่วยงานใหม่** (add a unit: name, code, optional parent),
+  opened at once when there is none; the unit is created in the staff directory's tree with the rules and the HR
+  access history of the หน่วยงาน page (`POST /org-units`, one shared `createOrgUnit`; code unique, parent existing,
+  `unit_create` audited) and selected, ready to save. An admin needs no staff record for this or to set any open unit.
+- **Others are told who can.** A PM without the right sees that an admin or an HR admin can add units, with the HR
+  admins' names (`GET /org-units` now carries `canAdd` and `hrAdmins`). With the staff directory off, the picker says
+  so and adds nothing.
+  Guides: [admin](docs/guides/admin.md#the-unit-that-owns-each-project-108), [staff](docs/guides/staff.md#the-unit-that-owns-a-project-108),
+  [ภาษาไทย](docs/guides/staff.th.md).
+
 ## 1.113.5 — 2026-12-21
 
 **Fields in one row share one height.** In project settings, the triage rules select ("categories I always review")
