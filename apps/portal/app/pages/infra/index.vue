@@ -69,6 +69,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
         <v-btn v-if="me?.isAdmin" variant="tonal" prepend-icon="mdi-database-cog-outline" to="/infra/sources" data-testid="infra-sources-link">{{ t('infra.sources.title') }}</v-btn>
         <v-btn variant="tonal" prepend-icon="mdi-clipboard-list-outline" to="/infra/ops" data-testid="infra-ops-link">{{ t('infra.ops.list.title') }}</v-btn>
         <v-btn v-if="sshAccess?.canSeeVault" variant="tonal" prepend-icon="mdi-key-chain" to="/infra/vault" data-testid="infra-vault-link">{{ t('infra.vault.title') }}</v-btn>
+        <v-btn v-if="sshAccess?.canManage" color="primary" prepend-icon="mdi-server-plus" to="/infra/add-server" data-testid="infra-add-server-link">{{ t('infra.addServer.title') }}</v-btn>
       </template>
       <template #meta>{{ t('infra.intro') }}</template>
     </PageHeader>

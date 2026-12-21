@@ -1,0 +1,270 @@
+import { b64uEncode, ed25519PublicLine, openSeal, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
+import { and, eq } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { AppDeps } from '../src/app.js'
+import { infraAssets, infraCredentials, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, people, projectMembers, projects, runners } from '../src/db/schema.js'
+import { addServerKey, addServerProgress, checkAddedServer, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
+import { claimSshJob, reportSshJob } from '../src/infra/ssh/jobs.js'
+import { confirmRunnerKey, createSite, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
+import type { RunnerCtx } from '../src/runners/claims.js'
+import { meFromPerson } from '../src/runners/records.js'
+import { newRunnerToken } from '../src/runners/tokens.js'
+import { runWork } from '../src/work/context.js'
+import { resetDb, testDb, testDeps } from './helpers.js'
+
+/** Servers → Add server (1.115.0, design 2026-12-21 §4.4, E6–E9). */
+
+let deps: AppDeps
+let admin: Me
+let operator: Me
+let ops: Me
+let projectId: string
+
+async function person(username: string, opts: { admin?: boolean; operator?: boolean } = {}): Promise<Me> {
+  const [p] = await (await testDb())
+    .insert(people)
+    .values({ keycloakSub: `sub-${username}`, username, displayName: username, lastSeenStaff: true, isAdmin: opts.admin ?? false, isInfraOperator: opts.operator ?? false })
+    .returning()
+  return meFromPerson(p!)
+}
+
+type TestRunner = RunnerCtx & { keys: { privateKey: WebKey; pub: string; fp: string } }
+
+async function pairedRunner(name: string, siteId: string, version = '1.115.0'): Promise<TestRunner> {
+  const { hash, prefix } = newRunnerToken()
+  const [r] = await deps.db
+    .insert(runners)
+    .values({ name, kind: 'infra', ownerId: admin.id, accountType: 'api-key', capabilities: ['infra', 'infra-ssh'], mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: admin.id, version, lastSeenAt: new Date() })
+    .returning()
+  const pair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as unknown as { publicKey: WebKey; privateKey: WebKey }
+  const pub = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)))
+  const t: TestRunner = { runner: r!, owner: admin, keys: { privateKey: pair.privateKey, pub, fp: await runnerKeyFingerprint(pub) } }
+  await registerRunnerKey(deps, t, pub)
+  await runWork(deps, { id: admin.id, kind: 'person' }, (ctx) => confirmRunnerKey(ctx, t.runner.id, { siteId, fingerprint: t.keys.fp }))
+  return t
+}
+
+const as = <T>(me: Me, fn: Parameters<typeof runWork<T>>[2]) => runWork(deps, { id: me.id, kind: 'person' }, fn)
+
+const ED_PUB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbBjUMjKOkNf4zz1FBr3vvGaOT82AMxoAFK1x/ML6gQ test@x'
+const HOST_KEY = ED_PUB.split(' ')[1]!
+const FP = 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA'
+const SITE = { name: 'DC-A', note: '', fromAddresses: ['10.20.0.15'] }
+const ADDRESS = '10.20.1.9'
+
+/** The browser: seal the one-time password for every runner of the site, bound to the host and the bootstrap id. */
+async function passwordSeals(siteId: string, bootstrapId: string, user: string, opts: { hostKey?: string; expiresAt?: string } = {}) {
+  const keys = await sealKeys(deps.db, siteId)
+  const value = {
+    kind: 'password' as const,
+    password: 'Correct-Horse-9',
+    targets: [{ address: ADDRESS, port: 22, user, hostKey: opts.hostKey ?? FP }],
+    expiresAt: opts.expiresAt ?? new Date(Date.now() + 15 * 60_000).toISOString(),
+  }
+  return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, sealAad(bootstrapId, 'password', k.fingerprint, 1)) })))
+}
+
+const start = (me: Me, siteId: string, extra: Record<string, unknown> = {}) =>
+  as(me, (ctx) => startAddServer(ctx, me, { siteId, address: ADDRESS, port: 22, projectId, environment: 'prod', criticality: 'normal', holdsPatientData: false, noAi: false, ...extra }))
+
+/** The runner scans the host key. */
+async function scan(r: TestRunner) {
+  const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'scan_host_key' }>
+  expect(job.kind).toBe('scan_host_key')
+  await reportSshJob(deps, r, { jobId: job.id, kind: 'scan_host_key', ok: true, hosts: job.hosts.map((h) => ({ assetId: h.assetId, keys: [{ algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: 'ignored' }] })) })
+}
+
+/** The runner makes the site's yoda-ops key. */
+async function generate(r: TestRunner) {
+  const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'generate_key' }>
+  expect(job.kind).toBe('generate_key')
+  const pub = ed25519PublicLine(crypto.getRandomValues(new Uint8Array(32)), 'yoda-ops@dc-a')
+  const seals = await Promise.all(job.recipients.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, { kind: 'ssh_key', privateKey: 'pem' }, sealAad(job.credentialId, 'ssh_key', k.fingerprint)) })))
+  await reportSshJob(deps, r, { jobId: job.id, kind: 'generate_key', ok: true, publicKey: pub, seals })
+  return pub
+}
+
+const audit = async (action: string) => deps.db.select().from(infraOpsAudit).where(eq(infraOpsAudit.action, action))
+
+beforeEach(async () => {
+  await resetDb(await testDb())
+  deps = await testDeps()
+  admin = await person('admin', { admin: true })
+  operator = await person('operator', { operator: true })
+  ops = await person('ops')
+  const [p] = await deps.db.insert(projects).values({ name: 'PACS' }).returning()
+  projectId = p!.id
+  await deps.db.insert(projectMembers).values([
+    { projectId, personId: ops.id, roles: ['OPS'] },
+    { projectId, personId: operator.id, roles: ['PM'] },
+  ])
+})
+
+afterEach(async () => {
+  await (deps.jobs as InlineJobQueue).drain()
+})
+
+describe('Add server: who and where', () => {
+  it('is for admins and infra operators only, and needs the runner addresses of the site and a runner', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await expect(start(ops, siteId)).rejects.toMatchObject({ statusCode: 403 })
+    await expect(start(operator, siteId)).rejects.toMatchObject({ body: { reason: 'no_runner_key' } })
+    const bare = await as(admin, (ctx) => createSite(ctx, { name: 'DC-B', note: '', fromAddresses: [] }))
+    await pairedRunner('infra-b', bare)
+    await expect(start(admin, bare)).rejects.toMatchObject({ body: { reason: 'no_from_addresses' } })
+  })
+
+  it('makes the asset and its access once, scans the key, and finds the same server again by address', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await pairedRunner('infra-a', siteId)
+    const first = await start(operator, siteId, { name: 'pacs-db' })
+    expect(first).toMatchObject({ created: true, compareRequired: true })
+    expect(first.scanJobId).toBeTruthy()
+    const [a] = await deps.db.select().from(infraAssets).where(eq(infraAssets.id, first.assetId))
+    expect(a).toMatchObject({ kind: 'host', name: 'pacs-db', environment: 'prod' })
+    expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, first.assetId)))[0]).toMatchObject({ address: ADDRESS, port: 22, credentialId: null })
+    const again = await start(admin, siteId, { environment: 'test' })
+    expect(again).toMatchObject({ assetId: first.assetId, created: false, compareRequired: true })
+    // Another site does not take over a server of this one.
+    const other = await as(admin, (ctx) => createSite(ctx, { ...SITE, name: 'DC-C' }))
+    await pairedRunner('infra-c', other)
+    await expect(start(admin, other)).rejects.toMatchObject({ body: { reason: 'other_site' } })
+  })
+})
+
+describe('Add server: the one-time password', () => {
+  it('trust with "I compared it" on prod, then a runner makes yoda-ops with the password once; the password is wiped and the facts run', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const old = await pairedRunner('infra-old', siteId, '1.114.0')
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(operator, siteId)
+    await scan(old)
+
+    // E6: production needs the tick; it is recorded.
+    await expect(as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: FP, compared: false }))).rejects.toMatchObject({ body: { reason: 'compare_required' } })
+    await expect(as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: 'SHA256:not-what-was-scanned', compared: true }))).rejects.toMatchObject({ body: { reason: 'fingerprint_not_scanned' } })
+    await expect(as(ops, (ctx) => trustHostKey(ctx, ops, assetId, { fingerprint: FP, compared: true }))).rejects.toMatchObject({ statusCode: 403 })
+    await as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: FP, compared: true }))
+    expect((await deps.db.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId)))[0]).toMatchObject({ status: 'confirmed', confirmedByManager: true, fingerprint: FP })
+    const [pinned] = await audit('infra.hostkey.pinned')
+    expect(pinned!.payload).toMatchObject({ via: 'wizard', compared: true, compareRequired: true, byManager: true })
+
+    const bootstrapId = crypto.randomUUID()
+    const seals = await passwordSeals(siteId, bootstrapId, 'ubuntu')
+    await expect(as(ops, (ctx) => requestBootstrap(ctx, ops, assetId, { bootstrapId, loginUser: 'ubuntu', sudoMode: 'full', seals, sudoSeals: [] }))).rejects.toMatchObject({ statusCode: 403 })
+    // Every runner of the site gets a seal.
+    await expect(as(operator, (ctx) => requestBootstrap(ctx, operator, assetId, { bootstrapId, loginUser: 'ubuntu', sudoMode: 'full', seals: seals.slice(0, 1), sudoSeals: [] }))).rejects.toMatchObject({ body: { reason: 'seal_missing_key' } })
+    const jobId = await as(operator, (ctx) => requestBootstrap(ctx, operator, assetId, { bootstrapId, loginUser: 'ubuntu', sudoMode: 'full', seals, sudoSeals: [] }))
+    await expect(as(operator, (ctx) => requestBootstrap(ctx, operator, assetId, { bootstrapId: crypto.randomUUID(), loginUser: 'ubuntu', sudoMode: 'full', seals, sudoSeals: [] }))).rejects.toMatchObject({ statusCode: 409 })
+
+    // The site key comes first (made by any runner); an old runner never takes a bootstrap.
+    await generate(old)
+    expect(await claimSshJob(deps, old)).toBeNull()
+    const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'bootstrap' }>
+    expect(job).toMatchObject({ id: jobId, kind: 'bootstrap', bootstrapId, loginUser: 'ubuntu', sudoMode: 'full', fromAddresses: ['10.20.0.15'], sudoPassword: null })
+    expect(job.host).toMatchObject({ assetId, address: ADDRESS, port: 22, hostKey: { fingerprint: FP } })
+    expect(job.key).toMatchObject({ kind: 'ssh_key', loginUser: 'yoda-ops' })
+    // Only this runner can open its seal, and only for this bootstrap.
+    expect(await openSeal(job.password, r.keys.privateKey, r.keys.pub, sealAad(bootstrapId, 'password', r.keys.fp, 1))).toMatchObject({ password: 'Correct-Horse-9' })
+    await expect(openSeal(job.password, r.keys.privateKey, r.keys.pub, sealAad(crypto.randomUUID(), 'password', r.keys.fp, 1))).rejects.toThrow()
+
+    expect(await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: true })).toEqual({ status: 'done' })
+    const [row] = await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId))
+    expect(JSON.stringify(row!.payload)).not.toMatch(/ys1\./)
+    expect(row!.payload).toMatchObject({ discarded: 'used' })
+    expect(await audit('infra.bootstrap.password_discarded')).toHaveLength(1)
+    const [h] = await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId))
+    expect(h!.credentialId).toBe(job.key.id)
+    const [cred] = await deps.db.select().from(infraCredentials).where(eq(infraCredentials.id, job.key.id))
+    expect(cred).toMatchObject({ name: 'yoda-ops', sudoMode: 'nopasswd', loginUser: 'yoda-ops' })
+
+    // The first fact run, for the infra operator who added it (a PM of the project: not someone who may operate it otherwise).
+    const progress = await addServerProgress(deps.db, operator, assetId)
+    expect(progress).toMatchObject({ bootstrap: { jobId, status: 'done', outcome: 'ok' } })
+    expect(progress.factsJobId).toBeTruthy()
+    const facts = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'facts' }>
+    expect(facts).toMatchObject({ id: progress.factsJobId, kind: 'facts', skipped: [] })
+    expect(facts.hosts.map((x) => x.assetId)).toEqual([assetId])
+  })
+
+  it('a password no runner took within 15 minutes is dropped and wiped; the same bootstrap id is never used twice', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(admin, siteId, { environment: 'test' })
+    await scan(r)
+    // Not prod, no patient data: no tick needed.
+    await as(admin, (ctx) => trustHostKey(ctx, admin, assetId, { fingerprint: FP, compared: false }))
+    const bootstrapId = crypto.randomUUID()
+    const jobId = await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId, loginUser: 'root', sudoMode: 'none', seals: await passwordSeals(siteId, bootstrapId, 'root'), sudoSeals: [] }))
+    await generate(r)
+    await deps.db.update(infraSshJobs).set({ createdAt: new Date(Date.now() - 16 * 60_000) }).where(eq(infraSshJobs.id, jobId))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    const [row] = await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId))
+    expect(row).toMatchObject({ status: 'failed', error: 'expired' })
+    expect(row!.payload.seals).toBeUndefined()
+    expect(await audit('infra.bootstrap.password_discarded')).toHaveLength(1)
+    await expect(as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId, loginUser: 'root', sudoMode: 'none', seals: await passwordSeals(siteId, bootstrapId, 'root'), sudoSeals: [] }))).rejects.toMatchObject({ body: { reason: 'already_used' } })
+    // The expiry inside the payload counts too (the clock of the job, not only its age).
+    const second = crypto.randomUUID()
+    const j2 = await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: second, loginUser: 'root', sudoMode: 'none', seals: await passwordSeals(siteId, second, 'root'), sudoSeals: [] }))
+    const [p2] = await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, j2))
+    await deps.db.update(infraSshJobs).set({ payload: { ...p2!.payload, expiresAt: new Date(Date.now() - 1000).toISOString() } }).where(eq(infraSshJobs.id, j2))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, j2)))[0]).toMatchObject({ status: 'failed', error: 'expired' })
+  })
+
+  it('a failure is reported as a code, the password wiped and nothing attached; a revoke cancels a waiting bootstrap', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(admin, siteId, { environment: 'dev' })
+    // Before the key is trusted there is nothing to send a password to.
+    const early = crypto.randomUUID()
+    await expect(as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: early, loginUser: 'ubuntu', sudoMode: 'none', seals: await passwordSeals(siteId, early, 'ubuntu'), sudoSeals: [] }))).rejects.toMatchObject({ body: { reason: 'host_key_unconfirmed' } })
+    await scan(r)
+    await as(admin, (ctx) => trustHostKey(ctx, admin, assetId, { fingerprint: FP, compared: false }))
+    const id1 = crypto.randomUUID()
+    const jobId = await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: id1, loginUser: 'ubuntu', sudoMode: 'none', seals: await passwordSeals(siteId, id1, 'ubuntu'), sudoSeals: [] }))
+    await generate(r)
+    const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'bootstrap' }>
+    expect(job.id).toBe(jobId)
+    expect(await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: false, outcome: 'auth_failed', step: 'login' })).toEqual({ status: 'failed' })
+    const [row] = await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId))
+    expect(row).toMatchObject({ status: 'failed', error: 'auth_failed' })
+    expect(row!.payload.seals).toBeUndefined()
+    expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)))[0]!.credentialId).toBeNull()
+    expect(await addServerProgress(deps.db, admin, assetId)).toMatchObject({ bootstrap: { status: 'failed', outcome: 'auth_failed', step: 'login' }, factsJobId: null })
+
+    const id2 = crypto.randomUUID()
+    const j2 = await as(admin, async (ctx) => requestBootstrap(ctx, admin, assetId, { bootstrapId: id2, loginUser: 'ubuntu', sudoMode: 'none', seals: await passwordSeals(siteId, id2, 'ubuntu'), sudoSeals: [] }))
+    await as(admin, (ctx) => revokeCredential(ctx, admin, job.key.id))
+    const [cancelled] = await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, j2))
+    expect(cancelled!.status).toBe('cancelled')
+    expect(cancelled!.payload.seals).toBeUndefined()
+  })
+})
+
+describe('Add server: the snippet way', () => {
+  it('gives the key line and a root snippet once the key is made, then Check attaches it and runs the facts', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(admin, siteId, { environment: 'test' })
+    await scan(r)
+    await as(admin, (ctx) => trustHostKey(ctx, admin, assetId, { fingerprint: FP, compared: false }))
+    const pending = await as(admin, (ctx) => addServerKey(ctx, admin, assetId, 'none'))
+    expect(pending).toMatchObject({ status: 'pending', snippet: null })
+    await expect(as(admin, (ctx) => checkAddedServer(ctx, admin, assetId, 'none'))).rejects.toMatchObject({ body: { reason: 'key_pending' } })
+    const pub = await generate(r)
+    const key = await as(admin, (ctx) => addServerKey(ctx, admin, assetId, 'none'))
+    expect(key).toMatchObject({ credentialId: pending.credentialId, status: 'active', authorizedKeysLine: `restrict,from="10.20.0.15" ${pub}` })
+    expect(key.snippet).toContain(`sh -s -- 'none' '10.20.0.15' '${pub}' <<'YODA_OPS'`)
+    // The same key for the same mode; another mode, another key.
+    expect((await as(admin, (ctx) => addServerKey(ctx, admin, assetId, 'none'))).credentialId).toBe(key.credentialId)
+    expect((await as(admin, (ctx) => addServerKey(ctx, admin, assetId, 'full'))).credentialId).not.toBe(key.credentialId)
+    const factsJobId = await as(admin, (ctx) => checkAddedServer(ctx, admin, assetId, 'none'))
+    expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)))[0]!.credentialId).toBe(key.credentialId)
+    expect((await addServerProgress(deps.db, admin, assetId)).factsJobId).toBe(factsJobId)
+    const [c] = await deps.db.select().from(infraCredentials).where(and(eq(infraCredentials.id, key.credentialId)))
+    expect(c).toMatchObject({ name: 'yoda-ops (no sudo)', sudoMode: 'none' })
+  })
+})

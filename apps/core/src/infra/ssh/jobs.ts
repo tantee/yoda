@@ -1,4 +1,5 @@
 import {
+  BOOTSTRAP_TTL_MINUTES,
   FACT_SCHEMAS,
   INFRA_SSH_JOB_TIMEOUT_MINUTES,
   INFRA_SSH_RUNNER_VERSION,
@@ -27,6 +28,7 @@ import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit }
 import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
+import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap } from './add-server.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
@@ -106,7 +108,12 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
       ),
     )
     .returning()
+  // Add server: a one-time password no runner took in time is dropped (the runner refuses it after the expiry too).
+  const ttl = new Date(Date.now() - BOOTSTRAP_TTL_MINUTES * 60_000)
+  const late = await ctx.tx.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), eq(infraSshJobs.status, 'queued'), lt(infraSshJobs.createdAt, ttl))).for('update', { skipLocked: true })
+  for (const j of late) await dropBootstrap(ctx, j, 'expired')
   for (const j of stale) {
+    if (j.kind === 'bootstrap') await discardBootstrapPassword(ctx, j, 'timed_out')
     if (isOpsKind(j.kind)) await opsJobEnded(ctx, j, 'timed_out')
     if (j.kind === 'generate_key') await failGenerate(ctx, String(j.payload.credentialId))
     await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: j.siteId, jobId: j.id, runnerId: j.runnerId, action: 'infra.job.timed_out', summary: `งาน ${j.kind} ไม่มีผลภายใน ${INFRA_SSH_JOB_TIMEOUT_MINUTES} นาที` })
@@ -121,7 +128,9 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
     .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
     .leftJoin(infraHostKeys, eq(infraHostKeys.assetId, infraSshHosts.assetId))
     .where(inArray(infraSshHosts.assetId, job.assetIds))
-  const refused = new Set(requester ? await cannotOperate(tx, requester, job.assetIds) : job.assetIds)
+  // Add server (1.115.0): the first fact run of a host a vault manager just added runs for that manager.
+  const wizard = job.payload.wizard === true && !!requester && (await canManageCredentials(tx, requester))
+  const refused = new Set(wizard ? [] : requester ? await cannotOperate(tx, requester, job.assetIds) : job.assetIds)
   const hosts: BundleHost[] = []
   const skipped: { assetId: string; outcome: HostOutcome }[] = []
   for (const id of job.assetIds) {
@@ -211,7 +220,7 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
       .for('update', { skipLocked: true })
     for (const job of queued) {
       const built = await buildJob(ctx, rc, job, me.fingerprint)
-      if (built === 'later') continue
+      if (built === 'later' || built === 'dropped') continue
       if (built === 'nothing') {
         await ctx.tx.update(infraSshJobs).set({ status: 'failed', error: 'nothing_to_do', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
         // A dry run or batch with no host left to send: its plan or run hears why.
@@ -227,8 +236,10 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
 }
 
 /** What the runner gets for a job; `later` when another runner of the site must do it, `nothing` when no host is left. */
-async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'nothing'> {
+async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'nothing' | 'dropped'> {
   switch (job.kind) {
+    case 'bootstrap':
+      return buildBootstrapJob(ctx, rc, job, fingerprint)
     case 'generate_key': {
       const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, String(job.payload.credentialId)))
       if (!c || c.status !== 'pending') return 'nothing'
@@ -306,10 +317,12 @@ export async function cancelJobsUsing(ctx: WorkCtx, credentialId: string, reason
     if (j.kind === 'generate_key') return j.payload.credentialId === credentialId
     if (j.kind === 'reseal') return ((j.payload.credentialIds as string[] | undefined) ?? []).includes(credentialId)
     if (j.kind === 'facts' || j.kind === 'test_login' || isOpsKind(j.kind)) return j.assetIds.some((id) => hostIds.includes(id))
+    if (j.kind === 'bootstrap') return j.payload.credentialId === credentialId
     return false
   })
   for (const j of hit) {
     await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: reason, finishedAt: new Date() }).where(eq(infraSshJobs.id, j.id))
+    if (j.kind === 'bootstrap') await discardBootstrapPassword(ctx, j, 'cancelled')
     if (isOpsKind(j.kind)) await opsJobEnded(ctx, { ...j, status: 'cancelled' }, reason)
     await opsAudit(ctx.tx, { actorId: ctx.actorId, actorKind: ctx.actorKind === 'person' ? 'person' : 'system', siteId: j.siteId, jobId: j.id, credentialId, action: 'infra.job.cancelled', summary: `ยกเลิกงาน ${j.kind} (${reason})` })
   }
@@ -364,6 +377,13 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
             status = 'failed'
             error = 'no_host_answered'
           }
+          break
+        }
+        case 'bootstrap': {
+          const b = await applyBootstrapReport(ctx, rc, job, input)
+          status = b.status
+          result = b.result
+          error = b.error
           break
         }
         case 'reseal': {

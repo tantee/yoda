@@ -148,3 +148,19 @@ export function shortFingerprint(fp: string | null | undefined): string {
   if (!fp) return ''
   return fp.length > 24 ? `${fp.slice(0, 15)}…${fp.slice(-6)}` : fp
 }
+
+/**
+ * Add server (1.115.0): an existing account's password, sealed here to every confirmed runner key of the site, for one
+ * host only (its address, port, the account and the host key the person just trusted) and with an expiry inside the
+ * seal. Bound to `bootstrapId` (generation 1): the seals open for that one bootstrap and nothing else.
+ */
+export function bootstrapSeals(
+  keys: readonly SealKey[],
+  bootstrapId: string,
+  kind: 'password' | 'sudo',
+  password: string,
+  target: { address: string; port: number; user: string; hostKey: string },
+  expiresAt: string,
+): Promise<SealInput[]> {
+  return sealForSite(keys, bootstrapId, { kind, password, targets: [target], expiresAt }, 1)
+}

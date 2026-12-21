@@ -106,7 +106,7 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: docker pull -q alpine:3.20 && docker pull -q debian:12-slim
-      - run: YODA_SSHD_TEST=1 pnpm exec vitest run --project runner infra-ssh-sshd infra-ssh-ops-sshd
+      - run: YODA_SSHD_TEST=1 pnpm exec vitest run --project runner infra-ssh-sshd infra-ssh-ops-sshd infra-bootstrap-sshd
 
   # The Reporter extension end to end (plan B12): the unpacked e2e build in Playwright's Chromium, against a stub Yoda
   # (apps/extension/e2e/stub-yoda.ts). Its unit tests run in the test job with the rest.

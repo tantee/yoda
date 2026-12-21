@@ -3,7 +3,7 @@
 Status: **approved 2026-12-21, all decisions E1–E10 as recommended.** Phase 1 (E10: pairing carries the sealing key,
 the automatic site, one code for a task and an infra runner, the interactive installer with the `yoda-infra` user)
 shipped in 1.114.0; runbook: [operations.md §8l](../operations.md#8l-server-operations-over-ssh-11010). The Add server
-wizard and the peer invite are still to come. Based on main at 1.113.2.
+wizard (E6–E9) shipped in 1.115.0. The peer invite is still to come. Based on main at 1.113.2.
 
 As built in 1.114.0 (after its security review): the code's ceiling is one flag, `runner_pairings.infra_apply` (an
 admin's switch; the companion infra runner gets `infra-apply` only when the code allows it and the installer asks),

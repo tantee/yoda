@@ -27,6 +27,7 @@ import type { GenerationStore } from './generations.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
 import type { CoreClient } from '../../core.js'
 import { runOpsJob, type OpsDeps } from './ops.js'
+import { runBootstrap } from './bootstrap.js'
 
 /**
  * Runs one SSH job on this infra runner (§5, §6): no model here. Values are opened from their seals in memory for the
@@ -64,7 +65,7 @@ async function valueDigest(v: SealedValue): Promise<string> {
 }
 
 /** Opens a seal made for this runner's key, bound to the credential, its kind and its generation. */
-async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
+export async function open(deps: SshJobDeps, c: { id: string; kind: SealedValue['kind']; generation: number; blob: string }): Promise<SealedValue> {
   const seen = deps.generations?.seen(c.id) ?? { generation: 0, digest: null }
   if (c.generation < seen.generation) {
     deps.log(`yoda-runner: ssh refused credential ${c.id} generation ${c.generation}: this runner already used generation ${seen.generation}`)
@@ -306,6 +307,9 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       const skipped: HostFactResult[] = job.skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome, sets: [] }))
       return { jobId: job.id, kind: job.kind, ok: true, hosts: [...hosts, ...skipped] } as ReportSshJobInput
     }
+    case 'bootstrap':
+      // 1.115.0, Add server: one use of an existing account's password to make yoda-ops.
+      return runBootstrap(deps, job)
     case 'ops_check':
     case 'ops_run':
       // Phase 2: a plan's dry run or one batch (rendered from the step catalogue here).

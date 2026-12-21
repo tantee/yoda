@@ -295,9 +295,12 @@ export async function pairRunnerKey(tx: Tx, input: PairKeyInput): Promise<Runner
         payload: { fingerprint, previous: row?.fingerprint ?? null, previousSiteId: row?.siteId ?? null, rotate, pairing: true, reason },
       })
     }
-    const keptSite = row && !changed && row.status === 'confirmed' ? row.siteId : null
+    // The row is left as it is, so the answer says what it holds (re-review of #231, N2: a confirmed key without a site
+    // stays confirmed).
+    const kept = !!row && !changed && row.status === 'confirmed'
+    const keptSite = kept ? row.siteId : null
     const [site] = keptSite ? await tx.select().from(infraSites).where(eq(infraSites.id, keptSite)) : []
-    return { fingerprint, status: keptSite ? 'confirmed' : 'pending', siteId: keptSite, siteName: site?.name ?? null, siteCreated: false, reason }
+    return { fingerprint, status: kept ? 'confirmed' : 'pending', siteId: keptSite, siteName: site?.name ?? null, siteCreated: false, reason }
   }
 
   // The same key already confirmed: it stays where it is (a key in one site never moves to another by itself).
@@ -506,7 +509,7 @@ async function checkScope(tx: Conn, siteId: string, scope: CredentialPatch['scop
 }
 
 /** Every seal is for a confirmed key of the site, and every confirmed key of the site has one (§4.2). */
-async function checkSeals(tx: Conn, siteId: string, seals: SealInput[]): Promise<void> {
+export async function checkSeals(tx: Conn, siteId: string, seals: SealInput[]): Promise<void> {
   const keys = await sealKeys(tx, siteId)
   if (!keys.length) throw vaultRefused('no_runner_key')
   const given = new Set(seals.map((s) => s.fingerprint))

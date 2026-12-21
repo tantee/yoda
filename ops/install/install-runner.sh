@@ -43,7 +43,8 @@
 # the embedded one; tests and key rotation only). For tests: YODA_TTY (the terminal questions are read from,
 # /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M / YODA_UNAME_R (uname -s /
 # -m / -r), YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL, YODA_INFRA_ROOT (a directory the infra
-# runner's /opt, /var/lib and /etc/systemd paths are under).
+# runner's /opt, /var/lib and /etc/systemd paths are under). The infra part runs as root, so it refuses
+# YODA_INFRA_ROOT and another YODA_NODE_DIST unless --allow-test-hooks says this is a test machine (1.115.0).
 # POSIX sh; run it as the user the runner works as (not root: the config, the agent's login and the service are
 # per user). sudo only for what it asked about.
 set -eu
@@ -94,6 +95,7 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --infra-user NAME   the OS user of the infra runner (default yoda-infra; made when missing). Never root or you; an
                       existing one must be a system account with no login shell and its home under /var/lib
   --check             only report what is missing, install nothing
+  --allow-test-hooks  a test machine: let YODA_INFRA_ROOT and YODA_NODE_DIST move what the infra part installs as root
 EOF
   exit "${1:-0}"
 }
@@ -490,6 +492,16 @@ infra_platform_ok() {
   return 0
 }
 NOT_LINUX="server operations over SSH run on Linux only (not macOS or WSL): install the infra runner on a Linux machine or VM in the servers' network"
+# The test hooks move what root installs and runs (re-review of #231, L6): from the caller's environment they are
+# refused unless --allow-test-hooks says this is a test machine.
+infra_hooks_ok() {
+  hooks=''
+  [ -z "$infra_root" ] || hooks="$hooks YODA_INFRA_ROOT"
+  [ "$node_dist" = "$NODE_DIST" ] || hooks="$hooks YODA_NODE_DIST"
+  [ -n "$hooks" ] || return 0
+  [ "$allow_hooks" = yes ] ||
+    die "refusing the test settings${hooks} from your environment: the infra runner is installed and run as root (unset them, or pass --allow-test-hooks on a test machine)"
+}
 infra_paths() {
   [ -z "$infra_root" ] || plain_path "$infra_root" 'YODA_INFRA_ROOT'
   infra_dir="$infra_root/opt/yoda-runner"
@@ -586,6 +598,7 @@ check_infra_user() {
   [ "$u_uid" -lt "$uid_min" ] 2>/dev/null ||
     die "--infra-user: $infra_user is a person's account (uid $u_uid): name a new user (the installer makes it) or a system account"
   case "$u_shell" in */nologin | */false) ;; *) die "--infra-user: $infra_user has a login shell ($u_shell): the infra runner's user has none" ;; esac
+  case "$u_home" in */../* | */.. | */./* | */.) die "--infra-user: the home of $infra_user ($u_home) has . or .. in it" ;; esac
   case "$u_home" in /var/lib/?*) ;; *) die "--infra-user: the home of $infra_user ($u_home) is not under /var/lib: name a new user (the installer makes it)" ;; esac
   plain_path "$u_home" "--infra-user: the home of $infra_user"
   infra_home="$infra_root$u_home"
@@ -646,6 +659,7 @@ UNIT
 }
 install_infra() {
   infra_platform_ok || die "$NOT_LINUX"
+  infra_hooks_ok
   infra_paths
   check_infra_user
   { have ssh && have ssh-keyscan; } || say 'warning: openssh-client (ssh, ssh-keyscan) is missing: install it before server operations run'
@@ -692,6 +706,7 @@ upgrade_infra() {
     say "the infra runner in $infra_dir was not upgraded (it needs sudo): run install-runner.sh on a terminal"
     return 0
   fi
+  infra_hooks_ok
   infra_runtime
   if [ -f "$infra_unit" ] && as_root systemctl restart yoda-runner-infra.service; then
     say 'the infra runner (yoda-runner-infra) was upgraded and restarted'
@@ -717,7 +732,7 @@ main() {
   [ -z "$base_url" ] || base_given=yes
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
-  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra
+  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -750,6 +765,7 @@ main() {
         shift
         ;;
       --check) check_only=yes ;;
+      --allow-test-hooks) allow_hooks=yes ;;
       -h | --help) usage 0 ;;
       *) say "unknown option: $1"; usage 2 ;;
     esac
@@ -764,6 +780,8 @@ main() {
   is_root && say 'warning: running as root: the runner, its config and the agent login will belong to root'
   pubkey=${YODA_RELEASE_PUBKEY:-$RELEASE_PUBKEY_EMBEDDED}
   [ -z "${YODA_RELEASE_PUBKEY:-}" ] || say 'warning: YODA_RELEASE_PUBKEY replaces the embedded release key'
+  [ -z "$infra_root" ] || say "warning: YODA_INFRA_ROOT ($infra_root) moves the infra runner's files (a test setting)"
+  [ "$node_dist" = "$NODE_DIST" ] || say "warning: YODA_NODE_DIST ($node_dist) replaces nodejs.org (a test setting)"
   case "$pubkey" in '' | *REPLACE-WITH*) die 'no release public key embedded' ;; esac
   [ -n "$version" ] || version=$RELEASE_VERSION
   [ -n "$base_url" ] || base_url=$DEFAULT_BASE_URL

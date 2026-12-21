@@ -4,6 +4,45 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.115.0 — 2026-12-21
+
+**Server operations over SSH, set up in a few clicks: phase 2, the Add server wizard**
+([design](docs/design/2026-12-21-infra-easy-setup.md) §4.4, decisions E6–E9 as approved). Admins and infra operators
+add a server from **Infrastructure → Add server**: where it is, its host key trusted in the page, then an existing
+account's password used once (or a snippet run by hand) to create `yoda-ops`, and a first fact run. Migration
+`0123_infra_add_server` (the `bootstrap` job kind). Runners: 1.115.0 for the bootstrap job (older runners never take
+it); everything else keeps working with older runners.
+
+- **Where.** Site, address and port, name, owning project, environment, criticality, patient data, no AI
+  (`POST /infra/add-server/start`). A known address and port opens that server; otherwise a host asset is made with
+  the project as owner and its SSH access set. The site must list its runner addresses (`from=`) and have a confirmed
+  runner. A runner of the site reads the host key at once.
+- **The host key (E6).** The fingerprints in full, how to read the server's own on its console, and **Trust**
+  (`POST /infra/add-server/:id/trust`): pinned as a vault manager's (`via` `wizard`). Production and patient-data
+  servers need the "I compared it" tick (`compare_required`); the tick is recorded in `infra.hostkey.pinned`.
+- **A password used once (E9).** The account and its password (and a different sudo password if needed) are sealed in
+  the browser to every confirmed runner key of the site, bound to a random bootstrap id and to this server only
+  (address, port, account, trusted fingerprint), with a 15-minute expiry inside the seal (`expiresAt`, new in sealed
+  passwords). `POST /infra/add-server/:id/bootstrap` queues a `bootstrap` job; core keeps the seals in the job only
+  and wipes them when it ends, fails, expires or is cancelled (`infra.bootstrap.password_discarded`). The runner
+  checks the seal's bootstrap id, expiry and target, uses a bootstrap id once (the generations file), checks the
+  site key's public half, logs in once (pinned key only), checks sudo (`sudo -S -k`), and runs its own fixed script
+  as root: `yoda-ops` with no usable password, its `authorized_keys` line (`restrict`, `from=` the site's addresses
+  plus the runner's own as the server sees it), `/etc/sudoers.d/yoda-ops` written (`visudo -cf`) or removed, and the
+  `sshd -T` checks. Then it logs in as `yoda-ops` with the site key (and `sudo -n` for full). Any failure undoes the
+  script's changes; only codes are reported.
+- **Or a snippet.** `POST /infra/add-server/:id/key` makes (once per site and mode) and returns the site key, its
+  `authorized_keys` line and the same script as a paste-into-root snippet; **Check** (`POST …/check`) attaches it
+  and starts the fact run.
+- **Sudo none or full (E7).** **yoda-ops** (`NOPASSWD: ALL`) or **yoda-ops (no sudo)**: one generated key per site and
+  mode, scope the whole site.
+- **The first fact run** runs for the admin or infra operator who added the server, even outside its project; the page
+  follows it (`GET /infra/add-server/:id/progress`).
+- **Re-review fixes of 1.114.0.** L6: the installer's infra part refuses `YODA_INFRA_ROOT` and `YODA_NODE_DIST` from
+  the environment unless `--allow-test-hooks`. N1: an infra user's home with `.` or `..` in it is refused. N2: a key
+  kept confirmed by a re-pairing must still have a site.
+- **Docs.** Runbook §8l: *Add a server the easy way* before the manual path. Admin and staff guides (English and Thai).
+
 ## 1.114.0 — 2026-12-21
 
 **Server operations over SSH, set up in a few clicks: phase 1** ([design](docs/design/2026-12-21-infra-easy-setup.md),

@@ -6090,7 +6090,8 @@
         "scan_host_key": "Read host key",
         "facts": "Fact run",
         "reseal": "Re-seal",
-        "test_login": "Login test"
+        "test_login": "Login test",
+        "bootstrap": "Add server (create yoda-ops)"
       },
       "jobError": {
         "timed_out": "The runner did not answer in time",
@@ -6727,6 +6728,97 @@
       "authorize": "Authorize hosts",
       "authorizedHosts": "Authorized hosts",
       "authorizedCount": "{n} hosts"
+    },
+    "addServer": {
+      "title": "Add server",
+      "intro": "Add a server for operations over SSH in a few steps: Yoda reads its host key, you trust it, and a runner of the site creates the yoda-ops login with a key only the site's runners hold.",
+      "noAccess": "Only admins and infra operators add servers",
+      "noAccessHint": "Ask an admin or an infra operator to add this server, or to make you an infra operator.",
+      "step": {
+        "1": "Where",
+        "2": "Host key",
+        "3": "Login",
+        "4": "Check"
+      },
+      "noFrom": "This site lists no runner addresses. Add them in Infra → Vault → Sites first: the new login only accepts the site's runners.",
+      "address": "Address (host name or IP)",
+      "port": "SSH port",
+      "name": "Name in Yoda",
+      "nameHint": "Optional; the address is used when empty. An address Yoda already knows opens that server.",
+      "project": "Owning project",
+      "projectHint": "The project that owns this server (its DEV, OPS and PM see it)",
+      "patientData": "This server holds patient data",
+      "next": "Continue",
+      "scanning": "A runner of the site is reading the host key…",
+      "scanFailed": "The runner could not read a host key (the address or port may be wrong, or a firewall is in the way).",
+      "trustIntro": "The server presented this host key. Trust it only if it is the key on the server itself.",
+      "compareHow": "On the server's console (not over the network you are checking), run:",
+      "compared": "I compared the fingerprint with the server's console",
+      "comparedRequired": "I compared the fingerprint with the server's console (required for production and patient-data servers)",
+      "readAgain": "Read again",
+      "trust": "Trust",
+      "trusted": "Trusted host key: {fp}",
+      "sudoLabel": "What yoda-ops may do",
+      "sudo": {
+        "full": "Full sudo (upgrades and every fact set)",
+        "none": "No sudo (read-only facts as a plain user)"
+      },
+      "sudoHint": {
+        "full": "yoda-ops gets NOPASSWD sudo; plans still need approval before anything changes.",
+        "none": "Facts that need root (some services and storage details) stay empty."
+      },
+      "wayPassword": "Use an existing account's password once",
+      "waySnippet": "I will run a snippet on the server myself",
+      "passwordNote": "The password is sealed here, in your browser, to the site's runners, for this server and its trusted key only. A runner uses it once within {min} minutes to create yoda-ops, then it is discarded. Yoda never stores it. Prefer a temporary account you remove afterwards over your personal admin password.",
+      "loginUser": "Account on the server",
+      "loginUserHint": "An account that may use sudo (or root)",
+      "password": "Its password",
+      "otherSudo": "sudo asks for a different password",
+      "create": "Create yoda-ops",
+      "keyPending": "A runner of the site is making the key…",
+      "snippetIntro": "Run this as root on the server (sudo -i, then paste). It creates yoda-ops with the site key, limited to the site's runner addresses, and sets sudo. Then press Check.",
+      "keyLine": "Or add this line to /home/yoda-ops/.ssh/authorized_keys yourself:",
+      "check": "Check",
+      "bootstrapStatus": "Creating yoda-ops",
+      "factsStatus": "First fact run",
+      "waiting": "Waiting for a runner…",
+      "tryAgain": "Try again",
+      "openServer": "Open the server",
+      "outcome": {
+        "expired": "The password waited too long for a runner and was discarded. Try again.",
+        "already_used": "That password was already used once. Try again.",
+        "host_key_unconfirmed": "The host key is not trusted.",
+        "host_key_changed": "The server presented another host key: stopped. Compare it on the console.",
+        "host_not_authorized": "The password was sealed for another server or key.",
+        "no_login": "The runner could not open the password or the site key.",
+        "unreachable": "The runner could not reach the server.",
+        "auth_failed": "The server refused the account or password.",
+        "sudo_refused": "sudo refused this account (not in sudoers, or a wrong sudo password).",
+        "script_failed": "Setting up yoda-ops failed on the server; what was done was undone.",
+        "new_login_failed": "yoda-ops could not log in afterwards (sshd may not allow it); what was done was undone.",
+        "new_sudo_failed": "yoda-ops could log in but not use sudo; what was done was undone.",
+        "failed": "Something failed; nothing was kept.",
+        "timed_out": "The runner did not answer in time.",
+        "cancelled": "Cancelled."
+      },
+      "reason": {
+        "no_from_addresses": "This site lists no runner addresses: add them first (Infra → Vault → Sites)",
+        "no_runner_key": "This site has no runner with a confirmed key yet",
+        "other_site": "A server with this address and port is in another site",
+        "host_key_changed": "This server's host key changed: resolve it on the server page first",
+        "compare_required": "Production and patient-data servers need the \"I compared it\" tick",
+        "already_pinned": "This server already has another trusted key: change it on the server page",
+        "host_key_unconfirmed": "Trust the host key first",
+        "already_used": "That bootstrap was already used",
+        "key_pending": "The key is not ready yet: wait a moment"
+      },
+      "criticalityLabel": "Criticality",
+      "criticality": {
+        "normal": "Normal",
+        "high": "High"
+      },
+      "noAi": "Keep this server away from the AI (no AI)",
+      "showScript": "Show the script the runner runs on the server"
     }
   },
   "fileTemplates": {
