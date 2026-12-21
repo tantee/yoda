@@ -4,7 +4,7 @@ import { unitSubtree, unitTreeOrder } from '@yoda/shared'
 import { and, eq, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { departmentSettings, events, orgUnits, projectMembers, projects, projectSurfaces, staffProfiles } from '../src/db/schema.js'
+import { departmentSettings, events, hrAudit, hrGrants, orgUnits, projectMembers, projects, projectSurfaces, staffProfiles } from '../src/db/schema.js'
 import { todoOfProjects } from '../src/projects/owner-unit.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -277,7 +277,7 @@ describe('the project owning unit', () => {
     const u = await tree()
     await staffIn(admin, u.itDev)
     await staffModule(false)
-    expect((await call(pm, 'GET', '/org-units')).json()).toEqual({ units: [], mine: null, state: 'module_off' })
+    expect((await call(pm, 'GET', '/org-units')).json()).toEqual({ units: [], mine: null, state: 'module_off', canAdd: false, hrAdmins: [] })
     expect((await create(admin)).ownerUnitId).toBeNull()
     await staffModule(true)
     expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList).units).toHaveLength(6)
@@ -338,5 +338,50 @@ describe('the project owning unit', () => {
     expect(await ownerOf(split)).toBe(u.itDev)
     expect(await ownerOf(same)).toBe(u.lab)
     expect((await call(admin, 'POST', '/org-units/backfill')).json()).toEqual({ filled: 0, left: 1 })
+  })
+
+  it('with no unit yet, an admin without a staff record or an HR admin adds one from the picker and sets it; a PM is told who can (1.113.6)', async () => {
+    const id = await withMembers()
+    const db = await testDb()
+    // The owner's case: the staff directory on, no unit, an admin with no staff record.
+    const empty = (await call(admin, 'GET', '/org-units')).json() as OrgUnitList
+    expect(empty).toMatchObject({ units: [], state: 'no_units', canAdd: true, hrAdmins: [] })
+    expect(((await call(pm, 'GET', '/org-units')).json() as OrgUnitList).canAdd).toBe(false)
+
+    // A PM cannot add one; bad input is refused like on the หน่วยงาน page.
+    expect((await call(pm, 'POST', '/org-units', { code: 'IT', nameTh: 'ไอที' })).statusCode).toBe(403)
+    expect((await call(admin, 'POST', '/org-units', { code: 'no spaces', nameTh: 'ไอที' })).statusCode).toBe(400)
+    expect((await call(admin, 'POST', '/org-units', { code: 'IT', nameTh: '' })).statusCode).toBe(400)
+
+    const res = await call(admin, 'POST', '/org-units', { code: 'IT', nameTh: 'ฝ่ายไอที' })
+    expect(res.statusCode, res.body).toBe(201)
+    const it1 = res.json() as { id: string; code: string; parentId: string | null; closed: boolean }
+    expect(it1).toMatchObject({ code: 'IT', nameTh: 'ฝ่ายไอที', nameEn: '', parentId: null, closed: false })
+    expect((await call(admin, 'POST', '/org-units', { code: 'IT', nameTh: 'ซ้ำ' })).json()).toMatchObject({ reason: 'unit_code_taken' })
+    expect((await call(admin, 'POST', '/org-units', { code: 'X', nameTh: 'x', parentId: '00000000-0000-4000-8000-000000000000' })).json()).toMatchObject({ reason: 'unknown_unit' })
+    // The same HR audit as the หน่วยงาน page.
+    const audits = await db.select().from(hrAudit).where(eq(hrAudit.action, 'unit_create'))
+    expect(audits.map((a) => [a.actorId, a.objectId])).toEqual([[admin.id, it1.id]])
+
+    // The admin (no staff record) sets it on the project.
+    expect((await call(admin, 'PATCH', `/projects/${id}`, { ownerUnitId: it1.id })).statusCode).toBe(200)
+    expect(await ownerOf(id)).toBe(it1.id)
+
+    // An HR admin who is not a Yoda admin adds a sub-unit; a PM sees who the HR admins are.
+    await db.insert(hrGrants).values({ personId: dev.id, grant: 'hr_admin', grantedBy: admin.id })
+    expect(((await call(dev, 'GET', '/org-units')).json() as OrgUnitList).canAdd).toBe(true)
+    const sub = await call(dev, 'POST', '/org-units', { code: 'IT-DEV', nameTh: 'งานพัฒนา', parentId: it1.id })
+    expect(sub.statusCode, sub.body).toBe(201)
+    expect(sub.json()).toMatchObject({ parentId: it1.id })
+    const forPm = (await call(pm, 'GET', '/org-units')).json() as OrgUnitList
+    expect(forPm.canAdd).toBe(false)
+    expect(forPm.hrAdmins).toHaveLength(1)
+    // The PM sets the sub-unit on their own project.
+    expect((await call(pm, 'PATCH', `/projects/${id}`, { ownerUnitId: (sub.json() as { id: string }).id })).statusCode).toBe(200)
+
+    // With the staff directory off, nobody adds a unit.
+    await staffModule(false)
+    expect((await call(admin, 'POST', '/org-units', { code: 'LAB', nameTh: 'แล็บ' })).json()).toMatchObject({ reason: 'staff_module_off' })
+    expect(((await call(admin, 'GET', '/org-units')).json() as OrgUnitList).canAdd).toBe(false)
   })
 })

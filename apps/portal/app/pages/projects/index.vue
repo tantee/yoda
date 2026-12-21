@@ -31,7 +31,6 @@ function setUnit(p: ProjectListItem) {
   unitFor.value = p
   unitOpen.value = true
 }
-const canSetUnits = computed(() => unitState.value === 'ready')
 const unitless = computed(() => projects.value.filter((p) => !p.ownerUnit && p.status !== 'archived').length)
 const filling = ref(false)
 const filled = ref<OwnerUnitBackfill | null>(null)
@@ -157,7 +156,7 @@ watch(unit, () => unitReady.value && load())
               <StatusChip v-else-if="r.project.status === 'archived'" kind="project" value="archived" />
             </td>
             <td data-testid="project-unit-cell">
-              <ProjectUnitChip v-if="r.project.ownerUnit || (r.project.canManage && canSetUnits)" :unit="r.project.ownerUnit" :editable="r.project.canManage && canSetUnits" @edit="setUnit(r.project)" />
+              <ProjectUnitChip v-if="r.project.ownerUnit || r.project.canManage" :unit="r.project.ownerUnit" :editable="r.project.canManage" @edit="setUnit(r.project)" />
               <span v-else class="text-caption text-medium-emphasis" data-testid="project-unit-none">{{ t('units.none') }}</span>
             </td>
             <td class="text-body-2">{{ pms(r.project) }}</td>
@@ -178,7 +177,7 @@ watch(unit, () => unitReady.value && load())
             <v-chip v-if="r.project.kind === 'shared'" size="x-small" color="primary" variant="tonal">{{ t('shared.chip') }}</v-chip>
             <StatusHealthChip v-if="r.status" :health="r.status.health" />
           </div>
-          <ProjectUnitChip v-if="r.project.ownerUnit || (r.project.canManage && canSetUnits)" :unit="r.project.ownerUnit" :editable="r.project.canManage && canSetUnits" class="mt-1" @edit="setUnit(r.project)" />
+          <ProjectUnitChip v-if="r.project.ownerUnit || r.project.canManage" :unit="r.project.ownerUnit" :editable="r.project.canManage" class="mt-1" @edit="setUnit(r.project)" />
           <div v-if="r.project.description" class="projects-table__desc text-caption text-medium-emphasis">{{ r.project.description }}</div>
           <div class="projects-stack__meta text-caption text-medium-emphasis">
             <span><v-icon icon="mdi-account-tie-outline" size="14" aria-hidden="true" /> {{ pms(r.project) }}</span>

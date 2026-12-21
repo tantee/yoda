@@ -3,6 +3,7 @@ import {
   type HrGrantKind,
   type Me,
   type OrgUnit,
+  type OrgUnitInput,
   type ReportingLine,
   type StaffDetail,
   type StaffProfile,
@@ -683,6 +684,20 @@ export async function unitExists(tx: Db | Tx, unitId: string | null): Promise<vo
   if (!unitId) return
   const [u] = await tx.select({ id: orgUnits.id }).from(orgUnits).where(eq(orgUnits.id, unitId))
   if (!u) throw invalidState('unknown_unit')
+}
+
+/**
+ * A new unit in the tree: its code unique (`unit_code_taken`), its parent existing (`unknown_unit`), recorded in the
+ * HR access history (`unit_create`). The หน่วยงาน page (HR admins) and, from 1.113.6, the owning-unit picker (admins and
+ * HR admins) both create units here, so the rules and the audit are the same.
+ */
+export async function createOrgUnit(tx: Tx, actorId: string, input: OrgUnitInput): Promise<UnitRow> {
+  const [dup] = await tx.select({ id: orgUnits.id }).from(orgUnits).where(eq(orgUnits.code, input.code))
+  if (dup) throw invalidState('unit_code_taken')
+  await unitExists(tx, input.parentId)
+  const [r] = await tx.insert(orgUnits).values(input).returning()
+  await audit(tx, { actorId, action: 'unit_create', objectKind: 'unit', objectId: r!.id, after: { code: r!.code, nameTh: r!.nameTh } })
+  return r!
 }
 
 /** Staff members (by the last staff status seen) who signed in and have no record yet (D18). */

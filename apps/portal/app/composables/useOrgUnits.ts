@@ -14,7 +14,7 @@ export function useOrgUnits() {
     loading.value ??= useApi()<OrgUnitList>('/org-units')
       .then((r) => { list.value = r })
       // An older core without the route: no units, nothing shown.
-      .catch(() => { list.value ??= { units: [], mine: null, state: 'no_units' } })
+      .catch(() => { list.value ??= { units: [], mine: null, state: 'no_units', canAdd: false, hrAdmins: [] } })
       .finally(() => { loading.value = null })
     return loading.value
   }
@@ -23,6 +23,9 @@ export function useOrgUnits() {
     mine: computed(() => list.value?.mine ?? null),
     /** 1.113.4: why the list is empty (`module_off`, `no_units`); null until loaded. An older core says nothing: `ready`. */
     state: computed(() => (list.value ? (list.value.state ?? 'ready') : null)),
+    /** 1.113.6: the reader may add a unit from the picker (admin or HR admin); else `hrAdmins` are who to ask. */
+    canAdd: computed(() => !!list.value?.canAdd),
+    hrAdmins: computed(() => list.value?.hrAdmins ?? []),
     load,
   }
 }

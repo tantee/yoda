@@ -25,6 +25,9 @@ const REASONS: Record<string, string> = {
   // 1.108.0: the owning unit picked is closed, or no longer exists.
   unit_closed: 'units.errors.closed',
   unknown_unit: 'units.errors.unknown',
+  // 1.113.6: a unit added from the picker: its code is taken, or the staff directory is off.
+  unit_code_taken: 'units.errors.codeTaken',
+  staff_module_off: 'units.errors.moduleOff',
   // Work across projects phase B (1.109.0).
   dependency_cycle: 'xp.errors.cycle',
   xp_requests_per_day: 'xp.errors.perDay',

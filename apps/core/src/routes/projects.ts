@@ -1,5 +1,5 @@
 import { LEGACY_KEYS, LEGACY_PROVIDER_IDS, providerSpec, type Me, type SettingKey, type SettingWarning } from '@yoda/shared'
-import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, ProjectTriage, projectStepAgentIssue, UnitFilterQuery } from '@yoda/shared'
+import { AppUrlsPut, MemberRolesPut, MoveWorkItems, REASONING_LEVELS, Project, ProjectCreate, ProjectDetail, ProjectListItem, ProjectPatch, ProjectStepAgent, ProjectTriage, projectStepAgentIssue, OrgUnitInput, UnitFilterQuery } from '@yoda/shared'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -7,9 +7,10 @@ import { forbidden, HttpError, invalidState, lastPm, notStaff, notFound, require
 import type { Db, Tx } from '../db/client.js'
 import { people, projectMembers, projectRepos, projects } from '../db/schema.js'
 import { forgetProjectAi } from '../requests/similar.js'
+import { createOrgUnit, staffModuleOn } from '../staff/service.js'
 import { canManageProject, lockProject } from '../projects/access.js'
 import { listAppUrls, replaceAppUrls } from '../projects/app-urls.js'
-import { backfillOwnerUnits, listOrgUnits, openStaffUnitOf, requireOpenUnit, unitRefs, unitScope } from '../projects/owner-unit.js'
+import { backfillOwnerUnits, listOrgUnits, mayAddUnits, toUnitRef, openStaffUnitOf, requireOpenUnit, unitRefs, unitScope } from '../projects/owner-unit.js'
 import { moveWorkItems } from '../projects/move.js'
 import { normaliseMemberRoles } from '../projects/shared-space.js'
 import { nameTaken } from '../secretary/project-tools.js'
@@ -184,6 +185,19 @@ export function projectRoutes(app: FastifyInstance): void {
   app.get('/org-units', async (request) => {
     requireStaff(request)
     return listOrgUnits(db(), request.me)
+  })
+
+  /**
+   * 1.113.6: add a unit from the owning-unit picker (admins and HR admins, the staff module on), with the rules and the
+   * HR audit of the หน่วยงาน page (`createOrgUnit`); the picker then selects it.
+   */
+  app.post('/org-units', async (request, reply) => {
+    requireStaff(request)
+    if (!(await staffModuleOn(db()))) throw invalidState('staff_module_off')
+    if (!(await mayAddUnits(db(), request.me))) throw forbidden()
+    const input = OrgUnitInput.parse(request.body)
+    const row = await db().transaction((tx) => createOrgUnit(tx, request.me.id, input))
+    return reply.status(201).send({ ...toUnitRef(row), parentId: row.parentId })
   })
 
   /** 1.113.4: fill the owning unit of projects without one from their PMs' staff unit (admin; recorded per project). */
