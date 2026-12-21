@@ -1,3 +1,4 @@
+import { copySplitFiles } from '../requests/split-files.js'
 import { runRequestSuggest } from '../requests/suggest.js'
 import { embedWorkItems } from '../requests/similar.js'
 import { resumeStepRun } from '../ai/step-jobs.js'
@@ -149,6 +150,10 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   // Request triage phase B (1.111.0): the AI's suggestion, embedding and duplicate search of a filed request; the
   // embeddings of work items for that search.
   await deps.jobs.work('request-suggest', (run) => runRequestSuggest(deps, run))
+  // 1.113.2: a later split part made into work gets its own copy of the parent's files.
+  await deps.jobs.work('request-split-files', async (run) => {
+    if (deps.storage) await copySplitFiles({ db: deps.db, storage: deps.storage }, run.id)
+  })
   await deps.jobs.work('work-item-embed', async () => {
     const n = await embedWorkItems(deps)
     if (n) console.info(`work-item-embed: embedded ${n} work item(s)`)

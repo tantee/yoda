@@ -5,7 +5,9 @@ import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { attachments, conversations, events, notifications, phasePlans, projects, requestRequesters, requests, workItemPhases, workItemRequesters } from '../src/db/schema.js'
+import { InlineJobQueue } from '../src/jobs/queue.js'
 import { joinRequest } from '../src/requests/service.js'
+import { copySplitFiles } from '../src/requests/split-files.js'
 import { runWork } from '../src/work/context.js'
 import { LiveBus } from '../src/live/bus.js'
 import { ensureSharedSpace, syncSharedSpace } from '../src/projects/shared-space.js'
@@ -540,5 +542,68 @@ describe('request triage phase C: security review PR #223', () => {
     const ids = Array.from({ length: 100 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`)
     expect((await call(ba, 'POST', '/requests/bulk', { ids, action: { kind: 'ask', question: 'ขอรายละเอียดเพิ่ม' } })).statusCode).toBe(200)
     expect((await call(ba, 'POST', '/requests/bulk', { ids: ids.slice(0, 1), action: { kind: 'ask', question: 'อีกครั้ง' } })).statusCode).toBe(429)
+  })
+})
+
+describe('request triage phase C: re-review of PR #223 (1.113.2)', () => {
+  /** A made-up number whose check digit holds. */
+  const THAI_ID = '1101700203450'
+
+  it('N1: each split part made into work gets the parent\'s files; the second one a copy of its own', async () => {
+    const p = await project()
+    const r = await file(p, 'สองเรื่องพร้อมไฟล์', nurse)
+    const [c] = await app.deps.db.insert(conversations).values({ kind: 'intake', ownerId: nurse.id, title: 't' }).returning()
+    const key = `conversations/${c!.id}/${Math.random()}/spec.txt`
+    await app.deps.storage!.put(key, Buffer.from('สเปกเดิม'), 'text/plain')
+    const [f] = await app.deps.db.insert(attachments).values({ storageKey: key, fileName: 'spec.txt', contentType: 'text/plain', sizeBytes: 9, uploadedBy: nurse.id, conversationId: c!.id }).returning()
+    await app.deps.db.update(requests).set({ attachmentIds: [f!.id] }).where(eq(requests.id, r.requestId))
+    const parent = (await call(pm, 'POST', `/requests/${r.requestId}/split`, { parts: [{ title: 'ส่วนหนึ่ง' }, { title: 'ส่วนสอง' }] })).json() as InboxRequest
+    const [one1, two] = parent.splitInto.map((x) => x.id)
+    const w1 = ((await call(pm, 'POST', `/requests/${one1}/convert`, { mode: 'new', templateKey: 'software-change' })).json() as { workItemId: string }).workItemId
+    const w2 = ((await call(pm, 'POST', `/requests/${two}/convert`, { mode: 'new', templateKey: 'software-change' })).json() as { workItemId: string }).workItemId
+    await (app.deps.jobs as InlineJobQueue).drain()
+    const of = async (w: string) => app.deps.db.select().from(attachments).where(eq(attachments.workItemId, w))
+    const [a1] = await of(w1)
+    const [a2] = await of(w2)
+    expect(a1?.id).toBe(f!.id)
+    expect(a2).toMatchObject({ fileName: 'spec.txt', projectId: p, uploadedBy: nurse.id })
+    expect(a2!.storageKey).not.toBe(key)
+    const chunks: Buffer[] = []
+    for await (const x of await app.deps.storage!.get(a2!.storageKey)) chunks.push(Buffer.from(x as Uint8Array))
+    expect(Buffer.concat(chunks).toString()).toBe('สเปกเดิม')
+    const [part2] = await app.deps.db.select({ attachmentIds: requests.attachmentIds }).from(requests).where(eq(requests.id, two!))
+    expect(part2!.attachmentIds).toEqual([a2!.id])
+    // Again: nothing more is copied.
+    expect(await copySplitFiles({ db: app.deps.db, storage: app.deps.storage! }, two!)).toBe(0)
+  })
+
+  it('N2: a merge, the parts of a split and a co-requester\'s note carry no Thai national ID', async () => {
+    const p = await project()
+    const a = await file(p, 'ขอ eGFR', nurse)
+    const b = await file(p, 'อยากได้ eGFR', nurse2)
+    const spaced = THAI_ID.replace(/^(\d)(\d{4})(\d{5})(\d{2})(\d)$/, '$1 $2 $3 $4 $5')
+    expect((await call(ba, 'POST', '/requests/merge', { primaryId: a.requestId, otherIds: [b.requestId], summary: `ผู้ป่วย ${spaced}` })).json()).toMatchObject({ reason: 'thai_id' })
+    expect((await one(pm, b.requestId)).state).not.toBe('merged')
+    expect((await call(ba, 'POST', `/requests/${a.requestId}/split`, { parts: [{ title: 'หนึ่ง' }, { title: 'สอง', summary: `เลข ${THAI_ID}` }] })).json()).toMatchObject({ reason: 'thai_id' })
+    // Thirteen digits whose check digit fails are fine.
+    expect((await call(ba, 'POST', '/requests/merge', { primaryId: a.requestId, otherIds: [b.requestId], summary: 'ล็อต 1234567890123' })).statusCode).toBe(200)
+    const { workItemId } = (await call(pm, 'POST', `/requests/${a.requestId}/convert`, { mode: 'new', templateKey: 'software-change' })).json() as { workItemId: string }
+    expect((await call(nurse2, 'POST', `/me/requests/${workItemId}/feedback`, { text: `ของ ${THAI_ID}` })).json()).toMatchObject({ reason: 'thai_id' })
+    expect((await call(nurse2, 'POST', `/me/requests/${workItemId}/feedback`, { text: 'ยังขาดช่องหนึ่ง' })).statusCode).toBe(204)
+  })
+
+  it('N4: withdrawing a request while one merged into it is undone never deadlocks', async () => {
+    const p = await project()
+    for (let i = 0; i < 4; i++) {
+      const x = await file(p, `หลัก ${i}`, nurse)
+      const y = await file(p, `รวม ${i}`, nurse2)
+      // The merged one sorts first: the order that deadlocked when withdraw locked the primary first.
+      const [primary, merged] = x.requestId > y.requestId ? [x, y] : [y, x]
+      expect((await call(pm, 'POST', '/requests/merge', { primaryId: primary.requestId, otherIds: [merged.requestId] })).statusCode).toBe(200)
+      const [w, u] = await Promise.all([call(dev, 'POST', `/me/requests/open/${primary.requestId}/withdraw`), call(pm, 'POST', `/requests/${merged.requestId}/unmerge`)])
+      expect([w.statusCode, u.statusCode], `${w.body} ${u.body}`).not.toContain(500)
+      expect(w.statusCode).toBe(200)
+      expect((await one(pm, merged.requestId)).mergedInto).toBeNull()
+    }
   })
 })

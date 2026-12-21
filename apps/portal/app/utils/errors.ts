@@ -166,6 +166,7 @@ const REASONS: Record<string, string> = {
   part_moved: 'inbox.errors.partMoved',
   no_ai_source: 'inbox.errors.noAiSource',
   item_closed: 'inbox.errors.itemClosed',
+  thai_id: 'inbox.errors.thaiId',
   // 1.94.0: the requester's answer page (questions sent from the requirements workspace).
   ask_closed: 'askPage.errors.closed',
   no_answers: 'askPage.errors.noAnswers',

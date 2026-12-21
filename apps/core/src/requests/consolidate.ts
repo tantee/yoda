@@ -13,6 +13,7 @@ import {
   type RequestState,
 } from '@yoda/shared'
 import { randomUUID } from 'node:crypto'
+import { refuseThaiIds } from './sensitive.js'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound, projectRequired } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -92,6 +93,8 @@ export async function mergeRequests(ctx: WorkCtx, me: Me, input: RequestMerge): 
     requireOwn(r)
     if (r.projectId !== primary.projectId) throw bad('other_inbox')
   }
+  // The text the triager wrote for the merged request carries no national ID (N2).
+  refuseThaiIds(input.title, input.summary)
   const had = new Set(await requesterIds(tx, primary.id))
   const labels = [...primary.labelIds]
   const files = [...primary.attachmentIds]
@@ -246,6 +249,17 @@ async function restoreMerged(ctx: WorkCtx, r: RequestRow, primary: RequestRow): 
  * come back on their own, so one requester never takes the others' asks along (M2 of the PR #223 review). Their
  * requesters and the triagers are told.
  */
+/**
+ * Locks a request about to be withdrawn together with the requests merged into it, in id order as every other
+ * multi-request lock here (`lockAll`): a concurrent unmerge of one of them then waits instead of deadlocking (re-review
+ * of PR #223, N4). Returns the request itself.
+ */
+export async function lockWithMerged(tx: Tx, id: string): Promise<RequestRow> {
+  const kids = await tx.select({ id: requests.id }).from(requests).where(and(eq(requests.mergedIntoId, id), eq(requests.state, 'merged')))
+  const rows = await lockAll(tx, [id, ...kids.map((k) => k.id)])
+  return rows.get(id)!
+}
+
 export async function releaseMerged(ctx: WorkCtx, primary: RequestRow): Promise<void> {
   const { tx } = ctx
   const kids = await tx.select({ id: requests.id }).from(requests).where(and(eq(requests.mergedIntoId, primary.id), eq(requests.state, 'merged')))
@@ -280,6 +294,7 @@ export async function splitRequest(ctx: WorkCtx, me: Me, id: string, parts: Requ
   await requireAccess(tx, me, r, 'triage')
   if (!UNDECIDED.includes(r.state)) throw invalidState()
   requireOwn(r)
+  refuseThaiIds(...parts.flatMap((p) => [p.title, p.summary]))
   const reqs = await tx.select().from(requestRequesters).where(eq(requestRequesters.requestId, r.id)).orderBy(asc(requestRequesters.addedAt))
   const projectId = await inboxProject(tx, r.projectId)
   const children: { id: string; number: number }[] = []

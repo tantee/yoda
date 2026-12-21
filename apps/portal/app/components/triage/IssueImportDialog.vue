@@ -88,6 +88,7 @@ async function submit() {
 }
 const importedCount = computed(() => result.value?.results.filter(r => r.requestId).length ?? 0)
 const skippedCount = computed(() => result.value?.results.filter(r => r.skipped).length ?? 0)
+const maskedCount = computed(() => result.value?.results.reduce((n, r) => n + (r.maskedIds ?? 0), 0) ?? 0)
 </script>
 
 <template>
@@ -96,7 +97,7 @@ const skippedCount = computed(() => result.value?.results.filter(r => r.skipped)
       <p class="text-body-2 text-medium-emphasis mb-0">{{ t('triage.c.import.help') }}</p>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" data-testid="issue-import-error">{{ error }}</v-alert>
       <v-alert v-if="result" type="success" variant="tonal" density="compact" data-testid="issue-import-result">
-        {{ t('triage.c.import.done', { n: importedCount }) }}<span v-if="skippedCount"> · {{ t('triage.c.import.skipped', { n: skippedCount }) }}</span>
+        {{ t('triage.c.import.done', { n: importedCount }) }}<span v-if="skippedCount"> · {{ t('triage.c.import.skipped', { n: skippedCount }) }}</span><span v-if="maskedCount" data-testid="issue-import-masked"> · {{ t('triage.c.import.masked', { n: maskedCount }) }}</span>
       </v-alert>
       <v-alert v-if="!repos.length && !loading" type="info" variant="tonal" density="compact" data-testid="issue-import-no-repo">{{ t('triage.c.import.noRepo') }}</v-alert>
       <div v-else class="ii-pair">

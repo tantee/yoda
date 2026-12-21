@@ -4,6 +4,7 @@ import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { events, workItemRequesters, workItems } from '../db/schema.js'
 import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
+import { refuseThaiIds } from './sensitive.js'
 
 /** At most this many notes per co-requester and work item a day (each one reaches every PM). */
 export const FEEDBACK_PER_DAY = 3
@@ -23,6 +24,7 @@ export async function requesterFeedback(ctx: WorkCtx, me: Me, workItemId: string
   if (!row) throw notFound()
   // Closed work takes no more notes (security review PR #223 L7): a new need is a new request.
   if (row.state === 'done' || row.state === 'cancelled') throw invalidState('item_closed')
+  refuseThaiIds(text)
   const [{ n }] = (await tx
     .select({ n: sql<number>`count(*)::int` })
     .from(events)

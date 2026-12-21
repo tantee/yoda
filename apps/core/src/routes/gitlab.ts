@@ -368,7 +368,7 @@ export function gitlabRoutes(app: FastifyInstance): void {
       // D2: an import starts work, so with triage on only a PM (or an admin) imports; a member files a request.
       await requireDirectStart(ctx.tx, me, id)
       // An issue carries no request type: its words are not read for policy signals, only the workflow's own floors.
-      const created = await createWorkItem(ctx, me, id, input, { repos: [{ repoId, issueIid: issue.iid, issueUrl: issue.web_url }], floor: { signals: false }, requestSource: 'gitlab' })
+      const created = await createWorkItem(ctx, me, id, input, { repos: [{ repoId, issueIid: issue.iid, issueUrl: issue.web_url }], floor: { signals: false }, requestSource: host.type })
       await queueIssueSync(ctx, created, { withIssues: true })
       return created
     })
