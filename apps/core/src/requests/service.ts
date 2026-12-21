@@ -42,7 +42,7 @@ import { createWorkItem, isPmOrAdmin, lockItem, memberRoles } from '../work/engi
 import { canSeeProject } from '../work/queries.js'
 import { settleChoice } from '../workflow/select.js'
 import { inboxDetails, mayAnswerForProject, requireNoCycleOnConvert } from '../relations/xp.js'
-import { releaseMerged } from './consolidate.js'
+import { lockWithMerged, releaseMerged } from './consolidate.js'
 
 /**
  * Request triage, phase A (docs/design/request-triage.md, 1.90.0). A request (คำขอ) waits in its project's inbox until
@@ -888,6 +888,8 @@ export async function convertRequest(ctx: WorkCtx, me: Me, id: string, input: Re
   if (r.attachmentIds.length) {
     const uploaders = [...new Set([r.filedBy, ...reqs.map((p) => p.id)].filter((x): x is string => !!x))]
     for (const uploader of uploaders) await linkIntakeUploads(tx, uploader, r.attachmentIds, projectId, workItemId)
+    // A split part: the parent's files another part's work item took are copied for this one after the commit (N1).
+    if (r.splitFromId) ctx.jobs.push({ name: 'request-split-files', id: r.id })
   }
   if (sourceRef.choiceId) await settleChoice(tx, sourceRef.choiceId, { projectId, workItemId, chosenKey: create.templateKey, by: me.id })
   await tx.update(topicActions).set({ workItemId, templateKey: create.templateKey, updatedAt: new Date() }).where(eq(topicActions.requestId, r.id))
@@ -979,7 +981,7 @@ export async function answerRequest(ctx: WorkCtx, me: Me, id: string, text: stri
  * requester is the filer's to withdraw (or the PM's to reject): being named does not let someone close it.
  */
 export async function withdrawRequest(ctx: WorkCtx, me: Me, id: string): Promise<void> {
-  const r = await lockRequest(ctx.tx, id)
+  const r = await lockWithMerged(ctx.tx, id)
   // The person who filed it for someone else (from My requests too, without inbox access to it).
   if (r.filedBy === me.id) return withdrawAsFiler(ctx, me, r)
   const [mine] = await ctx.tx
@@ -1025,7 +1027,7 @@ async function withdrawAsFiler(ctx: WorkCtx, me: Me, r: RequestRow): Promise<voi
 
 /** The team member who filed a request naming someone else as the requester takes it back (L6 of the 1.90 review). */
 export async function withdrawFiledRequest(ctx: WorkCtx, me: Me, id: string): Promise<void> {
-  const r = await lockRequest(ctx.tx, id)
+  const r = await lockWithMerged(ctx.tx, id)
   if (r.filedBy !== me.id) {
     await requireAccess(ctx.tx, me, r, 'decide')
     throw forbidden() // the PM rejects it instead, with a reason the requester reads

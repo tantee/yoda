@@ -24,6 +24,22 @@ migration.
   Guides: [admin](docs/guides/admin.md#the-unit-that-owns-each-project-108), [staff](docs/guides/staff.md#the-unit-that-owns-a-project-108),
   [ภาษาไทย](docs/guides/staff.th.md).
 
+## 1.113.2 — 2026-12-21
+
+**Request triage phase C: the remaining points of its security re-review** (PR #223). No migration; no runner change.
+
+- **Split parts keep their files.** The parts of a split request share the parent's files. The first part made into
+  work takes them as before; each later part made into work now gets its own copy of every file a sibling's work item
+  took (job `request-split-files`, after the conversion). Before, those parts' work items had no files.
+- **Thai national ID numbers.** A merge's title and summary, the parts of a split and a co-requester's *not yet what I
+  need* note are refused while they hold a Thai national ID number (`422 thai_id`: take it out first). Issues imported
+  into the inbox have no one to ask, so their numbers are masked (`X-XXXX-…`) and the import says how many
+  (`maskedIds`). Only 13 digits whose check digit holds count.
+- **GitHub issues imported as work** are recorded with request source `github`, not `gitlab` (the inbox import did
+  this already).
+- **Withdraw and undo merge no longer deadlock.** Withdrawing a request now locks it and the requests merged into it
+  in id order, as an undo merge does; at the same moment, one now waits for the other instead of failing with a 500.
+
 ## 1.113.1 — 2026-12-21
 
 **A cancelled item's kept branch says when the runner is the reason.** Cancelling deletes only a branch Yoda recorded

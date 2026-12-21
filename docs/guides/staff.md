@@ -1482,7 +1482,8 @@ join it. **Undo merge** on the merged request puts each one back as it was, unti
 
 **Split.** When one request holds several, **More** → **Split** makes two to ten requests of it, each with the
 requesters, files and labels; **Let the AI propose the parts** drafts them. **Undo split** works until a part becomes
-work or moves to another project.
+work or moves to another project. Each part made into work gets the request's files (from 1.113.2, a copy for
+every part after the first). The text of a merge or of the parts may not hold a Thai national ID number.
 
 **Make work from many requests.** Tick requests of one project and press **Make work**: *One work item each* (each
 with its own workflow) or *One work item, a phase each* (one work item whose phase plan has a phase per request, in

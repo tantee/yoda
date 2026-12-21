@@ -12852,7 +12852,8 @@
       "alreadyThere": "The request is already in that project",
       "partMoved": "One of the parts was moved to another project, so the split can no longer be undone here",
       "noAiSource": "This request's inbox says no AI. Only an admin can move it to an inbox that uses the AI",
-      "itemClosed": "This work is closed. For something new, send a new request"
+      "itemClosed": "This work is closed. For something new, send a new request",
+      "thaiId": "This text contains a Thai national ID number. Take it out first"
     },
     "setting": {
       "label": "Request triage",
@@ -13541,7 +13542,8 @@
         "next": "Next",
         "submit": "Import {n} as requests",
         "done": "{n} imported",
-        "skipped": "{n} skipped (already in Yoda)"
+        "skipped": "{n} skipped (already in Yoda)",
+        "masked": "{n} national ID number(s) masked"
       }
     }
   }
