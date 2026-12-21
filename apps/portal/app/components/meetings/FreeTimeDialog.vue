@@ -90,12 +90,12 @@ const slotLabel = (s: FreeSlot) => {
 <template>
   <AppDialog v-model="open" :title="t('meetings.freeTime.title')" size="form" :busy="busy" data-testid="free-time-dialog">
     <p class="text-caption text-medium-emphasis mb-3">{{ t('meetings.freeTime.yodaOnly') }}</p>
-    <v-autocomplete v-model="required" :items="peopleItems" :label="t('meetings.attendees')" multiple chips closable-chips density="compact" data-testid="free-time-people" />
-    <v-autocomplete v-model="optional" :items="peopleItems" :label="t('meetings.optional')" multiple chips closable-chips density="compact" data-testid="free-time-optional" />
+    <v-autocomplete v-model="required" :items="peopleItems" :label="t('meetings.attendees')" multiple chips closable-chips data-testid="free-time-people" />
+    <v-autocomplete v-model="optional" :items="peopleItems" :label="t('meetings.optional')" multiple chips closable-chips data-testid="free-time-optional" />
     <div class="ft-opts">
-      <v-select v-model="length" :items="lengthItems" :label="t('meetings.freeTime.length')" density="compact" data-testid="free-time-length" />
-      <v-text-field v-model="from" type="date" :label="t('meetings.freeTime.from')" density="compact" data-testid="free-time-from" />
-      <v-select v-model="days" :items="dayItems" :label="t('meetings.freeTime.range')" density="compact" data-testid="free-time-range" />
+      <v-select v-model="length" :items="lengthItems" :label="t('meetings.freeTime.length')" data-testid="free-time-length" />
+      <v-text-field v-model="from" type="date" :label="t('meetings.freeTime.from')" data-testid="free-time-from" />
+      <v-select v-model="days" :items="dayItems" :label="t('meetings.freeTime.range')" data-testid="free-time-range" />
     </div>
     <v-btn color="primary" variant="tonal" prepend-icon="mdi-magnify" :loading="busy" class="mb-3" data-testid="free-time-search" @click="find">{{ t('meetings.freeTime.search') }}</v-btn>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-2">{{ error }}</v-alert>

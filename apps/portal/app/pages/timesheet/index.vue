@@ -326,7 +326,6 @@ const overDay = computed(() => dayEntries.value.reduce((n, e) => n + e.minutes, 
             <v-text-field
               v-if="s.minutes === null"
               v-model="quickHours[s.key]"
-              density="compact"
               hide-details
               :placeholder="t('timesheet.suggestions.hours')"
               :aria-label="t('timesheet.dialog.hours')"

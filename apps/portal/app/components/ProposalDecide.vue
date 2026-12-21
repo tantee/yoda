@@ -69,7 +69,6 @@ async function decide(decision: 'accept' | 'reject') {
         item-value="id"
         :label="t('chat.card.chooseProject')"
         prepend-inner-icon="mdi-folder-outline"
-        density="compact"
         hide-details
         class="proposal-decide__project"
         data-testid="proposal-project"

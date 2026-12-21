@@ -434,7 +434,7 @@ function pickVersion(n: number) {
             <p v-if="!m.sequences.length" class="text-body-2 text-medium-emphasis mb-0">{{ t('workspace.design.empty.sequences') }}</p>
             <template v-else>
               <div class="wd-bar">
-                <v-select v-model="seqPick" :items="m.sequences.map((s) => ({ value: s.id, title: `${s.id} ${shown(s.title)}` }))" density="compact" hide-details :label="t('workspace.diagram.pick')" class="wd-pick" data-testid="wd-seq-pick" />
+                <v-select v-model="seqPick" :items="m.sequences.map((s) => ({ value: s.id, title: `${s.id} ${shown(s.title)}` }))" hide-details :label="t('workspace.diagram.pick')" class="wd-pick" data-testid="wd-seq-pick" />
                 <v-btn v-if="sequence" size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="open(sequence.id)">{{ canEdit ? t('workspace.design.editSeq') : t('workspace.diagram.viewFlow') }}</v-btn>
                 <v-btn v-if="sequence && canPin" size="small" variant="text" prepend-icon="mdi-pin-outline" @click="pinFor(sequence.id)">{{ t('workspace.design.pin.short') }}</v-btn>
               </div>

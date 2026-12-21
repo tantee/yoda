@@ -152,8 +152,8 @@ const addSecret = () => secrets.value.push({ name: '', where: 'vault', ref: '', 
       </div>
       <p v-if="locked('attributes')" class="text-caption text-medium-emphasis">{{ t('infra.dialog.factsLocked') }}</p>
       <div v-for="(f, i) in facts" :key="i" class="fact-row" data-testid="infra-fact-row">
-        <v-text-field v-model="f.key" :label="t('infra.dialog.factKey')" density="compact" hide-details spellcheck="false" autocapitalize="off" :disabled="locked('attributes')" />
-        <v-text-field v-model="f.value" :label="t('infra.dialog.factValue')" density="compact" hide-details spellcheck="false" :disabled="locked('attributes')" />
+        <v-text-field v-model="f.key" :label="t('infra.dialog.factKey')" hide-details spellcheck="false" autocapitalize="off" :disabled="locked('attributes')" />
+        <v-text-field v-model="f.value" :label="t('infra.dialog.factValue')" hide-details spellcheck="false" :disabled="locked('attributes')" />
         <v-btn v-if="!locked('attributes')" icon="mdi-close" variant="text" size="small" :aria-label="t('infra.dialog.removeRow')" @click="facts.splice(i, 1)" />
       </div>
       <div v-if="!locked('attributes') && suggested.length" class="d-flex flex-wrap ga-1 mt-2">
@@ -169,9 +169,9 @@ const addSecret = () => secrets.value.push({ name: '', where: 'vault', ref: '', 
       </div>
       <p class="text-caption text-medium-emphasis">{{ t('infra.secrets.hint') }}</p>
       <div v-for="(s, i) in secrets" :key="i" class="secret-row" data-testid="infra-secret-row">
-        <v-text-field v-model="s.name" :label="t('infra.secrets.name')" density="compact" hide-details maxlength="80" />
-        <v-select v-model="s.where" :items="whereItems" :label="t('infra.secrets.where')" density="compact" hide-details />
-        <v-text-field v-model="s.ref" :label="t('infra.secrets.ref')" density="compact" hide-details spellcheck="false" autocapitalize="off" maxlength="300" />
+        <v-text-field v-model="s.name" :label="t('infra.secrets.name')" hide-details maxlength="80" />
+        <v-select v-model="s.where" :items="whereItems" :label="t('infra.secrets.where')" hide-details />
+        <v-text-field v-model="s.ref" :label="t('infra.secrets.ref')" hide-details spellcheck="false" autocapitalize="off" maxlength="300" />
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('infra.dialog.removeRow')" @click="secrets.splice(i, 1)" />
       </div>
     </section>

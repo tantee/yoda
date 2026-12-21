@@ -70,7 +70,6 @@ function askProject(c: DirectoryCard) {
         v-model="q"
         :placeholder="t('xp.directory.search')"
         prepend-inner-icon="mdi-magnify"
-        density="compact"
         clearable
         hide-details
         class="dir-search"

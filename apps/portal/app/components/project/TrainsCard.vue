@@ -130,14 +130,14 @@ onMounted(load)
         <v-card-title>{{ editing ? editing.name : t('trains.new') }}</v-card-title>
         <v-card-text class="d-flex flex-column ga-3">
           <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
-          <v-text-field v-model="form.name" :label="t('trains.name')" density="compact" maxlength="120" data-testid="train-name" />
-          <v-select v-if="!editing" v-model="form.streamId" :items="streamItems" :label="t('trains.stream')" density="compact" data-testid="train-stream" />
-          <v-select v-model="form.cadence" :items="cadenceItems" :label="t('trains.cadence')" density="compact" data-testid="train-cadence" />
+          <v-text-field v-model="form.name" :label="t('trains.name')" maxlength="120" data-testid="train-name" />
+          <v-select v-if="!editing" v-model="form.streamId" :items="streamItems" :label="t('trains.stream')" data-testid="train-stream" />
+          <v-select v-model="form.cadence" :items="cadenceItems" :label="t('trains.cadence')" data-testid="train-cadence" />
           <div class="d-flex ga-3">
-            <v-select v-model="form.day" :items="dayItems" :label="form.cadence === 'monthly' ? t('trains.dayOfMonth') : t('trains.day')" density="compact" data-testid="train-day" />
-            <v-text-field v-model="form.time" :label="t('trains.time')" type="time" density="compact" data-testid="train-time" />
+            <v-select v-model="form.day" :items="dayItems" :label="form.cadence === 'monthly' ? t('trains.dayOfMonth') : t('trains.day')" data-testid="train-day" />
+            <v-text-field v-model="form.time" :label="t('trains.time')" type="time" data-testid="train-time" />
           </div>
-          <v-text-field v-model.number="form.leadDays" :label="t('trains.leadDays')" type="number" min="0" max="14" density="compact" data-testid="train-lead" />
+          <v-text-field v-model.number="form.leadDays" :label="t('trains.leadDays')" type="number" min="0" max="14" data-testid="train-lead" />
         </v-card-text>
         <v-card-actions>
           <v-spacer />

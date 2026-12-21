@@ -589,8 +589,6 @@ onBeforeUnmount(() => {
             maxlength="120"
             counter
             autofocus
-            variant="outlined"
-            density="comfortable"
             data-testid="rename-input"
             @keydown.enter="saveRename"
           />

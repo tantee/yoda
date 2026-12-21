@@ -255,7 +255,7 @@ useLiveEvents((e) => {
         @update:model-value="(v) => { if (!v) reasonOpen = null }"
         @confirm="sendReason"
       >
-        <v-textarea v-model="reason" :label="t('conflicts.reason')" rows="2" auto-grow maxlength="1000" density="compact" data-testid="cr-reason-input" />
+        <v-textarea v-model="reason" :label="t('conflicts.reason')" rows="2" auto-grow maxlength="1000" data-testid="cr-reason-input" />
       </ConfirmDialog>
     </template>
   </div>

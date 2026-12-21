@@ -174,7 +174,6 @@ function handoff(q: string) {
               rows="1"
               auto-grow
               max-rows="4"
-              density="compact"
               hide-details
               maxlength="500"
               :disabled="left === 0"

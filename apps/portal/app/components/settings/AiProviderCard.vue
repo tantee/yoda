@@ -246,7 +246,7 @@ const how = (env: string) => t('settings.lock.how.env', { name: env })
             :data-testid="`ai-provider-key-${entry.id}`"
             @update:model-value="(v: string) => emit('key', { mode: 'replace', value: v ?? '' })"
           />
-          <v-btn v-if="view?.key.set && !state.endpointMoved" variant="text" class="mt-2" @click="emit('key', { mode: 'keep', value: '' })">{{ t('common.cancel') }}</v-btn>
+          <v-btn v-if="view?.key.set && !state.endpointMoved" variant="text" @click="emit('key', { mode: 'keep', value: '' })">{{ t('common.cancel') }}</v-btn>
         </div>
         <div v-else class="secret-box" :class="{ 'secret-box--locked': !keyEditable }">
           <template v-if="keyState === 'clear'">

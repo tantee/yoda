@@ -45,7 +45,6 @@ async function set(f: Field, v: string | null) {
         :model-value="current(f)"
         :items="choices"
         :label="t(`projects.language.${f}`)"
-        density="compact"
         hide-details
         :data-testid="`language-${f}`"
         @update:model-value="(v: string | null) => set(f, v)"

@@ -140,7 +140,7 @@ const PRIORITIES = [...Priority.options].reverse()
           <v-btn v-if="canTriage" size="x-small" variant="text" icon="mdi-pencil-outline" :aria-label="t('triage.editLabels')" data-testid="triage-edit-labels" @click="startLabels" />
         </template>
         <div v-else class="triage-label-edit">
-          <v-autocomplete v-model="labelDraft" :items="labelItems" multiple chips closable-chips density="compact" hide-details :label="t('triage.labels')" data-testid="triage-label-select" />
+          <v-autocomplete v-model="labelDraft" :items="labelItems" multiple chips closable-chips hide-details :label="t('triage.labels')" data-testid="triage-label-select" />
           <div class="d-flex ga-1 mt-1">
             <v-btn size="small" variant="text" :disabled="busy" @click="editingLabels = false">{{ t('common.cancel') }}</v-btn>
             <v-btn size="small" color="primary" variant="flat" :loading="busy" data-testid="triage-save-labels" @click="saveLabels">{{ t('common.save') }}</v-btn>

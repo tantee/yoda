@@ -116,7 +116,7 @@ watch(() => props.taskId, load)
         <p class="text-body-2 mb-2">{{ isCode ? t('outside.offerCode') : t('outside.offer') }}</p>
         <p v-if="view.blocked" class="text-body-2 text-medium-emphasis" data-testid="outside-blocked">{{ te(`outside.reason.${view.blocked}`) ? t(`outside.reason.${view.blocked}`) : view.blocked }}</p>
         <div v-else-if="view.canMark" class="d-flex flex-wrap align-center ga-2">
-          <v-text-field v-model="reason" :label="t('outside.reasonLabel')" density="compact" hide-details class="outside-reason" maxlength="500" data-testid="outside-reason" />
+          <v-text-field v-model="reason" :label="t('outside.reasonLabel')" hide-details class="outside-reason" maxlength="500" data-testid="outside-reason" />
           <v-btn color="primary" variant="tonal" :loading="busy === 'mark'" data-testid="outside-mark" @click="mark">{{ isCode ? t('outside.markCode') : t('outside.mark') }}</v-btn>
         </div>
       </template>
@@ -147,7 +147,7 @@ watch(() => props.taskId, load)
       <!-- Open in the code agent: one-time code and command. -->
       <div v-if="view.canIssue" class="mb-3">
         <div class="d-flex flex-wrap align-center ga-2">
-          <v-select v-model="agent" :items="AGENTS.map(a => ({ value: a, title: t(`outside.agent.${a}`) }))" :label="t('outside.agentLabel')" density="compact" hide-details class="outside-agent" data-testid="outside-agent" />
+          <v-select v-model="agent" :items="AGENTS.map(a => ({ value: a, title: t(`outside.agent.${a}`) }))" :label="t('outside.agentLabel')" hide-details class="outside-agent" data-testid="outside-agent" />
           <v-btn color="primary" :loading="busy === 'issue'" prepend-icon="mdi-console" data-testid="outside-issue" @click="issue">{{ live ? t('outside.issueAgain') : t('outside.issue') }}</v-btn>
         </div>
         <div v-if="issued" class="outside-issued mt-3" data-testid="outside-issued">

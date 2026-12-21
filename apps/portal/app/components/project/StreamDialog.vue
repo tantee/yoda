@@ -76,8 +76,8 @@ async function save() {
       <v-card-title>{{ isNew ? t('streams.new') : t('streams.edit') }}</v-card-title>
       <v-card-text class="d-flex flex-column ga-3">
         <v-alert v-if="error" type="error" variant="tonal" density="compact" data-testid="stream-dialog-error">{{ error }}</v-alert>
-        <v-text-field v-model="nameTh" :label="t('streams.nameTh')" density="compact" maxlength="120" data-testid="stream-name-th" />
-        <v-text-field v-model="nameEn" :label="t('streams.nameEn')" density="compact" maxlength="120" data-testid="stream-name-en" />
+        <v-text-field v-model="nameTh" :label="t('streams.nameTh')" maxlength="120" data-testid="stream-name-th" />
+        <v-text-field v-model="nameEn" :label="t('streams.nameEn')" maxlength="120" data-testid="stream-name-en" />
         <v-text-field
           v-if="isNew"
           v-model="key"
@@ -85,13 +85,12 @@ async function save() {
           :hint="t('streams.keyHint')"
           persistent-hint
           :rules="[keyRule]"
-          density="compact"
           maxlength="40"
           data-testid="stream-key"
         />
-        <v-textarea v-model="description" :label="t('streams.description')" rows="2" auto-grow density="compact" maxlength="4000" data-testid="stream-description" />
-        <v-select v-if="canManage" v-model="leadId" :items="leads" :label="t('streams.lead')" :hint="t('streams.leadHint')" persistent-hint density="compact" data-testid="stream-lead" />
-        <v-select v-if="!isNew" v-model="status" :items="statusItems" :label="t('streams.statusLabel')" density="compact" data-testid="stream-status-select" />
+        <v-textarea v-model="description" :label="t('streams.description')" rows="2" auto-grow maxlength="4000" data-testid="stream-description" />
+        <v-select v-if="canManage" v-model="leadId" :items="leads" :label="t('streams.lead')" :hint="t('streams.leadHint')" persistent-hint data-testid="stream-lead" />
+        <v-select v-if="!isNew" v-model="status" :items="statusItems" :label="t('streams.statusLabel')" data-testid="stream-status-select" />
         <v-radio-group v-if="canManage" v-model="branchMode" :label="t('streams.branchMode')" :disabled="branchLocked" density="compact" hide-details data-testid="stream-branch-mode">
           <v-radio value="trunk" :label="t('streams.trunkLong')" />
           <v-radio value="stream" :label="t('streams.streamLong', { branch: `stream/${key || stream?.key || '…'}` })" />

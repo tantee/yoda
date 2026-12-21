@@ -169,10 +169,10 @@ async function save() {
       <h3 class="text-subtitle-2 mt-4 mb-1">{{ t('infra.changes.policy.windows') }}</h3>
       <p class="text-caption text-medium-emphasis mb-2">{{ isAdmin ? t('infra.changes.policy.windowsHint') : t('infra.changes.policy.adminOnly') }}</p>
       <div v-for="(w, i) in policy.changeWindows" :key="i" class="window-row" data-testid="infra-policy-window">
-        <v-select v-model="w.environment" :items="envItems" :label="t('infra.changes.dialog.environment')" :disabled="!isAdmin" density="compact" />
-        <v-select v-model="w.days" :items="dayItems" :label="t('infra.changes.policy.days')" :disabled="!isAdmin" multiple chips density="compact" />
-        <v-text-field v-model="w.start" type="time" :label="t('infra.changes.policy.start')" :disabled="!isAdmin" density="compact" />
-        <v-text-field v-model="w.end" type="time" :label="t('infra.changes.policy.end')" :disabled="!isAdmin" density="compact" />
+        <v-select v-model="w.environment" :items="envItems" :label="t('infra.changes.dialog.environment')" :disabled="!isAdmin" />
+        <v-select v-model="w.days" :items="dayItems" :label="t('infra.changes.policy.days')" :disabled="!isAdmin" multiple chips />
+        <v-text-field v-model="w.start" type="time" :label="t('infra.changes.policy.start')" :disabled="!isAdmin" />
+        <v-text-field v-model="w.end" type="time" :label="t('infra.changes.policy.end')" :disabled="!isAdmin" />
         <v-btn v-if="isAdmin" icon="mdi-close" variant="text" size="small" :aria-label="t('infra.changes.policy.removeWindow')" @click="policy.changeWindows.splice(i, 1)" />
       </div>
       <v-btn v-if="isAdmin" size="small" variant="text" prepend-icon="mdi-plus" data-testid="infra-policy-add-window" @click="addWindow">{{ t('infra.changes.policy.addWindow') }}</v-btn>

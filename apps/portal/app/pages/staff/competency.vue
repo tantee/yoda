@@ -100,7 +100,7 @@ async function saveComment() {
     <ErrorState v-if="loadFailure" :error="loadFailure" data-testid="my-competency-error" @retry="load()" />
     <v-card v-else-if="!data"><SkeletonList :rows="4" /></v-card>
     <template v-else>
-      <v-select v-if="data.cycles.length" v-model="cycleId" :items="data.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" style="max-width: 420px" data-testid="my-cycle" />
+      <v-select v-if="data.cycles.length" v-model="cycleId" :items="data.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" style="max-width: 420px" data-testid="my-cycle" />
 
       <v-row>
         <v-col cols="12" md="6">

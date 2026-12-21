@@ -113,7 +113,7 @@ function onSaved() {
       </div>
 
       <div class="d-flex flex-wrap align-center ga-3 mb-3">
-        <v-text-field v-model="q" :placeholder="t('infra.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable class="infra-search" data-testid="infra-search" />
+        <v-text-field v-model="q" :placeholder="t('infra.search')" prepend-inner-icon="mdi-magnify" hide-details clearable class="infra-search" data-testid="infra-search" />
         <v-btn-toggle v-model="filter" mandatory density="compact" variant="outlined" divided>
           <v-btn value="all" size="small">{{ t('infra.filter.all') }}</v-btn>
           <v-btn value="attention" size="small" data-testid="infra-attention">{{ t('infra.filter.attention') }}</v-btn>

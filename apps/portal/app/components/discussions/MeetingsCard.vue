@@ -64,7 +64,7 @@ async function save(i: AgendaItem) {
         </div>
         <template v-if="editing === i.id">
           <v-textarea v-model="notes" :label="t('topicAgenda.minutesLabel')" :hint="t('topicAgenda.minutesHint')" persistent-hint rows="3" auto-grow class="mt-2" data-testid="meeting-minutes" />
-          <v-select v-model="outcome" :items="[{ value: null, title: t('topicAgenda.outcome.none') }, ...outcomes.map(o => ({ value: o, title: t(`topicAgenda.outcome.${o}`) }))]" :label="t('topicAgenda.outcomeLabel')" density="compact" class="mt-2" data-testid="meeting-outcome-select" />
+          <v-select v-model="outcome" :items="[{ value: null, title: t('topicAgenda.outcome.none') }, ...outcomes.map(o => ({ value: o, title: t(`topicAgenda.outcome.${o}`) }))]" :label="t('topicAgenda.outcomeLabel')" class="mt-2" data-testid="meeting-outcome-select" />
           <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-2">{{ error }}</v-alert>
           <div class="d-flex ga-2">
             <v-btn color="primary" size="small" :loading="busy" data-testid="meeting-minutes-save" @click="save(i)">{{ t('common.save') }}</v-btn>

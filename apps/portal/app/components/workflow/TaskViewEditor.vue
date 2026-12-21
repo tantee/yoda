@@ -95,8 +95,8 @@ function setExample(lang: 'th' | 'en', v: string) {
     <p class="tve__hint">{{ t('workflowEditor.checklistHint', { view: t(`workflowEditor.viewName.${shown}`) }) }}</p>
     <div v-for="(c, i) in checklist" :key="i" class="tve__item" data-testid="task-checklist-item">
       <span class="tve__no">{{ i + 1 }}</span>
-      <v-text-field :model-value="c.th" :label="t('workflowEditor.inThai')" maxlength="300" :readonly="readonly" hide-details density="compact" data-testid="task-checklist-th" @update:model-value="(v: string) => setItem(i, 'th', v)" />
-      <v-text-field :model-value="c.en" :label="t('workflowEditor.inEnglish')" maxlength="300" :readonly="readonly" hide-details density="compact" @update:model-value="(v: string) => setItem(i, 'en', v)" />
+      <v-text-field :model-value="c.th" :label="t('workflowEditor.inThai')" maxlength="300" :readonly="readonly" hide-details data-testid="task-checklist-th" @update:model-value="(v: string) => setItem(i, 'th', v)" />
+      <v-text-field :model-value="c.en" :label="t('workflowEditor.inEnglish')" maxlength="300" :readonly="readonly" hide-details @update:model-value="(v: string) => setItem(i, 'en', v)" />
       <div class="tve__btns">
         <v-btn icon="mdi-arrow-up" size="x-small" variant="text" :disabled="readonly || i === 0" :aria-label="t('workflowEditor.moveUp')" @click="moveItem(i, -1)" />
         <v-btn icon="mdi-arrow-down" size="x-small" variant="text" :disabled="readonly || i === checklist.length - 1" :aria-label="t('workflowEditor.moveDown')" @click="moveItem(i, 1)" />

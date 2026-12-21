@@ -52,15 +52,15 @@ const priorityItems = computed(() => TEST_PRIORITIES.map(p => ({ value: p, title
       <div v-for="(c, i) in modelValue.cases" :key="c.id" class="tcf__case" data-testid="test-case">
         <div class="tcf__head">
           <span class="tcf__id">{{ c.id }}</span>
-          <v-text-field :model-value="c.title" :label="t('taskView.testCases.title')" maxlength="500" :disabled="disabled" hide-details density="compact" data-testid="test-case-title" @update:model-value="(v: string) => setCase(i, { title: v })" />
+          <v-text-field :model-value="c.title" :label="t('taskView.testCases.title')" maxlength="500" :disabled="disabled" hide-details data-testid="test-case-title" @update:model-value="(v: string) => setCase(i, { title: v })" />
           <v-btn icon="mdi-delete-outline" size="small" variant="text" :disabled="disabled" :aria-label="t('taskView.testCases.remove', { id: c.id })" @click="removeCase(i)" />
         </div>
         <div class="tcf__grid">
-          <v-textarea :model-value="c.steps" :label="t('taskView.testCases.steps')" rows="2" auto-grow maxlength="2000" :disabled="disabled" hide-details density="compact" @update:model-value="(v: string) => setCase(i, { steps: v })" />
-          <v-textarea :model-value="c.expected" :label="t('taskView.testCases.expected')" rows="2" auto-grow maxlength="2000" :disabled="disabled" hide-details density="compact" data-testid="test-case-expected" @update:model-value="(v: string) => setCase(i, { expected: v })" />
+          <v-textarea :model-value="c.steps" :label="t('taskView.testCases.steps')" rows="2" auto-grow maxlength="2000" :disabled="disabled" hide-details @update:model-value="(v: string) => setCase(i, { steps: v })" />
+          <v-textarea :model-value="c.expected" :label="t('taskView.testCases.expected')" rows="2" auto-grow maxlength="2000" :disabled="disabled" hide-details data-testid="test-case-expected" @update:model-value="(v: string) => setCase(i, { expected: v })" />
         </div>
         <div class="tcf__meta">
-          <v-select :model-value="c.priority" :items="priorityItems" :label="t('taskView.testCases.priorityLabel')" :disabled="disabled" hide-details density="compact" class="tcf__prio" @update:model-value="(v: TestCaseRow['priority']) => setCase(i, { priority: v })" />
+          <v-select :model-value="c.priority" :items="priorityItems" :label="t('taskView.testCases.priorityLabel')" :disabled="disabled" hide-details class="tcf__prio" @update:model-value="(v: TestCaseRow['priority']) => setCase(i, { priority: v })" />
           <v-select
             v-if="criteria.length"
             :model-value="c.ac"
@@ -72,7 +72,6 @@ const priorityItems = computed(() => TEST_PRIORITIES.map(p => ({ value: p, title
             closable-chips
             :disabled="disabled"
             hide-details
-            density="compact"
             class="tcf__ac"
             @update:model-value="(v: string[]) => setCase(i, { ac: v.slice(0, 10) })"
           />

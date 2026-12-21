@@ -31,7 +31,6 @@ const emptyText = computed(() => (props.state === 'module_off' ? t('units.filter
     prepend-inner-icon="mdi-domain"
     clearable
     persistent-placeholder
-    density="compact"
     class="unit-filter"
     data-testid="unit-filter"
   >

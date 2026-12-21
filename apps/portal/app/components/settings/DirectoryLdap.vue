@@ -357,7 +357,6 @@ const lastSyncLine = computed(() => {
                 accept=".pem,.crt,.cer,.txt"
                 prepend-icon=""
                 prepend-inner-icon="mdi-file-certificate-outline"
-                density="compact"
                 hide-details
                 class="dir-file"
                 :disabled="!!busy"

@@ -187,9 +187,9 @@ async function send() {
       <div>
         <div class="text-body-2 font-weight-medium mb-1">{{ t('xp.send.interface') }}</div>
         <div v-for="(i, n) in form.iface" :key="n" class="xp-iface" data-testid="xp-send-iface">
-          <v-select v-model="i.kind" :items="kinds" :label="t('xp.send.ifKind')" density="compact" hide-details />
-          <v-text-field v-model="i.name" :label="t('xp.send.ifName')" density="compact" hide-details maxlength="200" />
-          <v-text-field v-model="i.detail" :label="t('xp.send.ifDetail')" density="compact" hide-details maxlength="1000" />
+          <v-select v-model="i.kind" :items="kinds" :label="t('xp.send.ifKind')" hide-details />
+          <v-text-field v-model="i.name" :label="t('xp.send.ifName')" hide-details maxlength="200" />
+          <v-text-field v-model="i.detail" :label="t('xp.send.ifDetail')" hide-details maxlength="1000" />
           <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('xp.send.remove')" @click="form.iface.splice(n, 1)" />
         </div>
         <v-btn v-if="form.iface.length < 20" size="small" variant="text" prepend-icon="mdi-plus" data-testid="xp-send-add-iface" @click="addInterface">{{ t('xp.send.addInterface') }}</v-btn>

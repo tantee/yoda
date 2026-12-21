@@ -81,8 +81,8 @@ const feedLabel = (f: CalendarFeed) => (f.scope === 'project' ? t('calendar.feed
       <p class="text-body-2 text-medium-emphasis mb-3">{{ t('calendar.feeds.hint') }}</p>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
       <div class="feeds-form">
-        <v-select v-model="scope" :items="scopeItems" :label="t('calendar.feeds.scope')" density="compact" data-testid="feeds-scope" />
-        <v-select v-if="scope === 'project'" v-model="projectId" :items="projectItems" :label="t('meetings.project')" density="compact" data-testid="feeds-project" />
+        <v-select v-model="scope" :items="scopeItems" :label="t('calendar.feeds.scope')" data-testid="feeds-scope" />
+        <v-select v-if="scope === 'project'" v-model="projectId" :items="projectItems" :label="t('meetings.project')" data-testid="feeds-project" />
       </div>
       <v-switch v-model="busyOnly" color="primary" inset hide-details :label="t('calendar.feeds.busyOnly')" class="mb-2" data-testid="feeds-busy-only" />
       <v-switch v-if="scope === 'me'" v-model="includePersonal" color="primary" inset hide-details :label="t('calendar.feeds.includePersonal')" class="mb-2" data-testid="feeds-include-personal" />

@@ -205,7 +205,7 @@ async function submit() {
           data-testid="branch-import-branch"
         />
       </template>
-      <v-btn color="primary" variant="tonal" class="mt-2" :disabled="!canLook" :loading="looking" data-testid="branch-import-look" @click="look">{{ t('branchImport.look') }}</v-btn>
+      <v-btn color="primary" variant="tonal" :disabled="!canLook" :loading="looking" data-testid="branch-import-look" @click="look">{{ t('branchImport.look') }}</v-btn>
     </div>
 
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="branch-import-error">{{ error }}</v-alert>

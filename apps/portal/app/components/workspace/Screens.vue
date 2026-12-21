@@ -326,7 +326,6 @@ const statusText = (r: WorkspaceScreenRound | null) => {
           <div v-if="canEdit && !plain && !editing" class="ws-screens__ask">
             <v-text-field
               v-model="request"
-              density="compact"
               hide-details
               :label="row.ready ? t('workspace.screens.reviseLabel') : t('workspace.screens.sketchLabel')"
               :disabled="!sketchesLeft || busy"

@@ -162,7 +162,7 @@ useLiveEvents((e) => {
 
     <v-snackbar :model-value="!!notice" :timeout="3000" location="top" data-testid="capture-notice" @update:model-value="(v: boolean) => { if (!v) notice = '' }">{{ notice }}</v-snackbar>
     <AppDialog :model-value="!!editing" :title="t('capture.editTitle')" size="editor" :busy="!!busyId" @update:model-value="(v: boolean) => { if (!v) editing = null }">
-      <v-text-field v-model="editTitle" :label="t('knowledge.entryTitle')" density="comfortable" class="mb-2" data-testid="capture-edit-title" />
+      <v-text-field v-model="editTitle" :label="t('knowledge.entryTitle')" class="mb-2" data-testid="capture-edit-title" />
       <v-textarea v-model="editBody" :label="t('knowledge.body')" rows="14" auto-grow data-testid="capture-edit-body" />
       <template #actions>
         <v-btn variant="text" @click="editing = null">{{ t('common.cancel') }}</v-btn>

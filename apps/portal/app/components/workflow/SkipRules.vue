@@ -60,7 +60,6 @@ function toggle(v: boolean | null) {
           :model-value="r.fact"
           :items="factItems"
           :disabled="disabled"
-          density="compact"
           hide-details
           :data-testid="`${testid}-fact-${i}`"
           @update:model-value="(v: SkipFact) => setFact(i, v)"
@@ -72,7 +71,6 @@ function toggle(v: boolean | null) {
           :disabled="disabled"
           multiple
           chips
-          density="compact"
           hide-details
           @update:model-value="(v: string[]) => setValues(i, v)"
         />

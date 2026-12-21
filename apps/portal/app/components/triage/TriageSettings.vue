@@ -98,7 +98,6 @@ const swatchItems = computed(() => LABEL_COLORS.map(c => ({ title: t(`triage.col
           multiple
           chips
           closable-chips
-          density="compact"
           :disabled="!canManage"
           hide-details
           data-testid="triage-always-review"
@@ -109,7 +108,6 @@ const swatchItems = computed(() => LABEL_COLORS.map(c => ({ title: t(`triage.col
           :hint="t('triage.settings.maxWaitingHint')"
           persistent-hint
           inputmode="numeric"
-          density="compact"
           :disabled="!canManage"
           :error-messages="waitingValid ? [] : [t('triage.settings.maxWaitingInvalid')]"
           data-testid="triage-max-waiting"
@@ -137,9 +135,9 @@ const swatchItems = computed(() => LABEL_COLORS.map(c => ({ title: t(`triage.col
       <span v-if="!labels.length" class="text-caption text-medium-emphasis">{{ t('triage.settings.noLabels') }}</span>
     </div>
     <div v-if="canManage && editing" class="triage-labels__form mt-2" data-testid="triage-label-form">
-      <v-text-field v-model="draft.th" :label="t('triage.settings.nameTh')" maxlength="40" density="compact" hide-details data-testid="triage-label-th" />
-      <v-text-field v-model="draft.en" :label="t('triage.settings.nameEn')" maxlength="40" density="compact" hide-details data-testid="triage-label-en" />
-      <v-select v-model="draft.color" :items="swatchItems" :label="t('triage.settings.color')" density="compact" hide-details data-testid="triage-label-color" />
+      <v-text-field v-model="draft.th" :label="t('triage.settings.nameTh')" maxlength="40" hide-details data-testid="triage-label-th" />
+      <v-text-field v-model="draft.en" :label="t('triage.settings.nameEn')" maxlength="40" hide-details data-testid="triage-label-en" />
+      <v-select v-model="draft.color" :items="swatchItems" :label="t('triage.settings.color')" hide-details data-testid="triage-label-color" />
       <div class="d-flex ga-1">
         <v-btn size="small" variant="text" :disabled="labelBusy" @click="editing = null">{{ t('common.cancel') }}</v-btn>
         <v-btn size="small" color="primary" variant="flat" :loading="labelBusy" :disabled="!draftReady" data-testid="triage-label-save" @click="saveLabel">{{ t('common.save') }}</v-btn>

@@ -195,7 +195,7 @@ const openChat = () => router.push({ path: '/chat', query: { bot: props.projectI
             <v-switch v-model="form.enabled" :label="t('bot.enabledLabel')" color="primary" inset hide-details data-testid="bot-enabled" />
 
             <div class="text-body-2 font-weight-medium">{{ t('bot.displayName') }}</div>
-            <v-text-field v-model="form.displayName" :placeholder="view.projectName" :hint="t('bot.displayNameHint')" persistent-hint :maxlength="PROJECT_BOT_NAME_MAX" counter variant="outlined" density="comfortable" data-testid="bot-display-name" />
+            <v-text-field v-model="form.displayName" :placeholder="view.projectName" :hint="t('bot.displayNameHint')" persistent-hint :maxlength="PROJECT_BOT_NAME_MAX" counter data-testid="bot-display-name" />
 
             <div class="text-body-2 font-weight-medium">{{ t('bot.avatar.label') }}</div>
             <div class="d-flex align-center flex-wrap ga-3">
@@ -207,7 +207,7 @@ const openChat = () => router.push({ path: '/chat', query: { bot: props.projectI
             </div>
 
             <div class="text-body-2 font-weight-medium">{{ t('bot.greeting') }}</div>
-            <v-textarea v-model="form.greeting" :placeholder="t('bot.greetingPlaceholder')" :hint="t('bot.greetingHint')" persistent-hint rows="2" auto-grow :maxlength="PROJECT_BOT_GREETING_MAX" counter variant="outlined" density="comfortable" data-testid="bot-greeting" />
+            <v-textarea v-model="form.greeting" :placeholder="t('bot.greetingPlaceholder')" :hint="t('bot.greetingHint')" persistent-hint rows="2" auto-grow :maxlength="PROJECT_BOT_GREETING_MAX" counter data-testid="bot-greeting" />
 
             <div class="text-body-2 font-weight-medium">{{ t('bot.channels') }}</div>
             <div>
@@ -285,8 +285,8 @@ const openChat = () => router.push({ path: '/chat', query: { bot: props.projectI
           <v-alert v-if="!view.canSetCredentials" type="info" variant="tonal" density="compact" class="mb-3" data-testid="bot-oa-admin-only">{{ t('bot.oa.adminOnly') }}</v-alert>
           <template v-else>
           <div class="bot-oa-fields">
-            <v-text-field v-model="secret" type="password" autocomplete="off" :label="t('bot.oa.secret')" :placeholder="view.oa.secretSet ? t('bot.oa.keep') : ''" variant="outlined" density="comfortable" hide-details data-testid="bot-oa-secret" />
-            <v-text-field v-model="token" type="password" autocomplete="off" :label="t('bot.oa.token')" :placeholder="view.oa.tokenSet ? t('bot.oa.keep') : ''" variant="outlined" density="comfortable" hide-details data-testid="bot-oa-token" />
+            <v-text-field v-model="secret" type="password" autocomplete="off" :label="t('bot.oa.secret')" :placeholder="view.oa.secretSet ? t('bot.oa.keep') : ''" hide-details data-testid="bot-oa-secret" />
+            <v-text-field v-model="token" type="password" autocomplete="off" :label="t('bot.oa.token')" :placeholder="view.oa.tokenSet ? t('bot.oa.keep') : ''" hide-details data-testid="bot-oa-token" />
           </div>
           <p class="text-caption text-medium-emphasis mt-2 mb-3">{{ t('bot.oa.writeOnly') }}</p>
           <div class="d-flex align-center flex-wrap ga-3 mb-4">
@@ -318,7 +318,7 @@ const openChat = () => router.push({ path: '/chat', query: { bot: props.projectI
           <v-alert v-if="tg?.unreadable" type="warning" variant="tonal" density="compact" class="mb-3">{{ t('bot.telegram.unreadable') }}</v-alert>
           <v-alert v-if="!view.canSetCredentials" type="info" variant="tonal" density="compact" class="mb-3" data-testid="bot-telegram-admin-only">{{ t('bot.telegram.adminOnly') }}</v-alert>
           <template v-else>
-            <v-text-field v-model="tgToken" type="password" autocomplete="off" :label="t('bot.telegram.token')" :placeholder="tg?.tokenSet ? t('bot.telegram.keep') : ''" variant="outlined" density="comfortable" hide-details data-testid="bot-telegram-token" />
+            <v-text-field v-model="tgToken" type="password" autocomplete="off" :label="t('bot.telegram.token')" :placeholder="tg?.tokenSet ? t('bot.telegram.keep') : ''" hide-details data-testid="bot-telegram-token" />
             <p class="text-caption text-medium-emphasis mt-2 mb-3">{{ t('bot.telegram.writeOnly') }}</p>
           </template>
           <div class="d-flex align-center flex-wrap ga-3 mb-4">

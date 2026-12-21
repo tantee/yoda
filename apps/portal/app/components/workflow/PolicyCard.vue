@@ -79,7 +79,6 @@ async function save() {
               multiple
               chips
               closable-chips
-              density="compact"
               hide-details
               :data-testid="`workflow-policy-floor-${type}`"
               @update:model-value="(v: string[]) => setFloors(type, v)"
@@ -101,7 +100,6 @@ async function save() {
           chips
           closable-chips
           :label="t('workflowEditor.policy.hiddenLabel')"
-          density="compact"
           data-testid="workflow-policy-hidden"
         />
         <div class="d-flex align-center ga-3 mt-2">

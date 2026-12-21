@@ -81,7 +81,7 @@ const pickedMemory = computed(() => !!scan.value?.items.some((i) => i.kind === '
   <div data-testid="baseline-import">
     <p class="text-body-2 text-medium-emphasis mb-3">{{ t('baseline.import.intro') }}</p>
     <div class="d-flex flex-wrap align-center ga-2 mb-3">
-      <v-select v-model="runnerId" :items="runners.map((r) => ({ value: r.id, title: r.name }))" :label="t('baseline.import.runner')" hide-details density="compact" style="max-width: 320px" data-testid="baseline-import-runner" />
+      <v-select v-model="runnerId" :items="runners.map((r) => ({ value: r.id, title: r.name }))" :label="t('baseline.import.runner')" hide-details style="max-width: 320px" data-testid="baseline-import-runner" />
       <v-btn color="primary" :disabled="!runnerId" :loading="busy" prepend-icon="mdi-magnify-scan" data-testid="baseline-import-scan" @click="start">{{ t('baseline.import.scan') }}</v-btn>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>

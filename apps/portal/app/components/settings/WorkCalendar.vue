@@ -132,13 +132,13 @@ const revoke = (f: CalendarFeed) =>
           <v-chip v-for="d in dayItems" :key="d.value" :value="d.value" filter size="small" variant="outlined">{{ d.title }}</v-chip>
         </v-chip-group>
         <div class="wc-times">
-          <v-text-field v-model="hours.start" type="time" :label="t('settings.workCalendar.start')" density="compact" data-testid="office-start" />
-          <v-text-field v-model="hours.end" type="time" :label="t('settings.workCalendar.end')" density="compact" data-testid="office-end" />
+          <v-text-field v-model="hours.start" type="time" :label="t('settings.workCalendar.start')" data-testid="office-start" />
+          <v-text-field v-model="hours.end" type="time" :label="t('settings.workCalendar.end')" data-testid="office-end" />
         </div>
         <v-switch v-model="hasBreak" color="primary" inset hide-details :label="t('settings.workCalendar.lunch')" class="mb-2" data-testid="office-lunch" />
         <div v-if="hasBreak" class="wc-times">
-          <v-text-field v-model="hours.breakStart" type="time" :label="t('settings.workCalendar.breakStart')" density="compact" data-testid="office-break-start" />
-          <v-text-field v-model="hours.breakEnd" type="time" :label="t('settings.workCalendar.breakEnd')" density="compact" data-testid="office-break-end" />
+          <v-text-field v-model="hours.breakStart" type="time" :label="t('settings.workCalendar.breakStart')" data-testid="office-break-start" />
+          <v-text-field v-model="hours.breakEnd" type="time" :label="t('settings.workCalendar.breakEnd')" data-testid="office-break-end" />
         </div>
         <v-alert v-if="!hoursValid" type="warning" variant="tonal" density="compact" class="mb-2">{{ t('settings.workCalendar.hoursInvalid') }}</v-alert>
         <v-btn color="primary" :disabled="!hoursValid" :loading="busy" data-testid="office-save" @click="saveHours">{{ t('common.save') }}</v-btn>
@@ -154,7 +154,7 @@ const revoke = (f: CalendarFeed) =>
         <p class="text-body-2 text-medium-emphasis">{{ t('settings.workCalendar.holidaysHint') }}</p>
         <v-alert v-if="holidaysSaved && !holidaysDirty && holidayCancelled" type="info" variant="tonal" density="compact" class="mb-3" data-testid="holidays-cancelled">{{ t('settings.workCalendar.holidayCancelled', { n: holidayCancelled }) }}</v-alert>
         <div class="d-flex flex-wrap align-center ga-2 mb-3">
-          <v-select v-model="year" :items="yearItems" :label="t('settings.workCalendar.year')" density="compact" hide-details class="wc-year" data-testid="holidays-year" />
+          <v-select v-model="year" :items="yearItems" :label="t('settings.workCalendar.year')" hide-details class="wc-year" data-testid="holidays-year" />
           <v-btn variant="tonal" prepend-icon="mdi-download-outline" :loading="busy" data-testid="holidays-thai" @click="loadThai">{{ t('settings.workCalendar.loadThai') }}</v-btn>
         </div>
         <p v-if="!list.length" class="text-body-2 text-medium-emphasis" data-testid="holidays-none">{{ t('settings.workCalendar.noHolidays') }}</p>
@@ -166,10 +166,10 @@ const revoke = (f: CalendarFeed) =>
           </li>
         </ul>
         <div class="wc-add">
-          <v-text-field v-model="newDate" type="date" :min="`${year}-01-01`" :max="`${year}-12-31`" :label="t('settings.workCalendar.date')" density="compact" data-testid="holiday-date" />
-          <v-text-field v-model="newTh" :label="t('settings.workCalendar.nameTh')" maxlength="120" density="compact" data-testid="holiday-name-th" />
-          <v-text-field v-model="newEn" :label="t('settings.workCalendar.nameEn')" maxlength="120" density="compact" data-testid="holiday-name-en" />
-          <v-btn variant="tonal" prepend-icon="mdi-plus" :disabled="!newDate.startsWith(`${year}-`) || !newTh.trim()" class="mt-1" data-testid="holiday-add" @click="addHoliday">{{ t('settings.workCalendar.add') }}</v-btn>
+          <v-text-field v-model="newDate" type="date" :min="`${year}-01-01`" :max="`${year}-12-31`" :label="t('settings.workCalendar.date')" data-testid="holiday-date" />
+          <v-text-field v-model="newTh" :label="t('settings.workCalendar.nameTh')" maxlength="120" data-testid="holiday-name-th" />
+          <v-text-field v-model="newEn" :label="t('settings.workCalendar.nameEn')" maxlength="120" data-testid="holiday-name-en" />
+          <v-btn variant="tonal" prepend-icon="mdi-plus" :disabled="!newDate.startsWith(`${year}-`) || !newTh.trim()" data-testid="holiday-add" @click="addHoliday">{{ t('settings.workCalendar.add') }}</v-btn>
         </div>
         <v-btn color="primary" :disabled="!holidaysDirty" :loading="busy" data-testid="holidays-save" @click="saveHolidays">{{ t('common.save') }}</v-btn>
       </div>

@@ -52,7 +52,6 @@ async function save() {
           type="time"
           max="23:45"
           :label="t('timesheet.prefs.time')"
-          density="compact"
           :error-messages="timeValid ? '' : t('timesheet.prefs.timeInvalid')"
           class="ts-prefs-time"
           data-testid="prefs-timesheet-time"

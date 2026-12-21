@@ -121,7 +121,6 @@ watch(
             rows="2"
             auto-grow
             max-rows="6"
-            density="compact"
             hide-details
             maxlength="4000"
             :disabled="busy"

@@ -97,11 +97,11 @@ function setLine(i: number, v: string) {
       <p class="vf__hint">{{ t(toPerson ? 'taskView.codeReview.commentsHintDev' : 'taskView.codeReview.commentsHint') }}</p>
       <div v-for="(c, i) in modelValue.comments" :key="i" class="cr__comment" data-testid="code-review-comment">
         <div class="cr__where">
-          <v-combobox :model-value="c.file" :items="files" :label="t('taskView.codeReview.file')" :disabled="disabled" hide-details density="compact" maxlength="500" @update:model-value="(v: string | null) => setComment(i, { file: (v ?? '').slice(0, 500) })" />
-          <v-text-field :model-value="c.line ?? ''" :label="t('taskView.codeReview.line')" type="number" min="1" :disabled="disabled" hide-details density="compact" class="cr__line" @update:model-value="(v: string) => setLine(i, String(v))" />
+          <v-combobox :model-value="c.file" :items="files" :label="t('taskView.codeReview.file')" :disabled="disabled" hide-details maxlength="500" @update:model-value="(v: string | null) => setComment(i, { file: (v ?? '').slice(0, 500) })" />
+          <v-text-field :model-value="c.line ?? ''" :label="t('taskView.codeReview.line')" type="number" min="1" :disabled="disabled" hide-details class="cr__line" @update:model-value="(v: string) => setLine(i, String(v))" />
           <v-btn icon="mdi-close" size="small" variant="text" :disabled="disabled" :aria-label="t('taskView.remove')" @click="removeComment(i)" />
         </div>
-        <v-textarea :model-value="c.text" :label="t('taskView.codeReview.commentText')" rows="2" auto-grow maxlength="2000" :disabled="disabled" hide-details density="compact" data-testid="code-review-comment-text" @update:model-value="(v: string) => setComment(i, { text: v })" />
+        <v-textarea :model-value="c.text" :label="t('taskView.codeReview.commentText')" rows="2" auto-grow maxlength="2000" :disabled="disabled" hide-details data-testid="code-review-comment-text" @update:model-value="(v: string) => setComment(i, { text: v })" />
       </div>
       <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-plus" :disabled="disabled || modelValue.comments.length >= 50" data-testid="code-review-comment-add" @click="addComment()">{{ t('taskView.codeReview.addComment') }}</v-btn>
     </section>

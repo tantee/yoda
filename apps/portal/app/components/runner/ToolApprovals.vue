@@ -123,7 +123,7 @@ useLiveEvents((e) => {
       <p v-if="a.parked" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.parkedHelp') }}</p>
       <p v-else-if="a.waitUntil" class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.until', { time: when(a.waitUntil) }) }}</p>
       <template v-if="list.canDecide && a.parked">
-        <v-text-field v-model="notes[a.id]" density="compact" hide-details variant="outlined" class="mt-2" :label="t('toolApprovals.note')" maxlength="500" />
+        <v-text-field v-model="notes[a.id]" hide-details class="mt-2" :label="t('toolApprovals.note')" maxlength="500" />
         <div class="d-flex flex-wrap ga-2 mt-2">
           <v-btn size="small" color="success" variant="flat" :loading="busy === a.id" data-testid="tool-approval-resume" @click="decide(a, 'once')">{{ t('toolApprovals.approveResume') }}</v-btn>
           <v-btn v-if="a.alwaysAllowed" size="small" color="success" variant="outlined" :disabled="busy === a.id" data-testid="tool-approval-always" @click="decide(a, 'always')">{{ t('toolApprovals.alwaysResume') }}</v-btn>
@@ -132,7 +132,7 @@ useLiveEvents((e) => {
         </div>
       </template>
       <template v-else-if="list.canDecide">
-        <v-text-field v-model="notes[a.id]" density="compact" hide-details variant="outlined" class="mt-2" :label="t('toolApprovals.note')" maxlength="500" />
+        <v-text-field v-model="notes[a.id]" hide-details class="mt-2" :label="t('toolApprovals.note')" maxlength="500" />
         <div class="d-flex flex-wrap ga-2 mt-2">
           <v-btn size="small" color="success" variant="flat" :loading="busy === a.id" data-testid="tool-approval-once" @click="decide(a, 'once')">{{ t('toolApprovals.once') }}</v-btn>
           <v-btn v-if="a.alwaysAllowed" size="small" color="success" variant="outlined" :disabled="busy === a.id" data-testid="tool-approval-always" @click="decide(a, 'always')">{{ t('toolApprovals.always') }}</v-btn>
@@ -152,7 +152,7 @@ useLiveEvents((e) => {
         <v-btn v-if="a.answerable && list.canDecide && !answering[a.id]" size="x-small" variant="text" color="primary" data-testid="tool-approval-answer-late" @click="answering[a.id] = true">{{ t('toolApprovals.answerLate') }}</v-btn>
         <div v-if="a.answerable && list.canDecide && answering[a.id]" class="approvals__item mt-1" data-testid="tool-approval-late">
           <p class="mb-0 text-caption text-medium-emphasis">{{ t('toolApprovals.late') }}</p>
-          <v-text-field v-model="notes[a.id]" density="compact" hide-details variant="outlined" class="mt-1" :label="t('toolApprovals.note')" maxlength="500" />
+          <v-text-field v-model="notes[a.id]" hide-details class="mt-1" :label="t('toolApprovals.note')" maxlength="500" />
           <div class="d-flex flex-wrap ga-2 mt-1">
             <v-btn size="small" color="success" variant="flat" :loading="busy === a.id" data-testid="tool-approval-late-once" @click="decide(a, 'once')">{{ t('toolApprovals.once') }}</v-btn>
             <v-btn v-if="a.alwaysAllowed" size="small" color="success" variant="outlined" :disabled="busy === a.id" @click="decide(a, 'always')">{{ t('toolApprovals.always') }}</v-btn>

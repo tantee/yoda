@@ -56,8 +56,8 @@ onMounted(load)
     <div class="card-head">
       <h2>{{ t('settings.page.audit') }}</h2>
       <div class="d-flex flex-wrap ga-2 audit-filters">
-        <v-select v-model="category" :items="categories" :label="t('settings.audit.category')" density="compact" hide-details class="audit-filter" data-testid="audit-filter-category" />
-        <v-text-field v-model="key" :label="t('settings.audit.key')" density="compact" hide-details clearable class="audit-filter" spellcheck="false" data-testid="audit-filter-key" @keyup.enter="load" @click:clear="key = ''; load()" />
+        <v-select v-model="category" :items="categories" :label="t('settings.audit.category')" hide-details class="audit-filter" data-testid="audit-filter-category" />
+        <v-text-field v-model="key" :label="t('settings.audit.key')" hide-details clearable class="audit-filter" spellcheck="false" data-testid="audit-filter-key" @keyup.enter="load" @click:clear="key = ''; load()" />
       </div>
     </div>
     <ErrorState v-if="failure && !entries" :error="failure" @retry="load" />

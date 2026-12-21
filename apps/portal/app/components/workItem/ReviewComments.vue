@@ -187,7 +187,6 @@ onMounted(load)
         auto-grow
         counter="2000"
         maxlength="2000"
-        density="compact"
         hide-details="auto"
         class="mt-2"
         data-testid="review-comments-note"

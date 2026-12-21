@@ -51,8 +51,8 @@ async function save() {
       <p class="text-caption text-medium-emphasis mb-3">{{ t('triage.admin.similarityHelp') }}</p>
       <SkeletonList v-if="!settings" :rows="1" />
       <div v-else class="d-flex flex-wrap ga-3 align-start">
-        <v-text-field v-model="likely" :label="t('triage.admin.likely')" type="number" step="0.01" min="0.5" max="1" density="compact" style="max-width: 200px" data-testid="triage-likely" />
-        <v-text-field v-model="similar" :label="t('triage.admin.similar')" type="number" step="0.01" min="0.5" max="1" density="compact" style="max-width: 200px" data-testid="triage-similar-threshold" />
+        <v-text-field v-model="likely" :label="t('triage.admin.likely')" type="number" step="0.01" min="0.5" max="1" style="max-width: 200px" data-testid="triage-likely" />
+        <v-text-field v-model="similar" :label="t('triage.admin.similar')" type="number" step="0.01" min="0.5" max="1" style="max-width: 200px" data-testid="triage-similar-threshold" />
         <v-btn color="primary" variant="flat" :loading="busy" :disabled="!valid" data-testid="triage-thresholds-save" @click="save">{{ t('common.save') }}</v-btn>
       </div>
       <v-alert v-if="!valid && settings" type="warning" variant="tonal" density="compact">{{ t('triage.admin.invalid') }}</v-alert>

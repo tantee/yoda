@@ -20,7 +20,7 @@ defineProps<{ suggestions: string[]; sample: { q: string; a: string; src: string
       </div>
     </div>
     <div class="ask__input">
-      <v-text-field placeholder="ถามเกี่ยวกับงานนี้…" density="compact" hide-details append-inner-icon="mdi-send" />
+      <v-text-field placeholder="ถามเกี่ยวกับงานนี้…" hide-details append-inner-icon="mdi-send" />
     </div>
   </v-card>
 </template>

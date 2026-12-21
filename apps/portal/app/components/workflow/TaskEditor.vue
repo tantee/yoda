@@ -215,7 +215,6 @@ const workspaceItems = computed(() => [
       :hint="t('workflowEditor.workspaceHint')"
       persistent-hint
       :readonly="readonly"
-      density="compact"
       data-testid="task-workspace"
       class="mb-2"
       @update:model-value="(v: 'requirements' | 'design' | null) => { const n = { ...task }; if (v) n.workspace = v; else delete n.workspace; if (v !== 'requirements') delete n.aiDraft; emit('update', n) }"
@@ -286,7 +285,6 @@ const workspaceItems = computed(() => [
       :hint="t('workflowEditor.taskKeyHint')"
       persistent-hint
       :readonly="readonly"
-      density="compact"
       @blur="commitKey"
       @keydown.enter="commitKey"
     />

@@ -506,7 +506,7 @@ function switchLocale() {
             <h3 class="text-body-1 font-weight-medium mb-2">{{ t('recovery.codes.title') }}</h3>
             <CodesOnce v-if="newCodes" :codes="newCodes" class="mb-4" />
             <div v-else class="recovery__inline mb-4">
-              <v-text-field v-if="breakGlass.totpEnabled" v-model="codesTotp" :label="t('recovery.account.currentTotp')" inputmode="numeric" maxlength="6" hide-details density="compact" data-testid="recovery-codes-totp" />
+              <v-text-field v-if="breakGlass.totpEnabled" v-model="codesTotp" :label="t('recovery.account.currentTotp')" inputmode="numeric" maxlength="6" hide-details data-testid="recovery-codes-totp" />
               <v-btn variant="outlined" :loading="busy === 'codes'" data-testid="recovery-codes-new" @click="regenerateCodes">{{ t('recovery.codes.regenerate') }}</v-btn>
             </div>
 

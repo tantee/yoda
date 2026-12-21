@@ -64,8 +64,6 @@ function subtitle(c: Conversation): string {
     <div class="px-3 pb-2">
       <v-text-field
         :model-value="search ?? ''"
-        density="compact"
-        variant="outlined"
         hide-details
         clearable
         prepend-inner-icon="mdi-magnify"

@@ -460,8 +460,8 @@ async function submitAssign() {
             <v-spacer />
             <v-btn v-if="parts.length > 2" icon="mdi-close" size="x-small" variant="text" :aria-label="t('triage.c.removePart')" @click="parts.splice(i, 1)" />
           </div>
-          <v-text-field v-model="p.title" :label="t('workItems.titleRequired')" maxlength="200" hide-details density="compact" :data-testid="`inbox-split-title-${i}`" />
-          <v-textarea v-model="p.summary" :label="t('workItems.description')" rows="2" auto-grow hide-details density="compact" />
+          <v-text-field v-model="p.title" :label="t('workItems.titleRequired')" maxlength="200" hide-details :data-testid="`inbox-split-title-${i}`" />
+          <v-textarea v-model="p.summary" :label="t('workItems.description')" rows="2" auto-grow hide-details />
         </div>
         <v-btn v-if="parts.length < 10" variant="text" size="small" prepend-icon="mdi-plus" class="align-self-start" data-testid="inbox-split-add" @click="parts.push({ title: '', summary: '' })">{{ t('triage.c.addPart') }}</v-btn>
         <p class="text-caption text-medium-emphasis mb-0"><v-icon icon="mdi-bell-outline" size="14" aria-hidden="true" /> {{ t('triage.c.splitTold') }}</p>

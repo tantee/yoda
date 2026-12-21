@@ -89,11 +89,11 @@ async function saved(r: { skillId: string }) {
       </v-alert>
 
       <div class="d-flex flex-wrap ga-3 align-center mb-4">
-        <v-text-field v-model="q" :placeholder="t('staff.skills.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details clearable style="max-width: 320px; min-width: 220px" data-testid="skills-search" />
+        <v-text-field v-model="q" :placeholder="t('staff.skills.search')" prepend-inner-icon="mdi-magnify" hide-details clearable style="max-width: 320px; min-width: 220px" data-testid="skills-search" />
         <v-chip-group v-if="seesDrafts" v-model="filter" mandatory selected-class="text-primary" data-testid="skills-filter">
           <v-chip v-for="f in (['all', 'waiting', 'approved', 'closed'] as const)" :key="f" :value="f" size="small" variant="outlined" filter>{{ t(`staff.skills.filter.${f}`) }} {{ counts[f] }}</v-chip>
         </v-chip-group>
-        <v-autocomplete v-model="fc" :items="fcItems" :placeholder="t('staff.skills.allFc')" density="compact" hide-details clearable style="max-width: 260px; min-width: 200px" data-testid="skills-fc" />
+        <v-autocomplete v-model="fc" :items="fcItems" :placeholder="t('staff.skills.allFc')" hide-details clearable style="max-width: 260px; min-width: 200px" data-testid="skills-fc" />
       </div>
 
       <EmptyState v-if="!skills.length" icon="mdi-lightbulb-group-outline" :title="t('staff.skills.empty')" :text="context?.canDraft ? t('staff.skills.emptyText') : undefined" data-testid="skills-empty" />

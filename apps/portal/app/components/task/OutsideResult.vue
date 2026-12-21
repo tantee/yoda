@@ -122,7 +122,7 @@ async function check(withReason = false) {
           <div class="text-subtitle-2 text-warning">{{ t('outside.warnings') }}</div>
           <ul class="outside-list text-body-2"><li v-for="(i, n) in outcome.warnings" :key="n">{{ say(i) }}</li></ul>
           <div v-if="outcome.ok" class="d-flex flex-wrap align-center ga-2 mt-1">
-            <v-text-field v-model="reason" :label="t('outside.keepReason')" density="compact" hide-details maxlength="1000" class="outside-keep-reason" data-testid="outside-paste-reason" />
+            <v-text-field v-model="reason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="outside-keep-reason" data-testid="outside-paste-reason" />
             <v-btn size="small" color="warning" variant="tonal" :disabled="!reason.trim()" :loading="busy === 'keep'" data-testid="outside-paste-keep" @click="check(true)">{{ t('outside.keepAnyway') }}</v-btn>
           </div>
         </div>

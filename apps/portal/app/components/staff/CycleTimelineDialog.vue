@@ -53,8 +53,8 @@ async function publish() {
       <tbody>
         <tr v-for="r in rows" :key="r.phase" data-testid="timeline-row">
           <td><v-checkbox v-model="r.on" :label="t(`staff.cycle.phase.${r.phase}`)" density="compact" hide-details /></td>
-          <td><v-text-field v-model="r.opensOn" type="date" density="compact" hide-details :disabled="!r.on" :aria-label="t('staff.cycle.opens')" /></td>
-          <td><v-text-field v-model="r.closesOn" type="date" density="compact" hide-details :disabled="!r.on" :aria-label="t('staff.cycle.closes')" /></td>
+          <td><v-text-field v-model="r.opensOn" type="date" hide-details :disabled="!r.on" :aria-label="t('staff.cycle.opens')" /></td>
+          <td><v-text-field v-model="r.closesOn" type="date" hide-details :disabled="!r.on" :aria-label="t('staff.cycle.closes')" /></td>
         </tr>
       </tbody>
     </v-table>

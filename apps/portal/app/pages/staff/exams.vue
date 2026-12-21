@@ -78,13 +78,13 @@ async function create() {
     <v-card v-else-if="!context"><SkeletonList :rows="4" /></v-card>
     <EmptyState v-else-if="!context.cycles.length" icon="mdi-timeline-clock-outline" :title="t('staff.plan.noCycle')" />
     <template v-else>
-      <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" hide-details class="mb-3" style="max-width: 420px" data-testid="exams-cycle" />
+      <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" hide-details class="mb-3" style="max-width: 420px" data-testid="exams-cycle" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
       <v-card v-if="context.manage" class="pa-4 mb-4" data-testid="exams-create">
         <div class="d-flex flex-wrap ga-3">
-          <v-select v-model="form.trackGroup" :items="groupCodes" :label="t('staff.assess.exam.trackGroup')" density="compact" hide-details style="max-width: 200px" />
-          <v-select v-model="form.mode" :items="(['computer', 'oral', 'pitching'] as const).map((m) => ({ value: m, title: t(`staff.assess.mode.${m}`) }))" :label="t('staff.assess.exam.mode')" density="compact" hide-details style="max-width: 200px" />
-          <v-text-field v-model="form.title" :label="t('staff.assess.exam.title')" density="compact" hide-details style="min-width: 240px" />
+          <v-select v-model="form.trackGroup" :items="groupCodes" :label="t('staff.assess.exam.trackGroup')" hide-details style="max-width: 200px" />
+          <v-select v-model="form.mode" :items="(['computer', 'oral', 'pitching'] as const).map((m) => ({ value: m, title: t(`staff.assess.mode.${m}`) }))" :label="t('staff.assess.exam.mode')" hide-details style="max-width: 200px" />
+          <v-text-field v-model="form.title" :label="t('staff.assess.exam.title')" hide-details style="min-width: 240px" />
           <v-btn color="primary" variant="flat" :loading="busy" :disabled="!form.trackGroup || !form.title.trim()" data-testid="exams-create-save" @click="create">{{ t('staff.assess.exam.create') }}</v-btn>
         </div>
       </v-card>

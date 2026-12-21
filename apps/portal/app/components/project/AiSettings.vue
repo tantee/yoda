@@ -193,7 +193,7 @@ onMounted(() => {
               data-testid="budget-input"
               @keyup.enter="saveBudget"
             />
-            <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-budget" @click="saveBudget">{{ t('ai.saveBudget') }}</v-btn>
+            <v-btn v-if="canManage" color="primary" data-testid="save-budget" @click="saveBudget">{{ t('ai.saveBudget') }}</v-btn>
           </div>
 
           <div class="text-body-2 font-weight-medium">{{ t('ai.deepModel.label') }}</div>
@@ -209,7 +209,7 @@ onMounted(() => {
               data-testid="deep-model-input"
               @keyup.enter="saveDeepModel"
             />
-            <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-deep-model" @click="saveDeepModel">{{ t('ai.deepModel.save') }}</v-btn>
+            <v-btn v-if="canManage" color="primary" data-testid="save-deep-model" @click="saveDeepModel">{{ t('ai.deepModel.save') }}</v-btn>
           </div>
           <v-alert v-if="deepWarning" type="warning" variant="tonal" density="compact" data-testid="deep-model-warning">{{ deepWarning }}</v-alert>
 
@@ -230,7 +230,7 @@ onMounted(() => {
                 data-testid="minutes-input"
                 @keyup.enter="saveMinutes"
               />
-              <v-btn v-if="canManage" color="primary" class="mt-1" data-testid="save-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
+              <v-btn v-if="canManage" color="primary" data-testid="save-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
             </div>
             <p v-if="minutes" class="text-caption text-medium-emphasis mt-2 mb-0 tabular-nums" data-testid="minutes-used">
               {{ minutes.budget == null ? t('ai.runnerMinutes.usedNoLimit', { n: minutes.used }) : t('ai.runnerMinutes.used', { n: minutes.used, budget: minutes.budget }) }}

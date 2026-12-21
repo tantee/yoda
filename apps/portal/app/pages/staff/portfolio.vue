@@ -93,7 +93,7 @@ async function openPortfolio() {
       <EmptyState v-if="!mine.cycles.length" icon="mdi-timeline-clock-outline" :title="t('staff.mine.noCycle')" data-testid="portfolio-no-cycle" />
       <template v-else>
         <div class="d-flex flex-wrap align-center ga-3 mb-2">
-          <v-select v-model="cycleId" :items="mine.cycles" item-value="id" item-title="label" :label="t('staff.plan.cycle')" density="compact" hide-details style="max-width: 420px" data-testid="portfolio-cycle" />
+          <v-select v-model="cycleId" :items="mine.cycles" item-value="id" item-title="label" :label="t('staff.plan.cycle')" hide-details style="max-width: 420px" data-testid="portfolio-cycle" />
           <v-btn v-if="mine.portfolio?.canEdit && !changing" size="small" variant="text" prepend-icon="mdi-swap-horizontal" data-testid="portfolio-change-track" @click="changing = true">{{ t('staff.portfolio.changeTrack') }}</v-btn>
         </div>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>

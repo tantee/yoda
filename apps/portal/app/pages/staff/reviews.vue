@@ -74,7 +74,7 @@ watch(viewId, (v) => { if (!v) void loadList() })
     <EmptyState v-else-if="!context.cycles.length" icon="mdi-timeline-clock-outline" :title="t('staff.plan.noCycle')" />
     <template v-else>
       <div class="d-flex flex-wrap ga-3 mb-2">
-        <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" density="compact" hide-details style="max-width: 420px" data-testid="reviews-cycle" />
+        <v-select v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" hide-details style="max-width: 420px" data-testid="reviews-cycle" />
         <v-btn-toggle v-if="views.length > 1" v-model="view" mandatory density="compact" variant="outlined" data-testid="reviews-view">
           <v-btn v-for="v in views" :key="v" :value="v">{{ t(`staff.assess.review.view.${v}`) }}</v-btn>
         </v-btn-toggle>

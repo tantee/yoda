@@ -63,7 +63,7 @@ async function add() {
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ error }}</v-alert>
     <SkeletonList v-if="!options" :rows="3" quiet />
     <template v-else>
-      <v-text-field v-model="search" :label="t('staff.portfolio.search')" prepend-inner-icon="mdi-magnify" density="compact" hide-details class="mb-2" />
+      <v-text-field v-model="search" :label="t('staff.portfolio.search')" prepend-inner-icon="mdi-magnify" hide-details class="mb-2" />
       <p v-if="!shown.length" class="text-body-2 text-medium-emphasis" data-testid="yoda-work-empty">{{ t('staff.portfolio.yodaEmpty') }}</p>
       <v-list v-else density="compact" max-height="320" class="overflow-y-auto" data-testid="yoda-work-list">
         <v-list-item

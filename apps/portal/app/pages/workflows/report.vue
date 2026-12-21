@@ -97,10 +97,9 @@ const empty = computed(() => !!report.value && !report.value.workflows.length)
           persistent-placeholder
           clearable
           hide-details
-          density="compact"
           data-testid="workflow-report-project"
         />
-        <v-select v-model="days" :items="dayItems" :label="t('workflowReport.period')" hide-details density="compact" data-testid="workflow-report-days" />
+        <v-select v-model="days" :items="dayItems" :label="t('workflowReport.period')" hide-details data-testid="workflow-report-days" />
         <v-progress-circular v-if="loading" indeterminate size="20" width="2" color="primary" />
       </div>
 

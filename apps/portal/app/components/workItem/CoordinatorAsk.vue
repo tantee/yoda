@@ -88,7 +88,6 @@ const open = computed(() => props.ask.state === 'open' || props.ask.state === 'q
         item-title="name"
         item-value="id"
         :label="t('coordinator.ask.assignTo')"
-        density="compact"
         hide-details
         class="mb-2"
         data-testid="coordinator-assign-to"
@@ -120,7 +119,7 @@ const open = computed(() => props.ask.state === 'open' || props.ask.state === 'q
         </ol>
       </div>
       <template v-if="ask.canAnswer">
-        <v-textarea v-model="note" :label="t('coordinator.ask.note')" rows="1" auto-grow counter="2000" maxlength="2000" density="compact" class="mb-1" />
+        <v-textarea v-model="note" :label="t('coordinator.ask.note')" rows="1" auto-grow counter="2000" maxlength="2000" class="mb-1" />
         <div class="co-ask__actions">
           <v-btn color="primary" variant="flat" size="small" :loading="busy" data-testid="coordinator-answer" @click="emit('answer', ask.id, picked, note, picked === 'take_over' ? assignTo : null)">{{ t('coordinator.ask.answer') }}</v-btn>
           <v-btn variant="text" size="small" :disabled="busy" data-testid="coordinator-forward" @click="emit('forward', ask.id)">{{ t('coordinator.ask.forward') }}</v-btn>

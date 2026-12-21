@@ -144,10 +144,10 @@ const removeEdge = (i: number) => setDiagram({ ...diagram.value, edges: diagram.
         <div>
           <div class="ds__sub">{{ t('taskView.design.arrows') }}</div>
           <div v-for="(e, i) in diagram.edges" :key="i" class="ds__edge">
-            <v-select :model-value="e.from" :items="nodeItems" :label="t('taskView.design.from')" :disabled="disabled" hide-details density="compact" @update:model-value="(v: string) => setEdge(i, { from: v })" />
+            <v-select :model-value="e.from" :items="nodeItems" :label="t('taskView.design.from')" :disabled="disabled" hide-details @update:model-value="(v: string) => setEdge(i, { from: v })" />
             <v-icon icon="mdi-arrow-right" size="18" aria-hidden="true" />
-            <v-select :model-value="e.to" :items="nodeItems" :label="t('taskView.design.to')" :disabled="disabled" hide-details density="compact" @update:model-value="(v: string) => setEdge(i, { to: v })" />
-            <v-text-field :model-value="e.label ?? ''" :label="t('taskView.design.arrowLabel')" maxlength="40" :disabled="disabled" hide-details density="compact" @update:model-value="(v: string) => setEdge(i, { label: v.trim() ? v : null })" />
+            <v-select :model-value="e.to" :items="nodeItems" :label="t('taskView.design.to')" :disabled="disabled" hide-details @update:model-value="(v: string) => setEdge(i, { to: v })" />
+            <v-text-field :model-value="e.label ?? ''" :label="t('taskView.design.arrowLabel')" maxlength="40" :disabled="disabled" hide-details @update:model-value="(v: string) => setEdge(i, { label: v.trim() ? v : null })" />
             <v-btn icon="mdi-close" size="small" variant="text" :disabled="disabled" :aria-label="t('taskView.remove')" @click="removeEdge(i)" />
           </div>
           <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-plus" :disabled="disabled || diagram.nodes.length < 2 || diagram.edges.length >= 12" data-testid="design-edge-add" @click="addEdge">{{ t('taskView.design.addArrow') }}</v-btn>
