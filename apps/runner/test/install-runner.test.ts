@@ -51,7 +51,7 @@ function sandbox(stubs: Record<string, string> = {}) {
   const bin = join(dir, 'bin')
   mkdirSync(bin, { recursive: true })
   // Only the tools the script may use, so the machine's own git / claude never count.
-  for (const t of ['sh', 'curl', 'awk', 'sed', 'grep', 'mkdir', 'cp', 'mv', 'rm', 'chmod', 'mktemp', 'dirname', 'cat', 'tr', 'head', 'tail', 'id', 'uname', 'ln', 'sha256sum', 'shasum', 'cut', 'printf', 'tar', 'perl', 'env', 'find']) {
+  for (const t of ['sh', 'curl', 'awk', 'sed', 'grep', 'mkdir', 'cp', 'mv', 'rm', 'chmod', 'mktemp', 'dirname', 'cat', 'tr', 'head', 'tail', 'id', 'uname', 'ln', 'sha256sum', 'shasum', 'cut', 'printf', 'tar', 'gzip', 'perl', 'env', 'find']) {
     const p = spawnSync('sh', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim()
     if (p.startsWith('/')) spawnSync('ln', ['-s', p, join(bin, t)])
   }
