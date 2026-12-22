@@ -67,12 +67,14 @@ export function splitToolRules(needs: readonly string[], agentTools: Record<stri
 }
 
 /**
- * 1.99.1 (re-review of PR #194, N3): the tags a runner reports. A sandboxed tag needs the Claude executor with the
- * runner's own settings (its `yoda-check` on the agent's PATH, the gate below as its one hook); elsewhere it is not
- * reported, so no task that needs it comes here.
+ * 1.99.1 (re-review of PR #194, N3): the tags a runner reports. A sandboxed tag needs the runner's own settings (its
+ * `yoda-check` on the agent's PATH, the gate below as its one hook): Claude Code with agentSettings "isolated", or
+ * (1.117.0) Codex and OpenCode, whose every call goes through the runner's gate, which runs this gate too. Elsewhere it
+ * is not reported, so no task that needs it comes here.
  */
 export function advertisedTools(cfg: { executor?: string; agentSettings?: string; agentTools?: Record<string, string[]> }): string[] {
-  const sandboxOk = (cfg.executor ?? 'claude') !== 'codex' && (cfg.agentSettings ?? 'isolated') === 'isolated'
+  const ex = cfg.executor ?? 'claude'
+  const sandboxOk = ex === 'codex' || ex === 'opencode' || (cfg.agentSettings ?? 'isolated') === 'isolated'
   return Object.entries(cfg.agentTools ?? {})
     .filter(([, rules]) => sandboxOk || !isSandboxed(rules))
     .map(([tag]) => tag)

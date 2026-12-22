@@ -15,7 +15,7 @@ import { RUNNER_VERSION, RUNNER_VERSION_HEADER } from '../version.js'
 
 export const HANDOFF_COMMANDS = new Set(['take', 'sync', 'status', 'hand-back', 'release', 'mcp-header'])
 
-const AGENTS = ['claude', 'codex', 'cursor', 'orca', 'none'] as const
+const AGENTS = ['claude', 'codex', 'opencode', 'cursor', 'orca', 'none'] as const
 type Agent = (typeof AGENTS)[number]
 
 export type RunResult = { code: number | null; stdout: string; stderr: string }
@@ -32,7 +32,7 @@ export type HandoffIo = {
   fetch: typeof fetch
   /** Runs a command and collects its output (git, checks, orca). */
   run(cmd: string, args: string[], o: { cwd: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }): Promise<RunResult>
-  /** Starts an interactive program in the terminal (claude, codex) and waits for it. */
+  /** Starts an interactive program in the terminal (claude, codex, opencode) and waits for it. */
   interactive(cmd: string, args: string[], o: { cwd: string; env?: NodeJS.ProcessEnv }): Promise<number | null>
   confirm(question: string): Promise<boolean>
 }
@@ -204,7 +204,7 @@ function parseFlags(argv: string[]): { args: string[]; flags: Flags } {
 
 const HELP = `Work a Yoda task in your own code agent (ทำในโค้ดเอเจนต์).
 
-  yoda-runner take <code> --url <yoda core url> [--agent claude|codex|cursor|orca|none] [--dir <folder>]
+  yoda-runner take <code> --url <yoda core url> [--agent claude|codex|opencode|cursor|orca|none] [--dir <folder>]
                     [--clone <group/repo>=<local clone>]... [--no-launch]
       Trade the one-time code from the task page for this task's token, make a worktree on the task's branch
       for every repository, write the context (AGENTS.md, .yoda/), connect the agent to Yoda's MCP and start it.
@@ -424,6 +424,14 @@ async function launch(io: HandoffIo, agent: Agent, folder: string, b: HandoffBun
       { cwd: folder, env: { ...io.env, YODA_HANDOFF_TOKEN: token } },
     )
     if (code === 127) io.stderr('Codex (`codex`) is not installed or not on PATH; the work folder is ready.\n')
+    return 0
+  }
+  if (agent === 'opencode') {
+    // 1.117.0: OpenCode takes the yoda MCP server from inline config; like Codex, the token is in its environment.
+    io.stderr('Note: OpenCode gets this task\'s Yoda token in its environment; the commands it runs can read it. Hand back yourself, after a look at the result.\n')
+    const config = { mcp: { yoda: { type: 'remote', url: b.mcpUrl, headers: { Authorization: 'Bearer {env:YODA_HANDOFF_TOKEN}' }, enabled: true, oauth: false } } }
+    const code = await io.interactive('opencode', ['--prompt', b.prompt], { cwd: folder, env: { ...io.env, YODA_HANDOFF_TOKEN: token, OPENCODE_CONFIG_CONTENT: JSON.stringify(config) } })
+    if (code === 127) io.stderr('OpenCode (`opencode`) is not installed or not on PATH; the work folder is ready.\n')
     return 0
   }
   if (agent === 'cursor') {

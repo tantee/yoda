@@ -790,7 +790,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (split.sandboxed.length) {
         // 1.99.1 (N3, N4): only where the agent gets yoda-check and the gate (not reported elsewhere: advertisedTools).
         if (!advertisedTools({ ...cfg, agentTools: Object.fromEntries(split.sandboxed.map((t) => [t, cfg.agentTools[t]!])) }).length)
-          throw new EnvironmentError(`the tool tag(s) ${split.sandboxed.join(', ')} run sandboxed only with the claude executor and agentSettings "isolated"`)
+          throw new EnvironmentError(`the tool tag(s) ${split.sandboxed.join(', ')} run sandboxed only with the runner's own agent settings (agentSettings "isolated" for Claude Code)`)
         toolSandbox = await prepareToolSandbox(cfg, {
           runId,
           runDir,
@@ -1206,8 +1206,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       evidenceDir = join(cfg.workRoot, runId, 'evidence')
       await mkdir(evidenceDir, { recursive: true })
       extraDirs.push({ path: evidenceDir, writable: true })
-      // 1.80.0: the supervisor of the agent's permission prompts (Claude Code; Codex keeps its own approval policy).
-      if (cfg.supervise && cfg.executor === 'claude') {
+      // 1.80.0: the supervisor of the agent's permission prompts (1.117.0: Codex and OpenCode too, through the runner's gate).
+      if (cfg.supervise && cfg.executor !== 'fake') {
         // 1.81.0: the token saver pinned when the runner started (token-saver.ts), if its file is still the one it was.
         // 1.83.0: the org baseline may switch Yoda's token-saver hook off.
         saver = baseline?.hooks['token-saver'] === false ? null : saverForRun(tokenSaverFor(cfg), cfg, log)
@@ -1241,7 +1241,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
         // 1.82.0: Claude Code auto mode (the runner's `autoMode`, the project's `runnerAutoMode`): only with the runner's
         // own settings (the gate is their one hook), and only where the CLI takes it.
-        if (cfg.autoMode !== 'off' && pack.code.autoMode !== false) {
+        // (Claude Code's own mode: Codex and OpenCode have no auto mode; the gate decides every call as without it.)
+        if (cfg.executor === 'claude' && cfg.autoMode !== 'off' && pack.code.autoMode !== false) {
           autoMode = (cfg.agentSettings ?? 'isolated') !== 'isolated' ? { ok: false, why: 'the runner loads its user\'s own Claude Code settings (agentSettings)' } : claudeAutoModeSupport()
           if (!autoMode.ok) log(`run ${runId}: Claude Code auto mode not used: ${autoMode.why}`)
         }
@@ -1299,7 +1300,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER, socket: supervisor.socket, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })

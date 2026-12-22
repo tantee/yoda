@@ -9,7 +9,7 @@ import { isolatedSettingsArgs } from '../agent-settings.js'
 import { AUTO_GATE_MATCHER, PRE_TOOL_MATCHER, checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
-import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorInput, type ExecutorOptions } from './types.js'
 
 type ClaudeResult = ClaudeResultEvent & {
   /** The HTTP status of the API error that ended the session, when one did (Claude Code 2.1+). */
@@ -213,6 +213,38 @@ export const resetClaudeAutoModeSupport = () => {
   autoModeSupport = null
 }
 
+/**
+ * 1.117.0: the runner's rules for one run, as the Claude executor passes them (`--allowedTools`, `--disallowedTools`,
+ * `--permission-mode`). Codex and OpenCode get the same lists, enforced by the runner's gate (gate.ts, policy.ts).
+ * `isolated`: the agent runs with the runner's own settings (the baseline's folder is then read-only to it too).
+ */
+export function claudeRules(
+  cfg: Pick<RunnerConfig, 'permissionMode' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'infra'>>,
+  input: Pick<ExecutorInput, 'agent' | 'code' | 'extraDirs' | 'baseline'>,
+  isolated: boolean,
+): { allowed: string[]; disallowed: string[]; mode: string } {
+  const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
+  const preHook = input.code?.supervisor ? (input.code.supervisor.hook ?? saver?.hook ?? null) : null
+  const tools = input.agent
+    ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
+    : input.code
+      ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
+        { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...CODE_WEB_DENIALS, ...ENV_READ_DENIALS, ...(saver || preHook || input.code.autoMode ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode as string }
+      : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode as string }
+  // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
+  // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
+  const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
+  const baseline = input.baseline ?? null
+  const supervisor = input.code?.supervisor ?? null
+  return {
+    allowed: tools.allowed,
+    // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
+    // The baseline's cache is read-only to the agent (the files are 0400 too).
+    disallowed: [...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...RUNNER_SECRET_DENIALS(cfg as Pick<RunnerConfig, 'infra'>), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])])],
+    mode: tools.mode,
+  }
+}
+
 export function claudeExecutor(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'extraArgs' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'agentSettings'>>,
   opts: ExecutorOptions = {},
@@ -223,15 +255,6 @@ export function claudeExecutor(
       const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
       // 1.87.0: the supervisor's PreToolUse hook outside auto mode (masked .env reads, the token saver).
       const preHook = input.code?.supervisor ? (input.code.supervisor.hook ?? saver?.hook ?? null) : null
-      const tools = input.agent
-        ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
-        : input.code
-          ? // A code run (1.70.0, security review M1): its git commands, never on .git itself or outside the worktree.
-            { allowed: ((all) => (input.code!.supervisor ? supervisedAllow(all) : all))([...new Set([...cfg.allowedTools, ...input.code.allow])]), disallowed: [...codeDenials(cfg.disallowedTools, { push: !!input.code.gitBroker }), ...agentGitDenials('.'), ...CODE_GIT_DENIALS, ...CODE_WEB_DENIALS, ...ENV_READ_DENIALS, ...(saver || preHook || input.code.autoMode ? CLAUDE_CONFIG_DENIALS : [])], mode: cfg.permissionMode }
-          : { allowed: cfg.allowedTools, disallowed: cfg.disallowedTools, mode: cfg.permissionMode }
-      // A folder added read-only (an upstream checkout, a step's in/) is read-only for Claude too, not by the prompt
-      // alone (security review L4): file edits there are denied (an absolute path rule starts with //).
-      const readOnly = (input.extraDirs ?? []).filter((d) => !d.writable).flatMap((d) => readOnlyRules(d.path))
       // 1.80.0: the agent's own settings, not this machine's user's (their hooks, rules, plugins, CLAUDE.md).
       // 1.82.0: in auto mode the supervisor's gate is the one hook (it also puts allowed calls through the token saver).
       const auto = input.code?.supervisor && input.code.autoMode ? input.code.autoMode : null
@@ -241,6 +264,7 @@ export function claudeExecutor(
           : null
       const baseline = input.baseline ?? null
       const supervisor = input.code?.supervisor ?? null
+      const tools = claudeRules(cfg, input, !!isolated)
       const args = [
         '-p',
         '--output-format',
@@ -251,9 +275,7 @@ export function claudeExecutor(
         '--strict-mcp-config',
         ...(tools.allowed.length ? ['--allowedTools', ...tools.allowed] : []),
         '--disallowedTools',
-        // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
-        // The baseline's cache is read-only to the agent (the files are 0400 too).
-        ...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...RUNNER_SECRET_DENIALS(cfg as Pick<RunnerConfig, 'infra'>), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])]),
+        ...tools.disallowed,
         // A workflow step's in/ and out/ sit next to the worktree, never in it (nothing there is committed).
         ...(input.extraDirs ?? []).flatMap((d) => ['--add-dir', d.path]),
         '--permission-mode',

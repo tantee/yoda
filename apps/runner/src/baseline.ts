@@ -281,7 +281,8 @@ export async function prepareBaseline(
   fetchBody: BaselineFetcher,
   log: (line: string) => void,
 ): Promise<BaselineRun | null> {
-  if (!cfg.agentBaseline || cfg.executor !== 'claude' || (cfg.agentSettings ?? 'isolated') !== 'isolated' || !pack.baseline) return null
+  // 1.117.0: Codex and OpenCode always run with the runner's own settings; they get it mapped (executors/agent-home.ts).
+  if (!cfg.agentBaseline || cfg.executor === 'fake' || (cfg.executor === 'claude' && (cfg.agentSettings ?? 'isolated') !== 'isolated') || !pack.baseline) return null
   const root = baselineCacheRoot(cfg)
   try {
     const cached = checkCached(root, pack.baseline.revision)

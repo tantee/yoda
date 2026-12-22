@@ -148,6 +148,21 @@ describe('yoda-runner take', () => {
     expect(JSON.parse(out)).toEqual({ Authorization: `Bearer ${TOKEN}` })
   })
 
+  it('1.117.0: launches OpenCode with the yoda MCP server in its inline config, the token only in its environment', async () => {
+    const { clone } = makeOrigin(root.dir)
+    const core = fakeCore({})
+    let seen: { cmd: string; args: string[]; env?: NodeJS.ProcessEnv } | null = null
+    const code = await runHandoffCommand(['take', 'abcd-2345', '--url', CORE, '--agent', 'opencode', '--clone', `his/ward=${clone}`], io(core.fetch, root.dir, { interactive: async (cmd, args, o) => ((seen = { cmd, args, env: o.env }), 0) }))
+    expect(code).toBe(0)
+    expect(seen!.cmd).toBe('opencode')
+    expect(seen!.args[0]).toBe('--prompt')
+    expect(seen!.env?.YODA_HANDOFF_TOKEN).toBe(TOKEN)
+    const config = JSON.parse(String(seen!.env?.OPENCODE_CONFIG_CONTENT))
+    expect(config.mcp.yoda).toEqual({ type: 'remote', url: `${CORE}/mcp`, headers: { Authorization: 'Bearer {env:YODA_HANDOFF_TOKEN}' }, enabled: true, oauth: false })
+    expect(seen!.env?.OPENCODE_CONFIG_CONTENT).not.toContain(TOKEN)
+    expect(err).toContain('OpenCode gets this task')
+  })
+
   it('says what to do with a wrong code, and refuses bundle files outside the folder', async () => {
     const { clone } = makeOrigin(root.dir)
     const bad = fakeCore({})

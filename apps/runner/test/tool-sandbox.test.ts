@@ -130,10 +130,11 @@ describe('1.99.1 (re-review of PR #194)', () => {
     }
   })
 
-  it('N3: sandboxed tags are not reported by a Codex runner or one with the user\'s own settings', () => {
+  it('N3: sandboxed tags are not reported by a runner with the user\'s own settings (1.117.0: Codex and OpenCode go through the runner\'s gate)', () => {
     const agentTools = { python: ['sandbox'], browser: [], 'db-readonly': ['Bash(psql:*)'] }
     expect(advertisedTools({ agentTools })).toEqual(['python', 'browser', 'db-readonly'])
-    expect(advertisedTools({ executor: 'codex', agentTools })).toEqual(['browser', 'db-readonly'])
+    expect(advertisedTools({ executor: 'codex', agentTools })).toEqual(['python', 'browser', 'db-readonly'])
+    expect(advertisedTools({ executor: 'opencode', agentTools })).toEqual(['python', 'browser', 'db-readonly'])
     expect(advertisedTools({ agentSettings: 'user', agentTools })).toEqual(['browser', 'db-readonly'])
   })
 

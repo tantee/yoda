@@ -206,9 +206,53 @@ export function codexStream(emit: SessionListener = () => undefined) {
         case 'web_search':
           emit({ kind: 'tool_call', tool: 'web_search', text: str(it.query) })
           break
+        // 1.117.0 (codex-cli 0.179): a call that did not run (the runner's gate refused it, or no such tool).
+        case 'tool_call':
+          emit({ kind: 'tool_result', tool: it.tool ?? 'tool', ok: false, text: 'not run' })
+          break
         case 'error':
           emit({ kind: 'error', text: it.message ?? 'error' })
           break
+      }
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// OpenCode: `opencode run --format json` (step_start / text / tool_use / step_finish / error)
+
+type OpencodePart = { type?: string; text?: string; tool?: string; reason?: string; state?: { status?: string; input?: unknown; output?: string; error?: string } }
+
+/** OpenCode's tool names as the task page shows them (Claude Code's where they are the same tool). */
+const OPENCODE_TOOL_NAMES: Record<string, string> = { bash: 'Bash', read: 'Read', write: 'Write', edit: 'Edit', multiedit: 'MultiEdit', glob: 'Glob', grep: 'Grep', list: 'LS', webfetch: 'WebFetch', todowrite: 'TodoWrite', task: 'Task', skill: 'Skill' }
+const OPENCODE_ARG_NAMES: Record<string, string> = { filePath: 'file_path', include: 'glob' }
+
+/** Reads `opencode run --format json` events: the agent's text, each tool call with its result, errors. */
+export function opencodeStream(emit: SessionListener = () => undefined) {
+  return {
+    line(raw: string): void {
+      const s = raw.trim()
+      if (!s.startsWith('{')) return
+      let e: { type?: string; part?: OpencodePart; error?: { name?: string; data?: { message?: string } } }
+      try {
+        e = JSON.parse(s)
+      } catch {
+        return
+      }
+      if (!e || typeof e !== 'object') return
+      if (e.type === 'error') {
+        emit({ kind: 'error', text: e.error?.data?.message ?? e.error?.name ?? 'error' })
+        return
+      }
+      const p = e.part
+      if (!p) return
+      if (e.type === 'text' && p.text?.trim()) emit({ kind: 'text', text: p.text })
+      else if (e.type === 'tool_use' && p.tool) {
+        const tool = OPENCODE_TOOL_NAMES[p.tool] ?? (p.tool.startsWith('yoda_') ? `mcp__yoda__${p.tool.slice(5)}` : p.tool)
+        const input = p.state?.input && typeof p.state.input === 'object' ? Object.fromEntries(Object.entries(p.state.input as Record<string, unknown>).map(([k, v]) => [OPENCODE_ARG_NAMES[k] ?? k, v])) : p.state?.input
+        emit({ kind: 'tool_call', tool, text: summarizeArgs(tool, input) })
+        const ok = p.state?.status === 'completed'
+        emit({ kind: 'tool_result', tool, ok, text: summarizeResult(tool, ok ? (p.state?.output ?? '') : (p.state?.error ?? p.state?.status ?? ''), ok) })
       }
     },
   }

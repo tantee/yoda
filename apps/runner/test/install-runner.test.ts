@@ -107,6 +107,11 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
     expect(check.out).toContain('Node.js: found 20.11.1, needs 22 or later')
     expect(check.out).toContain('- git: not found')
     expect(check.out).toContain('- claude: not found')
+    // 1.117.0: Codex and OpenCode are agents of their own too.
+    for (const agent of ['codex', 'opencode']) {
+      const c = await run(['--check', '--executor', agent, '--base-url', base(release(`check-${agent}`)), '--version', VERSION], sb.env)
+      expect(c.out).toContain(`- ${agent}: not found`)
+    }
     const r = await run(['--base-url', base(release('check2')), '--version', VERSION], sb.env)
     expect(r.code).toBe(1)
     expect(r.out).toMatch(/There is no terminal to ask on, .* --yes/)

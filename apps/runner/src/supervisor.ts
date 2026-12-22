@@ -2565,6 +2565,8 @@ export type Supervisor = {
   /** The stdio MCP server entry for Claude Code's MCP config. */
   server: { type: 'stdio'; command: string; args: string[] }
   tool: string
+  /** 1.117.0: the socket itself: the gate of Codex and OpenCode asks it directly (executors/gate.ts). */
+  socket: string
   /** The runner policy's own decisions (allow / deny), for the run's report. */
   local: DecisionTally
   /** 1.81.0: how many allowed calls went through the token saver. */
@@ -2827,6 +2829,7 @@ export async function startSupervisor(
   return {
     server: { type: 'stdio', command: process.execPath, args: [program, socket] },
     tool: SUPERVISOR_TOOL,
+    socket,
     local,
     rewritten: () => rewritten,
     answer,

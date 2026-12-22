@@ -173,22 +173,25 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
 
   // 3. The executor (shared by all instances).
   if (file.executor === undefined || !existing) {
-    const found = (['claude', 'codex'] as const).filter((c) => has(c))
+    const found = (['claude', 'codex', 'opencode'] as const).filter((c) => has(c))
     const current = typeof file.executor === 'string' ? file.executor : (found[0] ?? 'claude')
     let executor = current
     if (file.executor === undefined) {
       for (;;) {
-        executor = (await p.ask(`Coding agent: claude (Claude Code) or codex (experimental)${found.length ? `; found: ${found.join(', ')}` : ''}`, current)).toLowerCase()
-        if (executor === 'claude' || executor === 'codex') break
-        say('yoda-runner: answer claude or codex')
+        executor = (await p.ask(`Coding agent: claude (Claude Code), codex (Codex) or opencode (OpenCode)${found.length ? `; found: ${found.join(', ')}` : ''}`, current)).toLowerCase()
+        if (executor === 'claude' || executor === 'codex' || executor === 'opencode') break
+        say('yoda-runner: answer claude, codex or opencode')
         if (!p.interactive) return 1
       }
       file.executor = executor
-      if (executor === 'codex') say('yoda-runner: codex is experimental: `start` runs it only with "allowExperimentalCodex": true in the config')
     }
-    if (!has(executor === 'codex' ? 'codex' : 'claude')) {
+    if (!has(executor === 'fake' ? 'claude' : executor)) {
       say(`yoda-runner: warning: the ${executor} CLI is not on PATH; install it (install-runner.sh does) and sign in before working tasks`)
     }
+    // 1.117.0: Codex runs with a home of the runner's own (never ~/.codex: its hooks and config would run too), so it
+    // signs in there; OpenCode keeps its own sign-in (or a provider key in the service's environment).
+    if (executor === 'codex') say(`yoda-runner: sign Codex in for the runner with: CODEX_HOME=${typeof file.codexHome === 'string' ? file.codexHome : '~/.config/yoda-runner/codex-home'} codex login`)
+    if (executor === 'opencode') say('yoda-runner: sign OpenCode in with `opencode auth login` (or give the service a provider key such as ANTHROPIC_API_KEY)')
   }
 
   // 4. Repos: pick from the repos of the projects this runner may work.

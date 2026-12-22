@@ -1,3 +1,4 @@
+import { codexHomeOf, codexHomeProblem } from './executors/codex.js'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -40,15 +41,19 @@ const defaultRun = (cmd: string, args: string[], opts: RunOpts = {}): RunResult 
 
 const firstLine = (s: string) => scrub(s.trim().split('\n')[0] ?? '').slice(0, 200)
 
+/** How to install each coding agent's CLI (install-runner.sh does it too). */
+export const AGENT_INSTALL: Record<'claude' | 'codex' | 'opencode', string> = {
+  claude: 'npm install -g @anthropic-ai/claude-code (or install-runner.sh)',
+  codex: 'npm install -g @openai/codex (or install-runner.sh --executor codex)',
+  opencode: 'npm install -g opencode-ai (or install-runner.sh --executor opencode)',
+}
+
 /** The executor CLI, and whether it is signed in (as far as can be told without starting a task). */
 function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNullable<DoctorDeps['run']>): Check[] {
   if (cfg.executor === 'fake') return [{ level: 'warn', what: 'executor', detail: 'fake (tests only): no agent runs' }]
   const cli = cfg.executor
   const v = run(cli, ['--version'])
-  if (v.status !== 0) {
-    const how = cli === 'claude' ? 'npm install -g @anthropic-ai/claude-code (or install-runner.sh)' : 'npm install -g @openai/codex'
-    return [{ level: 'fail', what: `${cli} CLI`, detail: `not found or not runnable: ${how}` }]
-  }
+  if (v.status !== 0) return [{ level: 'fail', what: `${cli} CLI`, detail: `not found or not runnable: ${AGENT_INSTALL[cli]}` }]
   const out: Check[] = [{ level: 'ok', what: `${cli} CLI`, detail: firstLine(v.stdout) || 'installed' }]
   if (cli === 'claude') {
     if (env.ANTHROPIC_API_KEY || env.CLAUDE_CODE_OAUTH_TOKEN) {
@@ -61,19 +66,37 @@ function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNulla
           : { level: 'warn', what: 'claude login', detail: 'could not confirm a sign-in: run `claude` once and /login (or set ANTHROPIC_API_KEY for the service)' },
       )
     }
-  } else {
+  } else if (cli === 'codex') {
+    // 1.117.0: the runner's own Codex home (never ~/.codex: Codex runs a home's hooks.json whatever else it is told).
+    const home = codexHomeOf(cfg)
+    const problem = codexHomeProblem(home)
+    if (problem) out.push({ level: 'fail', what: 'codex home', detail: problem })
+    else out.push({ level: 'ok', what: 'codex home', detail: home })
     if (env.OPENAI_API_KEY || env.CODEX_API_KEY) {
       out.push({ level: 'ok', what: 'codex login', detail: 'an API key is set' })
     } else {
-      const s = run('codex', ['login', 'status'])
+      const s = run('codex', ['login', 'status'], { env: { ...env, CODEX_HOME: home } })
       out.push(
         s.status === 0
           ? { level: 'ok', what: 'codex login', detail: firstLine(s.stdout || s.stderr) || 'signed in' }
-          : { level: 'warn', what: 'codex login', detail: 'not signed in: run `codex login`' },
+          : { level: 'warn', what: 'codex login', detail: `not signed in to the runner's Codex home: run \`CODEX_HOME=${home} codex login\` (or set OPENAI_API_KEY for the service)` },
       )
     }
-    if (!cfg.allowExperimentalCodex) out.push({ level: 'warn', what: 'codex', detail: 'experimental: `start` (the service) refuses it unless "allowExperimentalCodex": true' })
+  } else {
+    // OpenCode keeps its providers' credentials in its data folder (`opencode auth login`) or reads their variables.
+    const s = run('opencode', ['auth', 'list'])
+    // (`opencode auth list` ends with "N credentials"; 1.2.26.)
+    const signedIn = s.status === 0 && /\b[1-9]\d* credentials?\b/i.test(`${s.stdout}${s.stderr}`.replace(/\x1b\[[0-9;]*m/g, ''))
+    const key = Object.keys(env).find((k) => /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI)_API_KEY$/.test(k))
+    out.push(
+      key
+        ? { level: 'ok', what: 'opencode login', detail: `${key} is set` }
+        : signedIn
+          ? { level: 'ok', what: 'opencode login', detail: 'a provider is signed in (opencode auth list)' }
+          : { level: 'warn', what: 'opencode login', detail: 'could not confirm a provider: run `opencode auth login` as the runner\'s user (or set the provider\'s API key for the service)' },
+    )
   }
+  if (cli !== 'claude' && (cfg.agentSettings ?? 'isolated') === 'user') out.push({ level: 'warn', what: 'agentSettings', detail: `"user" is Claude Code's: ${cli} always runs with the runner's own settings` })
   return out
 }
 
@@ -158,7 +181,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
     const problem = cfg.agentBaseline ? cacheRootProblem(root, cfg.workRoot, tmpdir()) : null
     const what = resolved.instances.length > 1 ? `[${cfg.name}] agentBaseline` : 'agentBaseline'
     if (!cfg.agentBaseline) out.push({ level: 'ok', what, detail: 'off' })
-    else if (cfg.executor !== 'claude' || (cfg.agentSettings ?? 'isolated') !== 'isolated') out.push({ level: 'warn', what, detail: 'not used: it needs the claude executor with agentSettings "isolated"' })
+    else if (cfg.executor === 'fake' || (cfg.executor === 'claude' && (cfg.agentSettings ?? 'isolated') !== 'isolated')) out.push({ level: 'warn', what, detail: 'not used: Claude Code needs agentSettings "isolated" (codex and opencode always use it)' })
     else out.push({ level: problem ? 'fail' : 'ok', what, detail: problem ?? `on (cache ${root}); allowSetupScan ${cfg.allowSetupScan ? 'on' : 'off'}` })
   }
 

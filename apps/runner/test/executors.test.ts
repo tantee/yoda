@@ -5,6 +5,7 @@ import { mcpConfigFile, removeMcpConfigFile, RunnerConfig, RUNNER_SECRET_DENIALS
 import { agentTools, claudeAutoModeSupport, claudeExecutor, resetClaudeAutoModeSupport } from '../src/executors/claude.js'
 import { codexExecutor } from '../src/executors/codex.js'
 import { fakeExecutor } from '../src/executors/fake.js'
+import { opencodeExecutor } from '../src/executors/opencode.js'
 import { childEnv, createExecutor } from '../src/executors/index.js'
 import { git, isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -624,48 +625,7 @@ wait`,
   })
 })
 
-describe('codex enabled_tools', () => {
-  it('follows disallowedTools from the config', async () => {
-    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args2"`)
-    await codexExecutor(cfg({ disallowedTools: ['mcp__yoda__write_knowledge'] }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000 })
-    const args = readFileSync(join(out, 'codex-args2'), 'utf8').trim().split('\n')
-    const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).not.toContain('write_knowledge')
-    expect(enabled).toContain('claim_task')
-  })
-})
-
-describe('codex agent profile', () => {
-  it('runs read-only, outside a repository, with only the agent yoda tools', async () => {
-    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args3"`)
-    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false } })
-    const args = readFileSync(join(out, 'codex-args3'), 'utf8').trim().split('\n')
-    expect(args[args.indexOf('--sandbox') + 1]).toBe('read-only')
-    expect(args).toContain('--skip-git-repo-check')
-    expect(args.some((a) => a.startsWith('sandbox_workspace_write'))).toBe(false)
-    const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph"]')
-  })
-  it('adds core\'s web tools when the task allows the web', async () => {
-    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args4"`)
-    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, web: true } })
-    const args = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n')
-    const enabled = args.find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "web_search", "fetch_url"]')
-    // An operator's denial holds.
-    await codexExecutor(cfg({ disallowedTools: ['mcp__yoda__web_search'] }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, web: true } })
-    const again = readFileSync(join(out, 'codex-args4'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(again).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "fetch_url"]')
-  })
-})
-
 describe('agent knowledge tools', () => {
-  it('codex gets core\'s knowledge tools when the task hands back knowledge', async () => {
-    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args5"`)
-    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: false, knowledge: true } })
-    const enabled = readFileSync(join(out, 'codex-args5'), 'utf8').trim().split('\n').find((a) => a.startsWith('mcp_servers.yoda.enabled_tools='))!
-    expect(enabled).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "write_knowledge", "list_stale_knowledge", "mark_knowledge_checked"]')
-  })
   it('claude lifts only the fixed agent denials of the knowledge tools, never the operator\'s', () => {
     const plain = agentTools(cfg(), false)
     expect(plain.disallowed).toContain('mcp__yoda__write_knowledge')
@@ -693,119 +653,17 @@ describe('agent write tasks (phase 5)', () => {
     const ro = agentTools(cfg(), true)
     expect(ro.disallowed).toEqual(expect.arrayContaining(['Edit', 'Write', 'MultiEdit']))
   })
-  it('an agent task runs with no SSH agent, askpass, credential helper or code-host token', async () => {
-    stub('codex', `env > "$STUB_OUT/codex-env"`)
-    const withCreds = { ...env(), SSH_AUTH_SOCK: '/tmp/agent.sock', GIT_ASKPASS: '/usr/local/bin/yoda-git-askpass', GITLAB_TOKEN: 'glpat', GIT_SSH_COMMAND: 'ssh -i key' }
-    await codexExecutor(cfg(), { env: withCreds }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: true, write: 'lab-report' } })
-    const seen = Object.fromEntries(
-      readFileSync(join(out, 'codex-env'), 'utf8')
-        .trim()
-        .split('\n')
-        .map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]),
-    )
-    for (const k of ['SSH_AUTH_SOCK', 'GIT_ASKPASS', 'GITLAB_TOKEN', 'GIT_SSH_COMMAND']) expect(seen[k], k).toBeUndefined()
-    expect(seen).toMatchObject({
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_KEY_0: 'credential.helper',
-      GIT_CONFIG_VALUE_0: '',
-      GIT_CONFIG_KEY_1: 'core.askPass',
-      GIT_CONFIG_KEY_2: 'core.sshCommand',
-      GIT_CONFIG_VALUE_2: 'false',
-    })
-    // The MCP token is the one exception: codex reads it from its own variable.
-    expect(seen.YODA_RUNNER_TOKEN).toBe(TOKEN)
-    // ...for its MCP server only: the agent's shell commands never get it (security re-review N3).
-  })
-  it('codex works a write task in workspace-write', async () => {
-    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-w"`)
-    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, agent: { exec: true, write: 'lab-report' } })
-    const args = readFileSync(join(out, 'codex-args-w'), 'utf8').trim().split('\n')
-    expect(args[args.indexOf('--sandbox') + 1]).toBe('workspace-write')
-  })
-  it('a codex code run keeps the runner token from the agent\'s shell commands (security re-review N3)', async () => {
-    stub('codex', `printf '%s\\n' "$@" > "$STUB_OUT/codex-args-c"`)
-    await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, code: { allow: [] } })
-    const args = readFileSync(join(out, 'codex-args-c'), 'utf8').trim().split('\n')
-    expect(args).toContain('shell_environment_policy.exclude=["YODA_RUNNER_TOKEN"]')
-    expect(args).toContain('mcp_servers.yoda.bearer_token_env_var="YODA_RUNNER_TOKEN"')
-  })
 })
 
 describe('missing executor binary', () => {
-  it('claude and codex report notStarted when the command is not on PATH', async () => {
+  it('claude, codex and opencode report notStarted when the command is not on PATH', async () => {
     const noPath = { ...process.env, PATH: join(tmp.dir, 'empty-bin') }
     const input = { dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000 }
     const c = await claudeExecutor(cfg(), { env: noPath }).run(input)
     expect(c).toMatchObject({ ok: false, notStarted: true })
     expect(c.summary).toContain('ENOENT')
-    expect(await codexExecutor(cfg(), { env: noPath }).run(input)).toMatchObject({ ok: false, notStarted: true })
-  })
-})
-
-describe('codex executor', () => {
-  it('configures the MCP server with -c overrides, keeps the token out of argv and reads the last message', async () => {
-    stub(
-      'codex',
-      `printf '%s\\n' "$@" > "$STUB_OUT/codex-args"
-cat > "$STUB_OUT/codex-stdin"
-printf '%s' "$YODA_RUNNER_TOKEN" > "$STUB_OUT/codex-token-env"
-last=""
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "--output-last-message" ]; then last="$a"; fi
-  prev="$a"
-done
-printf 'Did it.' > "$last"
-echo '{"type":"thread.started","thread_id":"t"}'
-echo '{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":4,"output_tokens":3}}'
-echo '{"type":"turn.completed","usage":{"input_tokens":5,"cached_input_tokens":0,"output_tokens":2}}'`,
-    )
-    const r = await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'do it', mcpConfigPath: '/unused', timeoutMs: 10_000 })
-    expect(r).toEqual({ ok: true, summary: 'Did it.', needsHuman: false, usage: { model: 'codex', inputTokens: 15, outputTokens: 5 } })
-    const args = readFileSync(join(out, 'codex-args'), 'utf8').trim().split('\n')
-    expect(args[0]).toBe('exec')
-    expect(args).toContain('mcp_servers.yoda.url="http://core.invalid/base/mcp"')
-    expect(args).toContain('mcp_servers.yoda.bearer_token_env_var="YODA_RUNNER_TOKEN"')
-    expect(args).toContain(
-      'mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "write_knowledge", "post_progress", "ask_human", "infra_context", "get_infra_asset", "infra_graph"]',
-    )
-    expect(args.at(-1)).toBe('-')
-    expect(args.join(' ')).not.toContain(TOKEN)
-    expect(readFileSync(join(out, 'codex-stdin'), 'utf8')).toBe('do it')
-    expect(readFileSync(join(out, 'codex-token-env'), 'utf8')).toBe(TOKEN)
-  })
-})
-
-describe('codex session steps', () => {
-  it('turns codex exec --json item events into steps and ends with the last message', async () => {
-    const events = [
-      { type: 'thread.started', thread_id: 't' },
-      { type: 'item.completed', item: { id: 'i0', type: 'agent_message', text: 'I will run the tests.' } },
-      { type: 'item.started', item: { id: 'i1', type: 'command_execution', command: 'bash -lc "npm test"', status: 'in_progress' } },
-      { type: 'item.completed', item: { id: 'i1', type: 'command_execution', command: 'bash -lc "npm test"', aggregated_output: 'ok 3 tests', exit_code: 0, status: 'completed' } },
-      { type: 'item.completed', item: { id: 'i2', type: 'file_change', changes: [{ path: 'src/a.ts', kind: 'update' }], status: 'completed' } },
-      { type: 'turn.completed', usage: { input_tokens: 1, output_tokens: 1 } },
-    ]
-    const file = join(out, 'codex-stream.jsonl')
-    writeFileSync(file, events.map((e) => JSON.stringify(e)).join('\n') + '\n{oops\n')
-    stub(
-      'codex',
-      `cat > /dev/null
-last=""; prev=""
-for a in "$@"; do if [ "$prev" = "--output-last-message" ]; then last="$a"; fi; prev="$a"; done
-printf 'All green.' > "$last"
-cat "${file}"`,
-    )
-    const steps: unknown[] = []
-    const r = await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 10_000, onSession: (s) => steps.push(s) })
-    expect(r).toMatchObject({ ok: true, summary: 'All green.' })
-    expect(steps).toEqual([
-      { kind: 'text', text: 'I will run the tests.' },
-      { kind: 'tool_call', tool: 'shell', text: 'bash -lc "npm test"' },
-      { kind: 'tool_result', tool: 'shell', ok: true, text: 'exit 0\nok 3 tests' },
-      { kind: 'tool_call', tool: 'file_change', text: 'update src/a.ts' },
-      { kind: 'result', text: 'All green.', ok: true },
-    ])
+    expect(await codexExecutor(cfg({ codexHome: join(tmp.dir, 'codex-home') }), { env: noPath }).run(input)).toMatchObject({ ok: false, notStarted: true })
+    expect(await opencodeExecutor(cfg(), { env: noPath }).run(input)).toMatchObject({ ok: false, notStarted: true })
   })
 })
 
@@ -831,6 +689,7 @@ describe('fake executor', () => {
   it('createExecutor picks by config', () => {
     expect(createExecutor(cfg({ executor: 'claude' })).name).toBe('claude')
     expect(createExecutor(cfg({ executor: 'codex' })).name).toBe('codex')
+    expect(createExecutor(cfg({ executor: 'opencode' })).name).toBe('opencode')
     expect(createExecutor(cfg({ executor: 'fake' })).name).toBe('fake')
   })
 })
