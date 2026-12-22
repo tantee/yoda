@@ -1,6 +1,6 @@
 {
   "name": "@yoda/artifact-templates",
-  "version": "1.116.1",
+  "version": "1.117.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

@@ -19,7 +19,7 @@ const agent = ref<AgentKind>('claude-code')
 const issued = ref<HandoffIssued | null>(null)
 const copied = ref(false)
 
-const AGENTS: AgentKind[] = ['claude-code', 'codex', 'cursor', 'orca', 'other']
+const AGENTS: AgentKind[] = ['claude-code', 'codex', 'opencode', 'cursor', 'orca', 'other']
 const th = computed(() => locale.value === 'th')
 const isCode = computed(() => view.value?.expected.kind === 'code')
 const live = computed(() => !!view.value?.handoff && ['issued', 'open'].includes(view.value.handoff.state))

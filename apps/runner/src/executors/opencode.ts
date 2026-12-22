@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { RunUsage } from '@yoda/shared'
@@ -9,7 +9,7 @@ import { opencodeStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
 import { checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
-import { copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
+import { agentRunDir, copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
 import { claudeRules, networkFailure } from './claude.js'
 import { OPENCODE_PLUGIN_SOURCE, startGate, supervisorClient } from './gate.js'
 import { modelFromArgs } from './codex.js'
@@ -140,8 +140,7 @@ export function opencodeExecutor(
         resumeId = await loadAgentSession(cfg.workRoot, 'opencode', input.session.id)
         if (!resumeId) return { ok: false, summary: `opencode has no session ${input.session.id} to resume`, needsHuman: false, sessionLost: true }
       }
-      const tmp = await mkdtemp(join(tmpdir(), 'yoda-runner-opencode-'))
-      await chmod(tmp, 0o700)
+      const tmp = await agentRunDir(cfg.workRoot, 'opencode')
       const source = opts.env ?? process.env
       const realHome = source.HOME || homedir()
       let gate: Awaited<ReturnType<typeof startGate>> | null = null
@@ -168,7 +167,7 @@ export function opencodeExecutor(
         })
         const base = input.agent || input.code ? agentEnv(source, 'opencode') : childEnv(source)
         const providerVars = Object.keys(base).filter((k) => /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI|TOGETHER|FIREWORKS|CEREBRAS|AZURE|GITHUB_COPILOT|AWS)_/.test(k))
-        const plugin = join(gate.dir, 'yoda-gate.mjs')
+        const plugin = join(tmp, 'yoda-gate.mjs')
         await writeFile(plugin, OPENCODE_PLUGIN_SOURCE(gate.socket, [TOKEN_ENV, ...providerVars]), { mode: 0o400 })
         const user = userOpencodeConfig(source)
         await writeFile(join(cfgDir, 'opencode.json'), JSON.stringify(opencodeConfig(user, { mcpUrl: mcpUrl(cfg), plugin: pathToFileURL(plugin).href, instructions: baseline?.instructionsFile ?? null }), null, 2), { mode: 0o600 })

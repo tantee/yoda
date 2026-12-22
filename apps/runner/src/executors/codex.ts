@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { RunUsage } from '@yoda/shared'
 import { AGENT_YODA_TOOLS, YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
@@ -9,7 +9,7 @@ import { codexStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
 import { checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
-import { copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
+import { agentRunDir, copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
 import { claudeRules, networkFailure } from './claude.js'
 import { CODEX_HOOK_SOURCE, startGate, supervisorClient } from './gate.js'
 import { runProcess } from './process.js'
@@ -116,8 +116,7 @@ export function codexExecutor(
         resumeId = await loadAgentSession(cfg.workRoot, 'codex', input.session.id)
         if (!resumeId) return { ok: false, summary: `codex has no session ${input.session.id} to resume`, needsHuman: false, sessionLost: true }
       }
-      const tmp = await mkdtemp(join(tmpdir(), 'yoda-runner-codex-'))
-      await chmod(tmp, 0o700)
+      const tmp = await agentRunDir(cfg.workRoot, 'codex')
       const lastMessage = join(tmp, 'last-message.txt')
       const realHome = (opts.env ?? process.env).HOME || homedir()
       let gate: Awaited<ReturnType<typeof startGate>> | null = null
@@ -146,7 +145,9 @@ export function codexExecutor(
           toolGate: input.agent?.gate ?? null,
           mcpTools: YODA_TOOLS,
         })
-        const hookFile = join(gate.dir, 'codex-hook.mjs')
+        // The hook in the run's own folder (beside the work root: Codex's sandbox cannot write there); the gate's
+        // socket may stay in the temp folder, as the sandbox lets no command bind a socket in its place.
+        const hookFile = join(tmp, 'codex-hook.mjs')
         await writeFile(hookFile, CODEX_HOOK_SOURCE, { mode: 0o400 })
         const hookCmd = `${shWord(process.execPath)} ${shWord(hookFile)} ${shWord(gate.socket)}`
         const hookTimeout = Math.ceil(input.timeoutMs / 1000) + 60

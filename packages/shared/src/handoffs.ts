@@ -38,7 +38,7 @@ export const OutsideMarkInput = z.object({
 export type OutsideMarkInput = z.infer<typeof OutsideMarkInput>
 
 /** The agents a developer may name (D5). Stated by the developer; shown on the task page. */
-export const AGENT_KINDS = ['claude-code', 'codex', 'cursor', 'orca', 'other'] as const
+export const AGENT_KINDS = ['claude-code', 'codex', 'opencode', 'cursor', 'orca', 'other'] as const
 export const AgentKind = z.enum(AGENT_KINDS)
 export type AgentKind = z.infer<typeof AgentKind>
 

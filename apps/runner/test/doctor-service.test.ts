@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Fetch } from '../src/api.js'
@@ -51,6 +51,36 @@ describe('doctor', () => {
     expect(text).toContain('[a] token: https://a.example.invalid/api: runner "laptop"')
     expect(text).toContain('[a] clock: within 2 s of core')
     expect(text).not.toContain(TOKEN)
+  })
+
+  it('1.117.0: checks Codex in the runner\'s own Codex home, and OpenCode\'s sign-in, with no experimental warning', async () => {
+    const codexHome = join(tmp.dir, 'codex-home')
+    const path = join(tmp.dir, 'config.json')
+    const inst = [{ name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' } } }]
+    writeFileSync(path, JSON.stringify({ version: 2, executor: 'codex', codexHome, instances: inst }))
+    const seen: { args: string[]; env?: NodeJS.ProcessEnv }[] = []
+    const run = (cmd: string, args: string[], o?: { env?: NodeJS.ProcessEnv }): RunResult => {
+      seen.push({ args: [cmd, ...args], env: o?.env })
+      if (cmd === 'opencode' && args[0] === 'auth') return { status: 0, stdout: '\u001b[0m└  1 credentials\n', stderr: '' }
+      return { status: 0, stdout: 'ok\n', stderr: '' }
+    }
+    let checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: path }, fetch: infoFetch(0), run, gitConfig: noConfig })
+    expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
+    expect(checks.find((c) => c.what === 'codex home')?.detail).toBe(codexHome)
+    expect(seen.find((x) => x.args.join(' ') === 'codex login status')?.env?.CODEX_HOME).toBe(codexHome)
+    // Settings of the user's in that home fail the check (Codex would run its hooks.json).
+    mkdirSync(codexHome, { recursive: true })
+    writeFileSync(join(codexHome, 'hooks.json'), '{}')
+    checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: path }, fetch: infoFetch(0), run, gitConfig: noConfig })
+    expect(checks.find((c) => c.what === 'codex home')).toMatchObject({ level: 'fail', detail: expect.stringContaining('hooks.json') })
+
+    writeFileSync(path, JSON.stringify({ version: 2, executor: 'opencode', instances: inst }))
+    checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: path }, fetch: infoFetch(0), run, gitConfig: noConfig })
+    expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
+    expect(checks.find((c) => c.what === 'opencode login')?.detail).toContain('signed in')
+    const none = (cmd: string, args: string[]): RunResult => (cmd === 'opencode' && args[0] === 'auth' ? { status: 0, stdout: '0 credentials\n', stderr: '' } : { status: 0, stdout: 'ok\n', stderr: '' })
+    checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: path }, fetch: infoFetch(0), run: none, gitConfig: noConfig })
+    expect(checks.find((c) => c.what === 'opencode login')?.level).toBe('warn')
   })
 
   it('fails a rejected token, clock skew, unreachable repos and a missing CLI; warns about an unlinked repo', async () => {

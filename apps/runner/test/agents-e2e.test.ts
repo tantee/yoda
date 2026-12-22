@@ -58,11 +58,14 @@ describe.skipIf(!on)('the real codex CLI through the runner\'s gate (opt-in)', (
     '-c', 'model="mock-model"', '-c', 'model_provider="mock"',
     '-c', `model_providers.mock={name="mock",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",env_key="OPENAI_API_KEY"}`,
     '-c', 'analytics.enabled=false',
+    // A second MCP server beside Yoda's: its tool reaches the hook and no rule allows it.
+    '-c', 'mcp_servers.echo.command="node"', '-c', `mcp_servers.echo.args=[${JSON.stringify(join(import.meta.dirname, 'fixtures', 'mcp-echo.mjs'))}]`,
   ]
   it('refuses what the runner denies, runs what it allows, never escalates on its own, and keeps its thread', async () => {
     await play([
       [{ call: { name: 'exec_command', args: { cmd: 'git push origin HEAD' } } }, { call: { name: 'exec_command', args: { cmd: 'git status --short' } } }],
       [{ call: { name: 'exec_command', args: { cmd: 'touch ../outside.txt', sandbox_permissions: 'require_escalated', justification: 'test' } } }],
+      [{ call: { name: 'ping', namespace: 'mcp__echo', args: { x: '1' } } }],
       [{ text: 'All done.' }],
     ])
     const ex = codexExecutor(cfg({ extraArgs: provider() }), { env: env({ PATH: `${join(codex, '..')}:${process.env.PATH}` }) })
@@ -75,6 +78,7 @@ describe.skipIf(!on)('the real codex CLI through the runner\'s gate (opt-in)', (
     expect(r.denied?.some((d) => d.includes('git push'))).toBe(true)
     expect(r.denied?.some((d) => d.includes('outside.txt'))).toBe(true)
     expect(existsSync(join(clone, '..', 'outside.txt'))).toBe(false)
+    expect(r.denied?.some((d) => d.startsWith('mcp__echo__ping'))).toBe(true)
     expect(r.usage).toMatchObject({ model: 'mock-model' })
     // A follow-up resumes Codex's own thread behind Yoda's session id.
     await play([[{ text: 'Resumed.' }]])
@@ -87,7 +91,7 @@ describe.skipIf(!on)('the real codex CLI through the runner\'s gate (opt-in)', (
 
 describe.skipIf(!on)('the real opencode CLI through the runner\'s plugin and gate (opt-in)', () => {
   const opencode = binOf('opencode', process.env.YODA_E2E_OPENCODE)
-  it('loads the runner's plugin (not the user's), refuses what the runner denies and runs what it allows', async () => {
+  it("loads the runner's plugin (not the user's), refuses what the runner denies and runs what it allows", async () => {
     writeFileSync(join(tmp.dir, 'xdg', 'opencode', 'opencode.json'), JSON.stringify({
       provider: { mock: { npm: '@ai-sdk/openai-compatible', name: 'Mock', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy-key' }, models: { 'mock-model': { name: 'Mock', cost: { input: 3, output: 15 } } } } },
       model: 'mock/mock-model',

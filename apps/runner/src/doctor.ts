@@ -1,3 +1,4 @@
+import { runsRoot } from './executors/agent-home.js'
 import { codexHomeOf, codexHomeProblem } from './executors/codex.js'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -72,6 +73,11 @@ function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNulla
     const problem = codexHomeProblem(home)
     if (problem) out.push({ level: 'fail', what: 'codex home', detail: problem })
     else out.push({ level: 'ok', what: 'codex home', detail: home })
+    // Codex's sandbox lets the agent's commands write /tmp and the temp folder: the run's own folder (its hook) must
+    // not be there.
+    const runs = runsRoot(cfg.workRoot)
+    const tmpRoots = ['/tmp', '/private/tmp', '/var/tmp', tmpdir(), env.TMPDIR ?? ''].filter(Boolean).map((d) => d.replace(/\/+$/, ''))
+    if (tmpRoots.some((d) => runs === d || runs.startsWith(`${d}/`))) out.push({ level: 'warn', what: 'codex workRoot', detail: `${cfg.workRoot} is in a temp folder that Codex's sandbox lets the agent write: move workRoot under the runner user's home` })
     if (env.OPENAI_API_KEY || env.CODEX_API_KEY) {
       out.push({ level: 'ok', what: 'codex login', detail: 'an API key is set' })
     } else {

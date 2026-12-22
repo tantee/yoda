@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.116.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.117.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.116.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.117.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.116.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.117.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.116.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.116.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.116.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.116.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.116.1 --dir /srv/yoda
+     sh install.sh --version 1.117.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.116.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.117.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.116.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.117.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.116.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.117.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.116.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.117.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.116.1` pins the release; without it, the latest):
+   (`--version 1.117.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1742,8 +1742,9 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   sandbox (`toolImages.office`). Since 1.99.1 the runner also adds its own PreToolUse hook (`yoda-tool-gate.mjs`, N4)
   that refuses any Bash command naming `yoda-check` unless it is one plain `yoda-check run <command> <args…>` (no shell
   operators, redirects, substitutions, line continuations), so the host side does not rest only on Claude Code's rule
-  matching; the hook needs Claude Code with `agentSettings` `"isolated"`, so a Codex runner or one with `"user"` does
-  not report sandboxed tags (N3) and a task that needs one goes back (`runner_environment`). A sandboxed command's
+  matching; the hook needs Claude Code with `agentSettings` `"isolated"`, so a runner with `"user"` does not report sandboxed
+  tags (N3) and a task that needs one goes back (`runner_environment`). Since 1.117.0 Codex and OpenCode runners
+  report them: the runner's gate runs the same hook on their calls. A sandboxed command's
   writes to `out/` are capped per task at `toolOutputMaxMb` (default 1024 MB, N2): the runner checks the size every
   second, stops the container past it and empties `out/`, and refuses a new command when `out/` is already full.
   `db-readonly` and other tags are never detected. A tag set by hand is never
@@ -1893,6 +1894,21 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
     ลงชื่อเข้าใช้หนึ่งครั้งด้วย `git ls-remote <cloneUrl>` หรือตั้ง `YODA_GIT_USERNAME` / `YODA_GIT_PASSWORD`
     (image ของเซิร์ฟเวอร์) จากนั้นรีสตาร์ต runner (runner อ่านค่า git ครั้งเดียวตอนเริ่ม) และตรวจด้วย
     `yoda-runner doctor`
+  - <a id="runner-codex-opencode"></a>*Codex and OpenCode runners* (1.117.0). `"executor": "codex"` or
+    `"opencode"` works every kind of task under the same rules and approvals as Claude Code
+    ([parity matrix](design/coding-agents-parity.md)); the installer and the runner image pin codex-cli 0.179.0 and
+    opencode 1.2.26, the versions the runner's gate was checked against. Codex signs in to the runner's own Codex
+    home, never `~/.codex`: `CODEX_HOME=~/.config/yoda-runner/codex-home codex login` (config key `codexHome`; in the
+    container, mount that folder). `codex could not be started: the runner's Codex home … holds …` means settings
+    were put there (`config.toml`, `hooks.json`, `AGENTS.md`, skills, …): move them out; the runner gives each run
+    its own. `codex was stopped: its tool calls did not reach the runner's gate` means a Codex that did not load the
+    runner's hooks (a version that changed how it loads them): install the pinned version. OpenCode uses its own
+    sign-in (`opencode auth login`) or a provider key in the service's environment; of the user's `opencode.json` a
+    run keeps only the model and providers. An OpenCode run whose tools all fail as unavailable did not load the
+    runner's plugin: check the version. `yoda-runner doctor` checks the agent CLI and its sign-in for all three.
+    ภาษาไทย: runner ที่ใช้ Codex หรือ OpenCode ทำงานได้ทุกแบบภายใต้กฎและการอนุมัติเดียวกับ Claude Code ให้ลงชื่อเข้า Codex
+    ใน home ของ runner เอง (`CODEX_HOME=~/.config/yoda-runner/codex-home codex login`) ส่วน OpenCode ใช้
+    `opencode auth login` หรือคีย์ของผู้ให้บริการ แล้วตรวจด้วย `yoda-runner doctor`
 - **Infra runners** (1.28.0): a runner of kind **infra** (capability `infra` only) works no tasks; it collects
   infrastructure facts for the inventory (section 8b). Give it its own machine or container with network reach to
   Proxmox, the infra-control-panel and the DNS and TLS endpoints, and read-only credentials only. From 1.29.0 an
@@ -2850,9 +2866,10 @@ it): for a runner in a container, an existing config, or a machine the installer
    running as the same user can read that file. What the runner checks is narrower than this rule: it refuses
    `"ssh": true` in a config file that holds other instances, and turns SSH jobs off (logged as `ssh jobs are off:
    other runner config files for this OS user`) while another runner config file (a `.json` naming a core) sits in
-   `~/.config/yoda-runner`, next to its own config or next to its key file. Claude Code's file tools are denied
-   `~/.config/yoda-runner/**` and the key file in agent runs. None of this sees a Codex run, a shell command, or a
-   config kept elsewhere under the same account: the separate OS user is what protects the key.
+   `~/.config/yoda-runner`, next to its own config or next to its key file. The agent's file tools (Claude Code's, and
+   since 1.117.0 Codex's and OpenCode's through the runner's gate) are denied `~/.config/yoda-runner/**` and the key
+   file in agent runs. None of this sees a shell command or a config kept elsewhere under the same account: the
+   separate OS user is what protects the key.
 1. In the runner's config, under `infra`, set `"ssh": true`. Optional: `sshSeconds` (how often it asks for SSH jobs,
    default 15), `sshParallel` (hosts at once, default 4), `sshKeyFile` (default
    `~/.config/yoda-runner/infra-ssh-<instance>.key.json`), and `sshPeers` (read once into the peers file, below).

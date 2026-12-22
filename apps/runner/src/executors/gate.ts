@@ -210,7 +210,12 @@ export function createGate(o: GateOptions) {
 
 export type GateServer = { socket: string; dir: string; stats: GateStats; close: () => Promise<void> }
 
-/** The gate's socket in a private folder (0700, the socket 0600), for the hook or plugin of one run. */
+/**
+ * The gate's socket in a private folder (0700, the socket 0600) in the temp folder (a socket's path has a short
+ * limit), for the hook or plugin of one run. Codex's sandbox lets its commands write the temp folder but bind no
+ * socket, so a command can remove this socket (the hook then fails closed) but not answer in its place; the hook
+ * script itself lives in the run's own folder (agentRunDir), which the sandbox cannot write.
+ */
 export async function startGate(o: GateOptions): Promise<GateServer> {
   const dir = await mkdtemp(join(tmpdir(), 'yoda-runner-gate-'))
   await chmod(dir, 0o700)

@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
-import { chmod, cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /**
@@ -7,6 +7,25 @@ import { join } from 'node:path'
  * the agent's own session id behind Yoda's (resume, follow-ups), and the agent baseline laid out the way each agent
  * reads it (instructions, skills, agents).
  */
+
+// ---------------------------------------------------------------------------------------------------------------
+// A run's own folder
+
+/**
+ * The private folder (0700) of one Codex or OpenCode run: the run's HOME and config, the gate's hook or plugin and
+ * its socket. Beside the work root, never in the system's temp folder: Codex's `workspace-write` sandbox lets the
+ * agent's commands write to `$TMPDIR` and `/tmp`, where they could replace the hook or the socket.
+ */
+export const runsRoot = (workRoot: string) => `${workRoot.replace(/\/+$/, '')}.agent-runs`
+
+export async function agentRunDir(workRoot: string, agent: string): Promise<string> {
+  const root = runsRoot(workRoot)
+  await mkdir(root, { recursive: true, mode: 0o700 })
+  await chmod(root, 0o700)
+  const dir = await mkdtemp(join(root, `${agent}-`))
+  await chmod(dir, 0o700)
+  return dir
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Sessions

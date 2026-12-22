@@ -241,7 +241,9 @@ describe('codex executor (a fake codex that runs its hooks like codex-cli 0.179)
     expect(cOpt(args, 'developer_instructions=')).toBe('developer_instructions="Write in plain English."')
     expect(cOpt(args, 'agents.reviewer=')).toMatch(/^agents\.reviewer=\{description="Reviews code", config_file=".*agent-reviewer\.toml"\}$/)
     const seen = readJson('codex-env.json') as Record<string, string>
-    expect(seen.HOME).toMatch(/yoda-runner-codex-.*\/home$/)
+    expect(seen.HOME).toMatch(/work\.agent-runs\/codex-[^/]+\/home$/)
+    // The hook is in the run's own folder beside the work root, which Codex's sandbox cannot write.
+    expect(readFileSync(join(out, 'codex-args'), 'utf8')).toMatch(/work\.agent-runs\/codex-[^/]+\/codex-hook\.mjs/)
     expect(readBaseline(dir).skills.map((s) => s.name)).toEqual(['release-notes'])
   })
 

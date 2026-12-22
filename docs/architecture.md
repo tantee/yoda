@@ -30,7 +30,7 @@ flowchart LR
   ai["AI providers<br/>Anthropic · OpenAI-compatible"]
   gl["GitLab<br/>issues · MRs · CI"]
   notif["Email (SMTP) · LINE · Telegram"]
-  devrunner["runner on a staff machine<br/>Claude Code / Codex"]
+  devrunner["runner on a staff machine<br/>Claude Code / Codex / OpenCode"]
 
   staff & req -->|HTTPS| portal
   staff & req -.->|sign in| kc
@@ -89,7 +89,7 @@ settings and the audit log. `migrate` (a one-shot run of the core image) applies
 the configured group, everyone else is a requester. A custom login theme ships in `infra/keycloak/themes`.
 
 **runner** (`apps/runner`). A CLI that claims AI tasks from core over MCP with its own token, works them with a
-coding agent (Claude Code; Codex experimental) in a git worktree, pushes a `yoda/<id>-<slug>` branch, and lets core
+coding agent (Claude Code, Codex or OpenCode) in a git worktree, pushes a `yoda/<id>-<slug>` branch, and lets core
 open the merge request. It runs on a staff machine (on demand or unattended) or as the optional server container.
 Code always reaches the main branch through a person's review in GitLab.
 
