@@ -308,7 +308,7 @@ useLiveEvents((e) => {
                 <div class="text-caption text-medium-emphasis">{{ t(`runners.kind.${r.kind}`) }} · {{ t(`runners.mode.${r.mode}`) }}</div>
               </td>
               <td class="text-body-2">{{ r.ownerName }}</td>
-              <td class="text-body-2">{{ t(`runners.accountType.${r.accountType}`) }}</td>
+              <td class="text-body-2">{{ r.accountType ? t(`runners.accountType.${r.accountType}`) : '—' }}</td>
               <td>
                 <div class="d-flex flex-wrap ga-1">
                   <v-chip v-for="c in r.capabilities" :key="c" size="x-small" variant="outlined">{{ t(`runners.capability.${c}`) }}</v-chip>

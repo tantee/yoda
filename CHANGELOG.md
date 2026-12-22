@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.116.3 — 2026-12-22
+
+**An infra runner has no AI, in the portal and in the installer.** Migration 0125.
+
+- **Runners → Add runner, kind Infra** no longer shows the account (AI) type, and none is stored. An infra runner runs
+  no coding agent. Core refuses an account type for an infra runner (`infra_account_type`) and requires one for every
+  other runner (`account_type_required`). The database enforces the same rule: the migration clears the account type
+  of existing infra runners, including the one a task runner's code adds. The Runners list shows a dash for them.
+  Runners older than 1.116.3 still get a value in what they read about themselves, which they ignore.
+- **The installer asks core what the code is for before it checks or installs anything.** It reads the pairing
+  information with curl. With a code for an infra runner (or `--abilities infra-ssh` without `tasks`), it no longer
+  looks for or offers the claude CLI, a Node.js of the user's, git or the user's task runner. The infra runner brings
+  its own Node.js, root's, under `/opt/yoda-runner`. A task runner's code that also allows an infra runner still gets
+  the coding agent when the machine works tasks too. When core cannot be asked, the installer behaves as before.
+
 ## 1.116.2 — 2026-12-22
 
 **The requirements workspace's hand editing, fixed after the owner's test** (#186, #187, #190). No migration.

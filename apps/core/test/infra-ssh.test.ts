@@ -52,7 +52,7 @@ async function infraRunner(name: string, owner: Me): Promise<TestRunner> {
   const { hash, prefix } = newRunnerToken()
   const [r] = await deps.db
     .insert(runners)
-    .values({ name, kind: 'infra', ownerId: owner.id, accountType: 'api-key', capabilities: ['infra', 'infra-ssh'], mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: owner.id, version: '1.101.0', lastSeenAt: new Date() })
+    .values({ name, kind: 'infra', ownerId: owner.id, accountType: null, capabilities: ['infra', 'infra-ssh'], mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: owner.id, version: '1.101.0', lastSeenAt: new Date() })
     .returning()
   const pair = (await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits'])) as unknown as { publicKey: WebKey; privateKey: WebKey }
   const pub = b64uEncode(new Uint8Array(await crypto.subtle.exportKey('raw', pair.publicKey)))

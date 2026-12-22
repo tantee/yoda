@@ -106,7 +106,8 @@ export const runnerSelf = (r: RunnerRow): RunnerSelf => ({
   id: r.id,
   name: r.name,
   kind: r.kind as RunnerSelf['kind'],
-  accountType: r.accountType as RunnerSelf['accountType'],
+  // Runners older than 1.116.3 require a value; an infra runner has none and ignores it.
+  accountType: (r.accountType ?? 'api-key') as RunnerSelf['accountType'],
   capabilities: r.capabilities as RunnerSelf['capabilities'],
   mode: r.mode as RunnerSelf['mode'],
   maxConcurrent: r.maxConcurrent,
@@ -168,7 +169,7 @@ export async function redeemPairing(db: Db, input: string, now: Date, req: Redee
     const { token, hash, prefix } = newRunnerToken()
     const [runner] = await tx
       .insert(runners)
-      .values({ name, kind: 'infra', ownerId: vouchedBy.id, accountType: main.accountType, capabilities, mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: vouchedBy.id })
+      .values({ name, kind: 'infra', ownerId: vouchedBy.id, accountType: null, capabilities, mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: vouchedBy.id })
       .returning()
     await recordRunnerChange(tx, {
       runnerId: runner!.id,

@@ -1,4 +1,4 @@
-import { olderVersion, RUNNER_CAPABILITY_NEEDS, RunnerCapability, type Runner, type Task, type TaskRunSummary, type WorkingHours } from '@yoda/shared'
+import { olderVersion, RUNNER_CAPABILITY_NEEDS, RunnerCapability, type Runner, type RunnerKind, type Task, type TaskRunSummary, type WorkingHours } from '@yoda/shared'
 
 /** Bangkok has no daylight saving: UTC+7 all year. */
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
@@ -133,3 +133,6 @@ export function capabilityNotes(capabilities: readonly RunnerCapability[], versi
   }
   return out
 }
+
+/** Whether a runner of this kind runs an AI coding agent (and so has an account type): an infra runner does not (1.116.3). */
+export const runnerUsesAi = (kind: RunnerKind): boolean => kind !== 'infra'

@@ -226,6 +226,15 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       mkdirSync(join(dist, 'include', 'node'), { recursive: true })
       spawnSync('ln', ['-s', process.execPath, join(dist, 'bin', 'node')])
       spawnSync('rm', [join(sb.dir, 'bin', 'node')])
+      // curl answers core's pairing info from FAKE_PAIR_JSON (1.116.3: asked before anything is installed); unset, core
+      // "cannot say" and the runner's pair-info decides, as before. The symlink goes first: never write through it.
+      const realCurl = spawnSync('sh', ['-c', 'command -v curl'], { encoding: 'utf8' }).stdout.trim()
+      spawnSync('rm', [join(sb.dir, 'bin', 'curl')])
+      writeFileSync(
+        join(sb.dir, 'bin', 'curl'),
+        `#!/bin/sh\ncase "$*" in *runner-pairing/info*) echo "pairinfo $*" >>${log}.pairinfo; [ -n "$FAKE_PAIR_JSON" ] || exit 22; printf '%s' "$FAKE_PAIR_JSON"; exit 0 ;; esac\nexec '${realCurl}' "$@"\n`,
+      )
+      chmodSync(join(sb.dir, 'bin', 'curl'), 0o755)
       const root = join(tmp.dir, `root-${Math.random().toString(36).slice(2)}`)
       const env = {
         ...sb.env,
@@ -238,9 +247,55 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
         FAKE_PAIR_INFO: pairInfo,
       }
       const logged = () => (existsSync(log) ? readFileSync(log, 'utf8') : '')
-      return { ...sb, env, root, logged }
+      const asked = () => (existsSync(`${log}.pairinfo`) ? readFileSync(`${log}.pairinfo`, 'utf8') : '')
+      return { ...sb, env, root, logged, asked }
     }
     const args = (name: string, ...more: string[]) => ['--yes', '--allow-test-hooks', '--no-tool', 'browser', '--pair', 'https://yoda.example.invalid', 'ABCD-2345', ...more, '--base-url', base(release(name, { body: body() })), '--version', VERSION]
+
+    describe('1.116.3: what the code is for is asked of core first', () => {
+      const infraJson = JSON.stringify({ runner: { name: 'dc-a-ssh', kind: 'infra', capabilities: ['infra', 'infra-ssh'] }, infra: { allowed: false, used: false }, siteName: null, expiresAt: '2099-01-01T00:00:00Z' })
+      const companionJson = JSON.stringify({ runner: { name: 'build-02', kind: 'server', capabilities: ['code-change'] }, infra: { allowed: true, used: false, apply: true }, siteName: null, expiresAt: '2099-01-01T00:00:00Z' })
+      /** This user has no Node.js and no coding agent: only the infra part's own (root's) Node.js may be installed. */
+      const bare = (m: ReturnType<typeof linux>, json: string) => ({ ...m.env, PATH: m.env.PATH.split(':').slice(1).join(':'), FAKE_PAIR_JSON: json })
+      const noClaude = (m: ReturnType<typeof linux>) => spawnSync('rm', ['-f', join(m.dir, 'bin', 'claude')])
+
+      it('a code for an infra runner: no coding agent, no Node.js or runner of this user, only the infra runner', async () => {
+        const m = linux(INFRA_CODE)
+        noClaude(m)
+        const r = await run(args(`early-infra-${Math.random()}`), bare(m, infraJson))
+        expect(r.code, r.out).toBe(0)
+        expect(m.asked()).toContain('https://yoda.example.invalid/api/runner-pairing/info')
+        expect(m.asked()).toContain('{"code":"ABCD-2345"}')
+        expect(r.out).not.toContain('missing:')
+        expect(r.out).not.toMatch(/claude/)
+        expect(r.out).toContain('no task runner on this machine')
+        // Nothing of this user's: no private Node.js, no yoda-runner command.
+        expect(existsSync(join(m.dir, '.local/bin/yoda-runner'))).toBe(false)
+        expect(existsSync(join(m.dir, '.local/lib/yoda-runner/node'))).toBe(false)
+        // The infra runner, with its own Node.js, paired as its user.
+        expect(readFileSync(join(m.root, 'opt/yoda-runner/node/bin/node'), 'utf8')).toContain('DOWNLOADED-NODE')
+        expect(r.out).toContain(`runner pair https://yoda.example.invalid ABCD-2345 HOME=${join(m.root, 'var/lib/yoda-infra')}`)
+        expect(m.logged()).toContain('systemctl enable --now yoda-runner-infra.service')
+      })
+
+      it('a task runner code that allows one, with --abilities infra-ssh: the same, only the infra runner', async () => {
+        const m = linux(TASK_CODE)
+        noClaude(m)
+        const r = await run(args(`early-companion-${Math.random()}`, '--abilities', 'infra-ssh'), bare(m, companionJson))
+        expect(r.code, r.out).toBe(0)
+        expect(r.out).not.toContain('missing:')
+        expect(r.out).not.toMatch(/claude/)
+        expect(existsSync(join(m.dir, '.local/bin/yoda-runner'))).toBe(false)
+        expect(r.out).toMatch(/runner pair [^\n]*--infra/)
+      })
+
+      it('the same code with tasks too: the coding agent and Node.js are checked as before', async () => {
+        const m = linux(TASK_CODE)
+        noClaude(m)
+        const r = await run([...args(`early-both-${Math.random()}`, '--abilities', 'tasks,infra-ssh'), '--check'], { ...m.env, FAKE_PAIR_JSON: companionJson })
+        expect(r.out).toContain('claude: not found')
+      })
+    })
 
     it('a code for an infra runner: makes the OS user, pairs as that user, and installs the system service; no task runner', async () => {
       const m = linux(INFRA_CODE)
