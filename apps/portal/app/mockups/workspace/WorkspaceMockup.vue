@@ -23,6 +23,8 @@ import { WORKSPACE_TEAM } from '~/utils/workspaceTeam'
  * the same way), `diagram-picture` shows the Mermaid picture.
  * 1.98.0: every view shows the team bar (made-up teammates, one editing US-3); `team` (a teammate's AI turn running,
  * the stop button) and `screens-locked` (S-2 held by a teammate: the lock in the list and the take-over offer).
+ * 1.116.2: `done`, `done-screens` and `done-diagram`: a finished work item's workspace, read only (the note, no drag,
+ * no edit controls on the story map, the mock screens and the diagram canvas).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
@@ -37,6 +39,8 @@ const data = computed(() => {
   const nok = v.team.members[0]!
   if (view.value === 'team') v.turn = { personId: nok.personId, name: nok.name, canStop: true }
   if (view.value === 'screens-locked') v.screenLocks = [{ screenKey: 'S-2', personId: nok.personId, name: nok.name, mine: false }]
+  // 1.116.2: a finished work item: read only for everyone (core sends canEdit false and why).
+  if (view.value.startsWith('done')) Object.assign(v, { canEdit: false, readOnly: 'item_done', canAgree: false, ai: { ...v.ai, available: false, reason: 'not_editor' } })
   return v
 })
 const teamPart = computed(() => data.value)
@@ -73,10 +77,10 @@ const askPreview = async () => {
 const ask = computed(() => sampleAsk(view.value === 'answered' ? 'answered' : 'open'))
 const requesterPage = computed(() => view.value === 'answer' || view.value === 'answered')
 const plain = samplePlainView()
-const diagram = computed(() => ({ diagram: 'FL-1', 'diagram-picture': 'FL-1', state: 'SM-1', usecase: 'usecases', er: 'er' })[view.value as 'diagram'])
+const diagram = computed(() => ({ diagram: 'FL-1', 'diagram-picture': 'FL-1', 'done-diagram': 'FL-1', state: 'SM-1', usecase: 'usecases', er: 'er' })[view.value as 'diagram'])
 const tab = computed(
   () =>
-    (({ tree: 'tree', diagram: 'diagrams', 'diagram-picture': 'diagrams', er: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', 'screens-locked': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
+    (({ tree: 'tree', diagram: 'diagrams', 'done-diagram': 'diagrams', 'diagram-picture': 'diagrams', er: 'diagrams', usecase: 'diagrams', state: 'diagrams', questions: 'questions', ask: 'questions', history: 'history', screens: 'screens', 'screens-phone': 'screens', 'screens-edit': 'screens', 'screens-locked': 'screens', 'done-screens': 'screens', data: 'data', entity: 'data', alternative: 'history' }) as const)[view.value as 'tree'] ?? 'map',
 )
 const chat = computed(() =>
   view.value === 'working' || view.value === 'team'
@@ -131,7 +135,7 @@ useHead({ title: () => `พื้นที่ทำงานข้อกำห�
       :load-doc="sampleDoc"
       :load-ask-preview="askPreview"
       :screens="{ busy: false, error: '' }"
-      :initial-screen="view.startsWith('screens') ? 'S-2' : undefined"
+      :initial-screen="view.startsWith('screens') || view === 'done-screens' ? 'S-2' : undefined"
       :initial-device="view === 'screens-phone' ? 'phone' : 'desktop'"
       :initial-edit="view === 'screens-edit' ? '2.0.1' : undefined"
       :initial-pane="view === 'phone-chat' || view === 'working' ? 'chat' : 'visual'"

@@ -12839,6 +12839,12 @@
         "noTurn": "The AI is not working right now.",
         "revRequired": "This page is out of date: reload it and make the change again."
       }
+    },
+    "readOnly": {
+      "item_done": "This work item is finished, so this workspace is read only: it stays as the record of what was agreed. The story map, the diagrams and the mock screens cannot be moved or changed.",
+      "item_cancelled": "This work item was cancelled, so this workspace is read only. The story map, the diagrams and the mock screens cannot be moved or changed.",
+      "project_archived": "The project is archived, so this workspace is read only. The story map, the diagrams and the mock screens cannot be moved or changed.",
+      "not_editor": "Read only for you: the task's assignee and teammates, the project's BA, PM and SA, and admins change this workspace."
     }
   },
   "inbox": {

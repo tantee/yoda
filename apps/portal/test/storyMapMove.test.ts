@@ -2,7 +2,7 @@
 import { applyOps, emptyModel, WorkspaceModel, type WsOp } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
+import { nextTick, reactive } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -146,6 +146,28 @@ describe('the story map component', () => {
     expect(w.find('[data-testid="ws-map-live"]').text()).toBe('workspace.map.moved(title=D)')
     await w.find('[data-testid="ws-map-undo"]').trigger('click')
     expect((w.emitted('edit') as unknown[][])[1]![0]).toEqual([{ op: 'move', id: 'US-4', to: { activity: 'ACT-2', step: 'ACT-2.1', slice: 'SL-2', before: 'US-5' } }])
+  })
+
+  // 1.116.2: the page reads the workspace into a deep ref, so the map gets a reactive (Proxy) model, which
+  // structuredClone refuses (DataCloneError): every drop and Alt+arrow did nothing on the real page.
+  it('drops and Alt+arrow moves work on the reactive model the page passes', async () => {
+    const m = reactive(board()) as WorkspaceModel
+    expect(() => structuredClone(m)).toThrow()
+    const w = mountMap({ model: m })
+    await fire(story(w, 'US-4'), 'dragstart')
+    await fire(w.findAll('[data-testid="ws-map-cell"]')[0]!.element, 'dragover')
+    await fire(w.findAll('[data-testid="ws-map-cell"]')[0]!.element, 'drop')
+    const sent = w.emitted('edit') as [WsOp[], (ok: boolean) => void][]
+    expect(sent?.[0]?.[0]).toEqual([{ op: 'move', id: 'US-4', to: { activity: 'ACT-1', step: 'ACT-1.1', slice: 'SL-1', before: 'US-3' } }])
+    expect(w.findAll('[data-testid="ws-map-cell"]')[0]!.text()).toContain('US-4')
+    sent[0]![1](false)
+    await flushPromises()
+    await w.find('[data-move="US-1"]').trigger('keydown', { key: 'ArrowRight', altKey: true })
+    expect(sent[1]?.[0]).toEqual([{ op: 'move', id: 'US-1', to: { activity: 'ACT-1', step: 'ACT-1.2', slice: 'SL-1', before: 'US-4' } }])
+    // The helpers themselves take a reactive model too.
+    expect(preview(m, { op: 'move', id: 'US-5', to: { activity: 'ACT-2', step: 'ACT-2.1' } })).not.toBeNull()
+    expect(storyKeyOp(m, 'US-1', 'down')).not.toBeNull()
+    expect(stepKeyOp(m, 'ACT-1.1', 'right')).not.toBeNull()
   })
 
   it('a drop on the upper half of a card goes before it; a refused move puts the map back', async () => {

@@ -291,6 +291,7 @@ function pickVersion(n: number) {
       </div>
     </header>
 
+    <WorkspaceReadOnlyNote :can-edit="view.canEdit" :read-only="view.readOnly" />
     <v-alert v-if="info?.newerAgreedN" type="info" variant="tonal" density="compact" icon="mdi-update" data-testid="wd-newer">
       <div class="d-flex align-center ga-2 flex-wrap">
         <span>{{ t('workspace.design.newer', { n: info.newerAgreedN, was: m.basedOn?.n ?? 0 }) }}</span>

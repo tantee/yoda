@@ -7,6 +7,7 @@ import {
   emptyModel,
   findTemplateTask,
   type TemplateTask,
+  type WorkspaceReadOnly,
   kindsFor,
   QuestionsData,
   redactSecretsInProse,
@@ -125,7 +126,7 @@ async function liveTask(db: Conn, ws: WorkspaceRow) {
  */
 export async function canAgreeWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
   if (!me.isStaff) return false
-  if (await projectArchived(db, ws.projectId)) return false
+  if (await workspaceClosed(db, ws)) return false
   if (me.isAdmin) return true
   const roles = (await memberRoles(db, ws.projectId, me.id)) ?? []
   if (roles.some((r) => EDIT_ROLES.includes(r))) return true
@@ -146,12 +147,13 @@ export async function isTeammate(db: Conn, me: Me, ws: WorkspaceRow): Promise<bo
 
 /** May `me` change the workspace: who may agree (by role, the owner), or an added teammate (1.98.0). */
 export async function canEditWorkspace(db: Conn, me: Me, ws: WorkspaceRow): Promise<boolean> {
+  if (await workspaceClosed(db, ws)) return false
   return (await canAgreeWorkspace(db, me, ws)) || (await isTeammate(db, me, ws))
 }
 
 async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
   if (!(await canEditWorkspace(db, me, ws))) {
-    await requireOpenProject(db, ws.projectId)
+    await requireOpenWorkspace(db, ws)
     throw forbidden()
   }
 }
@@ -159,7 +161,7 @@ async function requireEdit(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
 /** 1.98.0: agreeing, asking the requester, sending back and rebasing are the owner's and the role editors' (D5). */
 export async function requireAgree(db: Conn, me: Me, ws: WorkspaceRow): Promise<void> {
   if (!(await canAgreeWorkspace(db, me, ws))) {
-    await requireOpenProject(db, ws.projectId)
+    await requireOpenWorkspace(db, ws)
     throw forbidden()
   }
 }
@@ -172,6 +174,25 @@ export async function projectArchived(db: Conn, projectId: string): Promise<bool
 
 export async function requireOpenProject(db: Conn, projectId: string): Promise<void> {
   if (await projectArchived(db, projectId)) throw invalidState('project_archived')
+}
+
+/**
+ * 1.116.2: why nobody may change the workspace now (null: it is open). An archived project, or its work item finished
+ * (done) or cancelled: the requirement and the design of a closed item are a record, read only for everyone, admins
+ * and the item's PMs too; the page shows it read only and says why.
+ */
+export async function workspaceClosed(db: Conn, ws: Pick<WorkspaceRow, 'projectId' | 'workItemId'>): Promise<WorkspaceReadOnly | null> {
+  if (await projectArchived(db, ws.projectId)) return 'project_archived'
+  const [item] = await db.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, ws.workItemId))
+  if (item?.state === 'done') return 'item_done'
+  if (item?.state === 'cancelled') return 'item_cancelled'
+  return null
+}
+
+/** 409 with the reason when the workspace is closed (an archived project, a finished or cancelled item). */
+export async function requireOpenWorkspace(db: Conn, ws: Pick<WorkspaceRow, 'projectId' | 'workItemId'>): Promise<void> {
+  const closed = await workspaceClosed(db, ws)
+  if (closed) throw invalidState(closed)
 }
 
 /** Why the AI may not work on this workspace (null: it may): a "no AI" project, a sensitive or restricted item. */
@@ -320,6 +341,7 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
   const [head] = await db.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), eq(workspaceVersions.n, ws.headN)))
   const who = await names(db, versions.flatMap((v) => [v.authorId, v.agreedBy]))
   const canEdit = await canEditWorkspace(db, me, ws)
+  const closed = await workspaceClosed(db, ws)
   const blocked = await aiBlocked(db, ws, deps.ai)
   const task = await liveTask(db, ws)
   const langs = await projectLanguages(db, deps.config, ws.projectId)
@@ -344,9 +366,12 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     versions: versions.map((v) => summaryOf(v, who, versions)),
     messages: await messagesOf(db, ws.id),
     canEdit,
+    // 1.116.2: why the viewer may not change it (the page's read-only note).
+    readOnly: canEdit ? null : (closed ?? 'not_editor'),
     ai: {
       available: canEdit && !blocked,
-      reason: !canEdit ? 'not_editor' : blocked,
+      // 1.116.2: a closed workspace says why (the item finished or cancelled, the project archived), not "not an editor".
+      reason: !canEdit ? (closed ?? 'not_editor') : blocked,
       turnsLeft: canEdit ? await turnsLeft(db, ws.id, me.id) : 0,
       busy: turnBusy(ws),
     },

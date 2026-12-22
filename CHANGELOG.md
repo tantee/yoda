@@ -4,6 +4,27 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.116.2 — 2026-12-22
+
+**The requirements workspace's hand editing, fixed after the owner's test** (#186, #187, #190). No migration.
+
+- **A card dropped on the story map lands.** Dragging worked but the drop did nothing, on every item: the page keeps
+  the workspace in a deep (reactive) ref, and `applyOps` clones its model with `structuredClone`, which refuses a Vue
+  Proxy (`DataCloneError`). The drop handler threw before it sent the move, so the map only showed the empty
+  *not on the map (0)* box it opens while a story is dragged. Alt+arrow moves failed the same way. The map's move
+  helpers now work on a plain copy; a story is placed, moved between cells and back, and each move is a version as
+  before. The dev mockup never showed it (its sample model is not reactive).
+- **A finished or cancelled item's workspace is read only, for everyone.** Before, admins and the project's BA, PM
+  and SA could still drag the story map, edit the diagram canvas and the mock screens of a done item. Now core gives no
+  edit right there (`canEdit` false, the new `readOnly` reason `item_done` / `item_cancelled`, like `project_archived`)
+  and refuses every change with 409 and that reason: operations (the map's moves too), the hand edit of a mock screen,
+  sketches, the chat, agreeing, asking, pins, alternatives and hand-off. An AI turn running when the item closes keeps
+  no version. The page shows a short note above the pictures saying why (also *not an editor*), with no drag and no
+  edit controls on the story map, the diagram canvas and the mock screens, and the chat column says the same reason.
+- The dev mockup has `done`, `done-screens` and `done-diagram` views of a finished item.
+
+Screenshots: `docs/design/screenshots/hand-edit-fixes-1.116.2/`.
+
 ## 1.116.1 — 2026-12-22
 
 **The peer invite after its re-review** (re-review of #234). No migration.

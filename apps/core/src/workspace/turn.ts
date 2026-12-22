@@ -30,7 +30,7 @@ import { decideStep, recordFallback, runStep, type StepDeps, type StepProfile } 
 import { recordEvent, runWork } from '../work/context.js'
 import { postDesignMessage } from './design-turn.js'
 import { mentioned, publishTurn, trackTurn } from './team.js'
-import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, turnBusy, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
+import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, turnBusy, workspaceClosed, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { lockItem, taskDefinition } from '../work/engine.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
 
@@ -396,8 +396,8 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
     const lockedLine = line ? await lockAlternative(ctx.tx, locked, line.id).catch(() => null) : null
     let n: number | null = null
     // Re-review N3: the project archived, or the person's edit rights gone, while the AI worked: no version lands.
-    // (Yoda's own draft at the step's start has no person: only the project is checked.)
-    if (changed && !(me ? await canEditWorkspace(ctx.tx, me, locked) : !(await projectArchived(ctx.tx, locked.projectId)))) {
+    // (Yoda's own draft at the step's start has no person: only the project and the item are checked, 1.116.2.)
+    if (changed && !(me ? await canEditWorkspace(ctx.tx, me, locked) : !(await workspaceClosed(ctx.tx, locked)))) {
       await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me?.id ?? null, text: failText('not_editor'), aiRunId: runId, alternativeId: line?.id ?? null })
       return
     }

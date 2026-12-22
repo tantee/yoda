@@ -165,6 +165,7 @@ function baseView(o: { noAi?: boolean; line?: boolean; ask?: boolean; drafting?:
     projectName: 'OPD Digital',
     taskId: '00000000-0000-4000-8000-000000000004',
     canHandOff: true,
+    readOnly: null,
     headN: 7,
     headRev: 'sample-rev-7',
     agreedN: 5,
