@@ -4,7 +4,7 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, aiStepRuns, events, knowledgeEntries, projects, tasks, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { aiCalls, aiStepRuns, events, knowledgeEntries, projects, tasks, workItems, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { modelForPrompt } from '../src/workspace/turn.js'
 import { WORKSPACE_PRUNE_BATCH } from '../src/workspace/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -1089,6 +1089,33 @@ describe('requirements workspace', () => {
         const fresh = (await latest(itemId, 'clarify-requirements'))!
         await db.delete(workspaces).where(eq(workspaces.id, ws.id))
         expect((await call(ba, 'POST', `/tasks/${fresh.id}/workspace`)).json()).toMatchObject({ reason: 'project_archived' })
+      }, 90_000)
+
+      it('1.116.2: a finished or cancelled item\'s workspace is read only for everyone, and core refuses every change', async () => {
+        const p = await project()
+        const { itemId, taskId } = await atClarify(p)
+        const ws = await open(ba, taskId)
+        // Open: its editors edit, anyone else reads and is told why.
+        expect(ws).toMatchObject({ canEdit: true, readOnly: null })
+        expect((await call(dev, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ canEdit: false, readOnly: 'not_editor' })
+        const db = await testDb()
+        for (const [state, reason] of [['done', 'item_done'], ['cancelled', 'item_cancelled']] as const) {
+          await db.update(workItems).set({ state }).where(eq(workItems.id, itemId))
+          for (const who of [admin, pm, ba]) {
+            const v = (await call(who, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView & { canAgree: boolean }
+            expect(v, state).toMatchObject({ canEdit: false, readOnly: reason, canAgree: false, canHandOff: false, ai: { available: false, reason } })
+            // A story map move (the drag and drop), any other edit, a hand edit of a mock screen, agreeing: refused.
+            const move = await call(who, 'POST', `/workspaces/${ws.id}/ops`, { base: v.headN, ops: [{ op: 'move', id: 'US-1', to: { activity: null, step: null } }] })
+            expect(move.statusCode).toBe(409)
+            expect(move.json()).toMatchObject({ reason })
+            expect((await call(who, 'POST', `/workspaces/${ws.id}/ops`, { base: v.headN, ops: [{ op: 'remove', id: 'US-1' }] })).json()).toMatchObject({ reason })
+            expect((await call(who, 'POST', `/workspaces/${ws.id}/screens/hand`, { screen: 'S-1', baseRoundId: '00000000-0000-4000-8000-000000000000', base: v.headN, rev: v.headRev, html: '<main>x</main>' })).json()).toMatchObject({ reason })
+            expect((await call(who, 'POST', `/workspaces/${ws.id}/agree`, { n: v.headN })).json()).toMatchObject({ reason })
+            expect((await call(who, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ปรับ', alternativeId: null, mentions: [] })).json()).toMatchObject({ reason })
+          }
+          // Nothing was kept.
+          expect(await db.select().from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))).toHaveLength(1)
+        }
       }, 90_000)
 
       it('re-review N1: after a send-back, the live successor of the bound attempt keeps the workspace', async () => {

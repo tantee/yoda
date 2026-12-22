@@ -317,6 +317,10 @@ export function chatClosedKey(ai: { available: boolean; reason: string | null; t
       return 'workspace.chat.closed.restricted'
     case 'not_editor':
       return 'workspace.chat.closed.readOnly'
+    case 'item_done':
+    case 'item_cancelled':
+    case 'project_archived':
+      return `workspace.readOnly.${ai.reason}`
     default:
       return 'workspace.chat.closed.unavailable'
   }
@@ -337,6 +341,8 @@ export function handErrorKey(reason: string | undefined, status?: number): strin
 
 export function workspaceErrorKey(reason: string | undefined, status?: number): string {
   if (reason === 'turn_running') return 'workspace.error.turnRunning'
+  // 1.116.2: a finished or cancelled item's workspace, or an archived project's, is read only (core refuses changes).
+  if (reason === 'item_done' || reason === 'item_cancelled' || reason === 'project_archived') return `workspace.readOnly.${reason}`
   // 1.98.0, teammates.
   if (reason === 'not_project_member') return 'workspace.team.error.notMember'
   if (reason === 'already_owner') return 'workspace.team.error.owner'

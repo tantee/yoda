@@ -16,7 +16,7 @@ let admin: Who
 let dev: Who
 let clock: Date
 
-const infraRunner = { name: 'dc-a-ssh', kind: 'infra', accountType: 'api-key', capabilities: ['infra', 'infra-ssh'], mode: 'unattended', maxConcurrent: 1, workingHours: null }
+const infraRunner = { name: 'dc-a-ssh', kind: 'infra', capabilities: ['infra', 'infra-ssh'], mode: 'unattended', maxConcurrent: 1, workingHours: null }
 const devRunner = { name: 'build-02', kind: 'dev-machine', accountType: 'org-plan', capabilities: ['code-change'], mode: 'unattended', maxConcurrent: 2, workingHours: null }
 const addresses = [
   { address: '10.20.0.15', prefix: 24, family: 'IPv4', route: true },
@@ -182,7 +182,9 @@ describe('one code, a task runner and an infra runner (E3)', () => {
     const db = await testDb()
     const [row] = await db.select().from(runners).where(eq(runners.id, p.runner.id))
     // Not the task runner's owner (staff): they could otherwise change the infra runner.
-    expect(row).toMatchObject({ ownerId: admin.id, createdBy: admin.id, accountType: 'org-plan' })
+    // No account type (1.116.3: it runs no AI); runners older than 1.116.3 still get one in what they parse.
+    expect(row).toMatchObject({ ownerId: admin.id, createdBy: admin.id, accountType: null })
+    expect(p.runner.accountType).toBe('api-key')
     expect((await authenticateRunner(db, `Bearer ${p.token}`))?.runner.id).toBe(p.runner.id)
     const [change] = await db.select().from(runnerChanges).where(and(eq(runnerChanges.runnerId, p.runner.id), eq(runnerChanges.action, 'created')))
     expect(change!.actorId).toBe(admin.id)

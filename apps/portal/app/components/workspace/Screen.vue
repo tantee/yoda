@@ -197,6 +197,7 @@ const tabs = computed(() => [
       </div>
     </header>
 
+    <WorkspaceReadOnlyNote :can-edit="view.canEdit" :read-only="view.readOnly" />
     <v-alert v-if="noChat" type="info" variant="tonal" density="compact" icon="mdi-robot-off-outline" data-testid="ws-no-ai">{{ t(view.ai.reason === 'no_ai' ? 'workspace.chat.closed.noAi' : 'workspace.chat.closed.restricted') }}</v-alert>
 
     <v-alert v-if="sentBack.length" type="warning" variant="tonal" density="compact" icon="mdi-undo-variant" data-testid="ws-sent-back">

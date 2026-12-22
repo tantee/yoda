@@ -156,7 +156,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
     return 1
   }
   const r = info.runner
-  say(`yoda-runner: connected to ${coreUrl} as "${r.name}" (${r.mode}, ${r.accountType}, ${r.capabilities.join(', ')}, up to ${r.maxConcurrent} at once)`)
+  say(`yoda-runner: connected to ${coreUrl} as "${r.name}" (${r.mode}, ${r.kind === 'infra' ? '' : `${r.accountType}, `}${r.capabilities.join(', ')}, up to ${r.maxConcurrent} at once)`)
   if (r.mode === 'on-demand') say('yoda-runner: this runner is on demand: it works tasks with `yoda-runner work <taskId>`; set it to unattended in the portal to let the service poll')
 
   // 2. The instance's name.

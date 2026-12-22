@@ -10,7 +10,7 @@ import type { Storage } from '../storage/s3.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { requireCanSubmit, submitTask } from '../work/engine.js'
 import { openPins } from './design.js'
-import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenProject, takeIntroTurn, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
+import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenWorkspace, takeIntroTurn, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 import { modelForPrompt, type TurnDeps } from './turn.js'
 
 /**
@@ -124,7 +124,7 @@ export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow,
   // Who may hand in, before anything is written to storage (security review of #179, M1): the task's assignee while it
   // is open. `submitTask` checks the same again under the lock.
   // An archived project takes no hand-off (1.90.3), checked before the storage writes and again under the lock.
-  await requireOpenProject(deps.db, ws.projectId)
+  await requireOpenWorkspace(deps.db, ws)
   await requireCanSubmit(deps.db, me, taskId)
   // Then the files (bytes are written outside the transaction and removed when it fails).
   const stored: { key: string; f: ReturnType<typeof designFiles>[number] }[] = []
@@ -136,7 +136,7 @@ export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow,
   try {
     await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
       const locked = await lockWorkspace(ctx.tx, ws.id)
-      await requireOpenProject(ctx.tx, ws.projectId)
+      await requireOpenWorkspace(ctx.tx, ws)
       if (locked.taskId !== taskId) throw new HttpError(409, { error: 'invalid_state', reason: 'task_changed' })
       if (locked.agreedN !== n) throw invalidState('not_newest_agreed')
       const ids: string[] = []

@@ -75,7 +75,7 @@ async function addRunner(name: string, kind: 'server' | 'infra' = 'server'): Pro
       name,
       kind,
       ownerId,
-      accountType: 'api-key',
+      accountType: kind === 'infra' ? null : 'api-key',
       capabilities: kind === 'infra' ? ['infra'] : ['code-change'],
       mode: 'unattended',
       maxConcurrent: 2,

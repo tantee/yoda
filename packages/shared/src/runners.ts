@@ -40,7 +40,8 @@ export const Runner = z.object({
   kind: RunnerKind,
   ownerId: uuid,
   ownerName: z.string(),
-  accountType: AccountType,
+  /** The AI account the runner's coding agent uses; null for an infra runner, which runs no AI (1.116.3). */
+  accountType: AccountType.nullable(),
   capabilities: z.array(RunnerCapability).min(1),
   mode: RunnerMode,
   maxConcurrent: z.number().int().min(1).max(4),
@@ -64,6 +65,8 @@ export const RunnerCreate = Runner.pick({
   maxConcurrent: true,
   workingHours: true,
 }).extend({
+  /** Required for a task runner; an infra runner has none (core refuses one, 1.116.3). */
+  accountType: AccountType.optional(),
   ownerId: uuid.optional(),
   /** Pair the machine with a one-time code (`yoda-runner pair <url> <code>`) instead of showing the token here. */
   pairing: z.boolean().optional(),
@@ -208,7 +211,11 @@ export const RunnerPairedSsh = z.object({
 export type RunnerPairedSsh = z.infer<typeof RunnerPairedSsh>
 
 /** A runner as it sees itself (`yoda-runner setup`, `doctor`). */
-export const RunnerSelf = Runner.pick({ id: true, name: true, kind: true, accountType: true, capabilities: true, mode: true, maxConcurrent: true })
+/**
+ * What a runner learns about itself. `accountType` stays set here: runners older than 1.116.3 require it, so core sends
+ * `api-key` for an infra runner (which has none and ignores it).
+ */
+export const RunnerSelf = Runner.pick({ id: true, name: true, kind: true, capabilities: true, mode: true, maxConcurrent: true }).extend({ accountType: AccountType })
 export type RunnerSelf = z.infer<typeof RunnerSelf>
 
 /**

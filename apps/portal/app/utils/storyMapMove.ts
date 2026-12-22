@@ -13,9 +13,16 @@ export type Dir = 'left' | 'right' | 'up' | 'down'
 export type Cell = { activity: string | null; step: string | null; slice?: string | null }
 type MoveOp = Extract<WsOp, { op: 'move' }>
 
+/**
+ * `applyOps` on a plain copy (1.116.2). The page keeps the workspace in a deep ref, so the model arrives as a reactive
+ * Proxy, which `structuredClone` inside `applyOps` refuses (DataCloneError): every drop and Alt+arrow threw and nothing
+ * moved. A JSON round-trip, as `utils/taskView.ts` does: the model is plain JSON data.
+ */
+const apply = (m: WorkspaceModel, ops: WsOp[]) => applyOps(JSON.parse(JSON.stringify(m)) as WorkspaceModel, ops, 'person')
+
 /** What `op` does to `m` (null: refused, or nothing would change). */
 export function preview(m: WorkspaceModel, op: WsOp): WorkspaceModel | null {
-  const r = applyOps(m, [op], 'person')
+  const r = apply(m, [op])
   if (r.problems.length || !diffModels(m, r.model).length) return null
   return r.model
 }
@@ -45,7 +52,7 @@ export function storyMoveOp(m: WorkspaceModel, id: string, to: Cell, before?: st
   if (to.slice !== undefined) dest.slice = to.slice
   if (before && before !== id) return { op: 'move', id, to: { ...dest, before } }
   // Without a neighbour: after the cell's last story (as the cell will be once the story is in it).
-  const placed = applyOps(m, [{ op: 'move', id, to: dest }], 'person').model
+  const placed = apply(m, [{ op: 'move', id, to: dest }]).model
   const map = storyMap(placed)
   const cell = map.unplaced.some((s) => s.id === id) ? map.unplaced : map.rows.flatMap((r) => r.stories).find((c) => c.some((s) => s.id === id))
   const last = (cell ?? []).filter((s) => s.id !== id).at(-1)

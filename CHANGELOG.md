@@ -41,6 +41,42 @@ migration.
   Claude Code only; Codex reports no cost; plugin slash commands and the host setup scan stay Claude Code only for
   now. Details in the matrix.
 
+## 1.116.3 — 2026-12-22
+
+**An infra runner has no AI, in the portal and in the installer.** Migration 0125.
+
+- **Runners → Add runner, kind Infra** no longer shows the account (AI) type, and none is stored. An infra runner runs
+  no coding agent. Core refuses an account type for an infra runner (`infra_account_type`) and requires one for every
+  other runner (`account_type_required`). The database enforces the same rule: the migration clears the account type
+  of existing infra runners, including the one a task runner's code adds. The Runners list shows a dash for them.
+  Runners older than 1.116.3 still get a value in what they read about themselves, which they ignore.
+- **The installer asks core what the code is for before it checks or installs anything.** It reads the pairing
+  information with curl. With a code for an infra runner (or `--abilities infra-ssh` without `tasks`), it no longer
+  looks for or offers the claude CLI, a Node.js of the user's, git or the user's task runner. The infra runner brings
+  its own Node.js, root's, under `/opt/yoda-runner`. A task runner's code that also allows an infra runner still gets
+  the coding agent when the machine works tasks too. When core cannot be asked, the installer behaves as before.
+
+## 1.116.2 — 2026-12-22
+
+**The requirements workspace's hand editing, fixed after the owner's test** (#186, #187, #190). No migration.
+
+- **A card dropped on the story map lands.** Dragging worked but the drop did nothing, on every item: the page keeps
+  the workspace in a deep (reactive) ref, and `applyOps` clones its model with `structuredClone`, which refuses a Vue
+  Proxy (`DataCloneError`). The drop handler threw before it sent the move, so the map only showed the empty
+  *not on the map (0)* box it opens while a story is dragged. Alt+arrow moves failed the same way. The map's move
+  helpers now work on a plain copy; a story is placed, moved between cells and back, and each move is a version as
+  before. The dev mockup never showed it (its sample model is not reactive).
+- **A finished or cancelled item's workspace is read only, for everyone.** Before, admins and the project's BA, PM
+  and SA could still drag the story map, edit the diagram canvas and the mock screens of a done item. Now core gives no
+  edit right there (`canEdit` false, the new `readOnly` reason `item_done` / `item_cancelled`, like `project_archived`)
+  and refuses every change with 409 and that reason: operations (the map's moves too), the hand edit of a mock screen,
+  sketches, the chat, agreeing, asking, pins, alternatives and hand-off. An AI turn running when the item closes keeps
+  no version. The page shows a short note above the pictures saying why (also *not an editor*), with no drag and no
+  edit controls on the story map, the diagram canvas and the mock screens, and the chat column says the same reason.
+- The dev mockup has `done`, `done-screens` and `done-diagram` views of a finished item.
+
+Screenshots: `docs/design/screenshots/hand-edit-fixes-1.116.2/`.
+
 ## 1.116.1 — 2026-12-22
 
 **The peer invite after its re-review** (re-review of #234). No migration.

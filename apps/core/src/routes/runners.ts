@@ -93,6 +93,9 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
     requireStaff(request)
     const body = RunnerCreate.parse(request.body)
     checkInfraCapabilities(body.kind, body.capabilities)
+    // 1.116.3: an infra runner runs no AI, so it has no account type; every other runner needs one.
+    if (body.kind === 'infra' && body.accountType !== undefined) throw new HttpError(400, { error: 'bad_request', reason: 'infra_account_type' })
+    if (body.kind !== 'infra' && body.accountType === undefined) throw new HttpError(400, { error: 'bad_request', reason: 'account_type_required' })
     const me = request.me
     const pairOpts = body.pairing ? await pairingOptions(request, body.kind, { infra: body.pairingInfra, infraApply: body.pairingInfraApply, siteId: body.pairingSiteId }) : null
     if (!body.pairing && (body.pairingInfra || body.pairingInfraApply || body.pairingSiteId)) throw new HttpError(400, { error: 'bad_request', reason: 'pairing_options_without_pairing' })
@@ -112,7 +115,7 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
         name: body.name,
         kind: body.kind,
         ownerId,
-        accountType: body.accountType,
+        accountType: body.kind === 'infra' ? null : body.accountType,
         capabilities: body.capabilities,
         mode: body.mode,
         maxConcurrent: body.maxConcurrent,
