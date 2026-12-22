@@ -163,6 +163,7 @@ export function designView(o: { reviewer?: boolean; newer?: boolean; longChat?: 
     canAgree: !o.reviewer,
     access: o.reviewer ? 'viewer' : 'owner',
     canHandOff: !o.reviewer,
+    readOnly: o.reviewer ? 'not_editor' : null,
     questionsTask: null,
     versions: [
       { n: 1, summary: 'ฉบับแรก: จากข้อกำหนดที่ยืนยันแล้ว (ฉบับ 5) และรายงานสำรวจระบบเดิม', source: 'seed', authorKind: 'system', authorName: null, authorId: null, agreedAt: null, agreedByName: null, agreedByEditor: false, added: 3, changed: 0, removed: 0, createdAt: at(200), alternativeId: null },

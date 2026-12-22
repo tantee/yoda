@@ -28,7 +28,7 @@ import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
 import { mentioned, publishTurn, trackTurn } from './team.js'
-import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceView, type WorkspaceRow } from './service.js'
+import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceClosed, workspaceView, type WorkspaceRow } from './service.js'
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, replyLanguageRule, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
 /**
@@ -289,7 +289,7 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
     let n: number | null = null
     // As in the requirements chat (1.90.3, re-review N3): the project archived, or the person's edit right gone, while
     // the AI worked: no version lands. The draft (no person) checks the project only.
-    if (changed && (input.me ? !(await canEditWorkspace(ctx.tx, input.me, locked)) : await projectArchived(ctx.tx, locked.projectId))) {
+    if (changed && (input.me ? !(await canEditWorkspace(ctx.tx, input.me, locked)) : !!(await workspaceClosed(ctx.tx, locked)))) {
       await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: input.personId, text: failText('not_editor'), aiRunId: runId })
       return null
     }

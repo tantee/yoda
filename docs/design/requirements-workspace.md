@@ -575,6 +575,10 @@ Retention: versions are kept with the work item. Messages and screens follow the
 | The work item's requester, while they hold a task in the step | a read-only plain view of stories, flows and screens, pin comments | none |
 | Everyone else | none | none |
 
+- **A closed workspace (1.116.2):** once its work item is finished (done) or cancelled, or its project archived, the
+  workspace is read only for everyone, admins and the roles above too. Core refuses every change with 409 and the
+  reason (`item_done`, `item_cancelled`, `project_archived`); the view's `readOnly` says why and the page shows it in a
+  note above the pictures, with no drag and no edit controls on the story map, the diagram canvas and the mock screens.
 - **`noAi` project:** no chat, no sketches, no AI prose; the workspace is a visual editor and the document is built by
   template. A runner polish round is offered only where runners may work on the project.
 - **"Do not send to AI" files** and restricted or sensitive items are left out of every AI call and runner input, as in

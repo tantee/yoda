@@ -1607,6 +1607,13 @@ export const WorkspaceMessage = z.object({
 })
 export type WorkspaceMessage = z.infer<typeof WorkspaceMessage>
 
+/**
+ * 1.116.2: why the viewer may not change the workspace: the project archived, the work item finished (done) or
+ * cancelled (read only for everyone), or the viewer is not one of its editors.
+ */
+export const WorkspaceReadOnly = z.enum(['project_archived', 'item_done', 'item_cancelled', 'not_editor'])
+export type WorkspaceReadOnly = z.infer<typeof WorkspaceReadOnly>
+
 export const WorkspaceView = z.object({
   id: z.string().uuid(),
   kind: WorkspaceKind,
@@ -1628,6 +1635,8 @@ export const WorkspaceView = z.object({
   versions: z.array(WorkspaceVersionSummary),
   messages: z.array(WorkspaceMessage),
   canEdit: z.boolean(),
+  /** 1.116.2: why `canEdit` is false (null: the viewer may edit); the page's read-only note. */
+  readOnly: WorkspaceReadOnly.nullable().default(null),
   /** The chat is offered: AI allowed on the project and the item, and the viewer may edit. */
   ai: z.object({ available: z.boolean(), reason: z.string().nullable(), turnsLeft: z.number().int(), busy: z.boolean() }),
   teamLang: z.enum(['th', 'en']),
