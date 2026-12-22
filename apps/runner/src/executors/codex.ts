@@ -1,19 +1,25 @@
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, realpathSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
-import { homedir } from 'node:os'
-import { delimiter, join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { delimiter, dirname, join } from 'node:path'
 import { RunUsage } from '@yoda/shared'
 import { AGENT_YODA_TOOLS, YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
 import { codexStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
 import { checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
-import { agentRunDir, copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
+import { agentRunDir, copySkills, runsRoot, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
 import { claudeRules, networkFailure } from './claude.js'
 import { CODEX_HOOK_SOURCE, startGate, supervisorClient } from './gate.js'
 import { runProcess } from './process.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
+
+/**
+ * What the commands Codex runs never get (`shell_environment_policy.exclude`, glob patterns): the Yoda token, Codex's
+ * own home and keys, and the model providers' keys (security review of PR #236, M2).
+ */
+export const CODEX_COMMAND_ENV_EXCLUDE = ['YODA_RUNNER_TOKEN', 'CODEX_HOME', 'CODEX_API_KEY', 'CODEX_*KEY*', 'CODEX_*TOKEN*', 'OPENAI_*', 'AZURE_OPENAI_*', 'ANTHROPIC_*', 'OPENROUTER_*', 'GEMINI_*', 'GOOGLE_GENERATIVE_AI_*', 'GROQ_*', 'MISTRAL_*', 'DEEPSEEK_*', 'XAI_*', 'TOGETHER_*', 'FIREWORKS_*', 'CEREBRAS_*', 'AWS_*']
 
 /** The env var codex reads the bearer token from (`bearer_token_env_var`), so it never appears in argv. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
@@ -42,6 +48,29 @@ export function codexHomeProblem(home: string): string | null {
   return found.length ? `the runner's Codex home ${home} holds ${found.join(', ')}: the runner gives each run its own settings, so move them out (the home keeps only Codex's login and sessions)` : null
 }
 
+/** The environment without CODEX_* variables but Codex's API key (the run sets its own home). */
+export function withoutCodexSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^CODEX_/i.test(k) || k === 'CODEX_API_KEY'))
+}
+
+/**
+ * Security review of PR #236, L4: Codex's sandbox lets the agent's commands write /tmp and the temp folder, so a run's
+ * own folder (its hook) there could be changed from inside the run: such a work root is refused.
+ */
+export function runDirProblem(workRoot: string, env: NodeJS.ProcessEnv = process.env): string | null {
+  const runs = runsRoot(workRoot)
+  const tmpRoots = ['/tmp', '/private/tmp', '/var/tmp', tmpdir(), env.TMPDIR ?? ''].filter(Boolean).map((d) => d.replace(/\/+$/, ''))
+  const real = (() => {
+    try {
+      return realpathSync(dirname(runs))
+    } catch {
+      return dirname(runs)
+    }
+  })()
+  const inTemp = (p: string) => tmpRoots.some((d) => p === d || p.startsWith(`${d}/`) || p.startsWith(`/private${d}/`))
+  return inTemp(runs) || inTemp(real) ? `the work root ${workRoot} is in a temp folder, which Codex's sandbox lets the agent write: move workRoot under the runner user's home` : null
+}
+
 /** The worktree's shared git dir: commits write there, outside the sandbox's cwd. */
 function gitCommonDir(dir: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -54,6 +83,16 @@ export function modelFromArgs(args: string[], fallback: string): string {
   if (i >= 0 && args[i + 1]) return args[i + 1]!.slice(0, 100)
   const eq = args.find((a) => a.startsWith('--model='))
   return eq ? eq.slice('--model='.length).slice(0, 100) : fallback
+}
+
+/** An `item.started` / `item.completed` event's item id and type. */
+function itemOf(line: string): { id: string | null; type: string } | null {
+  try {
+    const e = JSON.parse(line) as { item?: { id?: unknown; type?: unknown } }
+    return e.item && typeof e.item.type === 'string' ? { id: typeof e.item.id === 'string' ? e.item.id : null, type: e.item.type } : null
+  } catch {
+    return null
+  }
 }
 
 /** Sums `turn.completed` usage from `codex exec --json` events; notes the thread id and a failed turn or error event. */
@@ -108,7 +147,7 @@ export function codexExecutor(
     name: 'codex',
     async run(input) {
       const home = codexHomeOf(cfg)
-      const problem = codexHomeProblem(home)
+      const problem = codexHomeProblem(home) ?? (opts.allowRunDirInTemp ? null : runDirProblem(cfg.workRoot))
       if (problem) return { ok: false, summary: `codex could not be started: ${problem}`, needsHuman: false, notStarted: true }
       await mkdir(home, { recursive: true, mode: 0o700 }).catch(() => undefined)
       let resumeId: string | null = null
@@ -149,7 +188,10 @@ export function codexExecutor(
         // socket may stay in the temp folder, as the sandbox lets no command bind a socket in its place.
         const hookFile = join(tmp, 'codex-hook.mjs')
         await writeFile(hookFile, CODEX_HOOK_SOURCE, { mode: 0o400 })
-        const hookCmd = `${shWord(process.execPath)} ${shWord(hookFile)} ${shWord(gate.socket)}`
+        // Security review of PR #236, M1: Codex runs a call whose hook fails, cannot start, or prints what it cannot
+        // read. Any failure is exit 2 (blocked): the hook's own refusals are, and `|| exit 2` covers a hook that
+        // never ran (its Node gone after an upgrade, the file missing, a crash).
+        const hookCmd = `${shWord(process.execPath)} ${shWord(hookFile)} ${shWord(gate.socket)} || exit 2`
         const hookTimeout = Math.ceil(input.timeoutMs / 1000) + 60
         const hook = `[{matcher="*",hooks=[{type="command",command=${toml(hookCmd)},timeout=${hookTimeout}}]}]`
 
@@ -204,7 +246,7 @@ export function codexExecutor(
           ...(writableRoots.length && !readOnlyTask ? ['-c', `sandbox_workspace_write.writable_roots=${tomlList(writableRoots)}`] : []),
           // The agent's shell commands get no runner token (codex keeps it for the MCP server only), and the real HOME.
           '-c',
-          `shell_environment_policy.exclude=${tomlList([TOKEN_ENV])}`,
+          `shell_environment_policy.exclude=${tomlList(CODEX_COMMAND_ENV_EXCLUDE)}`,
           '-c',
           `shell_environment_policy.set={HOME=${toml(realHome)}}`,
           '-c',
@@ -237,20 +279,33 @@ export function codexExecutor(
         input.signal?.addEventListener('abort', onAbort)
         let bypassed = false
         const g = gate
+        // Security review of PR #236, M1: every command, patch and MCP call Codex reports must have reached the hook
+        // (an item completes after its hook ran). One more of them than hook calls: the gate is out of the loop.
+        const items = new Set<string>()
         const p = await runProcess('codex', args, {
           cwd: input.dir,
           // Codex reads the MCP token from this variable; the commands the agent runs never get it (security re-review N3).
-          env: { ...(guard?.env ?? env), HOME: runHome, CODEX_HOME: home, [TOKEN_ENV]: cfg.token },
+          // Security review of PR #236, M4: no CODEX_* setting of the host's (a managed config, another home) but its key.
+          env: { ...withoutCodexSettings(guard?.env ?? env), HOME: runHome, CODEX_HOME: home, [TOKEN_ENV]: cfg.token },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
           signal: stop.signal,
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
             stream.line(line)
-            // The hooks must have seen a call before anything runs: else the gate is not in the loop, and the run stops.
-            if (!bypassed && g.stats.calls === 0 && /"type":"item\.started"/.test(line) && /"type":"(command_execution|file_change|mcp_tool_call)"/.test(line)) {
-              bypassed = true
-              stop.abort()
+            const ev = !bypassed && /"type":"item\.(started|completed)"/.test(line) ? itemOf(line) : null
+            if (ev && ['command_execution', 'file_change', 'mcp_tool_call'].includes(ev.type)) {
+              if (ev.id) items.add(ev.id)
+              else if (/^\{"type":"item\.started"/.test(line)) items.add(`started:${items.size}`)
+              // By an item's end its hook has run; at its start the hook may still be answering, so look again shortly.
+              const check = () => {
+                if (!bypassed && items.size > g.stats.acting) {
+                  bypassed = true
+                  stop.abort()
+                }
+              }
+              if (/^\{"type":"item\.completed"/.test(line)) check()
+              else setTimeout(check, 2000).unref()
             }
             const m = /"type":"thread\.started","thread_id":"([^"]+)"/.exec(line)
             if (m && input.session && !resumeId) void saveAgentSession(cfg.workRoot, 'codex', input.session.id, m[1]!)

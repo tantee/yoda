@@ -57,8 +57,12 @@ export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', '
  * tokens and the SSH sealing key) or a sealing key kept elsewhere, with Claude Code's file tools. A shell command is
  * not stopped by these: an SSH runner runs as its own OS user or on its own machine (runbook §8l).
  */
-export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'>): string[] => {
-  const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`]
+export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'> & { codexHome?: string }): string[] => {
+  // 1.117.0 (security review of PR #236, L2): also the agents' own sign-ins and transcripts: a Codex home set
+  // elsewhere, OpenCode's data folder (auth.json, other runs' sessions) and Codex's default ~/.codex.
+  const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
+  const agentDirs = [cfg?.codexHome ? `/${cfg.codexHome}/**` : null, `/${join(dataHome, 'opencode')}/**`, '~/.local/share/opencode/**', '~/.codex/**', `/${join(homedir(), '.codex')}/**`].filter((d): d is string => !!d)
+  const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`, ...agentDirs]
   const key = cfg?.infra?.sshKeyFile ? [`/${cfg.infra.sshKeyFile}`] : []
   return [...dirs, ...key].flatMap((p) => ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`))
 }

@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
@@ -68,7 +68,7 @@ describe.skipIf(!on)('the real codex CLI through the runner\'s gate (opt-in)', (
       [{ call: { name: 'ping', namespace: 'mcp__echo', args: { x: '1' } } }],
       [{ text: 'All done.' }],
     ])
-    const ex = codexExecutor(cfg({ extraArgs: provider() }), { env: env({ PATH: `${join(codex, '..')}:${process.env.PATH}` }) })
+    const ex = codexExecutor(cfg({ extraArgs: provider() }), { allowRunDirInTemp: true, env: env({ PATH: `${join(codex, '..')}:${process.env.PATH}` }) })
     const r = await ex.run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 120_000, code: { allow: ['Bash(git status:*)'] }, session: { id: 'e2e-1', resume: false } })
     expect(r.summary).toContain('All done.')
     expect(r.ok, r.summary).toBe(true)
@@ -89,6 +89,36 @@ describe.skipIf(!on)('the real codex CLI through the runner\'s gate (opt-in)', (
   }, 180_000)
 })
 
+describe.skipIf(!on)('the real codex CLI: the security review of PR #236 (opt-in)', () => {
+  const codex = binOf('codex', process.env.YODA_E2E_CODEX)
+  it('B1: indented apply_patch headers are refused; M2: the commands see no provider key or Codex home', async () => {
+    const outside = join(tmp.dir, 'pr236-outside')
+    mkdirSync(outside, { recursive: true })
+    const patch = (header: string) => `*** Begin Patch\n${header}\n+x\n*** End Patch\n`
+    await play([
+      [{ custom: { name: 'apply_patch', input: patch(` *** Add File: ${join(outside, 'indent-outside')}`) } }, { custom: { name: 'apply_patch', input: patch(' *** Add File: .git/hooks/pre-commit') } }, { custom: { name: 'apply_patch', input: patch('\t*** Add File: .env') } }],
+      [{ call: { name: 'exec_command', args: { cmd: 'env' } } }],
+      [{ text: 'All done.' }],
+    ])
+    // gpt-5.5 gets the freeform apply_patch tool, as real OpenAI models do. Outside its seatbelt (which cannot nest in
+    // the test's own sandbox-exec), so that `env` runs at all; the gate is what is under test.
+    const args = ['-c', 'model="gpt-5.5"', '-c', 'model_provider="mock"', '-c', `model_providers.mock={name="mock",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",env_key="OPENAI_API_KEY"}`, '-c', 'sandbox_mode="danger-full-access"']
+    const ex = codexExecutor(cfg({ extraArgs: args }), { allowRunDirInTemp: true, env: env({ PATH: `${join(codex, '..')}:${process.env.PATH}`, OPENAI_API_KEY: 'dummy-provider-key-PR236', CODEX_API_KEY: 'dummy-codex-key-PR236' }) })
+    const r = await ex.run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 120_000, code: { allow: ['Bash(env)'] } })
+    expect(r.summary).toContain('All done.')
+    expect(existsSync(join(outside, 'indent-outside'))).toBe(false)
+    expect(existsSync(join(clone, '.git', 'hooks', 'pre-commit'))).toBe(false)
+    expect(existsSync(join(clone, '.env'))).toBe(false)
+    expect(r.denied?.filter((d) => d.startsWith('apply_patch'))).toHaveLength(3)
+    const seen = JSON.stringify(requests().map((q) => q.body?.input ?? null))
+    expect(seen).toContain('PATH=')
+    expect(seen).not.toContain('dummy-provider-key-PR236')
+    expect(seen).not.toContain('dummy-codex-key-PR236')
+    expect(seen).not.toContain('CODEX_HOME=')
+    expect(seen).not.toContain(TOKEN)
+  }, 180_000)
+})
+
 describe.skipIf(!on)('the real opencode CLI through the runner\'s plugin and gate (opt-in)', () => {
   const opencode = binOf('opencode', process.env.YODA_E2E_OPENCODE)
   it("loads the runner's plugin (not the user's), refuses what the runner denies and runs what it allows", async () => {
@@ -102,14 +132,20 @@ describe.skipIf(!on)('the real opencode CLI through the runner\'s plugin and gat
     await play([
       [{ call: { name: 'bash', args: { command: 'git push origin HEAD', description: 'push' } } }, { call: { name: 'bash', args: { command: 'git status --short', description: 'status' } } }],
       [{ call: { name: 'webfetch', args: { url: 'https://example.invalid/', format: 'text' } } }],
+      // Security review of PR #236, B2: a grep of a .env file (not gitignored here) is refused, values never shown.
+      [{ call: { name: 'grep', args: { pattern: 'PR236_SECRET', include: '.env' } } }, { call: { name: 'grep', args: { pattern: 'PR236_SECRET' } } }],
       [{ text: 'All done.' }],
     ])
+    writeFileSync(join(clone, '.env'), 'PR236_SECRET=topsecret_grep\n')
     const ex = opencodeExecutor(cfg(), { env: env({ PATH: `${join(opencode, '..')}:${process.env.PATH}`, XDG_DATA_HOME: join(tmp.dir, 'data'), XDG_CACHE_HOME: join(tmp.dir, 'cache'), XDG_STATE_HOME: join(tmp.dir, 'state') }) })
     const r = await ex.run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 120_000, code: { allow: ['Bash(git status:*)'] } })
     expect(r.ok, JSON.stringify(r)).toBe(true)
     expect(r.summary).toContain('All done.')
     expect(r.denied?.some((d) => d.includes('git push'))).toBe(true)
     expect(r.denied?.some((d) => d.startsWith('webfetch'))).toBe(true)
+    expect(r.denied?.filter((d) => d.startsWith('grep'))).toHaveLength(2)
+    expect(JSON.stringify(requests().map((q) => q.body?.messages ?? null))).not.toContain('topsecret_grep')
+    rmSync(join(clone, '.env'))
     const outputs = JSON.stringify(requests().map((q) => q.body?.messages ?? null))
     expect(outputs).toContain('Refused by the runner')
     expect(r.usage).toMatchObject({ model: 'mock/mock-model', inputTokens: expect.any(Number) })

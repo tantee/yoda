@@ -3,6 +3,10 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { lstatSync } from 'node:fs'
+import { basename, isAbsolute, resolve } from 'node:path'
+import { envFileUnder, isEnvFileName } from '../env-mask.js'
+import { globCouldMatchEnv } from '../supervisor.js'
 import { gateCommand } from '../tool-sandbox.js'
 import { codexCall, decideByRules, opencodeArgs, opencodeCall, type ClaudeCall, type RuleContext, type Rules, type Translated } from './policy.js'
 
@@ -37,6 +41,11 @@ export type GateReply = { decision: 'allow' | 'deny'; reason?: string; updatedIn
 export type SupervisorClient = {
   pre: (call: ClaudeCall) => Promise<{ decision: 'ask' | null; reason?: string; updatedInput?: Record<string, unknown> }>
   answer: (call: ClaudeCall) => Promise<{ behavior: 'allow'; updatedInput?: Record<string, unknown> } | { behavior: 'deny'; message: string }>
+  /**
+   * Security review of PR #236, M3: a call that asks to leave Codex's sandbox (network, files outside the writable
+   * roots). The supervisor never allows it by its own policy: it goes to Yoda's AI and a person, told why.
+   */
+  escape: (call: ClaudeCall, justification: string | null) => Promise<{ behavior: 'allow' } | { behavior: 'deny'; message: string }>
 }
 
 /** One JSON line to a unix socket and its one-line answer; null when it does not answer. */
@@ -88,7 +97,46 @@ export function supervisorClient(socket: string): SupervisorClient {
       if (a && a.behavior === 'allow') return { behavior: 'allow', ...(a.updatedInput && typeof a.updatedInput === 'object' ? { updatedInput: a.updatedInput as Record<string, unknown> } : {}) }
       return { behavior: 'deny', message: typeof a?.message === 'string' ? a.message : "The runner's supervisor did not answer: not run." }
     },
+    async escape(call, justification) {
+      const a = (await askSocket(socket, { kind: 'escape', tool_name: call.tool_name, input: call.input, justification, ...(call.tool_use_id ? { tool_use_id: call.tool_use_id } : {}) })) as { behavior?: unknown; message?: unknown } | null
+      // Only a plain allow: a rewrite would run something else outside the sandbox than what was asked.
+      if (a && a.behavior === 'allow') return { behavior: 'allow' }
+      return { behavior: 'deny', message: typeof a?.message === 'string' ? a.message : "The runner's supervisor did not answer: not run outside the sandbox." }
+    },
   }
+}
+
+/**
+ * Security review of PR #236, B2: a read, search or listing that would show a .env file's values. Claude Code leaves
+ * the files its .env read denials name out of a folder search; OpenCode's ripgrep does not, gitignored or not. So,
+ * before any rule or mode lets such a call through, in every run: a path that names a .env file (not its masked
+ * copy) is refused, and a Grep through a folder holding one is refused unless its include glob cannot match one
+ * (OpenCode takes a single include, so the runner cannot add its own exclusion beside the agent's).
+ */
+export function envExposure(call: ClaudeCall, cwd: string): string | null {
+  // A .env file (the real one, or what its masked copy stands for) is never written by the agent of these runs either.
+  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(call.tool_name)) {
+    const f = typeof call.input.file_path === 'string' ? call.input.file_path : ''
+    return isEnvFileName(basename(f)) ? `${f} is a .env file: the agent does not write one (say in the summary what it should hold)` : null
+  }
+  if (!['Read', 'Grep', 'Glob', 'LS'].includes(call.tool_name)) return null
+  const raw = typeof call.input.file_path === 'string' ? call.input.file_path : typeof call.input.path === 'string' ? call.input.path : '.'
+  const p = isAbsolute(raw) ? raw : resolve(cwd, raw || '.')
+  const name = basename(p)
+  if (isEnvFileName(name) && call.tool_name !== 'Glob' && call.tool_name !== 'LS') return `${raw} is a .env file: its values are shown masked only (in a supervised code run, Read it)`
+  if (call.tool_name !== 'Grep') return null
+  let folder = false
+  try {
+    folder = lstatSync(p).isDirectory()
+  } catch {
+    folder = false
+  }
+  if (!folder) return null
+  if (!envFileUnder(p)) return null
+  const glob = typeof call.input.glob === 'string' ? call.input.glob : ''
+  if (!glob) return `a search through ${raw || '.'} would read the .env files there: give it an include glob such as "*.ts"`
+  if (globCouldMatchEnv(glob)) return `the include ${glob} could match a .env file, whose values are never shown`
+  return null
 }
 
 /** Runs a Claude Code PreToolUse hook command (the tool sandbox's gate) on one call; its refusal, or null. */
@@ -128,17 +176,15 @@ export type GateOptions = {
   log?: (line: string) => void
 }
 
-export type GateStats = { calls: number; denied: string[]; model?: string }
+/** `acting`: Codex PreToolUse calls of tools that show as items (a command, a patch, an MCP call), allowed or not. */
+export type GateStats = { calls: number; acting: number; denied: string[]; model?: string }
+
+/** Codex tools whose call shows in `codex exec --json` as a command_execution, file_change or mcp_tool_call item. */
+export const CODEX_ACTING = (tool: string) => ['Bash', 'exec_command', 'shell', 'local_shell', 'unified_exec', 'apply_patch'].includes(tool) || tool.startsWith('mcp__')
 
 /** Decides one call of the agent (exported for tests; the socket server below calls it). */
 export function createGate(o: GateOptions) {
-  const stats: GateStats = { calls: 0, denied: [] }
-  /** Commands the gate let through lately (a sandbox escalation of one of them is allowed). */
-  const recent = new Map<string, number>()
-  const remember = (command: string) => {
-    recent.set(command, Date.now())
-    if (recent.size > 500) recent.delete(recent.keys().next().value!)
-  }
+  const stats: GateStats = { calls: 0, acting: 0, denied: [] }
   const refuse = (why: string, shown: string): GateReply => {
     if (stats.denied.length < 200) stats.denied.push(shown.slice(0, 300))
     o.log?.(`gate: refused ${shown.slice(0, 160)}: ${why}`)
@@ -156,6 +202,8 @@ export function createGate(o: GateOptions) {
     }
     const r = decideByRules(o.rules, call, o.ctx)
     if (r.decision === 'deny') return { ok: false, why: r.why }
+    const env = envExposure(call, o.ctx.cwd)
+    if (env) return { ok: false, why: env }
     if (call.tool_name === 'Bash' && typeof call.input.command === 'string') {
       const bad = gateCommand(call.input.command)
       if (bad) return { ok: false, why: bad }
@@ -178,24 +226,36 @@ export function createGate(o: GateOptions) {
 
   const decide = async (req: GateRequest): Promise<GateReply> => {
     stats.calls++
+    if (req.agent === 'codex' && req.event === 'pre' && CODEX_ACTING(req.tool_name)) stats.acting++
     if (req.model && !stats.model) stats.model = req.model.slice(0, 100)
     const shown = `${req.tool_name} ${JSON.stringify(req.tool_input).slice(0, 200)}`
     const t = translate(req)
     if ('decision' in t) return t.decision === 'allow' ? { decision: 'allow' } : refuse(t.why, shown)
-    // Codex asks again before running an allowed command outside its sandbox: only what the gate let through just now.
+    // Codex asks before running a call outside its sandbox (network, files outside the writable roots). Security
+    // review of PR #236, M3: never allowed by the gate itself. Each call must pass the rules again and then goes to
+    // the supervisor as a call leaving the sandbox (Yoda's AI, a person); without a supervisor it is refused.
     if (req.event === 'permission') {
-      const cmd = t.calls.length === 1 && t.calls[0]!.tool_name === 'Bash' ? String(t.calls[0]!.input.command) : null
-      const at = cmd ? recent.get(cmd) : undefined
-      if (cmd && at && Date.now() - at < 30 * 60_000) return { decision: 'allow' }
-      if (!cmd && t.calls.every((c) => recent.has(`${c.tool_name} ${String(c.input.file_path ?? '')}`))) return { decision: 'allow' }
-      return refuse('only a call the runner has just allowed may run outside the sandbox', shown)
+      if (!t.calls.length) return refuse('a call the runner cannot read may not leave the sandbox', shown)
+      if (!o.supervisor) return refuse('leaving Codex\'s sandbox needs a supervised code run (Yoda\'s AI or a person decides)', shown)
+      const why = typeof req.tool_input.justification === 'string' ? req.tool_input.justification.slice(0, 500) : null
+      for (const call of t.calls) {
+        const r = decideByRules(o.rules, call, o.ctx)
+        if (r.decision === 'deny') return refuse(r.why, shown)
+        const env = envExposure(call, o.ctx.cwd)
+        if (env) return refuse(env, shown)
+        if (call.tool_name === 'Bash' && typeof call.input.command === 'string') {
+          const bad = gateCommand(call.input.command)
+          if (bad) return refuse(bad, shown)
+        }
+        const a = await o.supervisor.escape(call, why)
+        if (a.behavior === 'deny') return refuse(a.message, shown)
+      }
+      return { decision: 'allow' }
     }
     let changed: Record<string, unknown> | null = null
     for (const call of t.calls) {
       const d = await decideCall(call)
       if (!d.ok) return refuse(d.why, shown)
-      if (call.tool_name === 'Bash') remember(String(d.call.input.command))
-      else remember(`${call.tool_name} ${String(call.input.file_path ?? '')}`)
       if (t.calls.length === 1 && d.call.input !== call.input) changed = d.call.input
     }
     if (!changed) return { decision: 'allow' }
@@ -290,10 +350,14 @@ import { createConnection } from 'node:net'
 
 const SOCKET = process.argv[2]
 let ev = null
-const out = (o) => process.stdout.write(JSON.stringify(o), () => process.exit(0))
+const out = (o) => process.stdout.write(JSON.stringify(o), (err) => process.exit(err ? 2 : 0))
+// A refusal: PermissionRequest answers deny in JSON; PreToolUse blocks with exit 2 and the reason on stderr (Codex
+// blocks on exit 2 whatever stdout says). Anything else going wrong also ends in exit 2 (the command line adds
+// \`|| exit 2\` for a hook that cannot even start), so a broken hook never lets a call through.
 const deny = (reason) => ev && ev.hook_event_name === 'PermissionRequest'
   ? out({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: reason } } })
-  : out({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } })
+  : process.stderr.write(String(reason), () => process.exit(2))
+process.on('uncaughtException', (e) => { try { process.stderr.write('The runner\'s hook failed: not run.') } finally { process.exit(2) } })
 let raw = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (d) => { raw += d; if (raw.length > 2_000_000) deny('The call is too large for the runner to judge: not run.') })

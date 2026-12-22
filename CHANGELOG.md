@@ -16,9 +16,13 @@ migration.
   through a plugin written per run. The gate decides by the same deny and allow lists the Claude executor passes,
   runs the tool sandbox's `yoda-check` hook, and asks the run's supervisor (its policy, Yoda's AI, a person) about the
   rest, so masked `.env` reads, the token saver and approvals on the task page work as for Claude Code. Both fail
-  closed: a Codex run whose commands do not reach the hooks is stopped, and OpenCode's own permissions deny every
+  closed: a Codex hook that fails blocks the call, a run with a command that did not reach the hooks is stopped, and OpenCode's own permissions deny every
   tool until the runner's plugin has loaded. Codex also keeps its own sandbox (`workspace-write`, `read-only` for a
-  read-only task) and leaves it only for a command the gate has just allowed.
+  read-only task); a call asking to leave it always goes to Yoda's AI and a person as such, never allowed by the policy.
+- **Security review of #236.** `apply_patch` read exactly as Codex reads it (an indented header no longer passes);
+  OpenCode's grep and read never show a `.env` file's values, and no agent writes one; Codex's commands get no
+  provider key or Codex home; the host's `OPENCODE_*` and `CODEX_*` settings never reach the agents; the agents'
+  sign-ins are denied to the file tools; a Codex run whose work root is in a temp folder is refused.
 - **Their own settings, the runner's rules.** Codex runs with a home of the runner's own (`codexHome`, default
   `~/.config/yoda-runner/codex-home`; sign in with `CODEX_HOME=… codex login`) and none of the user's config, hooks,
   repository `AGENTS.md`, bundled skills or memories. OpenCode keeps only the user's model and providers; project

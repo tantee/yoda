@@ -19,6 +19,11 @@ import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, ty
 /** The variable OpenCode reads the Yoda token from (`{env:…}` in the run's config); the agent's commands get it empty. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
 
+/** The environment without any OPENCODE_* variable (the run sets its own). */
+export function withoutOpencodeSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^OPENCODE_/i.test(k)))
+}
+
 /** What of the runner user's OpenCode config a run keeps: how OpenCode reaches its model, nothing else. */
 const KEEP = ['model', 'small_model', 'provider', 'enabled_providers', 'disabled_providers'] as const
 
@@ -188,15 +193,19 @@ export function opencodeExecutor(
         const p = await runProcess('opencode', args, {
           cwd: input.dir,
           env: {
-            ...(guard?.env ?? env),
+            // Security review of PR #236, M4: none of the host's OPENCODE_* settings (OPENCODE_CONFIG,
+            // OPENCODE_CONFIG_CONTENT, OPENCODE_CONFIG_DIR, OPENCODE_PERMISSION, …) could add a plugin, an MCP server
+            // or a permission to the run's config: only the runner's own are set.
+            ...withoutOpencodeSettings(guard?.env ?? env),
             XDG_CONFIG_HOME: join(tmp, 'config'),
+            // With a model named, nothing needs models.dev's list during a run (no network for it).
+            ...(typeof user.model === 'string' && user.model ? { OPENCODE_DISABLE_MODELS_FETCH: '1' } : {}),
             OPENCODE_TEST_HOME: emptyHome,
             OPENCODE_DISABLE_PROJECT_CONFIG: '1',
             OPENCODE_DISABLE_CLAUDE_CODE: '1',
             OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
             OPENCODE_DISABLE_AUTOUPDATE: '1',
             OPENCODE_DISABLE_LSP_DOWNLOAD: '1',
-            OPENCODE_DISABLE_MODELS_FETCH: source.OPENCODE_DISABLE_MODELS_FETCH ?? '',
             [TOKEN_ENV]: cfg.token,
           },
           stdin: input.prompt,

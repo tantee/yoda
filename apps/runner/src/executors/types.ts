@@ -128,6 +128,11 @@ export type ExecutorOptions = {
   env?: NodeJS.ProcessEnv
   /** Time between SIGTERM and SIGKILL when the tree is killed (default 5 s). */
   killGraceMs?: number
+  /**
+   * Tests only: let a Codex run keep its own folder under a temp folder (a test's work root is one). A runner never
+   * sets it: Codex's sandbox lets the agent's commands write there, hook included (security review of PR #236, L4).
+   */
+  allowRunDirInTemp?: boolean
 }
 
 /** The agent's final message starts with this line when it called `ask_human` (see prompt.ts). */
@@ -166,7 +171,7 @@ const SECRET_ENV = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KE
 /** Never secrets, though their names look so (security re-review N2): git's commit identity, X11's cookie file path. */
 const NOT_SECRET_ENV = /^(GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|XAUTHORITY)$/
 /** 1.117.0: OpenCode reaches many providers: their usual key variables stay for it (never for a code run's own commands: see opencode.ts). */
-const OPENCODE_PROVIDER_ENV = /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI|TOGETHER|FIREWORKS|CEREBRAS|AZURE|GITHUB_COPILOT|OPENCODE)_/
+const OPENCODE_PROVIDER_ENV = /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI|TOGETHER|FIREWORKS|CEREBRAS|AZURE|GITHUB_COPILOT)_/
 const keepForExecutor = (k: string, env: NodeJS.ProcessEnv, executor: AgentEnvKind): boolean =>
   (executor === 'codex' ? /^(OPENAI|CODEX)_/ : executor === 'opencode' ? OPENCODE_PROVIDER_ENV : /^(ANTHROPIC|CLAUDE)_/).test(k) ||
   (!!env.CLAUDE_CODE_USE_BEDROCK && /^AWS_/.test(k)) ||

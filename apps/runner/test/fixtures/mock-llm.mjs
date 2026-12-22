@@ -33,6 +33,7 @@ const server = createServer((req, res) => {
       turn.forEach((a, i) => {
         const item = a.call
           ? { type: 'function_call', id: `fc_${n}_${i}`, name: a.call.name, ...(a.call.namespace ? { namespace: a.call.namespace } : {}), arguments: JSON.stringify(a.call.args), call_id: `call_${n}_${i}` }
+          : a.custom ? { type: 'custom_tool_call', id: `ct_${n}_${i}`, name: a.custom.name, input: a.custom.input, call_id: `call_${n}_${i}` }
           : { type: 'message', role: 'assistant', id: `msg_${n}_${i}`, content: [{ type: 'output_text', text: a.text }] }
         sse(res, 'response.output_item.done', { type: 'response.output_item.done', output_index: i, item })
       })

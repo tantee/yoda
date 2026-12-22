@@ -240,7 +240,7 @@ export function claudeRules(
     allowed: tools.allowed,
     // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
     // The baseline's cache is read-only to the agent (the files are 0400 too).
-    disallowed: [...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...RUNNER_SECRET_DENIALS(cfg as Pick<RunnerConfig, 'infra'>), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])])],
+    disallowed: [...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...RUNNER_SECRET_DENIALS(cfg as Pick<RunnerConfig, 'infra'> & { codexHome?: string }), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])])],
     mode: tools.mode,
   }
 }

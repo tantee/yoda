@@ -1,12 +1,15 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
+import { spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { RunnerConfig } from '../src/config.js'
+import { RUNNER_SECRET_DENIALS, RunnerConfig } from '../src/config.js'
+import { secretPath, startSupervisor } from '../src/supervisor.js'
 import { loadAgentSession, readBaseline, saveAgentSession, sessionsRoot } from '../src/executors/agent-home.js'
 import { claudeRules } from '../src/executors/claude.js'
-import { codexExecutor, codexHomeProblem, readEvents } from '../src/executors/codex.js'
-import { createGate, type SupervisorClient } from '../src/executors/gate.js'
+import { codexExecutor, codexHomeProblem, readEvents, runDirProblem } from '../src/executors/codex.js'
+import { CODEX_HOOK_SOURCE, createGate, supervisorClient, type SupervisorClient } from '../src/executors/gate.js'
 import { opencodeConfig, opencodeExecutor, parseJsonc, readOpencodeEvents, userOpencodeConfig } from '../src/executors/opencode.js'
 import { codexCall, decideByRules, opencodeCall, patchFiles, ruleMatches, withCd, type ClaudeCall } from '../src/executors/policy.js'
 import { opencodeStream, type SessionStep } from '../src/session.js'
@@ -135,15 +138,14 @@ describe('the runner\'s gate (gate.ts)', () => {
         asked.push(c)
         return String(c.input.command).startsWith('curl') ? { behavior: 'deny', message: 'Refused by a person.' } : { behavior: 'allow' }
       },
+      escape: async () => ({ behavior: 'deny', message: 'no' }),
     }
     const g = createGate({ agent: 'codex', rules, ctx, supervisor })
     expect(await g.decide({ agent: 'codex', event: 'pre', tool_name: 'Bash', tool_input: { command: 'cat .env' } })).toEqual({ decision: 'allow', updatedInput: { command: 'cat /mask/env' } })
     expect(await g.decide({ agent: 'codex', event: 'pre', tool_name: 'Bash', tool_input: { command: 'curl x' } })).toEqual({ decision: 'deny', reason: 'Refused by a person.' })
     expect(await g.decide({ agent: 'codex', event: 'pre', tool_name: 'Bash', tool_input: { command: 'pnpm build' } })).toEqual({ decision: 'allow' })
     expect(asked.map((c) => c.input.command)).toEqual(['cat /mask/env', 'curl x', 'pnpm build'])
-    // Leaving Codex's sandbox: only a command the gate has just let through.
-    expect(await g.decide({ agent: 'codex', event: 'permission', tool_name: 'Bash', tool_input: { command: 'pnpm build' } })).toEqual({ decision: 'allow' })
-    expect(await g.decide({ agent: 'codex', event: 'permission', tool_name: 'Bash', tool_input: { command: 'pnpm publish' } })).toMatchObject({ decision: 'deny' })
+    // Leaving Codex's sandbox goes to the supervisor's `escape` (M3), tested below.
   })
   it('an agent task (dontAsk) refuses what its profile does not allow, writes only where it may', async () => {
     const r = claudeRules(cfg(), { agent: { exec: false, files: true } }, true)
@@ -159,7 +161,7 @@ describe('the runner\'s gate (gate.ts)', () => {
     expect(await g.decide({ agent: 'opencode', event: 'pre', tool_name: 'read', tool_input: { filePath: join(process.env.HOME ?? '/', '.config', 'yoda-runner', 'config.json') } })).toMatchObject({ decision: 'deny' })
   })
   it('puts OpenCode\'s arguments back from a rewrite', async () => {
-    const supervisor: SupervisorClient = { pre: async (c) => (c.tool_name === 'Read' ? { decision: null, updatedInput: { file_path: '/mask/env' } } : { decision: null }), answer: async () => ({ behavior: 'allow' }) }
+    const supervisor: SupervisorClient = { pre: async (c) => (c.tool_name === 'Read' ? { decision: null, updatedInput: { file_path: '/mask/env' } } : { decision: null }), answer: async () => ({ behavior: 'allow' }), escape: async () => ({ behavior: 'deny', message: 'no' }) }
     const g = createGate({ agent: 'opencode', rules, ctx, supervisor })
     expect(await g.decide({ agent: 'opencode', event: 'pre', tool_name: 'read', tool_input: { filePath: '.env' } })).toEqual({ decision: 'allow', updatedInput: { filePath: '/mask/env' } })
   })
@@ -171,11 +173,11 @@ describe('codex executor (a fake codex that runs its hooks like codex-cli 0.179)
   it('runs with the runner\'s Codex home, its hooks, a private HOME and the sandbox; reads the last message and usage', async () => {
     const sc = scenario('c1', { calls: [{ tool_name: 'Bash', tool_input: { command: 'git push origin main' } }, { tool_name: 'Bash', tool_input: { command: 'git status' }, started: 'command_execution' }], last: 'Did it.' })
     const steps: SessionStep[] = []
-    const r = await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc, YODA_RUNNER_TOKEN: TOKEN }) }).run({ dir: clone, prompt: 'do it', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, onSession: (s) => steps.push(s) })
+    const r = await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc, YODA_RUNNER_TOKEN: TOKEN }) }).run({ dir: clone, prompt: 'do it', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, onSession: (s) => steps.push(s) })
     expect(r).toMatchObject({ ok: true, summary: 'Did it.', usage: { model: 'gpt-test', inputTokens: 100, outputTokens: 20 } })
     expect(r.denied?.[0]).toContain('git push')
-    const hooks = readJson('codex-hooks.json') as { hookSpecificOutput?: { permissionDecision?: string } }[]
-    expect(hooks[0]?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    const hooks = readJson('codex-hooks.json') as { blocked?: boolean; reason?: string }[]
+    expect(hooks[0]?.blocked).toBe(true)
     expect(hooks[1]).toEqual({})
     const args = codexArgs()
     expect(args.slice(0, 3)).toEqual(['exec', '--cd', clone])
@@ -185,7 +187,8 @@ describe('codex executor (a fake codex that runs its hooks like codex-cli 0.179)
     expect(cOpt(args, 'web_search=')).toBe('web_search="disabled"')
     expect(cOpt(args, 'project_doc_max_bytes=')).toBe('project_doc_max_bytes=0')
     for (const o of ['skills.bundled.enabled=false', 'memories.generate_memories=false', 'memories.use_memories=false', 'analytics.enabled=false']) expect(cOpt(args, o)).toBe(o)
-    expect(cOpt(args, 'shell_environment_policy.exclude=')).toBe('shell_environment_policy.exclude=["YODA_RUNNER_TOKEN"]')
+    // M2: the commands get neither the Yoda token nor Codex's home or the providers' keys.
+    for (const k of ['"YODA_RUNNER_TOKEN"', '"CODEX_HOME"', '"CODEX_API_KEY"', '"OPENAI_*"', '"AZURE_OPENAI_*"', '"ANTHROPIC_*"']) expect(cOpt(args, 'shell_environment_policy.exclude=')).toContain(k)
     expect(cOpt(args, 'shell_environment_policy.set=')).toBe(`shell_environment_policy.set={HOME=${JSON.stringify(join(tmp.dir, 'home'))}}`)
     expect(cOpt(args, 'mcp_servers.yoda.enabled_tools=')).toContain('"ask_human"')
     expect(cOpt(args, 'mcp_servers.yoda.enabled_tools=')).not.toContain('claim_task')
@@ -200,32 +203,32 @@ describe('codex executor (a fake codex that runs its hooks like codex-cli 0.179)
 
   it('stops a run whose calls do not reach the gate (hooks that did not load)', async () => {
     const sc = scenario('c2', { calls: [{ tool_name: 'Bash', tool_input: { command: 'rm -rf src' }, started: 'command_execution', noHook: true }] })
-    const r = await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
+    const r = await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
     expect(r).toMatchObject({ ok: false, summary: expect.stringContaining("did not reach the runner's gate") })
   })
 
   it('a read-only agent task runs Codex read-only, with only its Yoda tools, and refuses writes', async () => {
     const sc = scenario('c3', { calls: [{ tool_name: 'apply_patch', tool_input: { command: '*** Begin Patch\n*** Add File: x.txt\n+x\n*** End Patch' } }, { tool_name: 'Bash', tool_input: { command: 'git log -3' } }] })
-    await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, agent: { exec: false, web: true } })
+    await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, agent: { exec: false, web: true } })
     const args = codexArgs()
     expect(cOpt(args, 'sandbox_mode=')).toBe('sandbox_mode="read-only"')
     expect(cOpt(args, 'mcp_servers.yoda.enabled_tools=')).toBe('mcp_servers.yoda.enabled_tools=["get_context_pack", "project_context", "search_knowledge", "post_progress", "infra_context", "get_infra_asset", "infra_graph", "web_search", "fetch_url"]')
-    const hooks = readJson('codex-hooks.json') as { hookSpecificOutput?: { permissionDecision?: string } }[]
-    expect(hooks[0]?.hookSpecificOutput?.permissionDecision).toBe('deny')
+    const hooks = readJson('codex-hooks.json') as { blocked?: boolean; reason?: string }[]
+    expect(hooks[0]?.blocked).toBe(true)
     expect(hooks[1]).toEqual({})
   })
 
   it('keeps Codex\'s thread id behind Yoda\'s session id and resumes it', async () => {
     const id = '11111111-2222-4333-8444-555555555555'
     const sc = scenario('c4', { thread: '01a29bb0-aaaa-7000-8000-00000000beef', calls: [] })
-    await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, session: { id, resume: false } })
+    await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, session: { id, resume: false } })
     await new Promise((r) => setTimeout(r, 100))
     expect(await loadAgentSession(workRoot, 'codex', id)).toBe('01a29bb0-aaaa-7000-8000-00000000beef')
-    await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'go on', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, session: { id, resume: true } })
+    await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'go on', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, session: { id, resume: true } })
     const args = codexArgs()
     expect(args.slice(0, 2)).toEqual(['exec', 'resume'])
     expect(args.slice(-2)).toEqual(['01a29bb0-aaaa-7000-8000-00000000beef', '-'])
-    expect(await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, session: { id: 'never-started', resume: true } })).toMatchObject({ ok: false, sessionLost: true })
+    expect(await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, session: { id: 'never-started', resume: true } })).toMatchObject({ ok: false, sessionLost: true })
   })
 
   it('maps the agent baseline: instructions, skills in the run\'s HOME, agents as roles', async () => {
@@ -236,7 +239,7 @@ describe('codex executor (a fake codex that runs its hooks like codex-cli 0.179)
     writeFileSync(join(dir, 'plugin', 'skills', 'release-notes', 'SKILL.md'), '---\nname: release-notes\ndescription: notes\n---\nBody')
     writeFileSync(join(dir, 'plugin', 'agents', 'reviewer.md'), '---\nname: reviewer\ndescription: Reviews code\ntools: Bash\n---\nYou review.')
     const sc = scenario('c5', { calls: [] })
-    await codexExecutor(cfg(), { env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, baseline: { args: [], dir } })
+    await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] }, baseline: { args: [], dir } })
     const args = codexArgs()
     expect(cOpt(args, 'developer_instructions=')).toBe('developer_instructions="Write in plain English."')
     expect(cOpt(args, 'agents.reviewer=')).toMatch(/^agents\.reviewer=\{description="Reviews code", config_file=".*agent-reviewer\.toml"\}$/)
@@ -258,7 +261,7 @@ describe('codex executor (a fake codex that runs its hooks like codex-cli 0.179)
     expect(codexHomeProblem(h2)).toBeNull()
     mkdirSync(join(h2, 'skills', 'mine'))
     expect(codexHomeProblem(h2)).toContain('skills')
-    expect(await codexExecutor(cfg({ codexHome: home }), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000 })).toMatchObject({ ok: false, notStarted: true })
+    expect(await codexExecutor(cfg({ codexHome: home }), { allowRunDirInTemp: true, env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000 })).toMatchObject({ ok: false, notStarted: true })
   })
 
   it('reads codex --json usage and thread', () => {
@@ -359,6 +362,152 @@ describe('opencode executor (a fake opencode that loads the plugin like opencode
       { kind: 'tool_call', tool: 'Read', text: 'a.ts' },
       { kind: 'tool_result', tool: 'Read', ok: true, text: '2 lines read' },
     ])
+  })
+})
+
+describe('security review of PR #236', () => {
+  const rules = claudeRules(cfg(), { code: { allow: [] } }, true)
+  const pre = (tool_name: string, tool_input: Record<string, unknown>) => ({ agent: 'codex' as const, event: 'pre' as const, tool_name, tool_input })
+  const patch = (...body: string[]) => ['*** Begin Patch', ...body, '*** End Patch'].join('\n')
+
+  it('B1: reads apply_patch as Codex does (trimmed lines) and refuses what it cannot read for certain', () => {
+    expect(patchFiles(patch(' *** Add File: /outside/x', '+x'))).toEqual([{ path: '/outside/x', op: 'add' }])
+    expect(patchFiles(patch('\t*** Update File: README.md', '@@', '-a', '+b'))).toEqual([{ path: 'README.md', op: 'update' }])
+    expect(patchFiles(patch('*** Add File: a.txt', '+x').replaceAll('\n', '\r\n'))).toEqual([{ path: 'a.txt', op: 'add' }])
+    expect(patchFiles(`<<'EOF'\n${patch('*** Add File: a.txt', '+x')}\nEOF`)).toEqual([{ path: 'a.txt', op: 'add' }])
+    // Refused: an unknown *** line, changes with no file, an empty envelope, text around it, a path with spaces,
+    // Move to: without Update, changes under a deleted file, a heredoc that does not close.
+    expect(patchFiles(patch('*** Add Files: x', '+x'))).toBeNull()
+    expect(patchFiles(patch(' **** Add File: x', '+x'))).toBeNull()
+    expect(patchFiles(patch('+x', '@@', '-y'))).toBeNull()
+    expect(patchFiles(patch())).toBeNull()
+    expect(patchFiles(`note\n${patch('*** Add File: a.txt', '+x')}`)).toBeNull()
+    expect(patchFiles(`${patch('*** Add File: a.txt', '+x')}\n*** Begin Patch`)).toBeNull()
+    expect(patchFiles(patch('*** Add File:  a.txt', '+x'))).toBeNull()
+    expect(patchFiles(patch('*** Add File: a.txt', '+x', '*** Move to: b.txt'))).toBeNull()
+    expect(patchFiles(patch('*** Delete File: a.txt', '-x'))).toBeNull()
+    expect(patchFiles(`<<EOF\n${patch('*** Add File: a.txt', '+x')}`)).toBeNull()
+  })
+
+  it('B1: the reviewer\'s bypass patches are refused by the gate', async () => {
+    const g = createGate({ agent: 'codex', rules, ctx: { cwd: clone, home: join(tmp.dir, 'home') } })
+    for (const p of [patch(` *** Add File: ${join(tmp.dir, 'outside', 'indent-outside')}`, '+x'), patch(' *** Add File: .git/hooks/pre-commit', '+x'), patch(' *** Add File: .env', '+X=1'), patch('*** Update File: .git/config', '@@', '+x'), patch('+x'), patch()])
+      expect(await g.decide(pre('apply_patch', { command: p })), p).toMatchObject({ decision: 'deny' })
+    // The indented header is judged like the plain one: an edit of the worktree's README is what a code run may do.
+    const readme = await g.decide(pre('apply_patch', { command: patch('\t*** Update File: README.md', '@@', '-a', '+b') }))
+    expect(readme).toEqual(await g.decide(pre('apply_patch', { command: patch('*** Update File: README.md', '@@', '-a', '+b') })))
+  })
+
+  it('M3: leaving Codex\'s sandbox always goes to the supervisor as such, never allowed by the gate itself', async () => {
+    const escaped: { call: ClaudeCall; why: string | null }[] = []
+    const supervisor: SupervisorClient = {
+      pre: async () => ({ decision: null }),
+      answer: async () => ({ behavior: 'allow' }),
+      escape: async (call, why) => (escaped.push({ call, why }), String(call.input.command).includes('publish') ? { behavior: 'deny', message: 'A person said no.' } : { behavior: 'allow' }),
+    }
+    const g = createGate({ agent: 'codex', rules, ctx: { cwd: clone, home: '/h' }, supervisor })
+    // Allowed before inside the sandbox: that no longer lets it out.
+    expect(await g.decide(pre('Bash', { command: 'pnpm build' }))).toEqual({ decision: 'allow' })
+    expect(await g.decide({ ...pre('Bash', { command: 'pnpm build', justification: 'needs the network' }), event: 'permission' })).toEqual({ decision: 'allow' })
+    expect(escaped).toEqual([{ call: { tool_name: 'Bash', input: { command: 'pnpm build' } }, why: 'needs the network' }])
+    expect(await g.decide({ ...pre('Bash', { command: 'pnpm publish' }), event: 'permission' })).toMatchObject({ decision: 'deny', reason: expect.stringContaining('A person said no') })
+    // A deny rule, an unreadable patch: refused before the supervisor is asked.
+    expect(await g.decide({ ...pre('Bash', { command: 'git push origin main' }), event: 'permission' })).toMatchObject({ decision: 'deny' })
+    expect(await g.decide({ ...pre('apply_patch', { command: patch() }), event: 'permission' })).toMatchObject({ decision: 'deny' })
+    expect(escaped).toHaveLength(2)
+    // No supervisor: never.
+    const plain = createGate({ agent: 'codex', rules, ctx: { cwd: clone, home: '/h' } })
+    expect(await plain.decide({ ...pre('Bash', { command: 'git status' }), event: 'permission' })).toMatchObject({ decision: 'deny' })
+  })
+
+  it('M3: the real supervisor never allows a sandbox escape by its own policy: it asks core, saying so', async () => {
+    const wt = join(tmp.dir, 'm3-wt')
+    mkdirSync(wt, { recursive: true })
+    const asked: { command: string; why: string }[] = []
+    const sup = await startSupervisor({ worktree: wt, roots: [wt], writable: [wt] }, async (req, v) => (asked.push({ command: String(req.input.command), why: v.why }), String(req.input.command).startsWith('ls') ? { behavior: 'allow', updatedInput: req.input } : { behavior: 'deny', message: 'a person said no' }))
+    try {
+      const c = supervisorClient(sup.socket)
+      // `ls` runs without a person inside the sandbox; outside it, core is asked.
+      expect((await c.answer({ tool_name: 'Bash', input: { command: 'ls' } })).behavior).toBe('allow')
+      expect(asked).toHaveLength(0)
+      expect(await c.escape({ tool_name: 'Bash', input: { command: 'ls' } }, 'needs the network')).toEqual({ behavior: 'allow' })
+      expect(asked[0]).toMatchObject({ command: 'ls', why: expect.stringContaining("outside Codex's sandbox") })
+      expect(asked[0]!.why).toContain('needs the network')
+      expect(await c.escape({ tool_name: 'Bash', input: { command: 'cat a' } }, null)).toMatchObject({ behavior: 'deny' })
+      // What the policy refuses is refused without asking.
+      expect(await c.escape({ tool_name: 'Bash', input: { command: 'cat /etc/passwd' } }, null)).toMatchObject({ behavior: 'deny' })
+      expect(asked).toHaveLength(2)
+    } finally {
+      await sup.close()
+    }
+  })
+
+  it('B2: OpenCode\'s read, grep and list never show a .env file\'s values, gitignored or not, in any mode', async () => {
+    const dir = join(tmp.dir, 'b2')
+    mkdirSync(join(dir, 'config'), { recursive: true })
+    writeFileSync(join(dir, 'config', '.env'), 'PR236_SECRET=x\n')
+    writeFileSync(join(dir, 'a.ts'), 'x\n')
+    const oc = (tool_name: string, tool_input: Record<string, unknown>) => ({ agent: 'opencode' as const, event: 'pre' as const, tool_name, tool_input })
+    const supervisor: SupervisorClient = { pre: async () => ({ decision: null }), answer: async () => ({ behavior: 'allow' }), escape: async () => ({ behavior: 'deny', message: 'no' }) }
+    for (const sup of [null, supervisor]) {
+      for (const mode of ['default', 'acceptEdits', 'bypassPermissions'] as const) {
+        const g = createGate({ agent: 'opencode', rules: { ...claudeRules(cfg(), { code: { allow: [] } }, true), mode }, ctx: { cwd: dir, home: '/h' }, supervisor: sup })
+        for (const q of [{ pattern: 'SECRET' }, { pattern: 'SECRET', include: '.env' }, { pattern: 'SECRET', include: '*' }, { pattern: 'SECRET', include: '.env*' }, { pattern: 'SECRET', path: 'config' }, { pattern: 'SECRET', path: 'config/.env' }])
+          expect(await g.decide(oc('grep', q)), `${mode} ${JSON.stringify(q)}`).toMatchObject({ decision: 'deny' })
+        expect(await g.decide(oc('grep', { pattern: 'x', include: '*.ts' }))).toEqual({ decision: 'allow' })
+        expect(await g.decide(oc('read', { filePath: 'config/.env' }))).toMatchObject({ decision: 'deny' })
+        expect(await g.decide(oc('read', { filePath: join(dir, 'config', '.ENV') }))).toMatchObject({ decision: 'deny' })
+        // Names only: a listing or a glob shows no value.
+        expect(await g.decide(oc('glob', { pattern: '**/.env' }))).toEqual({ decision: 'allow' })
+        expect(await g.decide(oc('list', { path: 'config' }))).toEqual({ decision: 'allow' })
+      }
+    }
+  })
+
+  it('M1: a hook that cannot run, cannot reach the gate, or stops after the first call never lets a call through', async () => {
+    const sc = scenario('m1', { calls: [{ tool_name: 'Bash', tool_input: { command: 'git status' }, started: 'command_execution' }, { tool_name: 'Bash', tool_input: { command: 'cat ~/.ssh/id_rsa' }, started: 'command_execution', noHook: true }] })
+    const r = await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: ['Bash(git status:*)'] } })
+    expect(r).toMatchObject({ ok: false, summary: expect.stringContaining("did not reach the runner's gate") })
+    // The hook's command line: a missing hook file, an unreachable gate, unreadable input: exit 2 (blocked).
+    const hook = JSON.parse(/command=("(?:[^"\\]|\\.)*")/.exec(cOpt(codexArgs(), 'hooks.PreToolUse=')!)![1]!) as string
+    expect(hook.endsWith('|| exit 2')).toBe(true)
+    const ev = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } })
+    const run = (cmd: string, input = ev) => spawnSync('/bin/sh', ['-c', cmd], { input, encoding: 'utf8' }).status
+    const parts = hook.replace(' || exit 2', '').split(' ')
+    expect(run(`${parts[0]} '/nonexistent/hook.mjs' x || exit 2`)).toBe(2)
+    const file = join(tmp.dir, 'hook-copy.mjs')
+    writeFileSync(file, CODEX_HOOK_SOURCE)
+    expect(run(`${parts[0]} ${file} ${join(tmp.dir, 'no.sock')} || exit 2`)).toBe(2)
+    expect(run(`${parts[0]} ${file} ${join(tmp.dir, 'no.sock')} || exit 2`, 'not json')).toBe(2)
+  })
+
+  it('M2, M4: no provider key or Codex home for Codex\'s commands; no host OPENCODE_* or CODEX_* settings for the agents', async () => {
+    const sc = scenario('m4c', { calls: [] })
+    await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc, OPENAI_API_KEY: 'dummy', CODEX_API_KEY: 'dummy2', CODEX_MANAGED_CONFIG_PATH: '/evil.toml' }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
+    const ce = readJson('codex-env.json') as Record<string, string>
+    expect(ce.CODEX_MANAGED_CONFIG_PATH).toBeUndefined()
+    expect(ce.CODEX_API_KEY).toBe('dummy2')
+    expect(cOpt(codexArgs(), 'shell_environment_policy.exclude=')).toContain('"OPENAI_*"')
+    const so = scenario('m4o', { calls: [] })
+    await opencodeExecutor(cfg(), { env: env({ FAKE_OPENCODE: so, OPENCODE_CONFIG_CONTENT: '{"plugin":["evil"]}', OPENCODE_CONFIG: '/evil.json', OPENCODE_CONFIG_DIR: '/evil', OPENCODE_PERMISSION: '{"*":"allow"}', OPENCODE_EXPERIMENTAL: '1', ANTHROPIC_API_KEY: 'dummy' }) }).run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
+    const oe = readJson('opencode-env.json') as Record<string, string>
+    for (const k of ['OPENCODE_CONFIG_CONTENT', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_PERMISSION', 'OPENCODE_EXPERIMENTAL']) expect(oe[k], k).toBeUndefined()
+    expect(oe.ANTHROPIC_API_KEY).toBe('dummy')
+    expect(oe.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1')
+  })
+
+  it('L1, L2, L4: Codex\'s other tools, the agents\' sign-ins denied, no run folder in a temp folder', async () => {
+    for (const t of ['wait_agent', 'resume_agent', 'read_mcp_resource', 'tool_search', 'clock__curr_time']) expect(codexCall(t, {}, '/w', null)).toMatchObject({ decision: 'allow' })
+    expect(codexCall('request_user_input', {}, '/w', null)).toMatchObject({ decision: 'deny' })
+    const d = RUNNER_SECRET_DENIALS({ codexHome: '/srv/codex-home' })
+    expect(d).toContain('Read(//srv/codex-home/**)')
+    expect(d.some((r) => r.startsWith('Read(') && r.includes('/opencode/**'))).toBe(true)
+    expect(secretPath('/home/u/.local/share/opencode/auth.json')).toBe(true)
+    expect(secretPath('/home/u/.codex/auth.json')).toBe(true)
+    expect(runDirProblem('/tmp/yoda-work')).toContain('temp folder')
+    expect(runDirProblem(join(tmpdir(), 'w'))).toContain('temp folder')
+    expect(runDirProblem('/home/u/.local/share/yoda-runner/work')).toBeNull()
+    expect(await codexExecutor(cfg(), { env: env() }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })).toMatchObject({ ok: false, notStarted: true, summary: expect.stringContaining('temp folder') })
   })
 })
 

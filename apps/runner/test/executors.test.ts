@@ -662,7 +662,7 @@ describe('missing executor binary', () => {
     const c = await claudeExecutor(cfg(), { env: noPath }).run(input)
     expect(c).toMatchObject({ ok: false, notStarted: true })
     expect(c.summary).toContain('ENOENT')
-    expect(await codexExecutor(cfg({ codexHome: join(tmp.dir, 'codex-home') }), { env: noPath }).run(input)).toMatchObject({ ok: false, notStarted: true })
+    expect(await codexExecutor(cfg({ codexHome: join(tmp.dir, 'codex-home') }), { allowRunDirInTemp: true, env: noPath }).run(input)).toMatchObject({ ok: false, notStarted: true })
     expect(await opencodeExecutor(cfg(), { env: noPath }).run(input)).toMatchObject({ ok: false, notStarted: true })
   })
 })

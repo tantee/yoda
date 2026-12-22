@@ -20,25 +20,33 @@ const scenario = process.env.FAKE_CODEX ? JSON.parse(readFileSync(process.env.FA
 const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`)
 const runHook = (cmd, ev) => {
   const r = spawnSync('/bin/sh', ['-c', cmd], { input: JSON.stringify(ev), encoding: 'utf8' })
+  // Codex 0.179: exit 2 blocks (the reason on stderr); another failure or unreadable output lets the call run.
+  if (r.status === 2) return { blocked: true, reason: r.stderr }
   try {
     return JSON.parse(r.stdout || '{}')
   } catch {
-    return { unreadable: r.stdout, stderr: r.stderr }
+    return { unreadable: r.stdout, stderr: r.stderr, status: r.status }
   }
 }
 emit({ type: 'thread.started', thread_id: scenario.thread ?? '01a29bb0-0000-7000-8000-000000000001' })
 emit({ type: 'turn.started' })
 const results = []
+let n = 0
 for (const c of scenario.calls ?? []) {
   const event = c.event ?? 'PreToolUse'
-  if (c.started) emit({ type: 'item.started', item: { id: 'item_1', type: c.started, command: String(c.tool_input?.command ?? ''), status: 'in_progress' } })
+  const item = { id: `item_${n++}`, type: c.started, command: String(c.tool_input?.command ?? ''), status: 'in_progress' }
+  if (c.started) emit({ type: 'item.started', item })
   if (c.noHook) {
     results.push(null)
+    if (c.started) emit({ type: 'item.completed', item: { ...item, status: 'completed' } })
     continue
   }
-  const cmd = event === 'PermissionRequest' ? perm : pre
+  // A hook command that is not the one given (removed, broken): `hookOverride`.
+  const cmd = c.hookOverride ?? (event === 'PermissionRequest' ? perm : pre)
   const ev = { session_id: 's', turn_id: 't', transcript_path: null, cwd: c.cwd ?? process.cwd(), hook_event_name: event, model: 'gpt-test', permission_mode: 'default', tool_name: c.tool_name, tool_input: c.tool_input, tool_use_id: c.id ?? 'call_1' }
-  results.push(cmd ? runHook(cmd, ev) : { noHookConfigured: true })
+  const r = cmd ? runHook(cmd, ev) : { noHookConfigured: true }
+  results.push(r)
+  if (c.started) emit({ type: 'item.completed', item: { ...item, status: r.blocked ? 'declined' : 'completed' } })
 }
 writeFileSync(`${out}/codex-hooks.json`, JSON.stringify(results))
 const last = args[args.indexOf('--output-last-message') + 1]

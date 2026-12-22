@@ -147,25 +147,58 @@ export function decideByRules(rules: Rules, call: ClaudeCall, ctx: RuleContext):
 export type PatchFile = { path: string; op: 'add' | 'update' | 'delete' }
 
 /**
- * The files a Codex / OpenCode `apply_patch` envelope (`*** Begin Patch` … `*** End Patch`) changes. Null when the
- * text is not such an envelope (the call is then refused: the runner judges what it can read only).
+ * The files a Codex / OpenCode `apply_patch` envelope (`*** Begin Patch` … `*** End Patch`) changes, read the way
+ * Codex's own parser reads it (codex-rs `apply-patch`, 0.179): the text trimmed, an optional `<<EOF` heredoc around
+ * it, every line trimmed before its marker is looked at, so ` *** Add File: x` and `\t*** Update File: x` are headers.
+ *
+ * Security review of PR #236, B1: anything the runner cannot read for certain is null (the call is refused): a line
+ * starting with `***` that is not one of the markers, a change line before any file header or under a deleted file,
+ * `*** Move to:` anywhere but right after `*** Update File:`, a path with spaces around it, or an envelope with no file.
  */
 export function patchFiles(text: string): PatchFile[] | null {
-  const lines = text.replace(/\r\n/g, '\n').split('\n')
-  const start = lines.findIndex((l) => l.trim() === '*** Begin Patch')
-  if (start < 0) return null
-  const out: PatchFile[] = []
-  for (const l of lines.slice(start + 1)) {
-    const m = /^\*\*\* (Add|Update|Delete) File: (.+)$/.exec(l)
-    if (m) {
-      out.push({ path: m[2]!.trim(), op: m[1] === 'Add' ? 'add' : m[1] === 'Update' ? 'update' : 'delete' })
-      continue
-    }
-    const mv = /^\*\*\* Move to: (.+)$/.exec(l)
-    if (mv) out.push({ path: mv[1]!.trim(), op: 'add' })
-    if (l.trim() === '*** End Patch') return out
+  let lines = text.replace(/\r\n?/g, '\n').trim().split('\n')
+  const heredoc = /^(?:apply_patch\s+)?<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1$/.exec(lines[0]?.trim() ?? '')
+  if (heredoc) {
+    if (lines.length < 2 || lines[lines.length - 1]!.trim() !== heredoc[2]) return null
+    lines = lines.slice(1, -1)
   }
-  return null
+  if (lines.length < 2 || lines[0]!.trim() !== '*** Begin Patch' || lines[lines.length - 1]!.trim() !== '*** End Patch') return null
+  const out: PatchFile[] = []
+  let current: PatchFile | null = null
+  let afterUpdateHeader = false
+  for (const line of lines.slice(1, -1)) {
+    const t = line.trim()
+    if (t.startsWith('***')) {
+      const m = /^\*\*\* (Add|Update|Delete) File: (.*)$/.exec(t)
+      const mv = /^\*\*\* Move to: (.*)$/.exec(t)
+      const raw = m ? m[2]! : mv ? mv[1]! : null
+      if (raw !== null && (!raw || raw !== raw.trim())) return null
+      if (m) {
+        current = { path: raw!, op: m[1] === 'Add' ? 'add' : m[1] === 'Update' ? 'update' : 'delete' }
+        out.push(current)
+        afterUpdateHeader = current.op === 'update'
+        continue
+      }
+      if (mv) {
+        if (!afterUpdateHeader) return null
+        out.push({ path: raw!, op: 'add' })
+        afterUpdateHeader = false
+        continue
+      }
+      if (t === '*** End of File' && current?.op === 'update') {
+        afterUpdateHeader = false
+        continue
+      }
+      return null
+    }
+    afterUpdateHeader = false
+    // A change line needs a file it changes (and a deleted file has none).
+    if (!current || current.op === 'delete') {
+      if (t === '') continue
+      return null
+    }
+  }
+  return out.length ? out : null
 }
 
 /** A call the gate translated: one or more Claude Code calls (a patch is one per file), or a decision of its own. */
@@ -195,8 +228,7 @@ export function codexCall(tool: string, input: Record<string, unknown>, cwd: str
   }
   if (tool === 'apply_patch') {
     const files = patchFiles(typeof input.command === 'string' ? input.command : typeof input.input === 'string' ? input.input : '')
-    if (!files) return { decision: 'deny', why: 'a patch the runner cannot read (use *** Begin Patch … *** End Patch)' }
-    if (!files.length) return { decision: 'allow', why: 'an empty patch' }
+    if (!files) return { decision: 'deny', why: 'a patch the runner cannot read for certain (one *** Begin Patch … *** End Patch, a file header before every change, no other *** lines)' }
     const dir = hookCwd ?? cwd
     return { calls: files.map((f) => ({ tool_name: f.op === 'add' ? 'Write' : 'Edit', input: { file_path: isAbsolute(f.path) ? f.path : resolve(dir, f.path) }, ...base })) }
   }
@@ -207,8 +239,11 @@ export function codexCall(tool: string, input: Record<string, unknown>, cwd: str
     return chars === undefined || chars === '' ? { decision: 'allow', why: 'reads a running command\'s output' } : { decision: 'deny', why: 'typing into a running command is not supervised: run each command on its own' }
   }
   if (tool === 'view_image') return { calls: [{ tool_name: 'Read', input: { file_path: String(input.path ?? '') }, ...base }] }
-  if (['update_plan', 'message_user', 'goals', 'list_agent_models', 'multi_agent_v1', 'spawn_agent', 'send_input', 'wait', 'close_agent', 'list_mcp_resources', 'list_mcp_resource_templates'].includes(tool))
+  // Security review of PR #236, L1: the rest of what codex-cli 0.179 offers (subagents, waits, tool search, code mode's
+  // clock, Yoda's MCP resources). A subagent's own calls come through the hook again.
+  if (['update_plan', 'message_user', 'goals', 'list_agent_models', 'multi_agent_v1', 'spawn_agent', 'send_input', 'wait', 'wait_agent', 'resume_agent', 'close_agent', 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource', 'tool_search', 'clock__curr_time'].includes(tool))
     return { decision: 'allow', why: 'bookkeeping (no shell, file or network)' }
+  if (tool === 'request_user_input') return { decision: 'deny', why: 'nobody answers questions in a run: call ask_human (Yoda) instead' }
   return { decision: 'deny', why: `${tool} is not one of the tools the runner supervises` }
 }
 
@@ -236,8 +271,7 @@ export function opencodeCall(tool: string, args: Record<string, unknown>, cwd: s
     case 'patch':
     case 'apply_patch': {
       const files = patchFiles(s('patchText') ?? s('patch') ?? s('input') ?? '')
-      if (!files) return { decision: 'deny', why: 'a patch the runner cannot read' }
-      if (!files.length) return { decision: 'allow', why: 'an empty patch' }
+      if (!files) return { decision: 'deny', why: 'a patch the runner cannot read for certain (one *** Begin Patch … *** End Patch, a file header before every change, no other *** lines)' }
       return { calls: files.map((f) => ({ tool_name: f.op === 'add' ? 'Write' : 'Edit', input: { file_path: isAbsolute(f.path) ? f.path : resolve(cwd, f.path) }, ...base })) }
     }
     case 'webfetch':
