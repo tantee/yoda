@@ -2654,7 +2654,8 @@ export const runners = pgTable(
     ownerId: uuid('owner_id')
       .notNull()
       .references(() => people.id),
-    accountType: text('account_type').notNull(),
+    /** The AI account of the runner's coding agent; null exactly for an infra runner, which runs no AI (1.116.3). */
+    accountType: text('account_type'),
     capabilities: text('capabilities').array().notNull(),
     mode: text('mode').notNull(),
     maxConcurrent: integer('max_concurrent').notNull().default(1),
@@ -2676,6 +2677,7 @@ export const runners = pgTable(
   (t) => [
     check('runners_kind_check', sql`${t.kind} in (${list(RunnerKind.options)})`),
     check('runners_account_type_check', sql`${t.accountType} in (${list(AccountType.options)})`),
+    check('runners_account_type_kind_check', sql`(${t.kind} = 'infra') = (${t.accountType} is null)`),
     check('runners_mode_check', sql`${t.mode} in (${list(RunnerMode.options)})`),
     check(
       'runners_capabilities_check',

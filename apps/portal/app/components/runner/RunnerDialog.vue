@@ -10,7 +10,7 @@ import {
   type RunnerCreated,
   type RunnerPairing,
 } from '@yoda/shared'
-import { DEFAULT_CAPABILITIES } from '~/utils/runners'
+import { DEFAULT_CAPABILITIES, runnerUsesAi } from '~/utils/runners'
 
 /**
  * Add a runner. Staff register their own dev machine; admins also pick the kind and the staff owner.
@@ -54,6 +54,8 @@ watch(pairsInfra, (on) => {
 
 const opts = <T extends string>(values: readonly T[], prefix: string) => values.map(v => ({ value: v, title: t(`${prefix}.${v}`) }))
 const kindItems = computed(() => opts(RunnerKind.options, 'runners.kind'))
+/** Whether this runner runs an AI coding agent: an infra runner does not, so it gets no account type (1.116.3). */
+const usesAi = computed(() => runnerUsesAi(props.isAdmin ? kind.value : 'dev-machine'))
 const accountItems = computed(() => opts(AccountType.options, 'runners.accountType'))
 // An infra runner collects infrastructure facts only (infra assets §6.5); other runners never get that capability.
 // With `infra-apply` (phase C) it also runs approved infra changes on test-like environments.
@@ -108,7 +110,8 @@ async function submit() {
     const body: RunnerCreate = {
       name: name.value.trim(),
       kind: props.isAdmin ? kind.value : 'dev-machine',
-      accountType: accountType.value,
+      // An infra runner runs no AI: no account type (1.116.3; core refuses one).
+      ...(usesAi.value ? { accountType: accountType.value } : {}),
       capabilities: capabilities.value,
       mode: mode.value,
       maxConcurrent: maxConcurrent.value,
@@ -159,8 +162,8 @@ const dirty = computed(() => !done.value && !!name.value.trim())
         <v-select v-model="kind" :items="kindItems" :label="t('runners.col.kind')" data-testid="runner-kind" />
         <v-autocomplete v-model="ownerId" :items="ownerItems" :label="t('runners.dialog.owner')" data-testid="runner-owner" />
       </template>
-      <v-select v-model="accountType" :items="accountItems" :label="t('runners.col.accountType')" data-testid="runner-account" />
-      <v-alert v-if="accountType === 'personal-subscription'" type="info" variant="tonal" density="compact" data-testid="runner-personal-hint">
+      <v-select v-if="usesAi" v-model="accountType" :items="accountItems" :label="t('runners.col.accountType')" data-testid="runner-account" />
+      <v-alert v-if="usesAi && accountType === 'personal-subscription'" type="info" variant="tonal" density="compact" data-testid="runner-personal-hint">
         {{ t('runners.dialog.personalHint') }}
       </v-alert>
       <RunnerCapabilityPicker v-model="capabilities" :kind="isAdmin ? kind : 'dev-machine'" />

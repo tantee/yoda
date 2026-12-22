@@ -45,7 +45,7 @@ async function runnerFor(owner: Me, kind: 'infra' | 'dev-machine' = 'infra'): Pr
   const { hash, prefix } = newRunnerToken()
   const [r] = await deps.db
     .insert(runners)
-    .values({ name: `${owner.username}-${kind}`, kind, ownerId: owner.id, accountType: 'api-key', capabilities: kind === 'infra' ? ['infra'] : ['agent'], mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: owner.id })
+    .values({ name: `${owner.username}-${kind}`, kind, ownerId: owner.id, accountType: kind === 'infra' ? null : 'api-key', capabilities: kind === 'infra' ? ['infra'] : ['agent'], mode: 'unattended', maxConcurrent: 1, tokenHash: hash, tokenPrefix: prefix, createdBy: owner.id })
     .returning()
   return { runner: r!, owner }
 }

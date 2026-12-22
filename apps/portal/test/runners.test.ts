@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AccountType, AgentRunState, capabilitiesForKind, RunnerCapability, RunnerKind, RunnerMode, validInfraCapabilities } from '@yoda/shared'
-import { capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sessionSource, shownTaskState, sortRunners, waitingFor, withinHours, workingRunner } from '../app/utils/runners'
+import { capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, runnerOutdated, runnerStatus, sessionSource, shownTaskState, runnerUsesAi, sortRunners, waitingFor, withinHours, workingRunner } from '../app/utils/runners'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
@@ -236,5 +236,19 @@ describe('a step task whose runner works on it (1.47.2)', () => {
 
   it('has the working-runner label in both locales', () => {
     for (const l of Object.values(LOCALES)) expect(lookup(l, 'workItems.workingRunner')).toMatch(/\{name\}/)
+  })
+})
+
+describe('an infra runner and the AI account (1.116.3)', () => {
+  it('only task runners have an account type: the add dialog hides it for an infra runner and sends none', () => {
+    expect(runnerUsesAi('infra')).toBe(false)
+    expect(runnerUsesAi('server')).toBe(true)
+    expect(runnerUsesAi('dev-machine')).toBe(true)
+    const dialog = readFileSync(new URL('../app/components/runner/RunnerDialog.vue', import.meta.url), 'utf8')
+    expect(dialog).toContain('<v-select v-if="usesAi" v-model="accountType"')
+    expect(dialog).toContain('...(usesAi.value ? { accountType: accountType.value } : {})')
+    // The list shows a dash for a runner without one.
+    const page = readFileSync(new URL('../app/pages/runners.vue', import.meta.url), 'utf8')
+    expect(page).toContain("r.accountType ? t(`runners.accountType.${r.accountType}`) : '—'")
   })
 })

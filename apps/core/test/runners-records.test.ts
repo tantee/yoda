@@ -165,11 +165,29 @@ describe('/runners', () => {
   })
 
   it('an infra runner keeps infra and may add infra-apply, never agent', async () => {
-    const id = (await create(boss, { ...devRunner, name: 'collector', kind: 'infra', capabilities: ['infra'], mode: 'unattended' })).json().runner.id
+    const noAccount = { ...devRunner, accountType: undefined }
+    const id = (await create(boss, { ...noAccount, name: 'collector', kind: 'infra', capabilities: ['infra'], mode: 'unattended' })).json().runner.id
     const patch = (payload: Record<string, unknown>) => app.inject({ method: 'PATCH', url: `/runners/${id}`, headers: auth(boss), payload })
     expect((await patch({ capabilities: ['infra', 'infra-apply'] })).statusCode).toBe(200)
     expect((await patch({ capabilities: ['infra-apply'] })).statusCode).toBe(400)
     expect((await patch({ capabilities: ['infra', 'agent'] })).statusCode).toBe(400)
+  })
+
+  it('1.116.3: an infra runner has no account type (it runs no AI); every other runner needs one', async () => {
+    const noAccount = { ...devRunner, accountType: undefined }
+    const infra = { ...noAccount, name: 'collector-2', kind: 'infra', capabilities: ['infra'], mode: 'unattended' }
+    const made = await create(boss, infra)
+    expect(made.statusCode).toBe(201)
+    expect(made.json().runner.accountType).toBeNull()
+    const listed = (await app.inject({ method: 'GET', url: '/runners?all=1', headers: auth(boss) })).json() as { id: string; accountType: string | null }[]
+    expect(listed.find((r) => r.id === made.json().runner.id)?.accountType).toBeNull()
+    // Given one anyway: refused, as is a task runner without one.
+    const withAccount = await create(boss, { ...infra, name: 'collector-3', accountType: 'api-key' })
+    expect(withAccount.statusCode).toBe(400)
+    expect(withAccount.json().reason).toBe('infra_account_type')
+    const missing = await create(boss, { ...noAccount, name: 'laptop-2' })
+    expect(missing.statusCode).toBe(400)
+    expect(missing.json().reason).toBe('account_type_required')
   })
 
   it('DELETE revokes: owner or admin; another staff gets 404', async () => {

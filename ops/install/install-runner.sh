@@ -199,6 +199,9 @@ check_deps() {
   have sha256sum || have shasum || die 'sha256sum or shasum is needed (it checks the download)'
   node_found=''
   find_node
+  # 1.116.3: a machine that only runs server operations needs none of what follows (the infra runner brings its own
+  # Node.js, root's, under /opt/yoda-runner).
+  [ "$tasks_here" = yes ] || return 0
   if [ -z "$node" ]; then
     missing="$missing node"
     report="$report
@@ -448,6 +451,7 @@ detect_tools() {
 # --- server operations over SSH (1.114.0) -------------------------------------------------------------------------
 # What the pairing code is for (yoda-runner pair-info; a runner before 1.114.0 or a core that cannot say: unknown).
 read_code() {
+  [ "$code_read" = no ] || return 0
   code_kind='' code_infra=no code_apply=no
   [ -n "$pair_url" ] || return 0
   info=$("$wrapper" pair-info "$pair_url" "$pair_code" </dev/null 2>/dev/null) || info=''
@@ -457,9 +461,41 @@ read_code() {
   code_apply=$(printf '%s\n' "$info" | sed -n 's/^infra_apply=//p' | head -n 1)
   [ "$code_apply" = yes ] || code_apply=no
 }
+# The same, asked of core with curl before anything is installed (1.116.3): a code for an infra runner (or --abilities
+# without tasks) needs no coding agent and no Node.js of this user's. Sets code_read=yes when core answered.
+fetch_code_info() {
+  code_read=no code_kind='' code_infra=no code_apply=no
+  # A code is letters, digits and dashes (ABCD-2345); anything else is left to yoda-runner pair-info.
+  case "$pair_code" in '' | *[!A-Za-z0-9-]*) return 1 ;; esac
+  u=${pair_url%/}
+  case "$u" in http://* | https://*) ;; *) u="https://$u" ;; esac
+  case "$u" in */api) set -- "$u" ;; *) set -- "$u/api" "$u" ;; esac
+  for b in "$@"; do
+    j=$(curl -fsS --max-time 20 -X POST -H 'content-type: application/json' -H 'accept: application/json' \
+      --data "{\"code\":\"$pair_code\"}" "$b/runner-pairing/info" 2>/dev/null) || continue
+    k=$(printf '%s' "$j" | grep -o '"kind" *: *"[a-z-]*"' | head -n 1 | sed 's/.*"\([a-z-]*\)"$/\1/')
+    [ -n "$k" ] || continue
+    if [ "$k" = infra ]; then code_kind=infra; else code_kind=tasks; fi
+    ! printf '%s' "$j" | grep -q '"allowed" *: *true' || code_infra=yes
+    ! printf '%s' "$j" | grep -q '"apply" *: *true' || code_apply=yes
+    code_read=yes
+    return 0
+  done
+  return 1
+}
 has_ability() {
   case ",$abilities," in *",$1,"*) return 0 ;; esac
   return 1
+}
+# The address and the code first: they decide what else to ask (1.114.0). Enter for a runner token instead. Asked once.
+ask_address() {
+  [ "$asked_address" = no ] || return 0
+  asked_address=yes
+  if [ -z "$pair_url" ] && [ "$assume_yes" = no ] && tty_ok; then
+    pair_url=$(ask_text 'Yoda address (the portal URL, e.g. https://yoda.example.org)')
+    [ -z "$pair_url" ] || pair_code=$(ask_text 'Pairing code from the portal (Runners → Add runner), or Enter to use a runner token')
+    [ -n "$pair_code" ] || pair_url=''
+  fi
 }
 # Decides want_tasks, want_infra (with infra_role: main for an infra runner's code, infra for the one a task runner's
 # code allows) and want_apply, from --abilities, the code and the answers.
@@ -859,6 +895,19 @@ main() {
   tmp=$(mktemp -d)
   rtmp=''
   trap 'rm -rf "$tmp"; [ -z "$rtmp" ] || as_root rm -rf "$rtmp"' EXIT
+  # 1.116.3: the address and the code first, and what the code is for (asked of core with curl), before anything is
+  # checked or installed: a machine that only runs server operations gets no coding agent, git or Node.js of this
+  # user's, and no task runner. When core cannot say, the runner asks it after it is installed, as before.
+  code_read=no planned=no tasks_here=yes asked_address=no
+  if [ "$upgrade" = no ] && [ "$check_only" = no ] && [ "$setup" = yes ]; then
+    ask_address
+    if [ -n "$pair_url" ] && fetch_code_info; then
+      plan_abilities
+      planned=yes
+      [ "$want_tasks" = yes ] || { tasks_here=no; executor=none; }
+      [ "$want_infra" = no ] || infra_platform_ok || die "$NOT_LINUX"
+    fi
+  fi
   ensure_deps
   if [ "$check_only" = yes ]; then
     say "everything the runner needs is here (node $node)"
@@ -866,20 +915,18 @@ main() {
   fi
   [ -n "$version" ] || version=$(latest_version)
   printf '%s\n' "$version" | grep -Eq "$VERSION_RE" || die "not a release version: $version"
-  install_release
+  asset="yoda-runner-$version.mjs"
+  if [ "$tasks_here" = yes ]; then install_release
+  else say "no task runner on this machine (the code is for server operations only): the infra runner brings its own Node.js"
+  fi
   if [ "$upgrade" = yes ]; then
     finish_upgrade
     exit 0
   fi
 
-  want_tasks=yes want_infra=no
-  if [ "$setup" = yes ]; then
-    # The address and the code first: they decide what else to ask (1.114.0). Enter for a runner token instead.
-    if [ -z "$pair_url" ] && [ "$assume_yes" = no ] && tty_ok; then
-      pair_url=$(ask_text 'Yoda address (the portal URL, e.g. https://yoda.example.org)')
-      [ -z "$pair_url" ] || pair_code=$(ask_text 'Pairing code from the portal (Runners → Add runner), or Enter to use a runner token')
-      [ -n "$pair_code" ] || pair_url=''
-    fi
+  [ "$planned" = yes ] || want_tasks=yes want_infra=no
+  if [ "$setup" = yes ] && [ "$planned" = no ]; then
+    ask_address
     plan_abilities
     [ "$want_infra" = no ] || infra_platform_ok || die "$NOT_LINUX"
   fi
