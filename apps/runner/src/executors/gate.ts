@@ -3,10 +3,10 @@ import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createConnection, createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { lstatSync } from 'node:fs'
-import { basename, isAbsolute, resolve } from 'node:path'
-import { envFileUnder, isEnvFileName } from '../env-mask.js'
-import { globCouldMatchEnv } from '../supervisor.js'
+import { readdirSync, realpathSync, statSync } from 'node:fs'
+import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
+import { isEnvFileName } from '../env-mask.js'
+import { canon, globCouldMatchEnv } from '../supervisor.js'
 import { gateCommand } from '../tool-sandbox.js'
 import { codexCall, decideByRules, opencodeArgs, opencodeCall, type ClaudeCall, type RuleContext, type Rules, type Translated } from './policy.js'
 
@@ -113,30 +113,82 @@ export function supervisorClient(socket: string): SupervisorClient {
  * copy) is refused, and a Grep through a folder holding one is refused unless its include glob cannot match one
  * (OpenCode takes a single include, so the runner cannot add its own exclusion beside the agent's).
  */
-export function envExposure(call: ClaudeCall, cwd: string): string | null {
-  // A .env file (the real one, or what its masked copy stands for) is never written by the agent of these runs either.
-  if (['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(call.tool_name)) {
-    const f = typeof call.input.file_path === 'string' ? call.input.file_path : ''
-    return isEnvFileName(basename(f)) ? `${f} is a .env file: the agent does not write one (say in the summary what it should hold)` : null
-  }
-  if (!['Read', 'Grep', 'Glob', 'LS'].includes(call.tool_name)) return null
-  const raw = typeof call.input.file_path === 'string' ? call.input.file_path : typeof call.input.path === 'string' ? call.input.path : '.'
+export function envExposure(call: ClaudeCall, cwd: string, dirs: readonly string[] = []): string | null {
+  const file = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'].includes(call.tool_name)
+  if (!file && !['Read', 'Grep', 'Glob', 'LS'].includes(call.tool_name)) return null
+  const raw = typeof call.input.file_path === 'string' ? call.input.file_path : typeof call.input.path === 'string' ? call.input.path : file ? '' : '.'
   const p = isAbsolute(raw) ? raw : resolve(cwd, raw || '.')
-  const name = basename(p)
-  if (isEnvFileName(name) && call.tool_name !== 'Glob' && call.tool_name !== 'LS') return `${raw} is a .env file: its values are shown masked only (in a supervised code run, Read it)`
+  // Re-review of PR #236, B2-R: every part of the path resolved (a link to a folder is that folder, a link to a .env
+  // is the .env), before anything is decided on its name or on what it holds.
+  const real = canon(p)
+  // A link inside the run's folders that leads out of them: refused whatever the rules say (they judged its name).
+  const roots = [cwd, ...dirs]
+  const under = (x: string, rs: string[]) => rs.some((r) => x === r || x.startsWith(r === '/' ? '/' : r + sep))
+  if (under(p, roots) && !under(real, roots.map((r) => canon(r)))) return `${raw || '.'} is a link that leads out of this run's folders (to ${real})`
+  const envName = isEnvFileName(basename(p)) || isEnvFileName(basename(real))
+  // A .env file (the real one, or what its masked copy stands for) is never written by the agent of these runs either.
+  if (file) return envName ? `${raw} is a .env file: the agent does not write one (say in the summary what it should hold)` : null
+  if (envName && call.tool_name !== 'Glob' && call.tool_name !== 'LS') return `${raw} is a .env file: its values are shown masked only (in a supervised code run, Read it)`
   if (call.tool_name !== 'Grep') return null
   let folder = false
   try {
-    folder = lstatSync(p).isDirectory()
+    folder = statSync(real).isDirectory()
   } catch {
     folder = false
   }
   if (!folder) return null
-  if (!envFileUnder(p)) return null
+  if (!envReachable(real)) return null
+  // A search root that is (or passes through) a link to a folder reaching a .env is that .env: no include makes it safe.
+  const base = roots.find((r) => under(p, [r]))
+  if (base !== undefined && join(canon(base), relative(base, p)) !== real)
+    return `${raw} is (or passes through) a link to a folder that holds or reaches a .env file, whose values are never shown: search the real folder with an include glob such as "*.ts"`
   const glob = typeof call.input.glob === 'string' ? call.input.glob : ''
   if (!glob) return `a search through ${raw || '.'} would read the .env files there: give it an include glob such as "*.ts"`
   if (globCouldMatchEnv(glob)) return `the include ${glob} could match a .env file, whose values are never shown`
   return null
+}
+
+/**
+ * Re-review of PR #236, B2-R: is there a .env file (not a template) under `dir`, links to folders followed (a search
+ * tool may follow them), each real folder once. Past `cap` entries, or a folder that cannot be read, the answer is yes.
+ */
+export function envReachable(dir: string, cap = 20_000): boolean {
+  const stack = [dir]
+  const seen = new Set<string>()
+  let n = 0
+  while (stack.length) {
+    const d = stack.pop()!
+    let real: string
+    try {
+      real = realpathSync(d)
+    } catch {
+      continue
+    }
+    if (seen.has(real)) continue
+    seen.add(real)
+    let entries
+    try {
+      entries = readdirSync(real, { withFileTypes: true })
+    } catch {
+      if (d === dir) return true
+      continue
+    }
+    for (const e of entries) {
+      if (++n > cap) return true
+      if (isEnvFileName(e.name)) return true
+      if (e.name === '.git') continue
+      const at = join(real, e.name)
+      if (e.isDirectory()) stack.push(at)
+      else if (e.isSymbolicLink()) {
+        try {
+          if (statSync(at).isDirectory()) stack.push(at)
+        } catch {
+          /* a dangling link holds nothing */
+        }
+      }
+    }
+  }
+  return false
 }
 
 /** Runs a Claude Code PreToolUse hook command (the tool sandbox's gate) on one call; its refusal, or null. */
@@ -202,7 +254,7 @@ export function createGate(o: GateOptions) {
     }
     const r = decideByRules(o.rules, call, o.ctx)
     if (r.decision === 'deny') return { ok: false, why: r.why }
-    const env = envExposure(call, o.ctx.cwd)
+    const env = envExposure(call, o.ctx.cwd, o.ctx.dirs ?? [])
     if (env) return { ok: false, why: env }
     if (call.tool_name === 'Bash' && typeof call.input.command === 'string') {
       const bad = gateCommand(call.input.command)
@@ -241,7 +293,7 @@ export function createGate(o: GateOptions) {
       for (const call of t.calls) {
         const r = decideByRules(o.rules, call, o.ctx)
         if (r.decision === 'deny') return refuse(r.why, shown)
-        const env = envExposure(call, o.ctx.cwd)
+        const env = envExposure(call, o.ctx.cwd, o.ctx.dirs ?? [])
         if (env) return refuse(env, shown)
         if (call.tool_name === 'Bash' && typeof call.input.command === 'string') {
           const bad = gateCommand(call.input.command)
@@ -347,17 +399,21 @@ export async function startGate(o: GateOptions): Promise<GateServer> {
  */
 export const CODEX_HOOK_SOURCE = String.raw`
 import { createConnection } from 'node:net'
+import { writeSync } from 'node:fs'
 
 const SOCKET = process.argv[2]
 let ev = null
-const out = (o) => process.stdout.write(JSON.stringify(o), (err) => process.exit(err ? 2 : 0))
+// Re-review of PR #236, M1-R: Codex blocks on exit 2 only with text on stderr, so every exit 2 writes some first
+// (synchronously: a pipe's write is asynchronous on macOS and would be lost to process.exit).
+const block = (reason) => { try { writeSync(2, String(reason || 'Refused by the runner: not run.')) } finally { process.exit(2) } }
+const out = (o) => process.stdout.write(JSON.stringify(o), (err) => (err ? block('The runner\'s hook could not answer: not run.') : process.exit(0)))
 // A refusal: PermissionRequest answers deny in JSON; PreToolUse blocks with exit 2 and the reason on stderr (Codex
 // blocks on exit 2 whatever stdout says). Anything else going wrong also ends in exit 2 (the command line adds
-// \`|| exit 2\` for a hook that cannot even start), so a broken hook never lets a call through.
+// \`|| { echo …; exit 2; }\` for a hook that cannot even start or dies without a word), so a broken hook never lets a call through.
 const deny = (reason) => ev && ev.hook_event_name === 'PermissionRequest'
   ? out({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: reason } } })
-  : process.stderr.write(String(reason), () => process.exit(2))
-process.on('uncaughtException', (e) => { try { process.stderr.write('The runner\'s hook failed: not run.') } finally { process.exit(2) } })
+  : block(reason)
+process.on('uncaughtException', () => block('The runner\'s hook failed: not run.'))
 let raw = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (d) => { raw += d; if (raw.length > 2_000_000) deny('The call is too large for the runner to judge: not run.') })

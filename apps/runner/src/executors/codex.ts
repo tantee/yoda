@@ -13,6 +13,7 @@ import { agentRunDir, copySkills, runsRoot, loadAgentSession, readBaseline, save
 import { claudeRules, networkFailure } from './claude.js'
 import { CODEX_HOOK_SOURCE, startGate, supervisorClient } from './gate.js'
 import { runProcess } from './process.js'
+import { watchProtected } from './tamper.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /**
@@ -20,6 +21,9 @@ import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, ty
  * own home and keys, and the model providers' keys (security review of PR #236, M2).
  */
 export const CODEX_COMMAND_ENV_EXCLUDE = ['YODA_RUNNER_TOKEN', 'CODEX_HOME', 'CODEX_API_KEY', 'CODEX_*KEY*', 'CODEX_*TOKEN*', 'OPENAI_*', 'AZURE_OPENAI_*', 'ANTHROPIC_*', 'OPENROUTER_*', 'GEMINI_*', 'GOOGLE_GENERATIVE_AI_*', 'GROQ_*', 'MISTRAL_*', 'DEEPSEEK_*', 'XAI_*', 'TOGETHER_*', 'FIREWORKS_*', 'CEREBRAS_*', 'AWS_*']
+
+/** Re-review of PR #236, M1-R: what follows the hook's command line; a hook that fails in any way blocks the call. */
+export const HOOK_FALLBACK = `|| { echo "yoda-gate: the runner's hook failed or refused: not run." >&2; exit 2; }`
 
 /** The env var codex reads the bearer token from (`bearer_token_env_var`), so it never appears in argv. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
@@ -189,9 +193,10 @@ export function codexExecutor(
         const hookFile = join(tmp, 'codex-hook.mjs')
         await writeFile(hookFile, CODEX_HOOK_SOURCE, { mode: 0o400 })
         // Security review of PR #236, M1: Codex runs a call whose hook fails, cannot start, or prints what it cannot
-        // read. Any failure is exit 2 (blocked): the hook's own refusals are, and `|| exit 2` covers a hook that
-        // never ran (its Node gone after an upgrade, the file missing, a crash).
-        const hookCmd = `${shWord(process.execPath)} ${shWord(hookFile)} ${shWord(gate.socket)} || exit 2`
+        // read. Any failure is exit 2 (blocked): the hook's own refusals are, and the fallback covers a hook that
+        // never ran (its Node gone after an upgrade, the file missing, a crash). Re-review M1-R: Codex blocks on exit
+        // 2 only with text on stderr, so the fallback writes a line too (a hook killed or exiting without a word).
+        const hookCmd = `${shWord(process.execPath)} ${shWord(hookFile)} ${shWord(gate.socket)} ${HOOK_FALLBACK}`
         const hookTimeout = Math.ceil(input.timeoutMs / 1000) + 60
         const hook = `[{matcher="*",hooks=[{type="command",command=${toml(hookCmd)},timeout=${hookTimeout}}]}]`
 
@@ -282,6 +287,23 @@ export function codexExecutor(
         // Security review of PR #236, M1: every command, patch and MCP call Codex reports must have reached the hook
         // (an item completes after its hook ran). One more of them than hook calls: the gate is out of the loop.
         const items = new Set<string>()
+        // Re-review of PR #236, B1-R, defence in depth: git's config and hooks, the .env files, and what lies outside
+        // the sandbox's folders, looked at after every turn and at the end; a change stops the run.
+        const watch = watchProtected({
+          worktree: input.dir,
+          envRoots: [input.dir, ...(input.extraDirs ?? []).filter((d) => d.writable).map((d) => d.path)],
+          outside: [
+            hookFile,
+            ...['config.toml', 'hooks.json', 'AGENTS.md', 'rules'].map((f) => join(home, f)),
+            ...['.gitconfig', '.config/git', '.ssh/authorized_keys', '.ssh/config', '.ssh/rc', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.zshenv'].map((f) => join(realHome, f)),
+          ],
+        })
+        let tampered: string[] = []
+        const lookAgain = () => {
+          if (tampered.length) return
+          tampered = watch.changed()
+          if (tampered.length) stop.abort()
+        }
         const p = await runProcess('codex', args, {
           cwd: input.dir,
           // Codex reads the MCP token from this variable; the commands the agent runs never get it (security re-review N3).
@@ -307,6 +329,7 @@ export function codexExecutor(
               if (/^\{"type":"item\.completed"/.test(line)) check()
               else setTimeout(check, 2000).unref()
             }
+            if (/^\{"type":"turn\.(completed|failed)"/.test(line)) lookAgain()
             const m = /"type":"thread\.started","thread_id":"([^"]+)"/.exec(line)
             if (m && input.session && !resumeId) void saveAgentSession(cfg.workRoot, 'codex', input.session.id, m[1]!)
           },
@@ -317,6 +340,12 @@ export function codexExecutor(
           await saverLink?.cleanup()
         })
         if (p.spawnError) return notStarted('codex', p.spawnError)
+        lookAgain()
+        if (tampered.length) {
+          const back = watch.restore(tampered)
+          const shown = tampered.slice(0, 10).join(', ')
+          return { ok: false, summary: `codex was stopped: it changed what no agent may change (${shown}${tampered.length > 10 ? ', …' : ''})${back.length ? `; the runner put back git's config and hooks (${back.length})` : ''}. Check the worktree before it is used again.`, needsHuman: true, ...(g.stats.denied.length ? { denied: [...g.stats.denied] } : {}) }
+        }
         if (bypassed) return { ok: false, summary: "codex was stopped: its tool calls did not reach the runner's gate (its hooks did not run), so nothing it does could be supervised", needsHuman: false }
         if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return { ok: false, summary: 'codex was stopped', needsHuman: false }

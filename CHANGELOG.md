@@ -22,7 +22,12 @@ migration.
 - **Security review of #236.** `apply_patch` read exactly as Codex reads it (an indented header no longer passes);
   OpenCode's grep and read never show a `.env` file's values, and no agent writes one; Codex's commands get no
   provider key or Codex home; the host's `OPENCODE_*` and `CODEX_*` settings never reach the agents; the agents'
-  sign-ins are denied to the file tools; a Codex run whose work root is in a temp folder is refused.
+  sign-ins are denied to the file tools; a Codex run whose work root is in a temp folder is refused. After its
+  re-review: a patch holding a control character or unusual white space (U+0085, U+2028, U+00A0, U+FEFF, zero-width
+  characters, a carriage return) is refused; every path is resolved through its links before the `.env` check (a
+  link to a folder reaching a `.env` is the `.env`; a link out of the run's folders is refused); a Codex hook that
+  dies without a word still blocks; and after every Codex turn the runner checks git's config and hooks, the `.env`
+  files and the runner user's shell and git settings, stopping the run (and putting git's files back) on a change.
 - **Their own settings, the runner's rules.** Codex runs with a home of the runner's own (`codexHome`, default
   `~/.config/yoda-runner/codex-home`; sign in with `CODEX_HOME=… codex login`) and none of the user's config, hooks,
   repository `AGENTS.md`, bundled skills or memories. OpenCode keeps only the user's model and providers; project

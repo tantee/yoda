@@ -147,6 +147,26 @@ export function decideByRules(rules: Rules, call: ClaudeCall, ctx: RuleContext):
 export type PatchFile = { path: string; op: 'add' | 'update' | 'delete' }
 
 /**
+ * Re-review of PR #236, B1-R: Rust's `str::trim` (Codex) and JavaScript's `trim` disagree on U+0085 (and U+FEFF), so a
+ * line one reads as a file header the other reads as text. Rather than match another parser character for character,
+ * a patch holding any control character but a newline and a tab, a carriage return included, or any white space or
+ * invisible character beyond the ASCII space (U+0085, U+00A0, U+2028, U+FEFF, zero-width and direction marks, …) is
+ * refused anywhere in it, content lines too: the agent writes such characters another way (an escape in the code).
+ */
+const PATCH_ODD = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00A0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\u3164\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E007F}]/u
+
+/** The first character a patch may not hold (B1-R), as `U+XXXX`, or null. */
+export function patchOddChar(text: string): string | null {
+  const m = PATCH_ODD.exec(text)
+  return m ? `U+${m[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : null
+}
+
+/** Trim by Unicode's White_Space set (Rust's `str::trim`), not JavaScript's (which leaves U+0085 and takes U+FEFF). */
+const WS = '[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
+const WS_TRIM = new RegExp(`^${WS}+|${WS}+$`, 'g')
+export const wsTrim = (s: string): string => s.replace(WS_TRIM, '')
+
+/**
  * The files a Codex / OpenCode `apply_patch` envelope (`*** Begin Patch` … `*** End Patch`) changes, read the way
  * Codex's own parser reads it (codex-rs `apply-patch`, 0.179): the text trimmed, an optional `<<EOF` heredoc around
  * it, every line trimmed before its marker is looked at, so ` *** Add File: x` and `\t*** Update File: x` are headers.
@@ -156,23 +176,24 @@ export type PatchFile = { path: string; op: 'add' | 'update' | 'delete' }
  * `*** Move to:` anywhere but right after `*** Update File:`, a path with spaces around it, or an envelope with no file.
  */
 export function patchFiles(text: string): PatchFile[] | null {
-  let lines = text.replace(/\r\n?/g, '\n').trim().split('\n')
-  const heredoc = /^(?:apply_patch\s+)?<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1$/.exec(lines[0]?.trim() ?? '')
+  if (patchOddChar(text)) return null
+  let lines = wsTrim(text).split('\n')
+  const heredoc = /^(?:apply_patch\s+)?<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1$/.exec(wsTrim(lines[0] ?? ''))
   if (heredoc) {
-    if (lines.length < 2 || lines[lines.length - 1]!.trim() !== heredoc[2]) return null
+    if (lines.length < 2 || wsTrim(lines[lines.length - 1]!) !== heredoc[2]) return null
     lines = lines.slice(1, -1)
   }
-  if (lines.length < 2 || lines[0]!.trim() !== '*** Begin Patch' || lines[lines.length - 1]!.trim() !== '*** End Patch') return null
+  if (lines.length < 2 || wsTrim(lines[0]!) !== '*** Begin Patch' || wsTrim(lines[lines.length - 1]!) !== '*** End Patch') return null
   const out: PatchFile[] = []
   let current: PatchFile | null = null
   let afterUpdateHeader = false
   for (const line of lines.slice(1, -1)) {
-    const t = line.trim()
+    const t = wsTrim(line)
     if (t.startsWith('***')) {
       const m = /^\*\*\* (Add|Update|Delete) File: (.*)$/.exec(t)
       const mv = /^\*\*\* Move to: (.*)$/.exec(t)
       const raw = m ? m[2]! : mv ? mv[1]! : null
-      if (raw !== null && (!raw || raw !== raw.trim())) return null
+      if (raw !== null && (!raw || raw !== wsTrim(raw))) return null
       if (m) {
         current = { path: raw!, op: m[1] === 'Add' ? 'add' : m[1] === 'Update' ? 'update' : 'delete' }
         out.push(current)
@@ -201,6 +222,13 @@ export function patchFiles(text: string): PatchFile[] | null {
   return out.length ? out : null
 }
 
+/** Why a patch was refused (patchFiles gave null). */
+export function patchRefusal(text: string): string {
+  const odd = patchOddChar(text)
+  if (odd) return `a patch holding ${odd} (a control character, a carriage return, or white space or an invisible character other than a space or a tab): the runner cannot be sure how the agent reads its lines; write that character another way (an escape in the code)`
+  return 'a patch the runner cannot read for certain (one *** Begin Patch … *** End Patch, a file header before every change, no other *** lines)'
+}
+
 /** A call the gate translated: one or more Claude Code calls (a patch is one per file), or a decision of its own. */
 export type Translated = { calls: ClaudeCall[] } | { decision: 'allow' | 'deny'; why: string }
 
@@ -227,8 +255,9 @@ export function codexCall(tool: string, input: Record<string, unknown>, cwd: str
     return { calls: [{ tool_name: 'Bash', input: { command: withCd(command, dir, cwd) }, ...base }] }
   }
   if (tool === 'apply_patch') {
-    const files = patchFiles(typeof input.command === 'string' ? input.command : typeof input.input === 'string' ? input.input : '')
-    if (!files) return { decision: 'deny', why: 'a patch the runner cannot read for certain (one *** Begin Patch … *** End Patch, a file header before every change, no other *** lines)' }
+    const text = typeof input.command === 'string' ? input.command : typeof input.input === 'string' ? input.input : ''
+    const files = patchFiles(text)
+    if (!files) return { decision: 'deny', why: patchRefusal(text) }
     const dir = hookCwd ?? cwd
     return { calls: files.map((f) => ({ tool_name: f.op === 'add' ? 'Write' : 'Edit', input: { file_path: isAbsolute(f.path) ? f.path : resolve(dir, f.path) }, ...base })) }
   }
@@ -270,8 +299,9 @@ export function opencodeCall(tool: string, args: Record<string, unknown>, cwd: s
       return { calls: [{ tool_name: 'LS', input: { path: s('path') ?? cwd }, ...base }] }
     case 'patch':
     case 'apply_patch': {
-      const files = patchFiles(s('patchText') ?? s('patch') ?? s('input') ?? '')
-      if (!files) return { decision: 'deny', why: 'a patch the runner cannot read for certain (one *** Begin Patch … *** End Patch, a file header before every change, no other *** lines)' }
+      const text = s('patchText') ?? s('patch') ?? s('input') ?? ''
+      const files = patchFiles(text)
+      if (!files) return { decision: 'deny', why: patchRefusal(text) }
       return { calls: files.map((f) => ({ tool_name: f.op === 'add' ? 'Write' : 'Edit', input: { file_path: isAbsolute(f.path) ? f.path : resolve(cwd, f.path) }, ...base })) }
     }
     case 'webfetch':

@@ -2,7 +2,8 @@
 // and stdin, runs the hooks it was given on the command line the way Codex does (JSON event on stdin, JSON answer on
 // stdout), prints `--json` events and writes the last message. The scenario (FAKE_CODEX) lists the tool calls.
 import { spawnSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 
 const args = process.argv.slice(2)
 const out = process.env.STUB_OUT
@@ -20,8 +21,10 @@ const scenario = process.env.FAKE_CODEX ? JSON.parse(readFileSync(process.env.FA
 const emit = (e) => process.stdout.write(`${JSON.stringify(e)}\n`)
 const runHook = (cmd, ev) => {
   const r = spawnSync('/bin/sh', ['-c', cmd], { input: JSON.stringify(ev), encoding: 'utf8' })
-  // Codex 0.179: exit 2 blocks (the reason on stderr); another failure or unreadable output lets the call run.
-  if (r.status === 2) return { blocked: true, reason: r.stderr }
+  // Codex 0.179: exit 2 blocks with the reason on stderr; exit 2 with an empty stderr, another failure or
+  // unreadable output lets the call run (re-review of PR #236, M1-R).
+  if (r.status === 2 && r.stderr.trim()) return { blocked: true, reason: r.stderr }
+  if (r.status === 2) return { quietExit2: true }
   try {
     return JSON.parse(r.stdout || '{}')
   } catch {
@@ -47,6 +50,11 @@ for (const c of scenario.calls ?? []) {
   const r = cmd ? runHook(cmd, ev) : { noHookConfigured: true }
   results.push(r)
   if (c.started) emit({ type: 'item.completed', item: { ...item, status: r.blocked ? 'declined' : 'completed' } })
+}
+// A change made past the hooks (a parser the gate read otherwise): \`writes\`, relative to the cwd.
+for (const w of scenario.writes ?? []) {
+  mkdirSync(dirname(resolve(w.path)), { recursive: true })
+  writeFileSync(resolve(w.path), w.content)
 }
 writeFileSync(`${out}/codex-hooks.json`, JSON.stringify(results))
 const last = args[args.indexOf('--output-last-message') + 1]
