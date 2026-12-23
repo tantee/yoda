@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { invalidState, notFound, requireStaff } from '../auth/plugin.js'
 import { requestEntryRefresh } from '../agent-tasks/refresh.js'
+import { queueCodebaseOnboarding } from '../agent-tasks/onboarding.js'
 import { getAgentTask } from '../agent-tasks/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { confirmCapture, dropCapture, listCaptures } from '../knowledge/capture.js'
@@ -157,6 +158,21 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const me = request.me
     const taskId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => requestEntryRefresh(ctx, me, id))
+    return reply.status(201).send(await getAgentTask(app.deps.db, me, taskId))
+  })
+
+  /**
+   * 1.117.13: "สร้างความรู้จากโค้ด" — staff who see the project queue (or re-run) a read-only runner agent that
+   * drafts knowledge from every linked repository for people to confirm. A live onboarding task is returned as it
+   * is (never duplicated); otherwise a new attempt covers all linked repositories. Same guards as agent tasks.
+   */
+  app.post('/projects/:id/knowledge/onboarding', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    const taskId = await queueCodebaseOnboarding(app.deps, id, { me, trigger: 'manual' })
+    if (!taskId) throw invalidState('repo_not_linked')
     return reply.status(201).send(await getAgentTask(app.deps.db, me, taskId))
   })
 

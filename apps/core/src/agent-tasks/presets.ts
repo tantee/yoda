@@ -61,10 +61,10 @@ export function builtIn(key: AgentPresetKey): ResolvedPreset {
     outputs: p.outputs,
     repos: p.repos,
     exec: p.exec,
-    web: true,
+    web: p.web ?? true,
     timeoutMinutes: p.timeoutMinutes,
     maxCostUsd: p.maxCostUsd,
-    // `refresh` is the schedule's; a write preset only a person starts (phase 5: the secretary and workflow steps never
+    // `refresh` and `codebase-onboarding` are automatic; a write preset only a person starts (phase 5: the secretary and workflow steps never
     // write); the other staff presets are open to everyone.
     // A preset may name its own starters (UI mockup: DEV, SA, PM and workflow steps).
     startableBy: p.startableBy ?? (key === 'refresh' ? [] : p.write ? ['staff'] : ['staff', 'secretary', 'workflow']),
@@ -122,9 +122,9 @@ function view(r: PresetRow): AgentPresetView {
 }
 
 function builtInView(key: AgentPresetKey): AgentPresetView {
-  const { title, description, outputs, exec, repos, timeoutMinutes, maxCostUsd, formats, needs } = AGENT_PRESETS[key]
+  const { title, description, outputs, exec, repos, timeoutMinutes, maxCostUsd, formats, needs, web } = AGENT_PRESETS[key]
   const { startableBy } = builtIn(key)
-  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: true, timeoutMinutes, maxCostUsd, formats: formats ?? [], needs: needs ?? [], startableBy })
+  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: web ?? true, timeoutMinutes, maxCostUsd, formats: formats ?? [], needs: needs ?? [], startableBy })
 }
 
 /** The project's roles for `me` (admins count as PM). */

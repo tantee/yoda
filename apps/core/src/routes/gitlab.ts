@@ -226,6 +226,13 @@ export function gitlabRoutes(app: FastifyInstance): void {
     } catch (err) {
       console.error(`jobs: failed to send relations-scan ${id}`, err)
     }
+    // 1.117.13: the linked repositories are read once by a runner agent to draft project knowledge for people to
+    // confirm (queued after commit; never fails the link).
+    try {
+      await app.deps.jobs.send('knowledge-onboarding', { id })
+    } catch (err) {
+      console.error(`jobs: failed to send knowledge-onboarding ${id}`, err)
+    }
     return reply.status(201).send(toRepo(row, { id: conn.row.id, slug: conn.row.slug, name: conn.row.name, type: conn.row.type }))
   })
 

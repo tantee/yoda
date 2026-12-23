@@ -285,6 +285,13 @@ development, testing, close), and each step holds tasks for people and AI.
   shows as **Proposed new version**: open it to see the current and the proposed text side by side, then
   **Confirm the new version**, **Keep the current version**, or **Edit before confirming**. Nothing changes until
   a person decides. The refresh runs show at the top of the Knowledge tab.
+- **Knowledge from code** (1.117.13): when a repository is linked to the project, a read-only runner agent
+  reads the linked repositories (no web) and drafts project knowledge — what the system is, modules and flows,
+  conventions and build/test commands — as drafts with sources. Linking another repository extends the queued task
+  or queues a later one for the new repository; repositories already covered are not re-read. Every draft waits in
+  **Needs review** until a person confirms, edits or discards it. The **ความรู้จากโค้ด** card at the top of the
+  Knowledge tab shows the runs and, for staff who see the project, starts or re-runs onboarding; secrets and
+  personal data are refused.
 - **Reading knowledge** (1.39): the Knowledge tab reads like a wiki. The sidebar lists the types with their
   counts, **Needs review**, the repositories entries cite and who wrote them (AI or people); the search and the
   filters narrow by type, status (draft, confirmed, may be out of date), repository and author, and you can sort

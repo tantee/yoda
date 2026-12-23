@@ -41,6 +41,7 @@ import { pruneSessions } from '../runners/session.js'
 import { flushBatch } from '../channel-chat/service.js'
 import { checkWorkItem, sweepProject } from '../test-env/service.js'
 import { scheduleKnowledgeRefresh } from '../agent-tasks/refresh.js'
+import { queueCodebaseOnboarding } from '../agent-tasks/onboarding.js'
 import { purgeAiFailures } from '../ai/failures.js'
 import { pruneTranslations } from '../ai/language.js'
 import { pruneScreenLocks } from '../workspace/team.js'
@@ -263,6 +264,18 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('knowledge-refresh', async () => {
     const n = await scheduleKnowledgeRefresh(deps)
     if (n) console.info(`knowledge-refresh: queued ${n} refresh tasks`)
+  })
+  // 1.117.13: a repository was linked (or an onboarding run finished): queue or extend the project's one
+  // codebase-onboarding task, respecting its guards and coverage of repositories and default branches.
+  await deps.jobs.work('knowledge-onboarding', async (run) => {
+    try {
+      const id = await queueCodebaseOnboarding(deps, run.id, { trigger: 'auto' })
+      if (id) console.info(`knowledge-onboarding: project ${run.id} has task ${id}`)
+    } catch (err) {
+      // A project deleted while the job queued is a no-op; transient failures retry through the queue.
+      if ((err as { statusCode?: number }).statusCode === 404) return
+      throw err
+    }
   })
   await deps.jobs.work('infra-import', async (run) => {
     await runImport(deps, run.id)

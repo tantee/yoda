@@ -1449,6 +1449,16 @@
       "title": "Knowledge refresh",
       "intro": "A runner agent reviews knowledge that may be out of date (up to 10 entries a day) and proposes new versions. They show in the list below as proposed versions until someone confirms them."
     },
+    "onboarding": {
+      "title": "Knowledge from code",
+      "intro": "When repositories are linked to this project, a runner agent reads them (read-only, no web) and drafts project knowledge: what the system is, its modules and flows, conventions, and build and test commands. Every entry stays a draft until a person confirms it; at most one onboarding task runs per project, and a new repository or changed default branch is queued on its own.",
+      "start": "Initialize knowledge from code",
+      "rerun": "Re-run onboarding from code",
+      "running": "Reading the repositories…",
+      "queued": "Onboarding queued: the runner agent reads the linked repositories and drafts knowledge for the team to confirm.",
+      "readyHint": "The onboarding result is ready. Its drafts await confirmation under Needs review below; open each one to confirm, edit or discard it.",
+      "doneHint": "Onboarding from code has run. Drafts it wrote still await a person under Needs review until confirmed."
+    },
     "list": {
       "browse": "Browse knowledge",
       "all": "All",
@@ -5254,6 +5264,7 @@
       "investigate": "Investigate a bug",
       "custom": "Other (free-form)",
       "refresh": "Refresh knowledge",
+      "codebase-onboarding": "Onboard knowledge from code",
       "agenda": "Meeting agenda",
       "minutes": "Meeting minutes",
       "deck": "Slide deck",

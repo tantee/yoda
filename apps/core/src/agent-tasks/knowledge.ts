@@ -1,4 +1,4 @@
-import type { ListStaleInput, MarkCheckedInput, StaleKnowledge, WriteKnowledgeInput } from '@yoda/shared'
+import { screenText, type ListStaleInput, type MarkCheckedInput, type StaleKnowledge, type WriteKnowledgeInput } from '@yoda/shared'
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm'
 import { invalidState } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -81,6 +81,16 @@ export async function agentWriteKnowledge(deps: RunnerDeps, rc: RunnerCtx, input
     const { task } = await lockLiveAgentRun(ctx.tx, rc, input.runId, now)
     requireKnowledgeOutput(task)
     if (task.state !== 'running') throw invalidState('task_unavailable')
+    // Codebase onboarding reads code and publishes drafts to the whole team: screen its text and sources for
+    // secrets and personal/patient data before a person ever sees them (same filter as shared memory).
+    if (task.presetKey === 'codebase-onboarding') {
+      const hits = [
+        ...screenText(`${input.title}\n${input.body}`).blocked,
+        ...screenText(input.sources?.length ? JSON.stringify(input.sources) : '').blocked,
+      ]
+      const labels = [...new Set(hits.map((h) => h.label))]
+      if (labels.length) throw invalidState(`knowledge_refused: ${labels.join(', ')}`)
+    }
     // Security re-review of PR #164 (N2): shared memory (a project's or the department's, put into every run's system
     // prompt) is written only by a code round's `write_knowledge`, under its per-run quota and sensitive-item check;
     // an agent task (a knowledge refresh) neither writes it nor proposes a version of it.

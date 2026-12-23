@@ -138,6 +138,7 @@ export const AgentPresetKey = z.enum([
   'resolve-conflicts',
   'ui-mockup',
   'independent-review',
+  'codebase-onboarding',
 ])
 export type AgentPresetKey = z.infer<typeof AgentPresetKey>
 
@@ -211,6 +212,8 @@ export type AgentPreset = {
   formats?: ArtifactFormat[]
   /** Runner tool tags it always needs (e.g. `python` for data analysis). */
   needs?: string[]
+  /** May the agent use the web (default on; the project policy still applies). */
+  web?: boolean
   /** Writes to one repository (a `yoda/agent-*` branch and a merge request): see `WRITE_AGENT_PRESETS`. */
   write?: boolean
   /** Who may start it (default: staff, the secretary and workflow steps; a write preset: staff only). */
@@ -296,6 +299,30 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     repos: true,
     timeoutMinutes: 30,
     maxCostUsd: 2,
+  },
+  'codebase-onboarding': {
+    key: 'codebase-onboarding',
+    title: { th: 'เริ่มความรู้จากโค้ด', en: 'Onboard knowledge from code' },
+    description: {
+      th: 'อ่าน repository ที่เชื่อมกับโครงการแบบอ่านอย่างเดียว แล้วร่างความรู้ของทีมให้คนยืนยัน: ระบบคืออะไร สถาปัตยกรรมและโมดูล ฟลว/API/ข้อมูล ธรรมเนียมการเขียน คำสั่ง build/test และข้อควรระวัง (เริ่มอัตโนมัติเมื่อเชื่อม repository)',
+      en: 'Read the linked repositories (read-only) and draft knowledge for the team to confirm: what the system is, architecture and modules, key flows, APIs and data, conventions, build and test commands and pitfalls (started automatically when a repository is linked).',
+    },
+    instructions: [
+      'Read the linked repositories of this project (read-only) and draft the knowledge a new team member needs, as draft knowledge entries for people to confirm. Never change files, commit, push or create branches; never run commands unless this task allows them.',
+      'Cover what the code shows: what the system is and who uses it; architecture, modules and how they fit; key flows, entry points, APIs and the data model; conventions (language and framework, coding style, folder layout, and rules in AGENTS.md, CLAUDE.md, README and docs); build, test and development commands; environment and configuration quirks (names only, never values); and important do and do-not rules the code enforces.',
+      'Write each entry as one concise standalone draft on one topic: a clear title and a Markdown body that makes sense without this report. For each fact cite its source with write_knowledge sources ({repo: "<repository path>", path: "<file path>", commit: "<commit>"}) and name the repository, path and commit where useful. Never state a fact the code does not support; mark anything uncertain as uncertain.',
+      'Never copy secrets or sensitive values into knowledge, the report or a source: no passwords, tokens, API keys, private keys, connection strings, .env values or credentials. Name where a secret lives (for example an environment variable name) without its value. Never copy personal, patient or staff data, real identifiers or production data; never include .env files, secret files or credential files.',
+      'A large repository may not fit within the time and cost limits: cover the most important parts and report what you could not cover (also in the result note as partial). Do not guess to fill gaps.',
+      'Use write_knowledge for each entry (type fact or document, with sources): every entry is a draft people confirm; never confirm or publish it yourself. Keep entries focused, at most 20.',
+      'Report: what you covered (systems, modules, flows, commands, conventions), the draft titles, and what was left uncovered.',
+    ].join('\n'),
+    outputs: ['report', 'knowledge'],
+    exec: false,
+    repos: true,
+    web: false,
+    timeoutMinutes: 30,
+    maxCostUsd: 2,
+    startableBy: [],
   },
   agenda: {
     key: 'agenda',

@@ -911,6 +911,13 @@
       "when": 1798056464329,
       "tag": "0129_outside_handback_links",
       "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "7",
+      "when": 1798061720438,
+      "tag": "0130_knowledge_onboarding",
+      "breakpoints": true
     }
   ]
 }

@@ -732,6 +732,9 @@ export async function recordAgentEvent(
   if (type === 'agent_task.submitted' && row.workItemId && row.origin !== 'workflow' && row.origin !== 'step') ctx.jobs.push({ name: 'agent-apply-auto', id: row.id })
   // A ui-mockup task polishing workspace screens (1.93.0): its pages are imported by a job, once (review of PR #181, M2).
   if (type === 'agent_task.submitted' && row.presetKey === 'ui-mockup') ctx.jobs.push({ name: 'workspace-runner-import', id: row.id })
+  // 1.117.13: an onboarding run submitted: queue another look only if repositories were linked meanwhile that it
+  // did not cover (the job checks coverage; nothing is re-queued when all are initialized).
+  if (type === 'agent_task.submitted' && row.presetKey === 'codebase-onboarding') ctx.jobs.push({ name: 'knowledge-onboarding', id: row.projectId })
   // The step that asked for it continues with its outcome (agentic steps, 1.63.0).
   if (row.stepRunId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
     ctx.jobs.push({ name: 'step-resume', id: row.stepRunId })
@@ -941,8 +944,8 @@ export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
-    // Knowledge refresh and write tasks need the code (a write task's result is its merge request).
-    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.presetKey === 'ui-mockup' || row.writeRepoId || row.outputs.includes('merge_request')) {
+    // Knowledge refresh and write tasks need the code (a write task's result is its merge request). Onboarding too.
+    if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.presetKey === 'codebase-onboarding' || row.presetKey === 'ui-mockup' || row.writeRepoId || row.outputs.includes('merge_request')) {
       throw invalidState('not_reroutable')
     }
     await ctx.tx
