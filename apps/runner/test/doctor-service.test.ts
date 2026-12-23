@@ -83,6 +83,33 @@ describe('doctor', () => {
     expect(checks.find((c) => c.what === 'opencode login')?.level).toBe('warn')
   })
 
+  it('1.117.12: detects OpenCode v2.6.7 JSON sign-in; its version differs from the pin as advice only', async () => {
+    const path = join(tmp.dir, 'config.json')
+    const inst = [{ name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' } } }]
+    writeFileSync(path, JSON.stringify({ version: 2, executor: 'opencode', instances: inst }))
+    const seen: string[] = []
+    const json = JSON.stringify([
+      { id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'poompis@yahoo.com', method: 'oauth' }] },
+      { id: 'rama-ollama', name: 'Ramathibodi Ollama', connections: [] },
+    ])
+    const run = (cmd: string, args: string[]): RunResult => {
+      seen.push([cmd, ...args].join(' '))
+      if (cmd === 'opencode' && args[0] === '--version') return { status: 0, stdout: 'opencode v2.6.7\n', stderr: '' }
+      if (cmd === 'opencode' && args[0] === 'auth' && args.includes('--format')) return { status: 0, stdout: json, stderr: '' }
+      return { status: 0, stdout: 'ok\n', stderr: '' }
+    }
+    const checks = await runDoctor({ env: { YODA_RUNNER_CONFIG: path }, fetch: infoFetch(0), run, gitConfig: noConfig })
+    expect(checks.filter((c) => c.level === 'fail')).toEqual([])
+    expect(checks.find((c) => c.what === 'opencode login')).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
+    expect(checks.find((c) => c.what === 'opencode version')).toMatchObject({
+      level: 'warn',
+      detail: expect.stringContaining('opencode-ai@1.2.26'),
+    })
+    expect(seen).toContain('opencode auth list --format json')
+    expect(seen).not.toContain('opencode auth list')
+    expect(formatChecks(checks)).not.toContain('poompis@yahoo.com')
+  })
+
   it('fails a rejected token, clock skew, unreachable repos and a missing CLI; warns about an unlinked repo', async () => {
     const env = write([
       { name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' }, 'g/other': { clonePath: '/nope' } } },

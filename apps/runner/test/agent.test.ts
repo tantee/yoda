@@ -60,7 +60,17 @@ function cliRun(o: { missing?: string[]; signedOut?: string[]; versions?: Record
     }
     if (cmd === 'claude' && args[0] === 'auth') return { status: o.signedOut?.includes('claude') ? 1 : 0, stdout: o.signedOut?.includes('claude') ? '' : 'logged in', stderr: '' }
     if (cmd === 'codex' && args[0] === 'login') return { status: o.signedOut?.includes('codex') ? 1 : 0, stdout: o.signedOut?.includes('codex') ? '' : 'logged in', stderr: '' }
-    if (cmd === 'opencode' && args[0] === 'auth') return { status: 0, stdout: o.signedOut?.includes('opencode') ? '0 credentials\n' : '2 credentials\n', stderr: '' }
+    if (cmd === 'opencode' && args[0] === 'auth') {
+      if (args.includes('--format')) {
+        const empty = o.signedOut?.includes('opencode')
+        return {
+          status: 0,
+          stdout: JSON.stringify(empty ? [] : [{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }]),
+          stderr: '',
+        }
+      }
+      return { status: 0, stdout: o.signedOut?.includes('opencode') ? '0 credentials\n' : '2 credentials\n', stderr: '' }
+    }
     return { status: 0, stdout: 'ok\n', stderr: '' }
   }
 }
@@ -130,6 +140,25 @@ describe('agent status and guidance', () => {
     const signedOut = agentChecks('claude', cfg, {}, cliRun({ signedOut: ['claude'] })).find((c) => c.what === 'claude login')!
     expect(signedOut.level).toBe('warn')
     expect(signedOut.detail).toContain('switch with yoda-runner agent')
+  })
+
+  it('shows OpenCode v2.6.7 as signed in and advises the pinned version without failing', () => {
+    const cfg = { workRoot: tmp.dir, codexHome: join(tmp.dir, 'codex-home') }
+    const json = JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }])
+    const run: NonNullable<DoctorDeps['run']> = (cmd, args) => {
+      if (cmd === 'opencode' && args[0] === '--version') return { status: 0, stdout: 'opencode v2.6.7\n', stderr: '' }
+      if (cmd === 'opencode' && args[0] === 'auth' && args.includes('--format')) return { status: 0, stdout: json, stderr: '' }
+      return { status: 0, stdout: '', stderr: '' }
+    }
+    const checks = agentChecks('opencode', cfg, {}, run)
+    expect(checks.find((c) => c.what === 'opencode login')).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
+    expect(checks.find((c) => c.what === 'opencode version')).toMatchObject({
+      level: 'warn',
+      detail: expect.stringContaining('opencode-ai@1.2.26'),
+    })
+    expect(checks.filter((c) => c.level === 'fail')).toEqual([])
+    expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
+    expect(agentGuidance('opencode', {}, statusFromChecks('opencode', checks)).join('\n')).toContain('opencode-ai@1.2.26')
   })
 })
 

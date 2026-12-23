@@ -253,7 +253,9 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   `install-runner.sh --executor NAME`); a terminal offers the npm install, default no, and non-interactive runs
   print instructions only. Prints the sign-in step (`CODEX_HOME=<codexHome> codex login` or an API key;
   `opencode auth login` or a provider key; `claude` then `/login` or its key), restarts an installed background
-  service and prints `doctor` for the new agent.
+  service and prints `doctor` for the new agent. OpenCode login is read from `opencode auth list --format json`
+  (v2.x, boolean only) or its text output (1.2.x `N credentials`, v2.x `stored` rows); a major/minor other than the
+  pinned 1.2.x prints a non-failing `warn opencode version` advice line with the pinned install command.
 - `yoda-runner tui`: a dependency-free terminal menu (also bare `yoda-runner` on a terminal; scripts and
   non-terminals keep the usage) showing version, configured instances, current agent with each CLI/sign-in,
   service state and doctor summary, with actions to switch agent, show sign-in/install guidance, run doctor,
@@ -769,7 +771,8 @@ starts the agent. `sync`, `status`, `hand-back` and `release` work from inside t
 runner config or runner token. Design: [code agent handoff](design/code-agent-handoff.md).
 
 **Codex and OpenCode (1.117.0).** `"executor": "codex"` runs `codex exec --json` (codex-cli 0.179.0) and
-`"executor": "opencode"` runs `opencode run --format json` (opencode 1.2.26), each with the yoda MCP server and the
+`"executor": "opencode"` runs `opencode run --format json` (opencode 1.2.26; v2.6.7 accepts the flags and config keys
+and doctor only advises the pin), each with the yoda MCP server and the
 token in the child environment only. Neither has Claude Code's rule flags, so every tool call goes to the runner's
 gate first (`apps/runner/src/executors/gate.ts`): Codex through `PreToolUse` / `PermissionRequest` hooks given as
 session flags (`--dangerously-bypass-hook-trust`, with the runner's own `CODEX_HOME`, config key `codexHome`,

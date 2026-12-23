@@ -8,7 +8,7 @@ import { configWarnings, readConfigFile, resolveConfig, type RunnerConfig } from
 import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './git.js'
 import { tokenSaverStatus } from './token-saver.js'
 import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
-import { AGENT_INSTALL as INSTALL_HINTS, type AgentChoice } from './agent-info.js'
+import { AGENT_INSTALL as INSTALL_HINTS, AGENT_PACKAGES, type AgentChoice } from './agent-info.js'
 
 export type Check = { level: 'ok' | 'warn' | 'fail'; what: string; detail: string }
 
@@ -50,6 +50,72 @@ const SWITCH_HINT = 'switch with yoda-runner agent <claude|codex|opencode>'
 
 export type AgentCheckConfig = Partial<Pick<RunnerConfig, 'executor' | 'codexHome' | 'workRoot' | 'agentSettings'>>
 
+/** Strips terminal colour/control sequences before reading a CLI's text. */
+const stripAnsi = (s: string) =>
+  s
+    .replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, '')
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
+
+/**
+ * Reads `opencode auth list --format json` (v2.x): true when any provider has a credential, false when the JSON says
+ * none, null when the output is not JSON. Only a boolean leaves this function; no credential value is kept or logged.
+ */
+export function opencodeJsonSignedIn(text: string): boolean | null {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text.trim())
+  } catch {
+    return null
+  }
+  const entryCreds = (e: unknown): boolean => {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return false
+    const o = e as Record<string, unknown>
+    return ['connections', 'credentials'].some((k) => {
+      const c = o[k]
+      return Array.isArray(c) ? c.length > 0 : !!c && typeof c === 'object' && Object.keys(c).length > 0
+    })
+  }
+  const hasEntries = (v: unknown): boolean => {
+    if (Array.isArray(v)) return v.some((e) => entryCreds(e) || hasEntries(e))
+    if (!v || typeof v !== 'object') return false
+    if (entryCreds(v)) return true
+    const o = v as Record<string, unknown>
+    for (const k of ['providers', 'data', 'results', 'accounts', 'auth']) if (k in o && hasEntries(o[k])) return true
+    return Object.values(o).some((x) => hasEntries(x))
+  }
+  return hasEntries(parsed)
+}
+
+/** Whether `opencode auth list` text reports a credential: 1.2.x "N credentials" or v2.x table rows ending "stored". */
+export function opencodeTextSignedIn(raw: string): boolean {
+  const text = stripAnsi(raw)
+  if (/\b[1-9]\d* credentials?\b/i.test(text)) return true
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    if (/^(no|none|not|nothing|zero|0)\b/i.test(line) || /\bnot\s+stored\b/i.test(line)) continue
+    const m = /(?:^|\s)stored\b[\s.!]*$/i.exec(line)
+    if (!m) continue
+    const before = line.slice(0, m.index).trim()
+    if (before && !/^(provider|account|credential|status|name|method)$/i.test(before)) return true
+  }
+  return false
+}
+
+/** OpenCode sign-in by its JSON credential list first (v2.x), then the text list (1.2.x or v2.x table). */
+export function opencodeSignedIn(run: NonNullable<DoctorDeps['run']>): boolean {
+  const j = run('opencode', ['auth', 'list', '--format', 'json'])
+  if (j.status === 0) {
+    const parsed = opencodeJsonSignedIn(j.stdout)
+    if (parsed !== null) return parsed
+  }
+  const s = run('opencode', ['auth', 'list'])
+  return s.status === 0 && opencodeTextSignedIn(`${s.stdout}${s.stderr}`)
+}
+
+/** The version a CLI printed, first `major.minor.patch` found. */
+const cliVersion = (text: string): string | null => /(\d+)\.(\d+)\.(\d+)/.exec(stripAnsi(text))?.[0] ?? null
+
 /** The checks of one agent: its CLI, version and sign-in (as far as can be told without starting a task). */
 export function agentChecks(agent: AgentChoice, cfg: AgentCheckConfig, env: NodeJS.ProcessEnv, run: NonNullable<DoctorDeps['run']>): Check[] {
   const cli = agent
@@ -89,17 +155,24 @@ export function agentChecks(agent: AgentChoice, cfg: AgentCheckConfig, env: Node
     }
   } else {
     // OpenCode keeps its providers' credentials in its data folder (`opencode auth login`) or reads their variables.
-    const s = run('opencode', ['auth', 'list'])
-    // (`opencode auth list` ends with "N credentials"; 1.2.26.)
-    const signedIn = s.status === 0 && /\b[1-9]\d* credentials?\b/i.test(`${s.stdout}${s.stderr}`.replace(/\x1b\[[0-9;]*m/g, ''))
     const key = Object.keys(env).find((k) => /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI)_API_KEY$/.test(k))
     out.push(
       key
         ? { level: 'ok', what: 'opencode login', detail: `${key} is set` }
-        : signedIn
+        : opencodeSignedIn(run)
           ? { level: 'ok', what: 'opencode login', detail: 'a provider is signed in (opencode auth list)' }
           : { level: 'warn', what: 'opencode login', detail: `could not confirm a provider: run \`opencode auth login\` as the runner's user (or set the provider's API key for the service); ${SWITCH_HINT}` },
     )
+    // A newer/different OpenCode is advice only (never a failed check): the executor was checked against 1.2.26.
+    const installed = cliVersion(v.stdout || v.stderr)
+    const pinned = cliVersion(AGENT_PACKAGES.opencode)
+    if (installed && pinned && installed.split('.').slice(0, 2).join('.') !== pinned.split('.').slice(0, 2).join('.')) {
+      out.push({
+        level: 'warn',
+        what: 'opencode version',
+        detail: `opencode ${installed} differs from the tested ${pinned}: it accepts \`opencode run --format json --session\` and the runner's config, but if a run fails install the pinned version: ${AGENT_INSTALL.opencode}`,
+      })
+    }
   }
   if (cli !== 'claude' && (cfg.agentSettings ?? 'isolated') === 'user') out.push({ level: 'warn', what: 'agentSettings', detail: `"user" is Claude Code's: ${cli} always runs with the runner's own settings` })
   return out

@@ -235,6 +235,29 @@ describe('TUI status gathering and service state', () => {
     expect(text).toContain('yoda (https://core.example.invalid/api)')
   })
 
+  it('shows OpenCode v2.6.7 signed in from its JSON auth list', async () => {
+    const path = join(tmp.dir, 'config.json')
+    writeFileSync(path, JSON.stringify({ version: 2, executor: 'opencode', instances: [{ name: 'yoda', coreUrl: 'https://core.example.invalid/api', token: TOKEN }] }))
+    const json = JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }])
+    const run = (cmd: string, args: string[]): RunResult => {
+      if (args[0] === '--version') return { status: 0, stdout: cmd === 'opencode' ? 'opencode v2.6.7\n' : `${cmd} 1.2.3\n`, stderr: '' }
+      if (cmd === 'opencode' && args[0] === 'auth' && args.includes('--format')) return { status: 0, stdout: json, stderr: '' }
+      if (cmd === 'codex' && args[0] === 'login') return { status: 1, stdout: '', stderr: '' }
+      return { status: 0, stdout: 'signed in\n', stderr: '' }
+    }
+    const status = await gatherTuiStatus({
+      env: { YODA_RUNNER_CONFIG: path },
+      input: process.stdin,
+      output: process.stdout,
+      version: '1.117.12',
+      run,
+      doctor: async () => [ok('config')],
+      serviceState: () => ({ installed: false, running: false, detail: 'not installed' }),
+    })
+    expect(status.agents.find((a) => a.agent === 'opencode')).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
+    expect(formatTuiStatus(status).join('\n')).toContain('> opencode  CLI opencode v2.6.7 · signed in')
+  })
+
   it('reports config errors and doctor failures without throwing', async () => {
     const path = join(tmp.dir, 'bad.json')
     writeFileSync(path, JSON.stringify({ version: 2, executor: 'bogus', instances: [{ name: 'yoda', coreUrl: 'https://core.example.invalid/api', token: TOKEN }] }))
