@@ -1,4 +1,4 @@
-import type { Me } from '@yoda/shared'
+import type { Me, WaitingDraft } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { jwtVerify } from 'jose'
@@ -114,6 +114,8 @@ export class HttpError extends Error {
       items?: string[]
       /** 1.105.0: the password-policy rules a temporary password broke (`account_failed` reason `password_policy`). */
       rules?: string[]
+      /** 1.117.15: what the caller's own draft still holds (`invalid_state` reason `draft_changed` on a hand-off). */
+      waiting?: WaitingDraft
       /** Keycloak's own reason for a refusal (never a credential). */
       detail?: string
     },

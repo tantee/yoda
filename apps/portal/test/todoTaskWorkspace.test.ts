@@ -199,6 +199,28 @@ describe('the task page with the AI draft’s requirements as input', () => {
     expect(sent[1]).toEqual(['seen', 'late'])
   })
 
+  it('1.117.15: a submit naming a file removed in another tab refreshes the files, so the next one goes through', async () => {
+    const f = (id: string) => ({ id, fileName: `${id}.txt` })
+    const sent: unknown[] = []
+    let files = [f('kept'), f('gone')]
+    answer = (url, opts) => {
+      if (url === '/tasks/t-clarify/draft' && !opts?.method) return { draft: { data: null, text: 'typed', checks: [], updatedAt: 'x', attachments: files } }
+      if (url !== '/tasks/t-clarify/submit') return undefined
+      sent.push(opts?.body?.attachmentIds)
+      if (sent.length > 1) return clarifyTask({ state: 'accepted' } as never)
+      files = [f('kept')]
+      throw Object.assign(new Error('404'), { statusCode: 404, data: { error: 'not_found' } })
+    }
+    const { w } = await mountPage(clarifyTask())
+    const page = w.vm as unknown as { send: () => Promise<void>; text: string; error: string }
+    await page.send()
+    await flushPromises()
+    expect(page.error).toBe('errors.draftFileGone')
+    expect(page.text).toBe('typed')
+    await page.send()
+    expect(sent).toEqual([['kept', 'gone'], ['kept']])
+  })
+
   it('mounts with the draft in the form and the workspace card (เปิดพื้นที่ทำงาน) shown', async () => {
     const { w, errors } = await mountPage(clarifyTask())
     expect(errors).toEqual([])

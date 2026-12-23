@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, useI18n, watch } from '#imports'
-import { withScreenImages, type WorkspaceDocument } from '@yoda/shared'
+import { withScreenImages, type WaitingDraft, type WorkspaceDocument } from '@yoda/shared'
 
 /**
  * The SRS (§9): made by code from the agreed version (the AI writes only a short introduction), checked before it is
@@ -16,10 +16,12 @@ const props = defineProps<{
   agreed: boolean
   busy: boolean
   error: string
+  /** Files or an AI's result in the person's task draft that the hand-off would delete: they confirm first. */
+  waiting?: WaitingDraft | null
   /** The design document (1.92.0) has its own title and checks. */
   kind?: 'requirements' | 'design'
 }>()
-const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: []; download: [markdown: string] }>()
+const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: [dropDraft?: string[]]; download: [markdown: string] }>()
 const { t } = useI18n()
 /**
  * The SRS as the server cut it: Markdown, and the diagrams it made by code from the model. Nothing in the Markdown is
@@ -64,6 +66,7 @@ function download() {
       </article>
     </template>
     <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="ws-doc-error">{{ error }}</v-alert>
+    <TaskWaitingDraft v-if="waiting" :waiting="waiting" :busy="busy" class="mt-3" @confirm="(ids: string[]) => emit('handoff', ids)" />
     <template #start>
       <v-btn v-if="doc" variant="text" prepend-icon="mdi-download" :loading="pending" @click="download">{{ t('workspace.doc.download') }}</v-btn>
     </template>

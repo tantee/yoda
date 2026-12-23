@@ -2,7 +2,7 @@ import type { Me } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { agentRuns, events, taskDrafts, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, runners, taskHandoffs, tasks, workItemRepos, workItems, workSessions } from '../src/db/schema.js'
+import { agentRuns, attachments, events, taskDrafts, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, runners, taskHandoffs, tasks, workItemRepos, workItems, workSessions } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { HANDOFF_PROMPT, handoffBundle } from '../src/handoffs/bundle.js'
 import { handoffTools } from '../src/handoffs/mcp.js'
@@ -29,7 +29,7 @@ import { assignTask } from '../src/work/engine.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { FakeGitLab, startFakeGitLab } from './fake-gitlab.js'
 import { handoffLimits } from '../src/routes/handoffs.js'
-import { resetDb, testDb, testDeps } from './helpers.js'
+import { addDraftFile, resetDb, testDb, testDeps } from './helpers.js'
 
 const GL_PROJECT = 42
 const NOW = new Date('2026-12-14T03:00:00Z')
@@ -128,6 +128,16 @@ afterEach(async () => {
 })
 
 describe('the mark (ทำนอก Yoda / ทำในโค้ดเอเจนต์)', () => {
+  it('1.117.15: a person\u2019s own runner does not start a task while files wait in their draft of it', async () => {
+    const db = await testDb()
+    await db.update(tasks).set({ executor: 'human', assigneeId: dev.id }).where(eq(tasks.id, implementId))
+    const rc = await runnerOf(dev)
+    const file = await addDraftFile(db, implementId, dev.id, 'notes.txt')
+    await rejects(claimTask(deps, rc, implementId), 409, 'invalid_state', 'draft_changed')
+    await db.delete(attachments).where(eq(attachments.id, file))
+    expect((await claimTask(deps, rc, implementId)).run.taskId).toBe(implementId)
+  })
+
   it('a PM marks the code task for a developer: a person task, the runner run released, runners refused', async () => {
     const rc = await runnerOf(other)
     const { run } = await claimTask(deps, rc, implementId)

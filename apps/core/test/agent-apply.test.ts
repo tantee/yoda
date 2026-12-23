@@ -7,12 +7,12 @@ import { applyDueResults, applyResult, autoApplyAfterSubmit, closeApply, draftAp
 import { agentBrief } from '../src/agent-tasks/runs.js'
 import { createAgentTask, decideAgentTask, getAgentTask } from '../src/agent-tasks/service.js'
 import { AiGateway } from '../src/ai/gateway.js'
-import { agentTasks, defectReports, discussionResponses, discussions, events, notifications, people, projectMembers, projectRepos, projects, proposals, requests, tasks, workItemRepos, workItems } from '../src/db/schema.js'
+import { agentTasks, attachments, defectReports, discussionResponses, discussions, events, notifications, people, projectMembers, projectRepos, projects, proposals, requests, tasks, workItemRepos, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { meFromPerson } from '../src/runners/records.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { textStream } from './ai-mocks.js'
-import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
+import { addDraftFile, mockModels, resetDb, testDb, testDeps } from './helpers.js'
 
 let deps: AppDeps & { now: () => Date }
 let clock: Date
@@ -116,6 +116,23 @@ describe('draft and apply by a person', () => {
     const [applied] = await deps.db.select().from(events).where(eq(events.type, 'agent_task.applied'))
     expect(applied).toMatchObject({ actorId: ba.id, payload: { agentTaskId: id, auto: false, edited: true, actions: [{ kind: 'task_result', taskId: doTaskId }] } })
     await expect(applyResult(deps, ba, id, { actions: [{ kind: 'task_result', taskId: doTaskId, text: 'again', attachmentIds: [] }] })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'already_applied' } })
+  })
+
+  it('1.117.15: files in the assignee\u2019s own task draft are not deleted unasked; confirming the ones shown goes on', async () => {
+    const id = await submitted()
+    await draftApply(deps, ba, id)
+    const first = await addDraftFile(deps.db, doTaskId, ba.id, 'notes.txt')
+    const actions = [{ kind: 'task_result' as const, taskId: doTaskId, text: 'Nightly.', attachmentIds: [] }]
+    await expect(applyResult(deps, ba, id, { actions })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'draft_changed', waiting: { taskId: doTaskId, files: [{ id: first, fileName: 'notes.txt' }], proposalId: null } } })
+    // One that arrived after the person looked is refused again.
+    const late = await addDraftFile(deps.db, doTaskId, ba.id, 'late.txt')
+    await expect(applyResult(deps, ba, id, { actions, dropDraft: [first] })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'draft_changed' } })
+    expect((await task(doTaskId)).state).toBe('open')
+    expect((await getAgentTask(deps.db, ba, id)).apply).toMatchObject({ state: 'draft' })
+    expect(await deps.db.select().from(attachments)).toHaveLength(2)
+    await applyResult(deps, ba, id, { actions, dropDraft: [first, late] })
+    expect((await task(doTaskId)).state).toBe('accepted')
+    expect(await deps.db.select().from(attachments)).toEqual([])
   })
 
   it('only the assignee applies a task result; others may draft but not apply it', async () => {
@@ -261,6 +278,16 @@ describe('auto-assign: low-risk results land after the undo window', () => {
     expect(await task(doTaskId)).toMatchObject({ state: 'open', assigneeId: pm.id })
     const told = await deps.db.select().from(notifications).where(eq(notifications.dedupeKey, `agent-apply-failed:${id}:${ba.id}`))
     expect(told).toHaveLength(1)
+  })
+
+  it('1.117.15: files waiting in the assignee\u2019s draft stop it: the system never deletes them', async () => {
+    const id = await submitted()
+    await autoApplyAfterSubmit(deps, id)
+    await addDraftFile(deps.db, doTaskId, ba.id, 'notes.txt')
+    expect(await applyDueResults(deps, new Date(START.getTime() + 11 * 60_000))).toBe(0)
+    expect((await getAgentTask(deps.db, ba, id)).apply).toMatchObject({ state: 'failed', error: 'task_changed' })
+    expect((await task(doTaskId)).state).toBe('open')
+    expect(await deps.db.select().from(attachments)).toHaveLength(1)
   })
 
   it('a task started (or changed) since it was scheduled fails it', async () => {

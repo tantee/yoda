@@ -121,7 +121,7 @@ export type HandOffDeps = TurnDeps & { storage: Storage }
  * `POST /workspaces/:id/handoff` on a design workspace: the design document of the newest agreed version is handed in
  * as the result of the workspace's task (its assignee only), with the design model as a file for the implement step.
  */
-export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow, n: number): Promise<{ taskId: string }> {
+export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow, n: number, dropDraft: string[]): Promise<{ taskId: string }> {
   const v = await versionOf(deps.db, ws.id, n)
   if (!v.agreedAt) throw invalidState('not_agreed')
   if (ws.agreedN !== n) throw invalidState('not_newest_agreed')
@@ -171,7 +171,7 @@ export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow,
           .returning({ id: attachments.id })
         ids.push(row!.id)
       }
-      await submitTask(ctx, me, taskId, { text, attachmentIds: ids, data: toDesignData(model), workspace: { workspaceId: ws.id, versionN: n, ...(screens.length ? { screens } : {}) } }, undefined, langs.team)
+      await submitTask(ctx, me, taskId, { text, attachmentIds: ids, data: toDesignData(model), workspace: { workspaceId: ws.id, versionN: n, ...(screens.length ? { screens } : {}) } }, undefined, langs.team, undefined, { drop: dropDraft })
       await recordEvent(ctx, { type: 'workspace.handed_off', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n, kind: 'design' } })
     })
   } catch (err) {

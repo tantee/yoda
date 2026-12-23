@@ -58,11 +58,10 @@ export async function insertDraftFile(ctx: WorkCtx, p: Place, personId: string, 
     payload: {
       channel: 'upload',
       ...(o.linkId ? { linkId: o.linkId } : {}),
+      // Never the name: the project reads its events, but the file is the person's alone until they submit.
       attachmentId: row.id,
-      fileName: row.fileName,
       contentType: row.contentType,
       sizeBytes: row.sizeBytes,
-      noAi: row.noAi,
     },
   })
   return row

@@ -13,7 +13,7 @@ import { applyOps, renderStepFiles } from '@yoda/shared'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
+import { addDraftFile, mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
@@ -260,6 +260,13 @@ describe('design workspace', () => {
     const put = vi.spyOn(storage, 'put')
     expect((await call(pm, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })).statusCode).toBe(403)
     expect(put).not.toHaveBeenCalled()
+    // 1.117.15: a file in the SA's own task draft is not deleted unasked; nothing stored for the hand-off stays.
+    const waitingFile = await addDraftFile(db, design.id, sa.id, 'notes.txt')
+    const heldOff = await call(sa, 'POST', `/workspaces/${ws!.id}/handoff`, { n: 3 })
+    expect(heldOff.statusCode).toBe(409)
+    expect(heldOff.json()).toMatchObject({ reason: 'draft_changed', waiting: { taskId: design.id, files: [{ id: waitingFile, fileName: 'notes.txt' }], proposalId: null } })
+    await db.delete(attachments).where(eq(attachments.id, waitingFile))
+    put.mockClear()
     // When the hand-off fails after the files are written, they are removed, and a removal that fails is logged.
     const keys: string[] = []
     put.mockImplementationOnce(async (key, body, type) => {

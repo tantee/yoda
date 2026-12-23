@@ -10,6 +10,14 @@ import { SessionDigest } from './work-sessions.js'
  * the developer's own code agent with `yoda-runner take` and a task-scoped handoff token.
  */
 
+/**
+ * 1.117.15: what a person's own unsent draft of a task still holds (files, an AI's waiting result) when they hand the
+ * task in from somewhere other than its page. It comes with 409 `draft_changed`, to that person only; sending the ids
+ * back as `dropDraft` says they saw them and the hand-off may delete them.
+ */
+export type WaitingDraft = { taskId: string; files: { id: string; fileName: string }[]; proposalId: string | null }
+export const DropDraft = z.array(z.string().uuid()).max(200).default([])
+
 /** `code_agent`: a code task taken to a code agent (worktrees, token); `outside`: any other task (§14). */
 export const OutsideMode = z.enum(['outside', 'code_agent'])
 export type OutsideMode = z.infer<typeof OutsideMode>

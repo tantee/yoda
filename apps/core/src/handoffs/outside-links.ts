@@ -249,7 +249,7 @@ export async function postOutsideLinkResult(deps: HandoffDeps, token: string, in
       projectId: p.task.projectId,
       workItemId: p.task.workItemId,
       taskId: p.task.id,
-      payload: { channel: 'link', linkId: link.id, kind: expected.kind, warnings: warnings.map((w) => w.key), files },
+      payload: { channel: 'link', linkId: link.id, kind: expected.kind, warnings: warnings.map((w) => w.key), fileCount: files.length },
     })
     return { ...check, applied: false, needsReason: false, proposed: true }
   })

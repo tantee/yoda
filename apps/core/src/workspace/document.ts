@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { srsChecks, srsMarkdown, srsParts, toRequirementsData, unknownIdsIn, WorkspaceModel, type Me, type WorkspaceDocument } from '@yoda/shared'
+import { DropDraft, srsChecks, srsMarkdown, srsParts, toRequirementsData, unknownIdsIn, WorkspaceModel, type Me, type WorkspaceDocument } from '@yoda/shared'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError, invalidState } from '../auth/plugin.js'
@@ -87,7 +87,8 @@ export async function workspaceDocument(deps: TurnDeps, me: Me, id: string, inpu
   }
 }
 
-export const HandOffInput = z.object({ n: z.number().int().min(1) })
+/** `dropDraft`: files and a waiting AI result in the person's task draft that they agreed to lose (409 `draft_changed`). */
+export const HandOffInput = z.object({ n: z.number().int().min(1), dropDraft: DropDraft })
 
 /**
  * `POST /workspaces/:id/handoff`: hands the SRS of the agreed version (the newest agreed, `n`) in as the result of the
@@ -97,7 +98,7 @@ export const HandOffInput = z.object({ n: z.number().int().min(1) })
 export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.infer<typeof HandOffInput>): Promise<{ taskId: string }> {
   const ws = await visibleWorkspace(deps.db, me, id)
   // 1.92.0: a design workspace hands in the design document, with the design model as a file.
-  if (ws.kind === 'design') return designHandOff(deps, me, ws, input.n)
+  if (ws.kind === 'design') return designHandOff(deps, me, ws, input.n, input.dropDraft)
   const v = await versionOf(deps.db, ws.id, input.n)
   if (!v.agreedAt) throw invalidState('not_agreed')
   if (ws.agreedN !== input.n) throw invalidState('not_newest_agreed')
@@ -151,7 +152,7 @@ export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.in
       }
       const text = srsMarkdown(model, { lang: langs.team, title: item?.title ?? '', versionN: input.n, agreedAt, intro, pages })
       const screens = pages.map((p) => ({ key: p.key, roundId: p.roundId }))
-      await submitTask(ctx, me, taskId, { text, attachmentIds: ids, data: toRequirementsData(model), workspace: { workspaceId: ws.id, versionN: input.n, ...(screens.length ? { screens } : {}) } }, undefined, langs.team)
+      await submitTask(ctx, me, taskId, { text, attachmentIds: ids, data: toRequirementsData(model), workspace: { workspaceId: ws.id, versionN: input.n, ...(screens.length ? { screens } : {}) } }, undefined, langs.team, undefined, { drop: input.dropDraft })
       await recordEvent(ctx, { type: 'workspace.handed_off', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: input.n } })
       // 1.94.0: questions still waiting on the requester are no longer needed (their page says so).
       await closeOpenAsks(ctx, ws.id)

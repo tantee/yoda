@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type WorkspaceUndoResult, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WaitingDraft, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type WorkspaceUndoResult, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { z } from 'zod'
+import { waitingDraftOf } from '~/utils/waitingDraft'
 import { workspaceErrorKey } from '~/utils/workspace'
 import { liveAction, WORKSPACE_TEAM, type ScreenLockResult } from '~/utils/workspaceTeam'
 import { afterEdit, editBase, type EditBase, type OwnEdit } from '~/utils/editQueue'
@@ -37,7 +38,7 @@ let optimisticId: string | null = null
 let chatSeq = 0
 const saving = ref(false)
 const editError = ref('')
-const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocument | null, busy: false, error: '' })
+const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocument | null, busy: false, error: '', waiting: null as WaitingDraft | null })
 /** The design workspace's pin and send-back dialog (1.92.0). */
 const note = reactive({ busy: false, error: '' })
 const isDesign = computed(() => view.value?.kind === 'design')
@@ -506,6 +507,7 @@ async function makeDocument() {
   doc.open = true
   doc.loading = true
   doc.error = ''
+  doc.waiting = null
   doc.value = null
   try {
     doc.value = await api<WorkspaceDocument>(`/workspaces/${id}/document`, { method: 'POST', body: { n: view.value.agreedN ?? view.value.headN, intro: true } })
@@ -515,17 +517,20 @@ async function makeDocument() {
     doc.loading = false
   }
 }
-async function handoff() {
+/** `dropDraft`: what waits in the person's task draft, once they agreed to lose it (409 `draft_changed` lists it). */
+async function handoff(dropDraft: string[] = []) {
   if (!view.value || !doc.value) return
   doc.busy = true
   doc.error = ''
+  doc.waiting = null
   try {
-    await api(`/workspaces/${id}/handoff`, { method: 'POST', body: { n: doc.value.n } })
+    await api(`/workspaces/${id}/handoff`, { method: 'POST', body: { n: doc.value.n, ...(dropDraft.length ? { dropDraft } : {}) } })
     const taskId = view.value.taskId
     doc.open = false
     await navigateTo(taskId ? `/todo/${taskId}` : `/work-items/${view.value.workItemId}`)
   } catch (e) {
-    doc.error = messageOf(e)
+    doc.waiting = waitingDraftOf(e)
+    if (!doc.waiting) doc.error = messageOf(e)
   } finally {
     doc.busy = false
   }

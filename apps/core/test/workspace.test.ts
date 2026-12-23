@@ -5,14 +5,14 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, aiStepRuns, events, knowledgeEntries, projects, tasks, workItems, workspaceMessages, workspaceScreens, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { aiCalls, aiStepRuns, attachments, events, knowledgeEntries, projects, taskDrafts, tasks, workItems, workspaceMessages, workspaceScreens, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { modelForPrompt } from '../src/workspace/turn.js'
 import { WORKSPACE_PRUNE_BATCH } from '../src/workspace/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
 import { turnStream } from './ai-mocks.js'
-import { mockModels, resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
+import { addDraftFile, mockModels, resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
 import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
 
 /**
@@ -556,10 +556,21 @@ describe('requirements workspace', () => {
     // Only the newest agreed version is handed in (security review L3).
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 1 })).statusCode).toBe(200)
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 1 })).json()).toMatchObject({ reason: 'not_newest_agreed' })
-    // An introduction typed by the browser is never taken (only the one kept on the version).
-    const res = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, intro: 'ระบบนี้มี US-9 ด้วย ข้อความจากเบราว์เซอร์' })
-    expect(res.statusCode, res.body).toBe(200)
+    // 1.117.15: files and an AI's result in the BA's own task draft are never deleted unasked: the answer lists them.
     const db = await testDb()
+    const fileId = await addDraftFile(db, taskId, ba.id, 'workshop.txt')
+    const proposalId = randomUUID()
+    await db.update(taskDrafts).set({ proposal: { id: proposalId, postedAt: new Date().toISOString(), linkId: randomUUID(), data: null, text: 'AI', files: [], warnings: [], notes: [] } }).where(eq(taskDrafts.taskId, taskId))
+    // Agreeing to lose only one of them is not enough.
+    const held = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, dropDraft: [fileId] })
+    expect(held.statusCode).toBe(409)
+    expect(held.json()).toEqual({ error: 'invalid_state', reason: 'draft_changed', waiting: { taskId, files: [{ id: fileId, fileName: 'workshop.txt' }], proposalId } })
+    expect((await db.select().from(tasks).where(eq(tasks.id, taskId)))[0]!.state).not.toBe('accepted')
+    expect(await db.select().from(attachments).where(eq(attachments.id, fileId))).toMatchObject([{ draft: true }])
+    // An introduction typed by the browser is never taken (only the one kept on the version).
+    const res = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, dropDraft: [fileId, proposalId], intro: 'ระบบนี้มี US-9 ด้วย ข้อความจากเบราว์เซอร์' })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(await db.select().from(attachments).where(eq(attachments.id, fileId))).toEqual([])
     const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))
     expect(t!.state).toBe('accepted')
     const result = t!.result as { text: string; data: unknown; workspace: unknown }

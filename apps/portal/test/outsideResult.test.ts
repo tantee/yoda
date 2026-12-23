@@ -198,6 +198,22 @@ describe('OutsideResult', () => {
     expect(w.emitted('files')?.at(-1)).toEqual([[]])
   })
 
+  it('1.117.15: a file already removed in another tab leaves the list; another failure keeps it', async () => {
+    let key = 'errors.generic'
+    const { w } = mountWith({}, { canBrief: false, draftFiles: [file('f1', 'minutes.txt')] }, { removeDraftFile: async () => { throw Object.assign(new Error('x'), { key }) } })
+    const remove = async () => {
+      await w.get('[data-testid="outside-file-chip"] .v-chip__close').trigger('click')
+      await flushPromises()
+    }
+    await remove()
+    expect(w.text()).toContain('errors.generic')
+    expect(w.emitted('files')).toBeUndefined()
+    key = 'errors.notFound'
+    await remove()
+    expect(w.find('[data-testid="outside-file-list"]').exists()).toBe(false)
+    expect(w.emitted('files')).toEqual([[[]]])
+  })
+
   it('1.117.11: files the result names are matched or offered for upload, never silently assumed attached', async () => {
     const expected = {
       schema: 'yoda-expected/1',

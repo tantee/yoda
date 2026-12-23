@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { OUTSIDE_LINK_MAX_FILES, TaskDraftResponse, cleanViewData, type Attachment, type Me, type OutsideProposal, type TaskDraftInput, type TaskViewData } from '@yoda/shared'
+import { isDeepStrictEqual } from 'node:util'
+import { OUTSIDE_LINK_MAX_FILES, TaskDraftResponse, cleanViewData, type Attachment, type Me, type OutsideProposal, type TaskDraftInput, type TaskViewData, type WaitingDraft } from '@yoda/shared'
 import { and, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { HttpError, invalidState } from '../auth/plugin.js'
 import { attachmentsByIds, taskDraftFile } from '../attachments/service.js'
@@ -82,6 +83,33 @@ export async function unseenDraftFiles(tx: Tx, taskId: string, personId: string,
   return rows.map((r) => r.id).filter((id) => !sent.includes(id))
 }
 
+/**
+ * What would be lost with the person's draft of a task: files not sent, and an AI's result they have not decided on.
+ * Null when there is neither. The files are locked; the caller holds the task's lock.
+ */
+export async function waitingDraft(tx: Tx, taskId: string, personId: string): Promise<WaitingDraft | null> {
+  const files = await tx
+    .select({ id: attachments.id, fileName: attachments.fileName })
+    .from(attachments)
+    .where(and(eq(attachments.taskId, taskId), eq(attachments.uploadedBy, personId), taskDraftFile()))
+    .orderBy(attachments.createdAt, attachments.id)
+    .for('update')
+  const [row] = await tx
+    .select({ proposal: taskDrafts.proposal })
+    .from(taskDrafts)
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+  const proposalId = row?.proposal?.id ?? null
+  return files.length || proposalId ? { taskId, files, proposalId } : null
+}
+
+/** A hand-off from outside the task page: 409 `draft_changed`, saying what waits, unless the person agreed to drop all of it. */
+export async function requireDraftDropped(tx: Tx, taskId: string, personId: string, agreed: readonly string[]): Promise<void> {
+  const waiting = await waitingDraft(tx, taskId, personId)
+  if (!waiting) return
+  const ids = [...waiting.files.map((f) => f.id), ...(waiting.proposalId ? [waiting.proposalId] : [])]
+  if (ids.some((id) => !agreed.includes(id))) throw new HttpError(409, { error: 'invalid_state', reason: 'draft_changed', waiting })
+}
+
 /** The outside panel's part of the caller's draft: a waiting AI result, and whether an earlier draft can come back. */
 export async function outsideDraftOf(db: Db | Tx, taskId: string, personId: string): Promise<{ proposal: OutsideProposal | null; canRestore: boolean } | null> {
   const [row] = await db
@@ -128,9 +156,11 @@ export const draftChanged = () => new HttpError(409, { error: 'invalid_state', r
 /**
  * Saves the caller's draft: only the assignee of an open task (409 `invalid_state` otherwise). `basis` is the `appliedId`
  * the page loaded: when a result from outside has replaced the draft since, a late save must not overwrite it (409
- * `draft_changed`). `replace` is that result itself: it takes a new `appliedId` and keeps what was there in `previous`.
+ * `draft_changed`). `replace` puts a whole other draft there (a result from outside, or `previous` coming back): it takes
+ * a new `appliedId` and keeps in `previous` the last draft the person typed, so a second result in a row does not push
+ * their typing out. A result they edited counts as typed.
  */
-export async function saveTaskDraft(tx: Tx, me: Me, taskId: string, input: TaskDraftInput, o: { basis: string | null } | { replace: true }): Promise<TaskDraftResponse> {
+export async function saveTaskDraft(tx: Tx, me: Me, taskId: string, input: TaskDraftInput, o: { basis: string | null } | { replace: 'result' | 'restore' }): Promise<TaskDraftResponse> {
   const [task] = await tx
     .select({ state: tasks.state, assigneeId: tasks.assigneeId, workItemId: tasks.workItemId })
     .from(tasks)
@@ -146,13 +176,38 @@ export async function saveTaskDraft(tx: Tx, me: Me, taskId: string, input: TaskD
     .for('update')
   if (!now) throw invalidState()
   if ('basis' in o && now.appliedId !== o.basis) throw draftChanged()
-  const kept = now.data || now.text.trim() || now.checks.length ? { data: now.data ?? null, text: now.text, checks: now.checks } : null
+  const previous = 'replace' in o ? keptDraft(now, o.replace) : editedDraft(now, values)
   const [row] = await tx
     .update(taskDrafts)
-    .set({ ...values, ...('replace' in o ? { appliedId: randomUUID(), previous: kept } : {}), updatedAt: sql`now()` })
+    .set({ ...values, ...('replace' in o ? { appliedId: randomUUID() } : {}), previous, updatedAt: sql`now()` })
     .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, me.id)))
     .returning()
   return draftResponse(tx, row!)
+}
+
+type DraftRow = typeof taskDrafts.$inferSelect
+
+/** `previous` after a save in place: once the person changes a result in their draft, that draft is their typing. */
+function editedDraft(now: DraftRow, next: { data?: TaskViewData | null; text: string; checks: number[] }): DraftRow['previous'] {
+  if (!now.previous?.underResult) return now.previous
+  const same = next.text === now.text && isDeepStrictEqual(next.checks, now.checks) && isDeepStrictEqual(next.data ?? null, now.data ?? null)
+  return same ? now.previous : { ...now.previous, underResult: false }
+}
+
+/** `previous` after another draft takes the place of `now`. */
+function keptDraft(now: DraftRow, by: 'result' | 'restore'): DraftRow['previous'] {
+  const old = now.previous
+  // The draft is a result nobody edited, over something typed: the typing stays the one to bring back.
+  if (by === 'result' && old?.underResult) return old
+  if (!now.data && !now.text.trim() && !now.checks.length) return by === 'result' && old ? { ...old, underResult: true } : null
+  return {
+    data: now.data ?? null,
+    text: now.text,
+    checks: now.checks,
+    // Bringing a draft back swaps the two, so what each of them is swaps too.
+    underResult: by === 'result' || !!old?.isResult,
+    isResult: by === 'restore' && !!old?.underResult,
+  }
 }
 
 /** The caller's draft row, locked (null when there is none). */

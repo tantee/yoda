@@ -323,7 +323,9 @@ describe('temporary hand-back link: posting a result, uploading files, revoking'
     // Audit: channel upload, no secret.
     const uploads = (await eventsOf(id)).filter((e) => e.type === 'task.outside_upload')
     expect(uploads).toHaveLength(1)
-    expect(uploads[0]!.payload).toMatchObject({ channel: 'upload', linkId: issued.link.id, attachmentId: made.id, fileName: 'minutes.txt' })
+    expect(uploads[0]!.payload).toMatchObject({ channel: 'upload', linkId: issued.link.id, attachmentId: made.id, sizeBytes: 15 })
+    // 1.117.15: the project reads its events, so the private file's name is not in them.
+    expect(JSON.stringify(await eventsOf(id))).not.toContain('minutes.txt')
     expect(JSON.stringify(await eventsOf(id))).not.toContain(token)
     // Status counts it, still without task data.
     const st = (await publicCall('GET', `/outside/handback/${token}`)).json() as OutsideLinkStatus
@@ -552,7 +554,7 @@ describe('draft result files on the task page (the วางผลงาน drop
     expect((await call(pm, 'GET', `/tasks/${id}/outside`)).json()).toMatchObject({ draftFiles: [] })
     const ev = (await eventsOf(id)).filter((e) => e.type === 'task.outside_upload')
     expect(ev).toHaveLength(1)
-    expect(ev[0]!.payload).toMatchObject({ channel: 'upload', attachmentId: file.id, fileName: 'minutes.txt', noAi: false })
+    expect(ev[0]!.payload).toEqual({ channel: 'upload', attachmentId: file.id, contentType: 'text/plain', sizeBytes: 15 })
 
     // no_ai project: a file uploaded for the draft is kept from AI even when the client says false.
     await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
@@ -723,6 +725,55 @@ describe('draft result files on the task page (the วางผลงาน drop
     const again = await proposalOf(id)
     expect((await decide(ba, id, { action: 'dismiss', id: again.id })).json()).toMatchObject({ applied: false, view: { proposal: null } })
     expect(await draftOf(id, ba.id)).toMatchObject({ text: 'a page I typed' })
+  })
+
+  it('1.117.15: file names a result mentions stay out of the events, posted and used', async () => {
+    const id = await marked()
+    const token = tokenOf(await issueLink(id))
+    const bundle = fence(id, { data: { view: 'requirements', version: 1, stories: [story(2)] }, files: ['patient-list.xlsx'] })
+    expect((await publicCall('POST', `/outside/handback/${token}`, { bundle })).json()).toMatchObject({ proposed: true })
+    const proposal = await proposalOf(id)
+    expect(proposal.files).toEqual(['patient-list.xlsx'])
+    await decide(ba, id, { action: 'use', id: proposal.id, reason: 'fine' })
+    const all = await eventsOf(id)
+    for (const type of ['task.outside_proposed', 'task.outside_result']) expect(all.find((e) => e.type === type)!.payload).toMatchObject({ fileCount: 1 })
+    expect(JSON.stringify(all)).not.toContain('patient-list')
+  })
+
+  it('1.117.15: several results in a row never push out what the person typed; an edited result counts as typed', async () => {
+    const id = await marked()
+    const token = tokenOf(await issueLink(id))
+    const use = async (text: string) => {
+      await publicCall('POST', `/outside/handback/${token}`, { bundle: fence(id, { data: { view: 'requirements', version: 1, stories: [story(2)] }, text }) })
+      expect((await decide(ba, id, { action: 'use', id: (await proposalOf(id)).id })).json()).toMatchObject({ applied: true })
+    }
+    const restore = async () => expect((await decide(ba, id, { action: 'restore' })).json()).toMatchObject({ applied: true })
+    const save = async (text?: string) => {
+      const { draft } = (await call(ba, 'GET', `/tasks/${id}/draft`)).json() as TaskDraftResponse
+      const res = await call(ba, 'PUT', `/tasks/${id}/draft`, { data: draft!.data, text: text ?? draft!.text, checks: draft!.checks, basis: draft!.appliedId ?? null })
+      expect(res.statusCode, res.body).toBe(200)
+    }
+    const text = async () => (await draftOf(id, ba.id))!.text
+
+    await call(ba, 'PUT', `/tasks/${id}/draft`, { data: null, text: 'typed', checks: [0] })
+    await use('result 1')
+    await save() // the page saves the same content: still a result
+    await use('result 2')
+    await restore()
+    expect(await draftOf(id, ba.id)).toMatchObject({ text: 'typed', checks: [0], previous: { text: 'result 2' } })
+    // Back to the result, then another one: the typing is still the one kept.
+    await restore()
+    expect(await text()).toBe('result 2')
+    await use('result 3')
+    await restore()
+    expect(await text()).toBe('typed')
+    // A result the person edited is their typing now.
+    await restore()
+    await save('result 3, edited')
+    await use('result 4')
+    await use('result 5')
+    await restore()
+    expect(await text()).toBe('result 3, edited')
   })
 
   it('storing a file holds no lock on the task, and what changed meanwhile is checked again', async () => {
