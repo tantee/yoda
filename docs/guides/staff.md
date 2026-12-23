@@ -864,7 +864,7 @@ repository it needs is untouched.
 
 ### Work in your own code agent (1.85)
 
-A code step can be done in your own code agent (Claude Code, Codex, Cursor, Orca) on your machine instead of a
+A code step can be done in your own code agent (Claude Code, Codex, OpenCode, Cursor, Orca) on your machine instead of a
 runner, and handed back to Yoda with the same result: a branch, a merge request per repository and the summary.
 
 - **Mark the step.** On the task page, the card **ทำในโค้ดเอเจนต์** (*Do in a code agent*) marks the code step,
@@ -876,8 +876,9 @@ runner, and handed back to Yoda with the same result: a branch, a merge request 
   `yoda-runner take ABCD-2345 --url https://yoda.example.org/api --agent claude`. Run it in your terminal: it makes a
   work folder (`~/yoda-work/<key>-…`) with a git worktree per repository on the item's branch, writes `AGENTS.md`
   and `.yoda/` (the task, earlier rounds and review comments, each repository's commands, the expected result),
-  connects the agent to Yoda's MCP tools and starts it. `--agent orca` adds the folder to Orca and starts an agent
-  there; `--agent none` only prepares the folder. Pass `--clone group/repo=<path>` to use a clone you already have.
+  connects the agent to Yoda's MCP tools and starts it. `--agent codex` and `--agent opencode` (1.117) start Codex or OpenCode with Yoda's tools; both get
+  the task's token in their environment, so look over the result before you hand back. `--agent orca` adds the folder
+  to Orca and starts an agent there; `--agent none` only prepares the folder. Pass `--clone group/repo=<path>` to use a clone you already have.
 - **While you work.** The agent can read the task (`get_handoff`), search the project's knowledge, post progress to
   the task, ask the team a question and draft the hand-back summary. `yoda-runner sync` fetches new answers and
   review comments; `yoda-runner status` shows each repository's state. Your git access pushes, never Yoda's.
@@ -2579,7 +2580,8 @@ when the browser's storage is nearly full.
 ## Runners
 
 A **runner** works AI tasks that need a repository (code changes, repository analysis, running tests) with a
-coding agent such as Claude Code, on your machine or on a server. It acts on your behalf: its results are
+coding agent (Claude Code, Codex or OpenCode, chosen in `yoda-runner setup`; since 1.117 all three work every kind of
+task under the same rules and approvals), on your machine or on a server. It acts on your behalf: its results are
 marked as AI work done for you, and every code change arrives as a GitLab merge request for a person to review.
 
 ![The Runners page](../images/staff-runners.webp)

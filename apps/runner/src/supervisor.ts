@@ -665,7 +665,7 @@ export function secretPath(p: string): boolean {
   // 1.87.0: `.env.example` and `.env.sample` are templates, read as they are (the owner's decision).
   if (parts.some((x) => SECRET_PART.test(x) && !isEnvTemplateName(x))) return true
   const j = parts.join('/').toLowerCase()
-  return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)/.test(j)
+  return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)|(^|\/)\.local\/share\/opencode(\/|$)|(^|\/)\.codex(\/|$)/.test(j)
 }
 
 /** A value an option takes: a count, text it matches or prints (never opened), a path, or an optional value written attached (`--color=never`, `-M50%`). */
@@ -2565,6 +2565,8 @@ export type Supervisor = {
   /** The stdio MCP server entry for Claude Code's MCP config. */
   server: { type: 'stdio'; command: string; args: string[] }
   tool: string
+  /** 1.117.0: the socket itself: the gate of Codex and OpenCode asks it directly (executors/gate.ts). */
+  socket: string
   /** The runner policy's own decisions (allow / deny), for the run's report. */
   local: DecisionTally
   /** 1.81.0: how many allowed calls went through the token saver. */
@@ -2744,6 +2746,10 @@ export async function startSupervisor(
       log(`supervisor: refused ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)}: ${v.why}`)
       return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
     }
+    return toCore(req, v)
+  }
+  /** The escalation to core (a project's standing approvals, Yoda's AI, a person). */
+  const toCore = async (req: PromptRequest, v: LocalVerdict): Promise<PromptAnswer> => {
     try {
       if (envDirty) {
         envDirty = false
@@ -2758,6 +2764,27 @@ export async function startSupervisor(
       const why = err instanceof Error ? err.message : String(err)
       return { behavior: 'deny', message: `Not run: the approval could not be asked for (${why.slice(0, 200)}). Carry on without it, or say in your summary what you needed.` }
     }
+  }
+  /**
+   * 1.117.0 (security review of PR #236, M3): a Codex call that asks to leave Codex's own sandbox (the network, files
+   * outside its writable roots). The policy may refuse it, but never allows it by itself: what the policy would let run
+   * inside the sandbox is a different question from running it outside. It goes to core as an escalation that says so.
+   */
+  const escape = async (req: PromptRequest, justification: string | null): Promise<PromptAnswer> => {
+    relook(req)
+    const v = judgeLocally(req, scope)
+    if (v.verdict === 'deny') {
+      tally(req.tool_name, v.normalized, 'deny', v.why)
+      log(`supervisor: refused ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)} outside Codex's sandbox: ${v.why}`)
+      return { behavior: 'deny', message: `Refused by the runner's policy: ${v.why}.` }
+    }
+    const why = `it asks to run outside Codex's sandbox, with the network and files outside the worktree${justification ? ` (the agent says: ${justification.replace(/\s+/g, ' ').slice(0, 200)})` : ''}`
+    log(`supervisor: ${req.tool_name} ${redactCommand(v.normalized).slice(0, 160)} asks to leave Codex's sandbox: asking`)
+    const { updated: _u, masks: _m, updatedInput: _i, ...rest } = v
+    const a = await toCore(req, { ...rest, verdict: 'escalate', why })
+    // What runs is what was asked: an answer that rewrites the call is not taken outside the sandbox.
+    if (a.behavior === 'allow' && JSON.stringify(a.updatedInput) !== JSON.stringify(req.input)) return { behavior: 'deny', message: 'Not run: the approval changed the call, which then may not leave the sandbox.' }
+    return a
   }
   /**
    * The PreToolUse hook's answer (PRE_TOOL_HOOK_SOURCE), before Claude Code's own permission check (which lets reads
@@ -2802,6 +2829,15 @@ export async function startSupervisor(
           sock.end(`${JSON.stringify(gate({ tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {} }))}\n`)
           return
         }
+        // 1.117.0: a Codex call leaving its sandbox (executors/gate.ts).
+        if (raw.kind === 'escape') {
+          const r = { tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {}, ...(typeof raw.tool_use_id === 'string' ? { tool_use_id: raw.tool_use_id } : {}) }
+          const j = (raw as { justification?: unknown }).justification
+          void escape(r, typeof j === 'string' ? j : null).then((a) => {
+            if (!sock.destroyed) sock.end(`${JSON.stringify(a)}\n`)
+          })
+          return
+        }
         // The PreToolUse hook (1.81.0 the token saver's, 1.87.0 masked .env reads).
         if (raw.kind === 'pre') {
           sock.end(`${JSON.stringify(pre({ tool_name: String(raw.tool_name ?? ''), input: raw.input && typeof raw.input === 'object' ? (raw.input as Record<string, unknown>) : {} }))}\n`)
@@ -2827,6 +2863,7 @@ export async function startSupervisor(
   return {
     server: { type: 'stdio', command: process.execPath, args: [program, socket] },
     tool: SUPERVISOR_TOOL,
+    socket,
     local,
     rewritten: () => rewritten,
     answer,

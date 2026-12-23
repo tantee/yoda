@@ -653,6 +653,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (saved) log(`run ${runId}: ${saved.name} saved ~${saved.savedTokens} tokens over ${saved.commands} command(s)`)
     await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}), ...(auto ? { autoMode: auto } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
   }
+  /** A local protection failure has no pending question. Send only its path-free reason to Core. */
+  const failExecutor = async (result: ExecutorResult): Promise<WorkResult> => {
+    if (ended.signal.aborted) return { status: 'parked', runId }
+    if (deps.signal?.aborted) return await stopping()
+    await reportDecisions()
+    const error = shortError(result.protectionFailure || result.summary || 'executor failed')
+    await release(true, error)
+    return { status: 'failed', runId, error }
+  }
   /**
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
    * to `agentResumes` times). Time spent waiting does not count toward `timeoutMs`.
@@ -790,7 +799,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (split.sandboxed.length) {
         // 1.99.1 (N3, N4): only where the agent gets yoda-check and the gate (not reported elsewhere: advertisedTools).
         if (!advertisedTools({ ...cfg, agentTools: Object.fromEntries(split.sandboxed.map((t) => [t, cfg.agentTools[t]!])) }).length)
-          throw new EnvironmentError(`the tool tag(s) ${split.sandboxed.join(', ')} run sandboxed only with the claude executor and agentSettings "isolated"`)
+          throw new EnvironmentError(`the tool tag(s) ${split.sandboxed.join(', ')} run sandboxed only with the runner's own agent settings (agentSettings "isolated" for Claude Code)`)
         toolSandbox = await prepareToolSandbox(cfg, {
           runId,
           runDir,
@@ -853,12 +862,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
         return { status: 'parked', runId }
       }
-      if (!result.ok) {
-        if (deps.signal?.aborted) return await stopping()
-        const error = shortError(result.summary || 'executor failed')
-        await release(true, error)
-        return { status: 'failed', runId, error }
-      }
+      if (result.protectionFailure || !result.ok) return await failExecutor(result)
       let report = result.summary.trim() || 'Done.'
       const usage: RunUsage | undefined = result.usage
       const structured: AgentResult = splitAgentResult(report, { withPatch })
@@ -1206,8 +1210,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       evidenceDir = join(cfg.workRoot, runId, 'evidence')
       await mkdir(evidenceDir, { recursive: true })
       extraDirs.push({ path: evidenceDir, writable: true })
-      // 1.80.0: the supervisor of the agent's permission prompts (Claude Code; Codex keeps its own approval policy).
-      if (cfg.supervise && cfg.executor === 'claude') {
+      // 1.80.0: the supervisor of the agent's permission prompts (1.117.0: Codex and OpenCode too, through the runner's gate).
+      if (cfg.supervise && cfg.executor !== 'fake') {
         // 1.81.0: the token saver pinned when the runner started (token-saver.ts), if its file is still the one it was.
         // 1.83.0: the org baseline may switch Yoda's token-saver hook off.
         saver = baseline?.hooks['token-saver'] === false ? null : saverForRun(tokenSaverFor(cfg), cfg, log)
@@ -1241,7 +1245,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         }
         // 1.82.0: Claude Code auto mode (the runner's `autoMode`, the project's `runnerAutoMode`): only with the runner's
         // own settings (the gate is their one hook), and only where the CLI takes it.
-        if (cfg.autoMode !== 'off' && pack.code.autoMode !== false) {
+        // (Claude Code's own mode: Codex and OpenCode have no auto mode; the gate decides every call as without it.)
+        if (cfg.executor === 'claude' && cfg.autoMode !== 'off' && pack.code.autoMode !== false) {
           autoMode = (cfg.agentSettings ?? 'isolated') !== 'isolated' ? { ok: false, why: 'the runner loads its user\'s own Claude Code settings (agentSettings)' } : claudeAutoModeSupport()
           if (!autoMode.ok) log(`run ${runId}: Claude Code auto mode not used: ${autoMode.why}`)
         }
@@ -1299,7 +1304,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       timeoutMs: cfg.maxTurnsMinutes * 60_000,
       signal,
       ...(extraDirs.length ? { extraDirs } : {}),
-      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
+      ...(codeAllow.length ? { code: { allow: codeAllow, ...(checkTool ? { pathDirs: [checkTool.bin] } : {}), ...(supervisor ? { supervisor: { tool: supervisor.tool, server: SUPERVISOR_SERVER, socket: supervisor.socket, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(supervisor && saver && saverDb ? { tokenSaver: { name: saver.name, path: saver.path, db: saverDb, ...(supervisor.hook ? { hook: supervisor.hook } : {}) } } : {}), ...(gitBroker && repo?.defaultBranch ? { gitBroker: { socket: gitBroker.socket, branch: pack.code.branch, defaultBranch: repo.defaultBranch } } : {}), ...(supervisor?.autoHook ? { autoMode: { hook: supervisor.autoHook } } : {}) } } : {}),
     }
     /** 1.79.0: the runner's fallback commit of what the agent left uncommitted, described from the change itself. */
     const leftoverMessage = (changes: LeftoverChange[]) => leftoverCommitMessage(changes, { issueRef: issueRefOf(repo), summary: result.summary })
@@ -1332,6 +1337,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       result = { ...result, summary: split.text }
     }
     takeDigest()
+    if (result.protectionFailure) return await failExecutor(result)
     if (ended.signal.aborted || result.needsHuman) {
       if (!ended.signal.aborted) await reportDecisions()
       // 1.82.0: the agent stopped for an approval nobody answered in time but did not park the run itself: park it on
@@ -1349,13 +1355,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (result.needsHuman && packSession && workspace && cfg.keepWorktreesGb > 0) keepForFollowUp = true
       return { status: 'parked', runId }
     }
-    if (!result.ok) {
-      if (deps.signal?.aborted) return await stopping()
-      await reportDecisions()
-      const error = shortError(result.summary || 'executor failed')
-      await release(true, error)
-      return { status: 'failed', runId, error }
-    }
+    if (!result.ok) return await failExecutor(result)
     // The agent may have asked a person without the marker: core parked the run, so nothing is pushed.
     await onRun(() => core.heartbeat({ runId })).then(noteLease, (err: unknown) => {
       if (err instanceof Stop) throw err
@@ -1393,6 +1393,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           })
           const again = await runAgent(agentInput, true, retryPrompt(checks, retries, cfg.verifyRetries))
           for (const d of again.denied ?? []) denied.add(d)
+          // A failed watch makes even the earlier work unsafe to push or submit.
+          if (again.protectionFailure) return await failExecutor(again)
           if (again.sessionLost || !again.ok || again.needsHuman) {
             // The agent could not continue: the last checks stand.
             log(`run ${runId}: the agent could not continue to fix the checks (${shortError(again.summary)})`)

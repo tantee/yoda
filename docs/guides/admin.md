@@ -858,6 +858,10 @@ lint, test). The commands are fixed from the dev profile or the default branch's
 runner's checks run: in the sandbox container for most runners, and on the machine only where this switch and
 `"verifySandbox": "none"` already allow it. `"codeBuildTools": "off"` turns `yoda-check` off. See
 [repository order and merge request watch](../design/repo-order-and-mr-watch.md).
+Since 1.117 a runner's coding agent is Claude Code, Codex or OpenCode (the runner's owner picks it in
+`yoda-runner setup`); all three work every kind of runner task under the same rules, approvals and agent baseline,
+with the few differences listed in [coding agents parity](../design/coding-agents-parity.md) (no cost figure for
+Codex, Claude Code's auto mode only for Claude Code).
 Since 1.80 a runner's coding agent runs with Yoda's settings, not its owner's Claude Code settings or hooks, and asks
 before running anything beyond git and reading in its own worktree. Yoda's AI answers low-risk requests. The rest
 come to the project's PMs, the item's lead and the runner's owner as a notification, and are answered on the task
@@ -869,7 +873,8 @@ organisation instructions, skills, agents and plugins that Yoda keeps and publis
 recommended set** fetches the Nuxt, Vue, Vitest and Vuetify skills, superpowers, frontend-design and the language
 server plugins from GitHub, each pinned to a commit and cleaned (no hooks, MCP servers or frontmatter that
 pre-approves tools). Nothing changes on runners until you **Publish**; **History** republishes an earlier revision.
-**Import from a runner's machine** lists a runner's own Claude Code setup (names and sources only) when its owner set
+The baseline reaches Codex and OpenCode too: instructions and shared memory, skills and agents in each agent's own
+format. **Import from a runner's machine** lists a runner's own Claude Code setup (names and sources only) when its owner set
 `"allowSetupScan": true`; picked skills from GitHub are fetched by core, picked local text is uploaded through the
 secret and personal-data filter, and memory notes become drafts; imported items land switched off until you read
 them and switch them on. Fetching from GitHub, re-pinning (check what changes first, then pin that commit), the

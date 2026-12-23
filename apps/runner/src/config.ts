@@ -57,8 +57,12 @@ export const RUNNER_OWN_TOOLS = ['record_convention', 'request_tool_approval', '
  * tokens and the SSH sealing key) or a sealing key kept elsewhere, with Claude Code's file tools. A shell command is
  * not stopped by these: an SSH runner runs as its own OS user or on its own machine (runbook §8l).
  */
-export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'>): string[] => {
-  const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`]
+export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'> & { codexHome?: string }): string[] => {
+  // 1.117.0 (security review of PR #236, L2): also the agents' own sign-ins and transcripts: a Codex home set
+  // elsewhere, OpenCode's data folder (auth.json, other runs' sessions) and Codex's default ~/.codex.
+  const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
+  const agentDirs = [cfg?.codexHome ? `/${cfg.codexHome}/**` : null, `/${join(dataHome, 'opencode')}/**`, '~/.local/share/opencode/**', '~/.codex/**', `/${join(homedir(), '.codex')}/**`].filter((d): d is string => !!d)
+  const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`, ...agentDirs]
   const key = cfg?.infra?.sshKeyFile ? [`/${cfg.infra.sshKeyFile}`] : []
   return [...dirs, ...key].flatMap((p) => ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`))
 }
@@ -311,7 +315,8 @@ export const RunnerConfig = z.object({
   name: z.string().default('default'),
   coreUrl: z.string().url(),
   token: z.string().startsWith('yoda_rt_', { message: 'must be a runner token (yoda_rt_…)' }),
-  executor: z.enum(['claude', 'codex', 'fake']).default('claude'),
+  /** The coding agent: Claude Code, OpenAI Codex CLI or OpenCode (1.117.0: all three at parity, docs/design/coding-agents-parity.md). */
+  executor: z.enum(['claude', 'codex', 'opencode', 'fake']).default('claude'),
   /** Worktrees go to `<workRoot>/<runId>/<repo-slug>`; cloneUrl repos to `<workRoot>/clones/<path>`. */
   workRoot: localPath.default(join(homedir(), '.local', 'share', 'yoda-runner')),
   /** Keyed by `<host>/<path>` (`gitlab.example.org/group/repo`), or the bare path with namespace (`group/repo`). */
@@ -437,11 +442,15 @@ export const RunnerConfig = z.object({
   allowedTools: z.array(z.string().min(1)).default(DEFAULT_ALLOWED_TOOLS),
   /** Claude Code `--disallowedTools`: denied even when another rule would allow them. */
   disallowedTools: z.array(z.string().min(1)).default(DEFAULT_DISALLOWED_TOOLS),
-  /**
-   * Codex is experimental (untested against a real codex): `start` (unattended) refuses `executor: "codex"`
-   * unless this is true. `work <id>` runs it either way.
-   */
+  /** Before 1.117.0 `start` refused Codex unless this was true. Codex is supported now: the key is read and ignored. */
   allowExperimentalCodex: z.boolean().default(false),
+  /**
+   * 1.117.0: the runner's own Codex home (`CODEX_HOME`): Codex's login and sessions only. Codex runs a home's hooks.json
+   * even with `--ignore-user-config`, so the runner never uses the user's ~/.codex: sign Codex in here once
+   * (`CODEX_HOME=<this folder> codex login`, or an OPENAI_API_KEY / CODEX_API_KEY in the runner's environment). Default
+   * `~/.config/yoda-runner/codex-home`.
+   */
+  codexHome: localPath.optional(),
   /** Appended to the executor's command line (e.g. `["--model", "sonnet"]`). */
   extraArgs: z.array(z.string()).default([]),
   /**

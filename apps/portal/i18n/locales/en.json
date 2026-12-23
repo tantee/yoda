@@ -11865,6 +11865,7 @@
     "agent": {
       "claude-code": "Claude Code",
       "codex": "Codex",
+      "opencode": "OpenCode",
       "cursor": "Cursor",
       "orca": "Orca",
       "other": "Other"

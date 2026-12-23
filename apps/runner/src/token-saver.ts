@@ -232,10 +232,10 @@ export function readSavings(saver: TokenSaver, db: string): { name: TokenSaverNa
 
 /**
  * The runner's status line for its token saver: `rtk 0.37.1 (/…/rtk)` when its code runs use one, else `off (why)`.
- * Only a supervised Claude Code run uses it (the supervisor judges and rewrites the calls).
+ * Only a supervised run uses it (the supervisor judges and rewrites the calls; 1.117.0: Claude Code, Codex and OpenCode).
  */
 export function tokenSaverStatus(cfg: Pick<RunnerConfig, 'tokenSaver' | 'workRoot' | 'supervise' | 'executor'> & { tokenSaverPath?: string | undefined }, deps?: ResolveDeps): { level: 'ok' | 'warn'; detail: string } {
-  if (cfg.tokenSaver !== 'off' && (!cfg.supervise || cfg.executor !== 'claude')) return { level: cfg.tokenSaver === 'rtk' ? 'warn' : 'ok', detail: `off (only a supervised Claude Code run uses one: "supervise": true, "executor": "claude")` }
+  if (cfg.tokenSaver !== 'off' && (!cfg.supervise || cfg.executor === 'fake')) return { level: cfg.tokenSaver === 'rtk' ? 'warn' : 'ok', detail: `off (only a supervised run uses one: "supervise": true)` }
   const st = tokenSaverFor(cfg, deps)
   return { level: !st.saver && cfg.tokenSaver === 'rtk' ? 'warn' : 'ok', detail: describeTokenSaver(st) }
 }

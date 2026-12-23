@@ -105,6 +105,21 @@ describe('dev profile and checks (D11, D12)', () => {
     expect(fake.named('open_merge_request')[0]!.args.draft).toBe(true)
   })
 
+  it('a protection failure while fixing failed checks releases the run without pushing earlier work', async () => {
+    devYml('test: "false"\n')
+    const protectionFailure = 'Could not verify .env protection. Check read permissions.'
+    const run: FakeRun = (input) => {
+      if (input.session?.resume) return { ok: false, summary: 'private scan details', needsHuman: false, protectionFailure }
+      commit(input.dir, 'change.txt')
+      return { ok: true, summary: 'Tried.', needsHuman: false }
+    }
+    const res = await workTask({ cfg: cfg(), core, executor: fakeExecutor(run) }, { taskId: TASK_ID })
+    expect(res).toMatchObject({ status: 'failed', error: protectionFailure })
+    expect(fake.named('release_task').map((c) => c.args)).toEqual([{ runId: res.runId, failed: true, reason: protectionFailure }])
+    expect(fake.named('check_push')).toHaveLength(0)
+    expect(fake.named('submit_result')).toHaveLength(0)
+  })
+
   it('a fix in the resumed session passes', async () => {
     devYml('test: test -f fixed.txt\n')
     const run: FakeRun = (input) => {

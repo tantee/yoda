@@ -203,7 +203,7 @@ the runner a `clonePath` whose `origin` is a local bare repo.
 ## Runners
 
 A runner is a program on a staff machine or a server that works AI tasks with a coding agent (Claude
-Code, or Codex). It talks to core's MCP endpoint (`<core>/mcp`) with a runner token, works in a git
+Code, Codex or OpenCode; [parity matrix](design/coding-agents-parity.md)). It talks to core's MCP endpoint (`<core>/mcp`) with a runner token, works in a git
 worktree on a `yoda/<8hex>-<slug>` branch, pushes that branch, and core opens the merge request. Runners
 act for their owner: results and notes show as "AI on behalf of <owner>".
 
@@ -240,7 +240,7 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
 **Commands.**
 
 - `yoda-runner setup`: asks for the Yoda address and a pairing code (or a token), tests it against core
-  (`GET /runner/info`), then the agent (`claude` or `codex`), the repositories (picked from those linked to the
+  (`GET /runner/info`), then the agent (`claude`, `codex` or `opencode`), the repositories (picked from those linked to the
   projects the runner's owner sees: an existing clone, or cloned into the work directory) and the tasks at once.
   `yoda-runner pair <url> <code>` does the same with the code given; `--yes` takes every default.
 - `yoda-runner instance add | list | remove <name>`: the Yoda instances this runner works for.
@@ -383,8 +383,8 @@ the time held counts neither as runner minutes nor toward an agent task's time l
 - When Claude Code stops on a network or API error (a connection error, API status 408/429/5xx/529), the runner
   keeps the worktree, waits until core answers, and continues the same session with `claude --resume <run id>` in
   the same directory, up to `agentResumes` times (config, default 5, 0 to turn off). Waiting does not count toward
-  `maxTurnsMinutes`. Each run's Claude session id is its run id. Codex runs are not resumed: a Codex run that
-  fails on the network fails as before, and the next run gets the handover below.
+  `maxTurnsMinutes`. Each run's Claude session id is its run id. 1.117.0: Codex and OpenCode runs resume too (their own thread or
+  session id is kept behind the run id in `<workRoot>.agent-sessions`, 0700).
 - On a stop (`service stop`, a restart, an update, the machine shutting down) a held run keeps its worktree and a
   small state file (`<workRoot>/<runId>.run.json`, 0600, no secrets). When `start` comes back it asks core for its
   runs (`my_runs`) before polling, and continues each held one from the same worktree and session. A held run the
@@ -483,8 +483,7 @@ outright rather than path-checked, in any abbreviation and in short-option clust
 `--ignore-revs-file` (git reads those from the repository's top, so a path check from the current folder missed
 them). Paths are resolved as the system does (symbolic links followed, `..` taken after each link, not lexically), a
 relative one from both the folder git works in (after each `-C`) and the repository's top. Only an existing file or folder outside counts, so a message or
-pattern starting with `/` passes. Two limits: Codex's own sandbox lets its agent read any file the runner's user can
-(the runner's config file included), whatever the guard says; and a shell alias or function named `git` in the runner
+pattern starting with `/` passes. One limit: a shell alias or function named `git` in the runner
 user's shell profile (Claude Code's shell keeps them) would run instead of the wrapper, so keep none on a runner's
 machine. Prefix rules alone cannot: the `Bash(git … --no-index:*)` style denials stay as a first line.
 Other git commands pass through (the agent's rules never allow them directly; a build tool may clone). A script the
@@ -564,7 +563,8 @@ longer a member of the project.
   10, 0 keeps none), then calls `kept_sessions` and drops what core says is done: the item is no longer active, its
   merge requests on the branch are all merged or closed, or the session has been idle for 7 days. Dropping removes
   the worktree, the local branch and the Claude session files (under `CLAUDE_CONFIG_DIR` or `~/.claude`).
-- Codex runs are not resumed; they always get the digest. The checks, write policy and git isolation are the same for
+- 1.117.0: Codex and OpenCode runs resume their own sessions the same way (a session that is gone: a fresh run with
+  the digest). The checks, write policy and git isolation are the same for
   a resumed run as for a new one.
 
 **Agent tasks (1.18.0, read-only).** Staff can ask a runner for help from a work item or one of its tasks ("Ask a
@@ -583,7 +583,7 @@ the agent's own web tools, other git commands and every other yoda tool are deni
 (1.20.0, on by default, and on for the project and department) the agent also gets the yoda `web_search` and
 `fetch_url` tools: core runs them with the query filter, the address guard and the domain lists, logs each one in
 `web_lookups` and bills searches to the project (operations guide, section 8a); otherwise they answer
-`invalid_state` `web_off`. Codex runs with `--sandbox read-only`. Core
+`invalid_state` `web_off`. Codex also runs in its own `read-only` sandbox. Core
 refuses the write tools for an agent run too (`open_merge_request`, `ask_human`, and `write_knowledge` unless the
 task hands back knowledge: `invalid_state` `read_only_task`).
 
@@ -633,7 +633,7 @@ starts at once, at most 5 a day per project and 3 per person.
 **The agent's session (1.23.0).** Staff watch what the agent does from the task page (**Agent session**,
 *การทำงานของ agent*, on a task with a run and on each agent task): live while it runs, and afterwards. Claude Code
 runs with `--output-format stream-json --verbose` (the final `result` event still gives the summary, usage and
-cost); Codex with `codex exec --json`. The runner turns the stream into short steps (the agent's text, each tool
+cost); Codex with `codex exec --json`; OpenCode with `opencode run --format json`. The runner turns the stream into short steps (the agent's text, each tool
 call with a short argument summary, each tool result with its status and a short excerpt, errors, the final
 result) and posts them in batches to `POST <core>/runner/runs/<runId>/session` with its token. Before a step leaves
 the machine the runner cuts it (text 1,500 characters, arguments 240, results 400), never sends file contents (a
@@ -648,7 +648,7 @@ that run. Core keeps at most 2,000 steps per run and removes them 90 days after 
 
 **Files: decks, minutes, reports (1.24.0).** A task whose outputs include `artifact` hands back files. The runner
 creates `out/` in the task folder, lets the agent write there only (Claude: `Write(./out/**)` and `Edit(./out/**)`;
-Codex: `workspace-write`), and after the run uploads every file in `out/` with `attach_artifact` (originals before
+Codex and OpenCode: the same rules through the runner's gate), and after the run uploads every file in `out/` with `attach_artifact` (originals before
 their PDF renders; titles and `previewOf` from the agent's `"artifacts"` note). Input files of the task are copied
 into `in/` with `read_attachment` (`binary: true`). The agent calls `get_artifact_template` for the Yoda style guide
 and starting files (`packages/artifact-templates`: Markdown agenda, minutes and report, an HTML deck and document,
@@ -698,8 +698,8 @@ approved. Such tasks are listed only to runners with the `agent-write` capabilit
 
 The context pack's `agent.write` names the repository and its branch (`yoda/agent-<id>-<slug>`). The runner checks
 that repository out on that branch (the others stay detached), and lets the agent edit files there only (Claude:
-`Write` / `Edit` / `MultiEdit` limited to that folder, `git commit` and `git push` still denied; Codex:
-`workspace-write`, which has no network). After a successful run the runner commits what changed, pushes the branch, calls
+`Write` / `Edit` / `MultiEdit` limited to that folder, `git commit` and `git push` still denied; Codex and OpenCode: the same rules through the runner's gate, Codex
+also in its `workspace-write` sandbox). After a successful run the runner commits what changed, pushes the branch, calls
 `open_merge_request` (with the pushed `commit`, recorded as `agent_task.pushed`) and submits the result with
 `branch`. With no change it submits a partial result and opens nothing. A runner without `agentWrite` that gets a
 write task gives it back. Core lists and gives write tasks only to runners whose owner is a DEV or PM of the project.
@@ -724,7 +724,7 @@ code*).
 text only). `get_context_pack` returns `files` (`{id, path, kind, label, contentType, sizeBytes}`) and
 `filesLeftOut`; for a workflow task run the runner copies each into `<workRoot>/<runId>/in/<path>` with
 `read_attachment` (`binary: true`; Tester logs come back redacted), outside the worktree, and gives the agent that
-folder (Claude `--add-dir`, Codex writable root). Paths are checked (`safeStepPath`: no `..`, no absolute path). A
+folder (Claude `--add-dir`, Codex writable root, the same rules for OpenCode). Paths are checked (`safeStepPath`: no `..`, no absolute path). A
 step that names a template (`templates/<file>`) also gets `<runId>/out/`; after a successful run every file there
 goes back with `attach_artifact` on the run and is kept with the result (deleted if the run does not succeed). Agent
 tasks read `agent.files` instead of `agent.inputs` when present. The prompt section comes from `renderStepFiles`
@@ -744,22 +744,29 @@ output anywhere shared. Save it as an MCP config file and start `claude --mcp-co
 
 **Your own code agent on a task (1.85).** A developer does not need a runner to work a code step in their own
 agent: the task page's **ทำในโค้ดเอเจนต์** card issues a one-time code, and `yoda-runner take <code> --url <core>
---agent claude|codex|cursor|orca|none` trades it for a task-scoped token (`yoda_ht_…`, kept in `~/.config/yoda`
+--agent claude|codex|opencode|cursor|orca|none` trades it for a task-scoped token (`yoda_ht_…`, kept in `~/.config/yoda`
 or `$YODA_HOME`, 0600), makes `~/yoda-work/<key>-…` (`$YODA_WORK_ROOT`) with a worktree per repository, writes
 `AGENTS.md`, `CLAUDE.md`, `.yoda/` and a `.mcp.json` whose `headersHelper` is `yoda-runner mcp-header <id>`, and
 starts the agent. `sync`, `status`, `hand-back` and `release` work from inside the folder. These commands use no
 runner config or runner token. Design: [code agent handoff](design/code-agent-handoff.md).
 
-**Codex (experimental, untested).** `"executor": "codex"` runs `codex exec` with the yoda MCP server
-configured through `-c` overrides and the token in the child environment only. The agent gets the same
-yoda tools as Claude's defaults (`mcp_servers.yoda.enabled_tools`: the yoda tools minus those
-`disallowedTools` denies). It has not been tested against a real Codex; it needs a Codex version with
-streamable-HTTP MCP servers, `bearer_token_env_var` and `enabled_tools` (roughly 0.50 or later, not
-verified). `yoda-runner start` refuses Codex unless the config sets `"allowExperimentalCodex": true`;
-`yoda-runner work <taskId>` runs it either way.
+**Codex and OpenCode (1.117.0).** `"executor": "codex"` runs `codex exec --json` (codex-cli 0.179.0) and
+`"executor": "opencode"` runs `opencode run --format json` (opencode 1.2.26), each with the yoda MCP server and the
+token in the child environment only. Neither has Claude Code's rule flags, so every tool call goes to the runner's
+gate first (`apps/runner/src/executors/gate.ts`): Codex through `PreToolUse` / `PermissionRequest` hooks given as
+session flags (`--dangerously-bypass-hook-trust`, with the runner's own `CODEX_HOME`, config key `codexHome`,
+default `~/.config/yoda-runner/codex-home`), OpenCode through a plugin written per run (`tool.execute.before`), with
+OpenCode's own permissions `"*": "deny"` until that plugin loads. The gate decides each call by the same rule lists
+the Claude executor passes (`claudeRules`), the tool sandbox's hook and the run's supervisor. Codex also keeps its
+own sandbox (`workspace-write`, `read-only` for a read-only agent task). The baseline maps to Codex's
+`developer_instructions`, skills and roles, and to OpenCode's `instructions`, `skills/` and `agents/`. The full
+matrix, what is not possible and why: [coding agents parity](design/coding-agents-parity.md).
+`allowExperimentalCodex` is no longer read. Tests: `apps/runner/test/agents.test.ts` (fake CLIs in
+`test/fixtures`) and, opt-in with the real CLIs and a model on 127.0.0.1, `agents-e2e.test.ts`
+(`YODA_E2E_AGENTS=1`).
 
 **Server runner container.** `apps/runner/Dockerfile` (node:22-slim, git, a pinned
-`@anthropic-ai/claude-code`, non-root `node` user, no secrets in the image) runs `yoda-runner start`.
+`@anthropic-ai/claude-code`, `@openai/codex` and `opencode-ai`, non-root `node` user, no secrets in the image) runs `yoda-runner start`.
 With the prod overlay on a deploy host: `dc --profile runner up -d --no-build runner` (`dc` as in
 `docs/operations.md`, section 4).
 Environment (from the deploy environment only):

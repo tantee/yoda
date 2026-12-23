@@ -387,10 +387,6 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     // 1.81.0: the token saver is found (and pinned) once, now.
     for (const cfg of resolved.instances) log(`yoda-runner: [${cfg.name}] tokenSaver: ${tokenSaverStatus(cfg).detail}`)
     const first = resolved.instances[0]!
-    if (first.executor === 'codex' && !first.allowExperimentalCodex) {
-      log('yoda-runner: the codex executor is experimental and is not run unattended; set "allowExperimentalCodex": true in the runner config to allow it, or use `yoda-runner work <taskId>`')
-      return 1
-    }
     const stop = new AbortController()
     const dispose = stopOnSignals(stop)
     try {

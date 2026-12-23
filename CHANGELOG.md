@@ -4,6 +4,53 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.0 — 2026-12-22
+
+**Codex and OpenCode as runner agents, at parity with Claude Code** ([parity matrix](docs/design/coding-agents-parity.md)).
+A runner's coding agent is now Claude Code, Codex (no longer "experimental") or OpenCode (new), for every kind of
+runner work: code rounds and follow-ups, reviews, mockups, office work, infra plans and `yoda-runner take`. No
+migration.
+
+- **One set of rules for every agent.** Codex and OpenCode have no rule flags like Claude Code's, so each of their
+  tool calls goes to a gate in the runner first: Codex through `PreToolUse` / `PermissionRequest` hooks, OpenCode
+  through a plugin written per run. The gate decides by the same deny and allow lists the Claude executor passes,
+  runs the tool sandbox's `yoda-check` hook, and asks the run's supervisor (its policy, Yoda's AI, a person) about the
+  rest, so masked `.env` reads, the token saver and approvals on the task page work as for Claude Code. Both fail
+  closed: a Codex hook that fails blocks the call, a run with a command that did not reach the hooks is stopped, and OpenCode's own permissions deny every
+  tool until the runner's plugin has loaded. Codex also keeps its own sandbox (`workspace-write`, `read-only` for a
+  read-only task); a call asking to leave it always goes to Yoda's AI and a person as such, never allowed by the policy.
+- **Security review of #236.** `apply_patch` read exactly as Codex reads it (an indented header no longer passes);
+  OpenCode's grep and read never show a `.env` file's values, and no agent writes one; Codex's commands get no
+  provider key or Codex home; the host's `OPENCODE_*` and `CODEX_*` settings never reach the agents; the agents'
+  sign-ins are denied to the file tools; a Codex run whose work root is in a temp folder is refused. After its
+  re-reviews:
+  - A patch with a control character or unusual white space (U+0085, U+2028, U+00A0, U+FEFF, zero-width characters)
+    at the start of a line or in a `***` / `@@` line is refused. Inside a changed line's text any Unicode is fine,
+    and CRLF line endings too.
+  - Every path is resolved through its links before the `.env` check: a link to a folder reaching a `.env`, or a
+    hard link to one, is the `.env`, and a link out of the run's folders is refused.
+  - A Codex hook that dies without a word still blocks, and a refusal reads as the runner's reason alone.
+  - After every Codex or OpenCode turn the runner compares, by SHA-256, git's config, hooks, `HEAD`, alternates and
+    `.gitmodules`, the `.env` files and the runner user's own folder, shell and git settings. A change stops the run,
+    and git's files are put back.
+- **Their own settings, the runner's rules.** Codex runs with a home of the runner's own (`codexHome`, default
+  `~/.config/yoda-runner/codex-home`; sign in with `CODEX_HOME=… codex login`) and none of the user's config, hooks,
+  repository `AGENTS.md`, bundled skills or memories. OpenCode keeps only the user's model and providers; project
+  config, plugins, formatters, LSP servers and snapshots are off.
+- **The agent baseline for all three.** Instructions and shared memory, skills and agents reach Codex
+  (`developer_instructions`, skills, roles) and OpenCode (`instructions`, `skills/`, `agents/`).
+- **Sessions, steps and usage.** Codex and OpenCode sessions are kept and resumed for follow-ups; the task page shows
+  their steps; usage is reported (OpenCode with cost; Codex reports no cost).
+- **Setup, doctor, installer and image.** `yoda-runner setup` asks for claude, codex or opencode and says how to sign
+  in; `doctor` checks each agent's CLI and sign-in; `install-runner.sh --executor codex|opencode` installs the pinned
+  `@openai/codex@0.179.0` or `opencode-ai@1.2.26`; the runner image carries all three. `allowExperimentalCodex` is no
+  longer read. Codex and OpenCode runners now report sandboxed tool tags.
+- **Work in your own agent.** `yoda-runner take --agent opencode`, and OpenCode in the task page's agent list (a runner
+  before 1.117.0 does not know `--agent opencode`).
+- **Not at parity, by design or for lack of the feature:** Claude Code's auto mode and `agentSettings: "user"` are
+  Claude Code only; Codex reports no cost; plugin slash commands and the host setup scan stay Claude Code only for
+  now. Details in the matrix.
+
 ## 1.116.3 — 2026-12-22
 
 **An infra runner has no AI, in the portal and in the installer.** Migration 0125.

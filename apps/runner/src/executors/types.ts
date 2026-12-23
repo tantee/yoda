@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { chmod, readdir, rm } from 'node:fs/promises'
 import { delimiter, isAbsolute, sep } from 'node:path'
 import { TOKEN_SAVERS, type PinnedTokenSaver, type RunUsage } from '@yoda/shared'
 import type { SessionListener } from '../session.js'
@@ -59,6 +60,8 @@ export type ExecutorInput = {
     supervisor?: {
       tool: string
       server: string
+      /** 1.117.0: the supervisor's socket: the gate of Codex and OpenCode asks it directly (gate.ts). */
+      socket?: string
       /**
        * 1.87.0: the supervisor's PreToolUse hook (PRE_TOOL_HOOK_SOURCE) outside auto mode, on Bash, Read and Grep: a
        * .env file is read through its masked copy (and with a token saver, allowed calls go through it).
@@ -102,6 +105,8 @@ export type ExecutorResult = {
   summary: string
   /** The agent asked a person (`ask_human`) and stopped: no push, no submit. */
   needsHuman: boolean
+  /** A failed protection check ends the whole run, even on a verification retry. Safe to show in Core without local paths. */
+  protectionFailure?: string
   usage?: RunUsage
   /** The executor could not be started (binary missing): nothing ran, and no run on this machine can. */
   notStarted?: boolean
@@ -125,6 +130,11 @@ export type ExecutorOptions = {
   env?: NodeJS.ProcessEnv
   /** Time between SIGTERM and SIGKILL when the tree is killed (default 5 s). */
   killGraceMs?: number
+  /**
+   * Tests only: let a Codex run keep its own folder under a temp folder (a test's work root is one). A runner never
+   * sets it: Codex's sandbox lets the agent's commands write there, hook included (security review of PR #236, L4).
+   */
+  allowRunDirInTemp?: boolean
 }
 
 /** The agent's final message starts with this line when it called `ask_human` (see prompt.ts). */
@@ -162,8 +172,10 @@ const AGENT_CREDENTIAL_ENV = /^(SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_ASKPASS|SSH_ASKP
 const SECRET_ENV = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|(^|_)AUTH(_|$))/i
 /** Never secrets, though their names look so (security re-review N2): git's commit identity, X11's cookie file path. */
 const NOT_SECRET_ENV = /^(GIT_(AUTHOR|COMMITTER)_(NAME|EMAIL|DATE)|XAUTHORITY)$/
-const keepForExecutor = (k: string, env: NodeJS.ProcessEnv, executor: 'claude' | 'codex'): boolean =>
-  (executor === 'codex' ? /^(OPENAI|CODEX)_/ : /^(ANTHROPIC|CLAUDE)_/).test(k) ||
+/** 1.117.0: OpenCode reaches many providers: their usual key variables stay for it (never for a code run's own commands: see opencode.ts). */
+const OPENCODE_PROVIDER_ENV = /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI|TOGETHER|FIREWORKS|CEREBRAS|AZURE|GITHUB_COPILOT)_/
+const keepForExecutor = (k: string, env: NodeJS.ProcessEnv, executor: AgentEnvKind): boolean =>
+  (executor === 'codex' ? /^(OPENAI|CODEX)_/ : executor === 'opencode' ? OPENCODE_PROVIDER_ENV : /^(ANTHROPIC|CLAUDE)_/).test(k) ||
   (!!env.CLAUDE_CODE_USE_BEDROCK && /^AWS_/.test(k)) ||
   (!!env.CLAUDE_CODE_USE_VERTEX && /^(GOOGLE|GCLOUD|CLOUD_ML|VERTEX)_/.test(k))
 
@@ -200,7 +212,8 @@ export const AGENT_GIT_CONFIG: readonly (readonly [string, string])[] = [
 /** Variables that choose a program another one runs, or the shell's options (security review of PR #191, M2). */
 const AGENT_PROGRAM_ENV = /(PAGER|EDITOR)$|^(VISUAL|LESSOPEN|LESSCLOSE|LESSKEY|LESSKEYIN|LESSKEY_CONTENT|LESS|MANOPT|RIPGREP_CONFIG_PATH|BROWSER|SHELLOPTS|BASHOPTS|BASH_XTRACEFD|GIT_EXTERNAL_DIFF|GIT_SSH|GIT_SSH_COMMAND|GIT_SSH_VARIANT|GIT_PROXY_COMMAND|GIT_EXEC_PATH|GIT_TEMPLATE_DIR|GIT_ASKPASS|SSH_ASKPASS|VIMINIT|EXINIT|MYVIMRC|PSQLRC|INPUTRC|XDG_CONFIG_HOME|XDG_CONFIG_DIRS|XDG_DATA_HOME|XDG_DATA_DIRS|ZDOTDIR|GCONV_PATH|LOCPATH|NLSPATH)$/
 
-export function agentEnv(env: NodeJS.ProcessEnv, executor: 'claude' | 'codex' = 'claude'): NodeJS.ProcessEnv {
+export type AgentEnvKind = 'claude' | 'codex' | 'opencode'
+export function agentEnv(env: NodeJS.ProcessEnv, executor: AgentEnvKind = 'claude'): NodeJS.ProcessEnv {
   const out = childEnv(env)
   for (const k of Object.keys(out)) if (AGENT_CREDENTIAL_ENV.test(k) || (SECRET_ENV.test(k) && !NOT_SECRET_ENV.test(k) && !keepForExecutor(k, env, executor))) delete out[k]
   out.GIT_CONFIG_COUNT = String(AGENT_GIT_CONFIG.length)
@@ -275,3 +288,13 @@ export const notStarted = (cmd: string, code: string): ExecutorResult => ({
 
 /** The tail of a process's stderr for an error summary. */
 export const tail = (s: string, n = 500) => (s.length > n ? `…${s.slice(-n)}` : s).trim()
+
+/** Removes a folder the runner made, read-only parts included (a copied baseline is 0400/0500). */
+export async function rmTree(dir: string): Promise<void> {
+  const open = async (d: string): Promise<void> => {
+    await chmod(d, 0o700).catch(() => undefined)
+    for (const e of await readdir(d, { withFileTypes: true }).catch(() => [])) if (e.isDirectory()) await open(`${d}/${e.name}`)
+  }
+  await open(dir)
+  await rm(dir, { recursive: true, force: true })
+}

@@ -4,7 +4,7 @@
 #   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
 #   curl -fsSL …/install-runner.sh | sh -s -- --pair https://yoda.example.org ABCD-2345
 #
-# 1. Checks what the runner needs: Node.js 22 or later, git, and the coding agent's CLI (Claude Code, or Codex), and
+# 1. Checks what the runner needs: Node.js 22 or later, git, and the coding agent's CLI (Claude Code, Codex or OpenCode), and
 #    offers to install what is missing (asked first; --yes answers yes): git from the system's package manager (sudo),
 #    Node.js 22 as a private copy from nodejs.org in ~/.local/lib/yoda-runner/node (no sudo; its SHA-256 checked
 #    against nodejs.org's SHASUMS256.txt), the agent CLI with npm into ~/.local (no sudo).
@@ -61,9 +61,11 @@ LATEST_URL='https://github.com/tantee/yoda/releases/latest'
 NODE_VERSION='22.23.5'
 NODE_DIST='https://nodejs.org/dist'
 NODE_MIN=22
-# The agent CLIs, the versions the runner was checked against (the runner image pins the same Claude Code).
+# The agent CLIs, the versions the runner was checked against (the runner image pins the same Claude Code; 1.117.0:
+# Codex and OpenCode pinned too, as the runner's gate relies on their hook and plugin interfaces).
 CLAUDE_PACKAGE='@anthropic-ai/claude-code@2.1.332'
-CODEX_PACKAGE='@openai/codex'
+CODEX_PACKAGE='@openai/codex@0.179.0'
+OPENCODE_PACKAGE='opencode-ai@1.2.26'
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 }
 
@@ -78,7 +80,7 @@ usage() {
   cat <<'EOF'
 usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh -s -- [options]
   --pair URL CODE     pair with the code the portal shows (Runners → Add runner) instead of asking
-  --executor NAME     claude (default), codex (experimental) or none (install no agent CLI)
+  --executor NAME     claude (default), codex, opencode or none (install no agent CLI)
   --version X.Y.Z     the release (default: this script's, or the latest)
   --base-url URL      an internal mirror's release directory ("{version}" becomes the version)
   --yes, -y           answer yes to every question (installing what is missing, the service)
@@ -190,7 +192,7 @@ process.exit(n > 0 ? 0 : 1);
 configured() {
   [ -n "$node" ] && [ -f "$config" ] && "$node" -e "$CONFIG_INSTANCES" "$config" 2>/dev/null
 }
-agent_cli() { case "$executor" in claude) echo claude ;; codex) echo codex ;; *) echo '' ;; esac; }
+agent_cli() { case "$executor" in claude) echo claude ;; codex) echo codex ;; opencode) echo opencode ;; *) echo '' ;; esac; }
 
 check_deps() {
   missing=''
@@ -258,7 +260,7 @@ install_node() {
 }
 
 install_cli() {
-  case "$1" in claude) pkg=$CLAUDE_PACKAGE ;; codex) pkg=$CODEX_PACKAGE ;; *) return 0 ;; esac
+  case "$1" in claude) pkg=$CLAUDE_PACKAGE ;; codex) pkg=$CODEX_PACKAGE ;; opencode) pkg=$OPENCODE_PACKAGE ;; *) return 0 ;; esac
   npm_bin="$(dirname "$node")/npm"
   [ -x "$npm_bin" ] || npm_bin=$(command -v npm) || die "npm is missing next to $node: install $pkg yourself"
   PATH="$(dirname "$node"):$PATH" "$npm_bin" install -g --prefix "$HOME/.local" "$pkg" || die "npm install $pkg failed"
@@ -280,7 +282,7 @@ ensure_deps() {
   [ -n "$node" ] || die "Node.js $NODE_MIN or later is still missing"
   for m in $missing; do
     case "$m" in
-      claude | codex)
+      claude | codex | opencode)
         if ask "install the $m CLI now (npm into ~/.local, no sudo)?" "install it yourself, or --executor none"; then install_cli "$m"; else say "skipped: install $m before the runner works tasks"; fi
         ;;
     esac
@@ -858,11 +860,11 @@ main() {
     esac
     shift
   done
-  case "$executor" in '' | claude | codex | none) ;; *) die "--executor: claude, codex or none" ;; esac
+  case "$executor" in '' | claude | codex | opencode | none) ;; *) die "--executor: claude, codex, opencode or none" ;; esac
   # Only server operations here: no coding agent to install.
   if [ -n "$abilities" ] && ! has_ability tasks && [ -z "$executor" ]; then executor=none; fi
   if [ -z "$executor" ]; then
-    if have claude; then executor=claude; elif have codex; then executor=codex; else executor=claude; fi
+    if have claude; then executor=claude; elif have codex; then executor=codex; elif have opencode; then executor=opencode; else executor=claude; fi
   fi
   is_root && say 'warning: running as root: the runner, its config and the agent login will belong to root'
   pubkey=${YODA_RELEASE_PUBKEY:-$RELEASE_PUBKEY_EMBEDDED}
