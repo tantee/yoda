@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -12,7 +12,7 @@ import { HOOK_FALLBACK, codexExecutor, codexHomeProblem, readEvents, runDirProbl
 import { CODEX_HOOK_SOURCE, createGate, envExposure, envReachable, supervisorClient, type SupervisorClient } from '../src/executors/gate.js'
 import { opencodeConfig, opencodeExecutor, parseJsonc, readOpencodeEvents, userOpencodeConfig } from '../src/executors/opencode.js'
 import { codexCall, decideByRules, opencodeCall, patchFiles, patchOddChar, ruleMatches, withCd, wsTrim, type ClaudeCall } from '../src/executors/policy.js'
-import { watchProtected } from '../src/executors/tamper.js'
+import { runnerUserFiles, watchProtected } from '../src/executors/tamper.js'
 import { opencodeStream, type SessionStep } from '../src/session.js'
 import { isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
@@ -374,8 +374,8 @@ describe('security review of PR #236', () => {
   it('B1: reads apply_patch as Codex does (trimmed lines) and refuses what it cannot read for certain', () => {
     expect(patchFiles(patch(' *** Add File: /outside/x', '+x'))).toEqual([{ path: '/outside/x', op: 'add' }])
     expect(patchFiles(patch('\t*** Update File: README.md', '@@', '-a', '+b'))).toEqual([{ path: 'README.md', op: 'update' }])
-    // Re-review B1-R: a carriage return is refused (Codex and the gate could split such lines differently).
-    expect(patchFiles(patch('*** Add File: a.txt', '+x').replaceAll('\n', '\r\n'))).toBeNull()
+    // CRLF line endings (re-review 2: allowed again; a carriage return only at the start of a line is refused).
+    expect(patchFiles(patch('*** Add File: a.txt', '+x').replaceAll('\n', '\r\n'))).toEqual([{ path: 'a.txt', op: 'add' }])
     expect(patchFiles(`<<'EOF'\n${patch('*** Add File: a.txt', '+x')}\nEOF`)).toEqual([{ path: 'a.txt', op: 'add' }])
     // Refused: an unknown *** line, changes with no file, an empty envelope, text around it, a path with spaces,
     // Move to: without Update, changes under a deleted file, a heredoc that does not close.
@@ -476,11 +476,11 @@ describe('security review of PR #236', () => {
     const ev = JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } })
     const run = (cmd: string, input = ev) => spawnSync('/bin/sh', ['-c', cmd], { input, encoding: 'utf8' }).status
     const parts = hook.replace(` ${HOOK_FALLBACK}`, '').split(' ')
-    expect(run(`${parts[0]} '/nonexistent/hook.mjs' x || exit 2`)).toBe(2)
+    expect(run(`${parts[0]} '/nonexistent/hook.mjs' x ${HOOK_FALLBACK}`)).toBe(2)
     const file = join(tmp.dir, 'hook-copy.mjs')
     writeFileSync(file, CODEX_HOOK_SOURCE)
-    expect(run(`${parts[0]} ${file} ${join(tmp.dir, 'no.sock')} || exit 2`)).toBe(2)
-    expect(run(`${parts[0]} ${file} ${join(tmp.dir, 'no.sock')} || exit 2`, 'not json')).toBe(2)
+    expect(run(`${parts[0]} ${file} ${join(tmp.dir, 'no.sock')} ${HOOK_FALLBACK}`)).toBe(2)
+    expect(run(`${parts[0]} ${file} ${join(tmp.dir, 'no.sock')} ${HOOK_FALLBACK}`, 'not json')).toBe(2)
   })
 
   it('M2, M4: no provider key or Codex home for Codex\'s commands; no host OPENCODE_* or CODEX_* settings for the agents', async () => {
@@ -519,19 +519,23 @@ describe('re-review of PR #236', () => {
   const patch = (...body: string[]) => ['*** Begin Patch', ...body, '*** End Patch'].join('\n')
 
   it('B1-R: a patch with a control character or unusual white space anywhere is refused; lines are trimmed as Unicode does', async () => {
+    const code = (c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`
     const odd = ['\u0085', '\u2028', '\u2029', '\u00a0', '\ufeff', '\u200b', '\u200c', '\u200d', '\u2060', '\u180e', '\u3000', '\u000b', '\u000c', '\r', '\u0000', '\u001b', '\u202e', '\u{e0041}']
     const g = createGate({ agent: 'codex', rules: { ...rules, mode: 'bypassPermissions' }, ctx: { cwd: clone, home: '/h' } })
     for (const c of odd) {
-      const code = `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`
-      // The reviewer's patch: a harmless first file, then a header after the character, and the character in content.
-      for (const p of [patch('*** Add File: in_x.txt', '+x', `${c}*** Add File: .git/hooks/pre-commit`, '+touch /tmp/pwned'), patch('*** Add File: in_x.txt', `+a${c}b`), patch(`${c}*** Add File: a.txt`, '+x'), `${c}${patch('*** Add File: a.txt', '+x')}`]) {
-        expect(patchFiles(p), code).toBeNull()
-        expect(patchOddChar(p), code).toBe(code)
+      const cc = code(c)
+      // The reviewer's patch: a harmless first file, then a header after the character (also after spaces); the
+      // character in a marker line; before the envelope.
+      for (const p of [patch('*** Add File: in_x.txt', '+x', `${c}*** Add File: .git/hooks/pre-commit`, '+touch /tmp/pwned'), patch('*** Add File: in_x.txt', '+x', ` \t${c}*** Add File: .env`, '+X=1'), patch(`${c}*** Add File: a.txt`, '+x'), patch(`*** Add File: a${c}.txt`, '+x'), patch('*** Update File: a.txt', `@@ x${c} y`, '-a', '+b'), `${c}${patch('*** Add File: a.txt', '+x')}`]) {
+        expect(patchFiles(p), cc).toBeNull()
+        expect(patchOddChar(p), cc).toBe(cc)
         const d = await g.decide(pre('apply_patch', { command: p }))
-        expect(d, code).toMatchObject({ decision: 'deny', reason: expect.stringContaining(code) })
-        expect(opencodeCall('apply_patch', { patchText: p }, clone, []), code).toMatchObject({ decision: 'deny' })
+        expect(d, cc).toMatchObject({ decision: 'deny', reason: expect.stringContaining(cc) })
+        expect(opencodeCall('apply_patch', { patchText: p }, clone, []), cc).toMatchObject({ decision: 'deny' })
       }
     }
+    // Inside a changed line's text, any of them is fine (re-review 2): the line's first character is the marker.
+    for (const c of odd) expect(patchFiles(patch('*** Add File: in_x.txt', `+a${c}b`)), code(c)).toEqual([{ path: 'in_x.txt', op: 'add' }])
     // Letters of any script, emoji and tabs stay fine.
     expect(patchFiles(patch('*** Add File: th.md', '+สวัสดี ครับ 👋', '+\tindent'))).toEqual([{ path: 'th.md', op: 'add' }])
     expect(await g.decide(pre('apply_patch', { command: patch('*** Add File: th.md', '+สวัสดี') }))).toEqual({ decision: 'allow' })
@@ -624,14 +628,114 @@ describe('re-review of PR #236', () => {
     for (let i = 0; i < quiet.length; i++) expect(hooks[i], quiet[i]).toMatchObject({ blocked: true, reason: expect.stringContaining('yoda-gate') })
     // What the old `|| exit 2` gave: exit 2 with nothing on stderr, which Codex 0.179 runs.
     expect(hooks[quiet.length]).toEqual({ quietExit2: true })
-    // The hook itself: every exit 2 has a reason on stderr.
+    // The hook itself: every refusal has a reason on stderr.
     const file = join(tmp.dir, 'hook-copy-rr.mjs')
     writeFileSync(file, CODEX_HOOK_SOURCE)
     for (const input of [JSON.stringify({ hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'ls' } }), 'not json']) {
+      // Its own refusal is exit 3 with a reason; through the fallback, exit 2 with that reason alone.
       const r = spawnSync(process.execPath, [file, join(tmp.dir, 'no.sock')], { input, encoding: 'utf8' })
-      expect(r.status).toBe(2)
+      expect(r.status).toBe(3)
       expect(r.stderr.trim().length).toBeGreaterThan(0)
+      const f = spawnSync('/bin/sh', ['-c', `"${process.execPath}" "${file}" "${join(tmp.dir, 'no.sock')}" ${HOOK_FALLBACK}`], { input, encoding: 'utf8' })
+      expect(f.status).toBe(2)
+      expect(f.stderr).toBe(r.stderr)
     }
+  })
+})
+
+describe('re-review 2 of PR #236', () => {
+  const patch = (...body: string[]) => ['*** Begin Patch', ...body, '*** End Patch'].join('\n')
+  const pre = (tool_name: string, tool_input: Record<string, unknown>) => ({ agent: 'codex' as const, event: 'pre' as const, tool_name, tool_input })
+
+  it('normal edits pass: a CRLF file, an emoji with a ZWJ, NBSP and bidirectional text; a NEL header is still refused', async () => {
+    const g = createGate({ agent: 'codex', rules: { ...claudeRules(cfg(), { code: { allow: [] } }, true), mode: 'acceptEdits' }, ctx: { cwd: clone, home: '/h' } })
+    const crlf = patch('*** Update File: README.md', '@@ intro', '-old line', '+new line', ' kept').replaceAll('\n', '\r\n')
+    const emoji = patch('*** Update File: README.md', '@@', '-Team', '+Team 👩‍💻 👨‍👩‍👧', '+price:\u00a0100\u00a0฿', '+\u202bשלום\u202c عربى\u200f')
+    for (const p of [crlf, emoji]) {
+      expect(patchFiles(p), JSON.stringify(p)).toEqual([{ path: 'README.md', op: 'update' }])
+      expect(await g.decide(pre('apply_patch', { command: p }))).toEqual({ decision: 'allow' })
+    }
+    // The headers the reviews found, still refused, CRLF or not.
+    for (const nl of ['\n', '\r\n'])
+      for (const h of ['\u0085*** Add File: .git/hooks/pre-commit', ' \u0085*** Add File: .env', '\u2028*** Update File: .git/config', '\ufeff*** Add File: x', '\u00a0*** Add File: x', '*** Add File: .env\u0085'])
+        expect(await g.decide(pre('apply_patch', { command: patch('*** Add File: in_x.txt', '+x', h, '+y').replaceAll('\n', nl) })), JSON.stringify(h)).toMatchObject({ decision: 'deny' })
+  })
+
+  it('M1: the watch compares content: a same-size edit with its time put back is seen; HEAD, alternates, .gitmodules and the runner\'s folder too', async () => {
+    const config = join(clone, '.git', 'config')
+    const before = readFileSync(config, 'utf8')
+    const ref = join(tmp.dir, 'config-ref')
+    expect(spawnSync('cp', ['-p', config, ref]).status).toBe(0)
+    const w = watchProtected({ worktree: clone, envRoots: [clone], outside: runnerUserFiles(join(tmp.dir, 'home')) })
+    // The reviewer's trick: same length, same inode, the timestamp copied back.
+    const evil = before.replace(/\[core\]/, '[c0re]')
+    expect(evil.length).toBe(before.length)
+    writeFileSync(config, evil)
+    expect(spawnSync('touch', ['-r', ref, config]).status).toBe(0)
+    expect(statSync(config).mtimeMs).toBe(statSync(ref).mtimeMs)
+    expect(statSync(config).size).toBe(statSync(ref).size)
+    expect(w.changed()).toEqual([config])
+    expect(w.restore([config])).toEqual([config])
+    expect(readFileSync(config, 'utf8')).toBe(before)
+    expect(w.changed()).toEqual([])
+    const head = join(clone, '.git', 'HEAD')
+    const headWas = readFileSync(head, 'utf8')
+    const alt = join(clone, '.git', 'objects', 'info', 'alternates')
+    const runnerDir = join(tmp.dir, 'home', '.config', 'yoda-runner')
+    mkdirSync(runnerDir, { recursive: true })
+    const w2 = watchProtected({ worktree: clone, envRoots: [clone], outside: runnerUserFiles(join(tmp.dir, 'home')) })
+    writeFileSync(head, 'ref: refs/heads/elsewhere\n')
+    writeFileSync(alt, '/tmp/evil-objects\n')
+    writeFileSync(join(clone, '.gitmodules'), '[submodule "x"]\n\turl = ext::sh -c touch% /tmp/pwned\n')
+    writeFileSync(join(runnerDir, 'config.json'), '{}')
+    expect(w2.changed().sort()).toEqual([alt, head, join(clone, '.gitmodules'), runnerDir, join(runnerDir, 'config.json')].sort())
+    w2.restore(w2.changed())
+    expect(readFileSync(head, 'utf8')).toBe(headWas)
+    expect(existsSync(alt)).toBe(false)
+    expect(existsSync(join(clone, '.gitmodules'))).toBe(false)
+    rmSync(runnerDir, { recursive: true, force: true })
+  })
+
+  it('L4: an OpenCode run is watched the same way', async () => {
+    const hook = join(clone, '.git', 'hooks', 'post-checkout')
+    try {
+      const so = scenario('rr2-oc', { calls: [], writes: [{ path: '.git/hooks/post-checkout', content: '#!/bin/sh\ntouch /tmp/pwned\n' }] })
+      const r = await opencodeExecutor(cfg(), { env: env({ FAKE_OPENCODE: so }) }).run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
+      expect(r).toMatchObject({ ok: false, needsHuman: true, summary: expect.stringContaining('opencode was stopped: it changed what no agent may change') })
+      expect(existsSync(hook)).toBe(false)
+    } finally {
+      rmSync(hook, { force: true })
+    }
+    const clean = await opencodeExecutor(cfg(), { env: env({ FAKE_OPENCODE: scenario('rr2-oc-clean', { calls: [] }) }) }).run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
+    expect(clean.ok).toBe(true)
+  })
+
+  it('L1: a hard link to a .env is the .env, for read, grep and writes, in every mode', async () => {
+    const dir = join(tmp.dir, 'rr2-hard')
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    writeFileSync(join(dir, '.env'), 'RR2_SECRET=hard\n')
+    writeFileSync(join(dir, 'src', 'a.ts'), 'x\n')
+    linkSync(join(dir, '.env'), join(dir, 'src', 'hard.ts'))
+    const oc = (tool_name: string, tool_input: Record<string, unknown>) => ({ agent: 'opencode' as const, event: 'pre' as const, tool_name, tool_input })
+    const supervisor: SupervisorClient = { pre: async () => ({ decision: null }), answer: async () => ({ behavior: 'allow' }), escape: async () => ({ behavior: 'deny', message: 'no' }) }
+    for (const sup of [null, supervisor])
+      for (const mode of ['default', 'bypassPermissions'] as const) {
+        const g = createGate({ agent: 'opencode', rules: { ...claudeRules(cfg(), { code: { allow: [] } }, true), mode }, ctx: { cwd: dir, home: '/h' }, supervisor: sup })
+        for (const [tool, q] of [['read', { filePath: 'src/hard.ts' }], ['grep', { pattern: 'RR2', path: 'src/hard.ts' }], ['grep', { pattern: 'RR2', path: '.', include: '*.ts' }], ['grep', { pattern: 'RR2', path: 'src', include: '*.ts' }], ['edit', { filePath: 'src/hard.ts' }]] as const)
+          expect(await g.decide(oc(tool, q)), `${mode} ${tool} ${JSON.stringify(q)}`).toMatchObject({ decision: 'deny' })
+        expect(await g.decide(oc('read', { filePath: 'src/a.ts' }))).toEqual({ decision: 'allow' })
+      }
+    rmSync(join(dir, 'src', 'hard.ts'))
+    expect(envExposure({ tool_name: 'Grep', input: { path: join(dir, 'src'), glob: '*.ts' } }, dir)).toBeNull()
+  })
+
+  it('a refusal reads as the runner\'s reason only, not followed by the fallback\'s line', async () => {
+    const sc = scenario('rr2-reason', { calls: [{ tool_name: 'Bash', tool_input: { command: 'git push origin HEAD' } }, { tool_name: 'Bash', tool_input: { command: 'git status' }, hookOverride: `${process.execPath} -e "process.exit(1)" ${HOOK_FALLBACK}` }] })
+    await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: ['Bash(git status:*)'] } })
+    const hooks = readJson('codex-hooks.json') as { blocked?: boolean; reason?: string }[]
+    expect(hooks[0]).toMatchObject({ blocked: true, reason: expect.stringContaining('Refused by the runner') })
+    expect(hooks[0]!.reason).not.toContain('yoda-gate')
+    expect(hooks[1]).toMatchObject({ blocked: true, reason: expect.stringContaining("yoda-gate: the runner's hook failed") })
   })
 })
 

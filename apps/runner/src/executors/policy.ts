@@ -149,16 +149,33 @@ export type PatchFile = { path: string; op: 'add' | 'update' | 'delete' }
 /**
  * Re-review of PR #236, B1-R: Rust's `str::trim` (Codex) and JavaScript's `trim` disagree on U+0085 (and U+FEFF), so a
  * line one reads as a file header the other reads as text. Rather than match another parser character for character,
- * a patch holding any control character but a newline and a tab, a carriage return included, or any white space or
- * invisible character beyond the ASCII space (U+0085, U+00A0, U+2028, U+FEFF, zero-width and direction marks, …) is
- * refused anywhere in it, content lines too: the agent writes such characters another way (an escape in the code).
+ * the runner refuses an unusual character wherever it could change how a line is read: any control character but a
+ * tab, and any white space or invisible character beyond the ASCII space (U+0085, U+00A0, U+2028, U+FEFF, zero-width
+ * and direction marks, …).
+ *
+ * Re-review 2 (usability): only where the structure is. A line's first character after its spaces and tabs, every
+ * character of a line that reads as a marker (`*`, `@`, `<`: `*** …`, `@@ …`, a heredoc) and of the envelope's first
+ * and last lines. The content of an added, removed or kept line may hold any Unicode (emoji with a ZWJ, NBSP,
+ * bidirectional text), and a line may end in CRLF.
  */
 const PATCH_ODD = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F\u00A0\u00AD\u034F\u061C\u115F\u1160\u1680\u17B4\u17B5\u180B-\u180F\u2000-\u200F\u2028-\u202F\u205F-\u206F\u3000\u3164\uFEFF\uFFA0\uFFF0-\uFFFB\u{E0000}-\u{E007F}]/u
+const code = (c: string) => `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`
 
-/** The first character a patch may not hold (B1-R), as `U+XXXX`, or null. */
+/** The first character a patch may not hold where it holds it (B1-R), as `U+XXXX`, or null. */
 export function patchOddChar(text: string): string | null {
-  const m = PATCH_ODD.exec(text)
-  return m ? `U+${m[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}` : null
+  const lines = text.split('\n')
+  const firstLast = new Set([lines.findIndex((l) => l.trim() !== ''), lines.length - 1 - [...lines].reverse().findIndex((l) => l.trim() !== '')])
+  for (const [i, line] of lines.entries()) {
+    const body = line.endsWith('\r') ? line.slice(0, -1) : line
+    const lead = /^[ \t]*/.exec(body)![0].length
+    const first = body.slice(lead, lead + 2)
+    if (first && PATCH_ODD.test(String.fromCodePoint(first.codePointAt(0)!))) return code(String.fromCodePoint(first.codePointAt(0)!))
+    if (firstLast.has(i) || /^[*@<]/.test(body.slice(lead))) {
+      const m = PATCH_ODD.exec(body)
+      if (m) return code(m[0])
+    }
+  }
+  return null
 }
 
 /** Trim by Unicode's White_Space set (Rust's `str::trim`), not JavaScript's (which leaves U+0085 and takes U+FEFF). */
@@ -225,7 +242,7 @@ export function patchFiles(text: string): PatchFile[] | null {
 /** Why a patch was refused (patchFiles gave null). */
 export function patchRefusal(text: string): string {
   const odd = patchOddChar(text)
-  if (odd) return `a patch holding ${odd} (a control character, a carriage return, or white space or an invisible character other than a space or a tab): the runner cannot be sure how the agent reads its lines; write that character another way (an escape in the code)`
+  if (odd) return `a patch with ${odd} at the start of a line or in a *** / @@ line (a control character, or white space or an invisible character other than a space or a tab): the runner cannot be sure how the agent reads that line; such characters may only stand inside a changed line's text`
   return 'a patch the runner cannot read for certain (one *** Begin Patch … *** End Patch, a file header before every change, no other *** lines)'
 }
 

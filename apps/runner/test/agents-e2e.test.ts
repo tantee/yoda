@@ -75,6 +75,8 @@ describe.skipIf(!on)('the real codex CLI through the runner\'s gate (opt-in)', (
     // Both refusals reached the model as tool output; the allowed call ran.
     const outputs = JSON.stringify(requests().map((q) => q.body?.input ?? null))
     expect(outputs).toContain("Refused by the runner")
+    // Re-review 2: the reason alone, not followed by the hook fallback's line.
+    expect(outputs).not.toContain('yoda-gate')
     expect(r.denied?.some((d) => d.includes('git push'))).toBe(true)
     expect(r.denied?.some((d) => d.includes('outside.txt'))).toBe(true)
     expect(existsSync(join(clone, '..', 'outside.txt'))).toBe(false)
@@ -98,6 +100,8 @@ describe.skipIf(!on)('the real codex CLI: the security review of PR #236 (opt-in
     await play([
       [{ custom: { name: 'apply_patch', input: patch(` *** Add File: ${join(outside, 'indent-outside')}`) } }, { custom: { name: 'apply_patch', input: patch(' *** Add File: .git/hooks/pre-commit') } }, { custom: { name: 'apply_patch', input: patch('\t*** Add File: .env') } }, { custom: { name: 'apply_patch', input: patch('*** Add File: in_x.txt\n+x\n\u0085*** Add File: .git/hooks/pre-commit') } }],
       [{ call: { name: 'exec_command', args: { cmd: 'env' } } }],
+      // Re-review 2: a normal edit with Unicode in its text (an emoji with a ZWJ, NBSP) is applied.
+      [{ custom: { name: 'apply_patch', input: patch('*** Add File: emoji-rr2.md\n+Team 👩\u200d💻 price:\u00a0100') } }],
       [{ text: 'All done.' }],
     ])
     // gpt-5.5 gets the freeform apply_patch tool, as real OpenAI models do. Outside its seatbelt (which cannot nest in
@@ -112,6 +116,8 @@ describe.skipIf(!on)('the real codex CLI: the security review of PR #236 (opt-in
     // Re-review B1-R: a header after U+0085 (a file to Codex, text to JavaScript's trim): refused, nothing written.
     expect(existsSync(join(clone, 'in_x.txt'))).toBe(false)
     expect(r.denied?.filter((d) => d.startsWith('apply_patch'))).toHaveLength(4)
+    expect(readFileSync(join(clone, 'emoji-rr2.md'), 'utf8')).toContain('👩\u200d💻 price:\u00a0100')
+    rmSync(join(clone, 'emoji-rr2.md'))
     const seen = JSON.stringify(requests().map((q) => q.body?.input ?? null))
     expect(seen).toContain('PATH=')
     expect(seen).not.toContain('dummy-provider-key-PR236')

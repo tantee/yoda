@@ -14,6 +14,7 @@ import { claudeRules, networkFailure } from './claude.js'
 import { OPENCODE_PLUGIN_SOURCE, startGate, supervisorClient } from './gate.js'
 import { modelFromArgs } from './codex.js'
 import { runProcess } from './process.js'
+import { runnerUserFiles, tamperResult, watchProtected } from './tamper.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /** The variable OpenCode reads the Yoda token from (`{env:…}` in the run's config); the agent's commands get it empty. */
@@ -190,6 +191,21 @@ export function opencodeExecutor(
         const args = ['run', '--format', 'json', ...(resumeId ? ['--session', resumeId] : []), ...cfg.extraArgs]
         const stream = opencodeStream(input.onSession)
         let saved = false
+        // Re-review 2 of PR #236, L4: the same watch as for Codex, after every step and at the end.
+        const watch = watchProtected({
+          worktree: input.dir,
+          envRoots: [input.dir, ...(input.extraDirs ?? []).filter((d) => d.writable).map((d) => d.path)],
+          outside: [plugin, join(cfgDir, 'opencode.json'), ...runnerUserFiles(realHome)],
+        })
+        const stop = new AbortController()
+        const onAbort = () => stop.abort()
+        input.signal?.addEventListener('abort', onAbort)
+        let tampered: string[] = []
+        const lookAgain = () => {
+          if (tampered.length) return
+          tampered = watch.changed()
+          if (tampered.length) stop.abort()
+        }
         const p = await runProcess('opencode', args, {
           cwd: input.dir,
           env: {
@@ -210,10 +226,11 @@ export function opencodeExecutor(
           },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
-          signal: input.signal,
+          signal: stop.signal,
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
             stream.line(line)
+            if (/"type":"step_finish"/.test(line)) lookAgain()
             if (saved || resumeId || !input.session) return
             const m = /"sessionID":"(ses_[A-Za-z0-9]+)"/.exec(line)
             if (m) {
@@ -223,10 +240,13 @@ export function opencodeExecutor(
           },
           keepStdoutTail: true,
         }).finally(async () => {
+          input.signal?.removeEventListener('abort', onAbort)
           await guard?.cleanup()
           await saverLink?.cleanup()
         })
         if (p.spawnError) return notStarted('opencode', p.spawnError)
+        lookAgain()
+        if (tampered.length) return tamperResult('opencode', watch, tampered, gate.stats.denied)
         if (p.timedOut) return { ok: false, summary: `opencode timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return { ok: false, summary: 'opencode was stopped', needsHuman: false }
         const ev = readOpencodeEvents(p.stdout)

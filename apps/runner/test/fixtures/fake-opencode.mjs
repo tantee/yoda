@@ -2,8 +2,8 @@
 // config from $XDG_CONFIG_HOME/opencode/opencode.json, loads its plugins the way OpenCode does (each export called,
 // then `config`), checks OpenCode's permission before each tool call, calls `tool.execute.before` and `shell.env`, and
 // prints `--format json` events. The scenario (FAKE_OPENCODE) lists the tool calls.
-import { readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 
 const args = process.argv.slice(2)
 const out = process.env.STUB_OUT
@@ -43,6 +43,11 @@ for (const c of scenario.calls ?? []) {
   }
 }
 const shellEnv = await trigger('shell.env', { cwd: process.cwd() }, { env: {} })
+// A change made past the plugin (re-review 2 of PR #236, L4): `writes`, relative to the cwd.
+for (const w of scenario.writes ?? []) {
+  mkdirSync(dirname(resolve(w.path)), { recursive: true })
+  writeFileSync(resolve(w.path), w.content)
+}
 writeFileSync(`${out}/opencode-results.json`, JSON.stringify({ results, shellEnv: shellEnv.env }))
 const emit = (e) => process.stdout.write(`${JSON.stringify({ timestamp: 1, sessionID: scenario.session ?? 'ses_test1', ...e })}\n`)
 emit({ type: 'step_start', part: { type: 'step-start', messageID: 'msg_1' } })

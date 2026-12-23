@@ -13,7 +13,7 @@ import { agentRunDir, copySkills, runsRoot, loadAgentSession, readBaseline, save
 import { claudeRules, networkFailure } from './claude.js'
 import { CODEX_HOOK_SOURCE, startGate, supervisorClient } from './gate.js'
 import { runProcess } from './process.js'
-import { watchProtected } from './tamper.js'
+import { runnerUserFiles, tamperResult, watchProtected } from './tamper.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /**
@@ -22,8 +22,13 @@ import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, ty
  */
 export const CODEX_COMMAND_ENV_EXCLUDE = ['YODA_RUNNER_TOKEN', 'CODEX_HOME', 'CODEX_API_KEY', 'CODEX_*KEY*', 'CODEX_*TOKEN*', 'OPENAI_*', 'AZURE_OPENAI_*', 'ANTHROPIC_*', 'OPENROUTER_*', 'GEMINI_*', 'GOOGLE_GENERATIVE_AI_*', 'GROQ_*', 'MISTRAL_*', 'DEEPSEEK_*', 'XAI_*', 'TOGETHER_*', 'FIREWORKS_*', 'CEREBRAS_*', 'AWS_*']
 
-/** Re-review of PR #236, M1-R: what follows the hook's command line; a hook that fails in any way blocks the call. */
-export const HOOK_FALLBACK = `|| { echo "yoda-gate: the runner's hook failed or refused: not run." >&2; exit 2; }`
+/**
+ * Re-review of PR #236, M1-R: what follows the hook's command line; a hook that fails in any way blocks the call.
+ * Exit 0 is the hook's answer; exit 3 its refusal, its reason already on stderr (re-review 2: no line of the
+ * fallback's after it); anything else a failure, blocked with a line of its own (Codex blocks on exit 2 only with
+ * text on stderr).
+ */
+export const HOOK_FALLBACK = `; s=$?; [ "$s" -eq 0 ] && exit 0; [ "$s" -eq 3 ] && exit 2; echo "yoda-gate: the runner's hook failed: not run." >&2; exit 2`
 
 /** The env var codex reads the bearer token from (`bearer_token_env_var`), so it never appears in argv. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
@@ -295,7 +300,7 @@ export function codexExecutor(
           outside: [
             hookFile,
             ...['config.toml', 'hooks.json', 'AGENTS.md', 'rules'].map((f) => join(home, f)),
-            ...['.gitconfig', '.config/git', '.ssh/authorized_keys', '.ssh/config', '.ssh/rc', '.bashrc', '.bash_profile', '.profile', '.zshrc', '.zprofile', '.zshenv'].map((f) => join(realHome, f)),
+            ...runnerUserFiles(realHome),
           ],
         })
         let tampered: string[] = []
@@ -341,11 +346,7 @@ export function codexExecutor(
         })
         if (p.spawnError) return notStarted('codex', p.spawnError)
         lookAgain()
-        if (tampered.length) {
-          const back = watch.restore(tampered)
-          const shown = tampered.slice(0, 10).join(', ')
-          return { ok: false, summary: `codex was stopped: it changed what no agent may change (${shown}${tampered.length > 10 ? ', …' : ''})${back.length ? `; the runner put back git's config and hooks (${back.length})` : ''}. Check the worktree before it is used again.`, needsHuman: true, ...(g.stats.denied.length ? { denied: [...g.stats.denied] } : {}) }
-        }
+        if (tampered.length) return tamperResult('codex', watch, tampered, g.stats.denied)
         if (bypassed) return { ok: false, summary: "codex was stopped: its tool calls did not reach the runner's gate (its hooks did not run), so nothing it does could be supervised", needsHuman: false }
         if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return { ok: false, summary: 'codex was stopped', needsHuman: false }

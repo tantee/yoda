@@ -1,26 +1,65 @@
-import { chmodSync, lstatSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { chmodSync, closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { envFilesUnder } from '../env-mask.js'
 
 /**
- * Re-review of PR #236, B1-R (defence in depth): what no agent of a run may change, looked at after every Codex turn
- * and when it ends, whatever the gate decided: the worktree's git config and hooks (and the files that point git
- * elsewhere), its .env files, and places outside the folders Codex's sandbox may write (the runner's Codex home, the
- * runner user's shell and git settings, the runner's own folder). A change stops the run; git's config and hooks are
- * put back as they were, so the runner's own git calls never run what the agent planted.
+ * Re-review of PR #236, B1-R (defence in depth): what no agent of a run may change, looked at after every agent turn
+ * and when the run ends, whatever the gate decided (Codex and OpenCode alike):
+ * - the worktree's git config and hooks, and the files that point git elsewhere (`HEAD`, `commondir`, `gitdir`,
+ *   `objects/info/alternates`, `info/attributes`, `.gitmodules`);
+ * - its .env files;
+ * - places outside the folders the agent may write: the runner's own folder (`~/.config/yoda-runner`), the agent's
+ *   home settings, the runner user's shell and git settings.
+ *
+ * Re-review 2, M1: compared by content (SHA-256 of every file, of every watched folder's listing), never by size,
+ * time or inode, which a command can put back. A change stops the run; git's files are put back as they were, so the
+ * runner's own git calls never run what the agent planted.
  */
 
 type Entry = { sig: string; content?: Buffer; mode?: number; restore: boolean }
 
+/** Files up to this size are kept to be put back; every file is hashed whatever its size. */
 const MAX_KEEP = 1 << 20
 
-function sigOf(p: string): { sig: string; content?: Buffer; mode?: number } {
+function hashFile(p: string): string | null {
+  let fd = -1
+  try {
+    fd = openSync(p, 'r')
+    const h = createHash('sha256')
+    const buf = Buffer.allocUnsafe(1 << 16)
+    for (;;) {
+      const n = readSync(fd, buf, 0, buf.length, null)
+      if (n <= 0) break
+      h.update(buf.subarray(0, n))
+    }
+    return h.digest('hex')
+  } catch {
+    return null
+  } finally {
+    if (fd >= 0) closeSync(fd)
+  }
+}
+
+/** A folder's listing: its names and their kinds, sorted, hashed. */
+function hashListing(p: string): string {
+  try {
+    const names = readdirSync(p, { withFileTypes: true }).map((e) => `${e.isDirectory() ? 'd' : e.isSymbolicLink() ? 'l' : e.isFile() ? 'f' : 'o'}:${e.name}`)
+    return createHash('sha256').update(names.sort().join('\0')).digest('hex')
+  } catch {
+    return 'unreadable'
+  }
+}
+
+/** `listing`: a folder's signature is its listing (a watched folder); else a folder is only a folder. */
+function sigOf(p: string, listing: boolean): { sig: string; content?: Buffer; mode?: number } {
   let st
   try {
     st = lstatSync(p)
   } catch {
     return { sig: '-' }
   }
+  const mode = st.mode & 0o7777
   if (st.isSymbolicLink()) {
     let to = ''
     try {
@@ -30,16 +69,18 @@ function sigOf(p: string): { sig: string; content?: Buffer; mode?: number } {
     }
     return { sig: `l:${to}` }
   }
-  if (st.isDirectory()) return { sig: `d:${st.mode}` }
+  if (st.isDirectory()) return { sig: `d:${mode}:${listing ? hashListing(p) : ''}` }
+  if (!st.isFile()) return { sig: `o:${st.mode}` }
   let content: Buffer | undefined
-  if (st.isFile() && st.size <= MAX_KEEP) {
+  if (st.size <= MAX_KEEP) {
     try {
       content = readFileSync(p)
     } catch {
-      /* unreadable: the signature still tells a change */
+      /* unreadable: hashed below or not at all */
     }
   }
-  return { sig: `f:${st.size}:${st.mtimeMs}:${st.ino}:${st.mode}:${content ? content.toString('base64').length : ''}`, ...(content ? { content } : {}), mode: st.mode & 0o7777 }
+  const hash = content ? createHash('sha256').update(content).digest('hex') : hashFile(p)
+  return { sig: `f:${mode}:${hash ?? 'unreadable'}`, ...(content ? { content } : {}), mode }
 }
 
 /** The git folders of a worktree: its own (`.git`, or what a `.git` file points to) and the common one. */
@@ -76,24 +117,32 @@ const listed = (dir: string): string[] => {
 export type ProtectedWatch = {
   /** The paths changed since the snapshot (added, removed or changed). */
   changed(): string[]
-  /** Puts back what can be put back (git config and hooks): the paths it restored or removed. */
+  /** Puts back what can be put back (git's files): the paths it restored or removed. */
   restore(paths: string[]): string[]
 }
 
 export function watchProtected(o: { worktree: string; envRoots: string[]; outside: string[] }): ProtectedWatch {
   const gitDirs = gitDirsOf(o.worktree)
+  const hooksDirs = gitDirs.map((g) => join(g, 'hooks'))
   // Git's own files, restored on a change.
-  const gitFiles = (): string[] => [
-    join(o.worktree, '.git'),
-    ...gitDirs.flatMap((g) => [join(g, 'config'), join(g, 'config.worktree'), join(g, 'commondir'), join(g, 'gitdir'), join(g, 'info', 'attributes'), join(g, 'hooks'), ...listed(join(g, 'hooks'))]),
+  const gitFiles = (): [string, boolean][] => [
+    [join(o.worktree, '.git'), false],
+    [join(o.worktree, '.gitmodules'), false],
+    ...gitDirs.flatMap((g): [string, boolean][] => [
+      ...['HEAD', 'config', 'config.worktree', 'commondir', 'gitdir', join('info', 'attributes'), join('objects', 'info', 'alternates')].map((f): [string, boolean] => [join(g, f), false]),
+      [join(g, 'hooks'), true],
+      ...listed(join(g, 'hooks')).map((f): [string, boolean] => [f, true]),
+    ]),
   ]
   const envFiles = (): string[] => o.envRoots.flatMap((r) => envFilesUnder(r) ?? [])
-  const outside = (): string[] => o.outside.flatMap((p) => [p, ...(lstatSafeDir(p) ? listed(p) : [])])
+  // A watched folder outside: its listing, and the content of what it holds (not deeper: an agent's home writes its
+  // own sessions below).
+  const outside = (): [string, boolean][] => o.outside.flatMap((p): [string, boolean][] => [[p, true], ...(isDir(p) ? listed(p).map((c): [string, boolean] => [c, false]) : [])])
   const take = (): Map<string, Entry> => {
     const m = new Map<string, Entry>()
-    for (const p of gitFiles()) m.set(p, { ...sigOf(p), restore: true })
-    for (const p of envFiles()) m.set(p, { ...sigOf(p), restore: false })
-    for (const p of outside()) m.set(p, { ...sigOf(p), restore: false })
+    for (const [p, l] of gitFiles()) m.set(p, { ...sigOf(p, l), restore: true })
+    for (const p of envFiles()) m.set(p, { ...sigOf(p, false), restore: false })
+    for (const [p, l] of outside()) if (!m.has(p)) m.set(p, { ...sigOf(p, l), restore: false })
     return m
   }
   const before = take()
@@ -102,12 +151,11 @@ export function watchProtected(o: { worktree: string; envRoots: string[]; outsid
       const now = take()
       const out: string[] = []
       for (const [p, e] of now) if ((before.get(p)?.sig ?? '-') !== e.sig) out.push(p)
-      for (const [p, e] of before) if (!now.has(p) && e.sig !== '-' && sigOf(p).sig !== e.sig) out.push(p)
+      for (const [p, e] of before) if (!now.has(p) && e.sig !== '-') out.push(p)
       return [...new Set(out)]
     },
     restore(paths) {
       const done: string[] = []
-      const hooksDirs = gitDirs.map((g) => join(g, 'hooks'))
       for (const p of paths) {
         const was = before.get(p)
         const isGit = was?.restore || hooksDirs.some((h) => p.startsWith(h + '/'))
@@ -117,7 +165,7 @@ export function watchProtected(o: { worktree: string; envRoots: string[]; outsid
             rmSync(p, { recursive: true, force: true })
             done.push(p)
           } else if (was.content) {
-            rmSync(p, { force: true })
+            rmSync(p, { recursive: true, force: true })
             writeFileSync(p, was.content)
             if (was.mode !== undefined) chmodSync(p, was.mode)
             done.push(p)
@@ -131,10 +179,26 @@ export function watchProtected(o: { worktree: string; envRoots: string[]; outsid
   }
 }
 
-const lstatSafeDir = (p: string): boolean => {
+const isDir = (p: string): boolean => {
   try {
     return lstatSync(p).isDirectory()
   } catch {
     return false
+  }
+}
+
+/** The runner user's files an agent never changes (re-review 2, L3): its own folder, shell, git and login settings. */
+export const runnerUserFiles = (home: string): string[] =>
+  ['.config/yoda-runner', '.gitconfig', '.config/git', '.ssh/authorized_keys', '.ssh/config', '.ssh/rc', '.bashrc', '.bash_profile', '.bash_login', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.npmrc', '.local/bin', '.config/systemd/user', 'Library/LaunchAgents'].map((f) => join(home, f))
+
+/** What a run stopped by the watch reports. */
+export function tamperResult(agent: string, watch: ProtectedWatch, changed: string[], denied: readonly string[]) {
+  const back = watch.restore(changed)
+  const shown = changed.slice(0, 10).join(', ')
+  return {
+    ok: false as const,
+    summary: `${agent} was stopped: it changed what no agent may change (${shown}${changed.length > 10 ? ', …' : ''})${back.length ? `; the runner put back git's files (${back.length})` : ''}. Check the worktree before it is used again.`,
+    needsHuman: true,
+    ...(denied.length ? { denied: [...denied] } : {}),
   }
 }

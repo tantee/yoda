@@ -23,11 +23,16 @@ migration.
   OpenCode's grep and read never show a `.env` file's values, and no agent writes one; Codex's commands get no
   provider key or Codex home; the host's `OPENCODE_*` and `CODEX_*` settings never reach the agents; the agents'
   sign-ins are denied to the file tools; a Codex run whose work root is in a temp folder is refused. After its
-  re-review: a patch holding a control character or unusual white space (U+0085, U+2028, U+00A0, U+FEFF, zero-width
-  characters, a carriage return) is refused; every path is resolved through its links before the `.env` check (a
-  link to a folder reaching a `.env` is the `.env`; a link out of the run's folders is refused); a Codex hook that
-  dies without a word still blocks; and after every Codex turn the runner checks git's config and hooks, the `.env`
-  files and the runner user's shell and git settings, stopping the run (and putting git's files back) on a change.
+  re-reviews:
+  - A patch with a control character or unusual white space (U+0085, U+2028, U+00A0, U+FEFF, zero-width characters)
+    at the start of a line or in a `***` / `@@` line is refused. Inside a changed line's text any Unicode is fine,
+    and CRLF line endings too.
+  - Every path is resolved through its links before the `.env` check: a link to a folder reaching a `.env`, or a
+    hard link to one, is the `.env`, and a link out of the run's folders is refused.
+  - A Codex hook that dies without a word still blocks, and a refusal reads as the runner's reason alone.
+  - After every Codex or OpenCode turn the runner compares, by SHA-256, git's config, hooks, `HEAD`, alternates and
+    `.gitmodules`, the `.env` files and the runner user's own folder, shell and git settings. A change stops the run,
+    and git's files are put back.
 - **Their own settings, the runner's rules.** Codex runs with a home of the runner's own (`codexHome`, default
   `~/.config/yoda-runner/codex-home`; sign in with `CODEX_HOME=… codex login`) and none of the user's config, hooks,
   repository `AGENTS.md`, bundled skills or memories. OpenCode keeps only the user's model and providers; project

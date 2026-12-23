@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readdirSync, realpathSync, statSync } from 'node:fs'
 import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
-import { isEnvFileName } from '../env-mask.js'
+import { envFilesUnder, isEnvFileName } from '../env-mask.js'
 import { canon, globCouldMatchEnv } from '../supervisor.js'
 import { gateCommand } from '../tool-sandbox.js'
 import { codexCall, decideByRules, opencodeArgs, opencodeCall, type ClaudeCall, type RuleContext, type Rules, type Translated } from './policy.js'
@@ -125,7 +125,19 @@ export function envExposure(call: ClaudeCall, cwd: string, dirs: readonly string
   const roots = [cwd, ...dirs]
   const under = (x: string, rs: string[]) => rs.some((r) => x === r || x.startsWith(r === '/' ? '/' : r + sep))
   if (under(p, roots) && !under(real, roots.map((r) => canon(r)))) return `${raw || '.'} is a link that leads out of this run's folders (to ${real})`
-  const envName = isEnvFileName(basename(p)) || isEnvFileName(basename(real))
+  // Re-review 2, L1: a hard link to a .env of the run's folders (made during the run, or already in a reused clone) is
+  // that .env: the same device and inode.
+  let inodes: Set<string> | null = null
+  const envInodes = () => (inodes ??= envInodesUnder(roots))
+  const hardEnv = (() => {
+    try {
+      const st = statSync(real)
+      return st.isFile() && st.nlink > 1 && envInodes().has(`${st.dev}:${st.ino}`)
+    } catch {
+      return false
+    }
+  })()
+  const envName = isEnvFileName(basename(p)) || isEnvFileName(basename(real)) || hardEnv
   // A .env file (the real one, or what its masked copy stands for) is never written by the agent of these runs either.
   if (file) return envName ? `${raw} is a .env file: the agent does not write one (say in the summary what it should hold)` : null
   if (envName && call.tool_name !== 'Glob' && call.tool_name !== 'LS') return `${raw} is a .env file: its values are shown masked only (in a supervised code run, Read it)`
@@ -137,7 +149,9 @@ export function envExposure(call: ClaudeCall, cwd: string, dirs: readonly string
     folder = false
   }
   if (!folder) return null
-  if (!envReachable(real)) return null
+  const reach = envReach(real, 20_000, envInodes())
+  if (!reach) return null
+  if (reach === 'hard') return `${raw || '.'} holds a hard link to a .env file, whose values are never shown: search a folder without one`
   // A search root that is (or passes through) a link to a folder reaching a .env is that .env: no include makes it safe.
   const base = roots.find((r) => under(p, [r]))
   if (base !== undefined && join(canon(base), relative(base, p)) !== real)
@@ -148,14 +162,39 @@ export function envExposure(call: ClaudeCall, cwd: string, dirs: readonly string
   return null
 }
 
+/** The device and inode of every .env file (not a template) under these folders: a hard link to one is one. */
+export function envInodesUnder(roots: readonly string[]): Set<string> {
+  const out = new Set<string>()
+  for (const r of roots)
+    for (const f of envFilesUnder(r) ?? []) {
+      try {
+        const st = statSync(f)
+        out.add(`${st.dev}:${st.ino}`)
+      } catch {
+        /* gone meanwhile */
+      }
+    }
+  return out
+}
+
 /**
  * Re-review of PR #236, B2-R: is there a .env file (not a template) under `dir`, links to folders followed (a search
  * tool may follow them), each real folder once. Past `cap` entries, or a folder that cannot be read, the answer is yes.
  */
-export function envReachable(dir: string, cap = 20_000): boolean {
+export function envReachable(dir: string, cap = 20_000, envInodes?: ReadonlySet<string>): boolean {
+  return envReach(dir, cap, envInodes) !== false
+}
+
+/**
+ * What envReachable found: a hard link to a .env of the run (re-review 2, L1: `envInodes`, its device and inode), a
+ * .env by name, or nothing. Past `cap` entries, or a root that cannot be read, the worst it could be.
+ */
+export function envReach(dir: string, cap = 20_000, envInodes?: ReadonlySet<string>): 'env' | 'hard' | false {
+  const worst = envInodes?.size ? 'hard' : 'env'
   const stack = [dir]
   const seen = new Set<string>()
   let n = 0
+  let named = false
   while (stack.length) {
     const d = stack.pop()!
     let real: string
@@ -170,14 +209,25 @@ export function envReachable(dir: string, cap = 20_000): boolean {
     try {
       entries = readdirSync(real, { withFileTypes: true })
     } catch {
-      if (d === dir) return true
+      if (d === dir) return worst
       continue
     }
     for (const e of entries) {
-      if (++n > cap) return true
-      if (isEnvFileName(e.name)) return true
+      if (++n > cap) return worst
+      if (isEnvFileName(e.name)) {
+        named = true
+        if (!envInodes?.size) return 'env'
+      }
       if (e.name === '.git') continue
       const at = join(real, e.name)
+      if (e.isFile() && envInodes?.size && !isEnvFileName(e.name)) {
+        try {
+          const st = statSync(at)
+          if (st.nlink > 1 && envInodes.has(`${st.dev}:${st.ino}`)) return 'hard'
+        } catch {
+          /* gone meanwhile */
+        }
+      }
       if (e.isDirectory()) stack.push(at)
       else if (e.isSymbolicLink()) {
         try {
@@ -188,7 +238,7 @@ export function envReachable(dir: string, cap = 20_000): boolean {
       }
     }
   }
-  return false
+  return named ? 'env' : false
 }
 
 /** Runs a Claude Code PreToolUse hook command (the tool sandbox's gate) on one call; its refusal, or null. */
@@ -403,13 +453,15 @@ import { writeSync } from 'node:fs'
 
 const SOCKET = process.argv[2]
 let ev = null
-// Re-review of PR #236, M1-R: Codex blocks on exit 2 only with text on stderr, so every exit 2 writes some first
-// (synchronously: a pipe's write is asynchronous on macOS and would be lost to process.exit).
-const block = (reason) => { try { writeSync(2, String(reason || 'Refused by the runner: not run.')) } finally { process.exit(2) } }
+// Re-review of PR #236, M1-R: Codex blocks on exit 2 only with text on stderr, so every refusal writes its reason first
+// (synchronously: a pipe's write is asynchronous on macOS and would be lost to process.exit). Re-review 2: the hook's
+// own refusals exit 3, which the command line's fallback turns into exit 2 without a word of its own; any other
+// failure (2 without a reason, a kill, a missing Node) gets the fallback's line.
+const block = (reason) => { try { writeSync(2, String(reason || 'Refused by the runner: not run.')) } finally { process.exit(3) } }
 const out = (o) => process.stdout.write(JSON.stringify(o), (err) => (err ? block('The runner\'s hook could not answer: not run.') : process.exit(0)))
-// A refusal: PermissionRequest answers deny in JSON; PreToolUse blocks with exit 2 and the reason on stderr (Codex
-// blocks on exit 2 whatever stdout says). Anything else going wrong also ends in exit 2 (the command line adds
-// \`|| { echo …; exit 2; }\` for a hook that cannot even start or dies without a word), so a broken hook never lets a call through.
+// A refusal: PermissionRequest answers deny in JSON; PreToolUse blocks with the reason on stderr and exit 3 (2 once
+// through HOOK_FALLBACK; Codex blocks on exit 2 whatever stdout says). Anything else going wrong also ends blocked,
+// so a broken hook never lets a call through.
 const deny = (reason) => ev && ev.hook_event_name === 'PermissionRequest'
   ? out({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: reason } } })
   : block(reason)
