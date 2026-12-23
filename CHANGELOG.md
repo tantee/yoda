@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.9 — 2026-12-23
+
+**A review or approval that asks for changes now sends the work item back to the earlier step the workflow allows, instead of opening another attempt of itself in the same step.** No migration.
+
+- **Why.** In workflows whose closing review has no same-step work to redo (Research's ตรวจผลการศึกษา, Document's ตรวจเอกสาร and ตรวจรับเอกสาร, Data request's ตรวจความถูกต้องของข้อมูล, Release's อนุมัติช่วงเวลา, Access request's ยืนยันว่าใช้งานได้), choosing **ขอแก้ไข** (changes) reopened the review in that same step as attempt 2 and never returned to the work step. The item now goes back along the step's `sendBackTo` edge with the reviewer's comment as the reason: the target step's tasks open again with the comment as feedback, the current step's review is rejected once (not retried), and the item returns when the target step is done for a fresh review attempt.
+- **Same rules as manual send back.** The rejection reuses the D14 send-back path: the work item and project must be active (an archived project refuses the decision as `project_archived`, 409), the reviewer may act because they hold the review/approval task, non-PM reviewers are held to the edge's `maxSendBacks` limit (`send_back_limit`, 403) while a PM or admin may exceed it, pending `step_advance` proposals are superseded, open discussions withdrawn, the target step's people and PMs are notified, `task.rejected` + `work_item.sent_back` are recorded and the decision is captured; a requester's rejection sends one notification (send-back), not two.
+- **Unchanged where the step does its own work.** A review/approval with a work (non-decision) task before it in its own step, directly or through another decision, still redoes in place instead of sending back, e.g. `approve-design` after `review-feasibility` in New feature, `review-code` after `implement` in New feature, Software change, Bug fix and Quick change, or `close` after `smoke-check` in Release. Manual send-back and its limits are unchanged.
+- **Docs and tests.** Core regression tests cover Research end to end (reject → study reopened with feedback, no attempt 2 of the review in close, return → fresh review attempt 2 approves), Data request, Document (review and requester acceptance), Release, Access request, same-step reviews (code review, design approval), a non-PM reviewer's limit and PM override, notifications and an archived project's refusal; the staff guide (Thai and English) explains the behavior.
+
 ## 1.117.8 — 2026-12-23
 
 **A design workspace drafts its first version automatically when it is first opened.** No migration.
