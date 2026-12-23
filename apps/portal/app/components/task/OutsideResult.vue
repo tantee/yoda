@@ -88,6 +88,7 @@ async function check(withReason = false) {
 <template>
   <div class="outside-result mb-3" data-testid="outside-result">
     <v-alert v-if="error" type="error" density="compact" class="mb-2" closable @click:close="error = ''">{{ error }}</v-alert>
+    <p v-if="canPaste" class="text-body-2 mb-2" data-testid="outside-paste-hint">{{ t('outside.pasteHint') }}</p>
     <div class="d-flex flex-wrap ga-2 mb-2">
       <v-btn v-if="canBrief" size="small" variant="tonal" color="primary" prepend-icon="mdi-file-document-outline" :loading="busy === 'brief'" data-testid="outside-brief" @click="openBrief">{{ t('outside.brief') }}</v-btn>
       <v-btn v-if="canPaste" size="small" variant="tonal" prepend-icon="mdi-clipboard-arrow-down-outline" data-testid="outside-paste" @click="pasting = !pasting">{{ t('outside.paste') }}</v-btn>

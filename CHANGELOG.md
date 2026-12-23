@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.5 — 2026-12-23
+
+**The task page's รับงานนี้ assigns a marked task to a planner too, and the result field appears once it is theirs.**
+No migration.
+
+- **A planner (PM or admin) who holds the task's role can take a task marked ทำนอก Yoda.** Before, รับงานนี้ sent
+  only the mode to `PUT /tasks/:id/outside`; a planner marking a task with no assignee was left unassigned on every
+  call, so the button did nothing and วางผลงาน never appeared (`canPaste` stayed false). The call now takes an
+  explicit `take: true` (shared `OutsideMarkInput`, the same route and service): it assigns the task to the caller
+  under the same rules as `canTake` for a member (unassigned, current, not a decision or OWNER task, the caller is a
+  member with the task's role), keeps who marked it and why, and records `task.assigned`. Marking outside with no
+  assignee still leaves it waiting for a taker; taking never reassigns a task already assigned to someone else
+  (409 `already_assigned`), and a blocked project is refused as before.
+- **The task page says what to do next.** A marked task not yet taken says to press รับงานนี้ first; once it is the
+  caller's, the card shows the brief and **วางผลงาน** with the result hint (Thai and English).
+
 ## 1.117.4 — 2026-12-23
 
 **Queued prompts in the workspace chat** (พรอมป์ที่รอส่ง). No migration.

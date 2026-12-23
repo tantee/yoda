@@ -17,11 +17,29 @@ let ba: Me
 let other: Me
 let projectId: string
 
-async function person(username: string): Promise<Me> {
+async function person(username: string, isAdmin = false): Promise<Me> {
   const db = await testDb()
-  const [p] = await db.insert(people).values({ keycloakSub: `sub-${username}`, username, displayName: username, lastSeenStaff: true }).returning()
+  const [p] = await db.insert(people).values({ keycloakSub: `sub-${username}`, username, displayName: username, lastSeenStaff: true, isAdmin }).returning()
   return meFromPerson(p!)
 }
+
+async function addRole(who: Me, role: string): Promise<void> {
+  const db = await testDb()
+  const [row] = await db
+    .select({ roles: projectMembers.roles })
+    .from(projectMembers)
+    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, who.id)))
+  await db
+    .update(projectMembers)
+    .set({ roles: [...new Set([...(row?.roles ?? []), role])] })
+    .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, who.id)))
+}
+
+async function unassign(taskId: string): Promise<void> {
+  await (await testDb()).update(tasks).set({ assigneeId: null }).where(eq(tasks.id, taskId))
+}
+
+const taskOf = async (id: string) => (await (await testDb()).select().from(tasks).where(eq(tasks.id, id)))[0]!
 
 /** A new-feature item standing at `step`, with its task `key` open and assigned to the BA. */
 async function taskAt(step: string, key: string, type: 'human' | 'approval' | 'review' | 'ai', role = 'BA', project = projectId): Promise<string> {
@@ -162,6 +180,130 @@ describe('วางผลงาน (§14.3, D17)', () => {
     expect(wrong.blocking.map((b) => b.key)).toEqual(['wrong_task'])
     await (await testDb()).update(tasks).set({ state: 'submitted' }).where(eq(tasks.id, id))
     await expect(pasteResult(deps, ba, id, { bundle: 'x' })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'not_active' } })
+  })
+})
+
+describe('taking a task marked outside Yoda (1.117.5)', () => {
+  it('a planner marks a non-code task outside unassigned, takes it, and pastes the result into the draft', async () => {
+    await addRole(pm, 'DEV')
+    const id = await taskAt('qc', 'deploy-test', 'human', 'DEV')
+    await unassign(id)
+    // A planner marking outside with no assignee still leaves the task waiting for a taker.
+    const marked = await markOutside(deps, pm, id, { mode: 'outside', reason: 'workshop' })
+    expect(marked.mark).toMatchObject({ mode: 'outside', by: pm.id, assigneeId: null, reason: 'workshop' })
+    expect(marked.mark!.assigneeName).toBeNull()
+    expect(await outsideView(deps, pm, id)).toMatchObject({ canTake: true, canPaste: false, canBrief: true })
+    expect(await taskOf(id)).toMatchObject({ assigneeId: null, executor: 'human' })
+
+    // รับงานนี้: the planner takes it, keeping who marked it and why.
+    const taken = await markOutside(deps, pm, id, { mode: 'outside', take: true })
+    expect(taken.mark).toMatchObject({ mode: 'outside', by: pm.id, assigneeId: pm.id, reason: 'workshop' })
+    expect(taken.mark!.assigneeName).toBe('pm')
+    expect(await taskOf(id)).toMatchObject({ assigneeId: pm.id, executor: 'human' })
+    expect(await outsideView(deps, pm, id)).toMatchObject({ canTake: false, canPaste: true, canBrief: true })
+    const ev = await eventsOf(id)
+    expect(ev.filter((e) => e.type === 'task.outside_marked')).toHaveLength(1)
+    expect(ev.filter((e) => e.type === 'task.assigned')).toEqual([expect.objectContaining({ payload: expect.objectContaining({ assigneeId: pm.id, outside: true }) })])
+
+    // The assignee pastes a valid text bundle: checked and put in their draft; they still submit in Yoda.
+    const kept = await pasteResult(deps, pm, id, { bundle: '## Deployed\n\nTest server at 10:00.' })
+    expect(kept).toMatchObject({ ok: true, applied: true, text: '## Deployed\n\nTest server at 10:00.' })
+    expect(await draftOf(id, pm)).toMatchObject({ text: '## Deployed\n\nTest server at 10:00.' })
+    expect((await eventsOf(id)).some((e) => e.type === 'task.outside_result')).toBe(true)
+    expect(await taskOf(id)).toMatchObject({ state: 'open', assigneeId: pm.id })
+  })
+
+  it('an admin who holds the task role takes it too (the owner bug: the รับงานนี้ card did nothing)', async () => {
+    const db = await testDb()
+    const admin = await person('admin', true)
+    await db.insert(projectMembers).values({ projectId, personId: admin.id, roles: ['BA'] })
+    const id = await taskAt('ba', 'clarify-requirements', 'human', 'BA')
+    await unassign(id)
+    const marked = await markOutside(deps, admin, id, { mode: 'outside' })
+    expect(marked.mark).toMatchObject({ by: admin.id, assigneeId: null })
+    expect(await outsideView(deps, admin, id)).toMatchObject({ canTake: true, canPaste: false })
+    const taken = await markOutside(deps, admin, id, { mode: 'outside', take: true })
+    expect(taken.mark).toMatchObject({ by: admin.id, assigneeId: admin.id })
+    expect(await taskOf(id)).toMatchObject({ assigneeId: admin.id })
+    expect(await outsideView(deps, admin, id)).toMatchObject({ canTake: false, canPaste: true })
+  })
+
+  it('a member whose role is the task’s still takes an unassigned marked task; another member cannot', async () => {
+    const id = await taskAt('ba', 'clarify-requirements', 'human', 'BA')
+    await unassign(id)
+    // Take needs an existing mark (the mode's).
+    await expect(markOutside(deps, ba, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 409, body: { error: 'invalid_state', reason: 'not_outside' } })
+    await markOutside(deps, pm, id, { mode: 'outside', reason: 'BA works offline' })
+    expect(await outsideView(deps, ba, id)).toMatchObject({ canTake: true, canPaste: false })
+    const taken = await markOutside(deps, ba, id, { mode: 'outside', take: true })
+    expect(taken.mark).toMatchObject({ assigneeId: ba.id, by: pm.id, reason: 'BA works offline' })
+    expect(await outsideView(deps, ba, id)).toMatchObject({ canTake: false, canPaste: true })
+    await expect(markOutside(deps, other, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 409, body: { error: 'invalid_state', reason: 'already_assigned' } })
+  })
+
+  it('take needs the task’s role and the project: a planner without it, another role and a stranger are refused', async () => {
+    const db = await testDb()
+    const id = await taskAt('ba', 'clarify-requirements', 'human', 'BA')
+    await unassign(id)
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    // The PM is a planner but holds no BA role: no take (and the card shows no take button).
+    expect(await outsideView(deps, pm, id)).toMatchObject({ canTake: false, canPaste: false })
+    await expect(markOutside(deps, pm, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 403 })
+    const stranger = await person('stranger')
+    await expect(markOutside(deps, stranger, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 404 })
+    const dev = await person('dev')
+    await db.insert(projectMembers).values({ projectId, personId: dev.id, roles: ['DEV'] })
+    await expect(markOutside(deps, dev, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 403 })
+    // Taking never names someone else (only planners reassign).
+    await expect(markOutside(deps, ba, id, { mode: 'outside', take: true, assigneeId: other.id })).rejects.toMatchObject({ statusCode: 403 })
+    expect(await taskOf(id)).toMatchObject({ assigneeId: null })
+  })
+
+  it('a decision and an OWNER task cannot be taken; a blocked project is refused', async () => {
+    const db = await testDb()
+    // A review cannot be taken by a member of its role (no self-review).
+    const review = await taskAt('dev', 'review-code', 'review', 'DEV')
+    await unassign(review)
+    await markOutside(deps, pm, review, { mode: 'outside' })
+    const dev = await person('dev')
+    await db.insert(projectMembers).values({ projectId, personId: dev.id, roles: ['DEV'] })
+    expect(await outsideView(deps, dev, review)).toMatchObject({ canTake: false, canPaste: false })
+    await expect(markOutside(deps, dev, review, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 403 })
+
+    // An OWNER task is never self-picked up either.
+    const owner = await person('owner')
+    await db.insert(projectMembers).values({ projectId, personId: owner.id, roles: ['OWNER'] })
+    const approve = await taskAt('sa', 'approve-design', 'approval', 'OWNER')
+    await unassign(approve)
+    await markOutside(deps, pm, approve, { mode: 'outside' })
+    expect(await outsideView(deps, owner, approve)).toMatchObject({ canTake: false })
+    await expect(markOutside(deps, owner, approve, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 403 })
+
+    // A code task in a "do not send to AI" project: take is refused as blocked.
+    await addRole(pm, 'DEV')
+    const code = await taskAt('dev', 'implement', 'ai', 'DEV')
+    await unassign(code)
+    await markOutside(deps, pm, code, { mode: 'code_agent' })
+    expect(await outsideView(deps, pm, code)).toMatchObject({ canTake: true })
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, projectId))
+    expect(await outsideView(deps, pm, code)).toMatchObject({ canTake: false, blocked: 'no_ai' })
+    await expect(markOutside(deps, pm, code, { mode: 'code_agent', take: true })).rejects.toMatchObject({ statusCode: 409, body: { error: 'invalid_state', reason: 'no_ai' } })
+  })
+
+  it('taking never steals a task already assigned to someone else', async () => {
+    const db = await testDb()
+    const id = await taskAt('ba', 'clarify-requirements', 'human', 'BA')
+    // The task is the BA's; a planner's mark with no assignee keeps it (the mark is not a take).
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    expect(await taskOf(id)).toMatchObject({ assigneeId: ba.id })
+    expect(await outsideView(deps, other, id)).toMatchObject({ canTake: false, canPaste: false })
+    await expect(markOutside(deps, other, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 409, body: { error: 'invalid_state', reason: 'already_assigned' } })
+    await addRole(pm, 'BA')
+    await expect(markOutside(deps, pm, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 409, body: { error: 'invalid_state', reason: 'already_assigned' } })
+    expect(await taskOf(id)).toMatchObject({ assigneeId: ba.id })
+    await db.update(tasks).set({ assigneeId: other.id }).where(eq(tasks.id, id))
+    await expect(markOutside(deps, ba, id, { mode: 'outside', take: true })).rejects.toMatchObject({ statusCode: 409, body: { error: 'invalid_state', reason: 'already_assigned' } })
+    expect(await taskOf(id)).toMatchObject({ assigneeId: other.id })
   })
 })
 

@@ -11852,6 +11852,8 @@
     "markedCode": "{by} marked this step for a code agent. Done by: {who}",
     "nobody": "nobody yet",
     "take": "Take it",
+    "takeHint": "Take this task first so it becomes yours, then hand the result back.",
+    "pasteHint": "Hand the work back here: paste the finished result, or fill in this task's form, then submit.",
     "clear": "Back to Yoda",
     "expected": "Expected result",
     "agentLabel": "Agent",

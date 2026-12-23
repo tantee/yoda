@@ -6,6 +6,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import OutsideResult from '../app/components/task/OutsideResult.vue'
 import OutsideWork from '../app/components/task/OutsideWork.vue'
 import { useI18n } from './support/imports'
 
@@ -51,7 +52,7 @@ function mountWith(responses: Record<string, unknown>) {
   for (const [k, fn] of Object.entries({ ref, computed, watch, onMounted, useI18n })) vi.stubGlobal(k, fn)
   const w = mount(OutsideWork as never, {
     props: { taskId: 't1' },
-    global: { plugins: [createVuetify({ components, directives })] },
+    global: { plugins: [createVuetify({ components, directives })], components: { TaskOutsideResult: OutsideResult as never } },
     attachTo: document.body,
   })
   return { w, api }
@@ -113,6 +114,44 @@ describe('OutsideWork', () => {
     expect(w.find('[data-testid="outside-issued"]').exists()).toBe(false)
     expect(w.get('[data-testid="outside-handoff"]').attributes('data-state')).toBe('revoked')
     expect(w.find('[data-testid="outside-revoke"]').exists()).toBe(false)
+  })
+
+  it('1.117.5: take sends take: true, assigns the task, and then shows the result field', async () => {
+    const marked: Partial<OutsideView> = {
+      mark: { mode: 'outside', by: 'p2', at: '2026-12-23T10:00:00Z', reason: 'workshop', source: 'person', assigneeId: null, byName: 'Poomsri', assigneeName: null },
+      canMark: true,
+      canTake: true,
+      canBrief: true,
+      canPaste: false,
+    }
+    let current = view(marked)
+    const { w, api } = mountWith({
+      'GET /tasks/t1/outside': () => current,
+      'PUT /tasks/t1/outside': () => {
+        current = view({
+          ...marked,
+          mark: { ...marked.mark!, assigneeId: 'p1', assigneeName: 'Owner' },
+          canTake: false,
+          canPaste: true,
+        })
+        return current
+      },
+    })
+    await flushPromises()
+    expect(w.get('[data-testid="outside-take"]').text()).toBe('outside.take')
+    expect(w.get('[data-testid="outside-take-hint"]').text()).toBe('outside.takeHint')
+    expect(w.find('[data-testid="outside-brief"]').exists()).toBe(true)
+    expect(w.find('[data-testid="outside-paste"]').exists()).toBe(false)
+
+    await w.get('[data-testid="outside-take"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t1/outside', { method: 'PUT', body: { mode: 'outside', take: true } })
+    expect(w.find('[data-testid="outside-take"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-take-hint"]').exists()).toBe(false)
+    expect(w.get('[data-testid="outside-marked"]').text()).toContain('outside.marked(by=Poomsri,who=Owner)')
+    expect(w.get('[data-testid="outside-paste-hint"]').text()).toBe('outside.pasteHint')
+    await w.get('[data-testid="outside-paste"]').trigger('click')
+    expect(w.find('[data-testid="outside-paste-text"]').exists()).toBe(true)
   })
 
   it('says why a no-AI project cannot hand code to an agent, and stays hidden when nothing applies', async () => {

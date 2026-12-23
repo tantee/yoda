@@ -59,7 +59,7 @@ const mark = () =>
       body: { mode: isCode.value ? 'code_agent' : 'outside', ...(reason.value.trim() ? { reason: reason.value.trim() } : {}) },
     }),
   )
-const take = () => act('take', () => api(`/tasks/${props.taskId}/outside`, { method: 'PUT', body: { mode: view.value!.mark!.mode } }))
+const take = () => act('take', () => api(`/tasks/${props.taskId}/outside`, { method: 'PUT', body: { mode: view.value!.mark!.mode, take: true } }))
 const clear = () =>
   act('clear', async () => {
     issued.value = null
@@ -127,6 +127,7 @@ watch(() => props.taskId, load)
           {{ t(view.mark.mode === 'code_agent' ? 'outside.markedCode' : 'outside.marked', { by: view.mark.byName ?? '—', who: view.mark.assigneeName ?? t('outside.nobody') }) }}
           <span v-if="view.mark.reason" class="text-medium-emphasis">— {{ view.mark.reason }}</span>
         </p>
+        <p v-if="view.canTake" class="text-body-2 text-medium-emphasis mb-2" data-testid="outside-take-hint">{{ t('outside.takeHint') }}</p>
         <div class="d-flex flex-wrap ga-2 mb-3">
           <v-btn v-if="view.canTake" color="primary" size="small" :loading="busy === 'take'" data-testid="outside-take" @click="take">{{ t('outside.take') }}</v-btn>
           <v-btn v-if="view.canMark" size="small" variant="text" :loading="busy === 'clear'" data-testid="outside-clear" @click="clear">{{ t('outside.clear') }}</v-btn>
