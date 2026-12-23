@@ -14,7 +14,7 @@ import { claudeRules, networkFailure } from './claude.js'
 import { OPENCODE_PLUGIN_SOURCE, startGate, supervisorClient } from './gate.js'
 import { modelFromArgs } from './codex.js'
 import { runProcess } from './process.js'
-import { runnerUserFiles, tamperResult, watchProtected } from './tamper.js'
+import { runnerUserFiles, watchRun } from './tamper.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /** The variable OpenCode reads the Yoda token from (`{env:…}` in the run's config); the agent's commands get it empty. */
@@ -198,19 +198,13 @@ export function opencodeExecutor(
         const stream = opencodeStream(input.onSession)
         let saved = false
         // Re-review 2 of PR #236, L4: the same watch as for Codex, after every step and at the end.
-        const watch = watchProtected({
+        const stop = new AbortController()
+        const watch = watchRun('opencode', stop, {
           worktree: input.dir,
           envRoots: [input.dir, ...(input.extraDirs ?? []).filter((d) => d.writable).map((d) => d.path)],
           outside: [plugin, join(cfgDir, 'opencode.json'), ...runnerUserFiles(realHome)],
         })
-        const stop = new AbortController()
-        if (watch.envProblem) return { ok: false, summary: `opencode could not be started: ${watch.envProblem}`, needsHuman: true }
-        let tampered: string[] = []
-        const lookAgain = () => {
-          if (tampered.length || watch.envProblem) return
-          tampered = watch.changed()
-          if (tampered.length || watch.envProblem) stop.abort()
-        }
+        if (watch.preflight) return watch.preflight
         const p = await runProcess('opencode', args, {
           cwd: input.dir,
           env: {
@@ -235,7 +229,7 @@ export function opencodeExecutor(
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
             stream.line(line)
-            if (/"type":"step_finish"/.test(line)) lookAgain()
+            if (/"type":"step_finish"/.test(line)) watch.onTurn()
             if (saved || resumeId || !input.session) return
             const m = /"sessionID":"(ses_[A-Za-z0-9]+)"/.exec(line)
             if (m) {
@@ -246,8 +240,8 @@ export function opencodeExecutor(
           keepStdoutTail: true,
         })
         if (p.spawnError) return notStarted('opencode', p.spawnError)
-        lookAgain()
-        if (tampered.length || watch.envProblem) return tamperResult('opencode', watch, tampered, gate.stats.denied)
+        const failure = watch.finish(gate.stats.denied)
+        if (failure) return failure
         if (p.timedOut) return { ok: false, summary: `opencode timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return stopped
         const ev = readOpencodeEvents(p.stdout)

@@ -653,6 +653,15 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (saved) log(`run ${runId}: ${saved.name} saved ~${saved.savedTokens} tokens over ${saved.commands} command(s)`)
     await retry(() => core.reportToolDecisions({ runId, decisions, ...(saved ? { tokenSaver: saved } : {}), ...(auto ? { autoMode: auto } : {}) })).catch((err: unknown) => log(`run ${runId}: could not report the supervisor's decisions: ${shortError(err)}`))
   }
+  /** A local protection failure has no pending question. Send only its path-free reason to Core. */
+  const failExecutor = async (result: ExecutorResult): Promise<WorkResult> => {
+    if (ended.signal.aborted) return { status: 'parked', runId }
+    if (deps.signal?.aborted) return await stopping()
+    await reportDecisions()
+    const error = shortError(result.protectionFailure || result.summary || 'executor failed')
+    await release(true, error)
+    return { status: 'failed', runId, error }
+  }
   /**
    * Runs the agent; when its session stops on a network or API error, waits for core and resumes the session (up
    * to `agentResumes` times). Time spent waiting does not count toward `timeoutMs`.
@@ -853,12 +862,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
         log(`run ${runId}: no longer active in core (cancelled or expired); stopping`)
         return { status: 'parked', runId }
       }
-      if (!result.ok) {
-        if (deps.signal?.aborted) return await stopping()
-        const error = shortError(result.summary || 'executor failed')
-        await release(true, error)
-        return { status: 'failed', runId, error }
-      }
+      if (result.protectionFailure || !result.ok) return await failExecutor(result)
       let report = result.summary.trim() || 'Done.'
       const usage: RunUsage | undefined = result.usage
       const structured: AgentResult = splitAgentResult(report, { withPatch })
@@ -1333,6 +1337,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       result = { ...result, summary: split.text }
     }
     takeDigest()
+    if (result.protectionFailure) return await failExecutor(result)
     if (ended.signal.aborted || result.needsHuman) {
       if (!ended.signal.aborted) await reportDecisions()
       // 1.82.0: the agent stopped for an approval nobody answered in time but did not park the run itself: park it on
@@ -1350,13 +1355,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       if (result.needsHuman && packSession && workspace && cfg.keepWorktreesGb > 0) keepForFollowUp = true
       return { status: 'parked', runId }
     }
-    if (!result.ok) {
-      if (deps.signal?.aborted) return await stopping()
-      await reportDecisions()
-      const error = shortError(result.summary || 'executor failed')
-      await release(true, error)
-      return { status: 'failed', runId, error }
-    }
+    if (!result.ok) return await failExecutor(result)
     // The agent may have asked a person without the marker: core parked the run, so nothing is pushed.
     await onRun(() => core.heartbeat({ runId })).then(noteLease, (err: unknown) => {
       if (err instanceof Stop) throw err
@@ -1394,6 +1393,8 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
           })
           const again = await runAgent(agentInput, true, retryPrompt(checks, retries, cfg.verifyRetries))
           for (const d of again.denied ?? []) denied.add(d)
+          // A failed watch makes even the earlier work unsafe to push or submit.
+          if (again.protectionFailure) return await failExecutor(again)
           if (again.sessionLost || !again.ok || again.needsHuman) {
             // The agent could not continue: the last checks stand.
             log(`run ${runId}: the agent could not continue to fix the checks (${shortError(again.summary)})`)

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { ENV_SCAN_LIMIT, envFilesUnder } from '../env-mask.js'
+import type { ExecutorResult } from './types.js'
 
 /**
  * Re-review of PR #236, B1-R (defence in depth): what no agent of a run may change, looked at after every agent turn
@@ -123,7 +124,9 @@ export type ProtectedWatch = {
   restore(paths: string[]): string[]
 }
 
-export function watchProtected(o: { worktree: string; envRoots: string[]; outside: string[] }): ProtectedWatch {
+type WatchOptions = { worktree: string; envRoots: string[]; outside: string[] }
+
+export function watchProtected(o: WatchOptions): ProtectedWatch {
   const gitDirs = gitDirsOf(o.worktree)
   const hooksDirs = gitDirs.map((g) => join(g, 'hooks'))
   // Git's own files, restored on a change.
@@ -209,16 +212,39 @@ const isDir = (p: string): boolean => {
 export const runnerUserFiles = (home: string): string[] =>
   ['.config/yoda-runner', '.gitconfig', '.config/git', '.ssh/authorized_keys', '.ssh/config', '.ssh/rc', '.bashrc', '.bash_profile', '.bash_login', '.profile', '.zshrc', '.zprofile', '.zshenv', '.zlogin', '.npmrc', '.local/bin', '.config/systemd/user', 'Library/LaunchAgents'].map((f) => join(home, f))
 
-/** What a run stopped by the watch reports. */
-export function tamperResult(agent: string, watch: ProtectedWatch, changed: string[], denied: readonly string[]) {
-  const back = watch.restore(changed)
-  const shown = changed.slice(0, 10).join(', ')
-  const changes = changed.length ? `it changed what no agent may change (${shown}${changed.length > 10 ? ', …' : ''})` : null
-  const why = [changes, watch.envProblem].filter(Boolean).join(' and ')
+/** A watch failure is local to the runner. No agent has asked Core to park the run on a question. */
+export function watchRun(agent: string, stop: AbortController, options: WatchOptions) {
+  const watch = watchProtected(options)
+  const scanFailure = `${agent} could not verify .env protection. Check read permissions and reduce the entry count if needed. The limit is ${ENV_SCAN_LIMIT} per root, including subfolders.`
+  const preflight: ExecutorResult | null = watch.envProblem
+    ? { ok: false, needsHuman: false, summary: `${agent} could not be started: ${watch.envProblem}`, protectionFailure: scanFailure }
+    : null
+  const changed = new Set<string>()
+  const inspect = () => {
+    for (const path of watch.changed()) changed.add(path)
+    return changed.size > 0 || !!watch.envProblem
+  }
   return {
-    ok: false as const,
-    summary: `${agent} was stopped: ${why}${back.length ? `; the runner put back git's files (${back.length})` : ''}. Check the worktree before it is used again.`,
-    needsHuman: true,
-    ...(denied.length ? { denied: [...denied] } : {}),
+    preflight,
+    onTurn() {
+      if (!stop.signal.aborted && inspect()) stop.abort()
+    },
+    finish(denied: readonly string[]): ExecutorResult | null {
+      // Always rescan after process exit. A SIGTERM handler can flush further edits or undo earlier ones.
+      if (!inspect()) return null
+      const paths = [...changed]
+      const back = watch.restore(paths)
+      const shown = paths.slice(0, 10).join(', ')
+      const changes = paths.length ? `it changed what no agent may change (${shown}${paths.length > 10 ? ', …' : ''})` : null
+      const why = [changes, watch.envProblem].filter(Boolean).join(' and ')
+      const review = 'Check the worktree before it is used again.'
+      return {
+        ok: false,
+        needsHuman: false,
+        summary: `${agent} was stopped: ${why}${back.length ? `; the runner put back git's files (${back.length})` : ''}. ${review}`,
+        protectionFailure: [watch.envProblem && scanFailure, changes && `${agent} changed protected files. ${review}`].filter(Boolean).join(' '),
+        ...(denied.length ? { denied: [...denied] } : {}),
+      }
+    },
   }
 }

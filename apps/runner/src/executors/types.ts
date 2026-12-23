@@ -105,6 +105,8 @@ export type ExecutorResult = {
   summary: string
   /** The agent asked a person (`ask_human`) and stopped: no push, no submit. */
   needsHuman: boolean
+  /** A failed protection check ends the whole run, even on a verification retry. Safe to show in Core without local paths. */
+  protectionFailure?: string
   usage?: RunUsage
   /** The executor could not be started (binary missing): nothing ran, and no run on this machine can. */
   notStarted?: boolean

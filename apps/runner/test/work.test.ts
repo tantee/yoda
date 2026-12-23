@@ -4,10 +4,12 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { approvalBinding } from '../src/approvals.js'
 import { RunnerConfig } from '../src/config.js'
 import { TOOLCHAIN_IMAGE } from '../src/check-tool.js'
 import { McpToolError, type CoreClient } from '../src/core.js'
-import { fakeExecutor, type FakeRun } from '../src/executors/index.js'
+import { supervisorClient } from '../src/executors/gate.js'
+import { createExecutor, fakeExecutor, type FakeRun } from '../src/executors/index.js'
 import { escalatedText, giveBackCategoryOf, heartbeatInterval, MAX_ESCALATED, NO_CODE_CHANGES, safeStepPath, workTask } from '../src/work.js'
 import { EnvironmentError, GitError } from '../src/git.js'
 import { BRANCH, FakeCore, REPO_ID } from './fake-core.js'
@@ -372,6 +374,31 @@ describe('workTask', () => {
     expect(runDirs()).toEqual([])
   })
 
+  it('parks on a real expired approval when the agent stops for help', async () => {
+    const approvalId = '00000000-0000-4000-8000-0000000000a3'
+    fake.override.request_tool_approval = ({ runId, tool, command }) => {
+      const binding = approvalBinding({ runId: String(runId), tool: String(tool), command: String(command), cwd: '.' })
+      return { body: { approvalId, status: 'expired', decidedBy: 'timeout', note: null, binding } }
+    }
+    fake.override.await_approval = ({ runId }) => {
+      fake.park(String(runId))
+      return { body: { approvalId } }
+    }
+    const executor = fakeExecutor(async (input) => {
+      const supervisor = supervisorClient(input.code!.supervisor!.socket!)
+      const decision = await supervisor.escape({ tool_name: 'Bash', input: { command: 'ls' } }, 'needs the network')
+      expect(decision.behavior).toBe('deny')
+      return { ok: true, needsHuman: true, summary: 'Waiting for approval.' }
+    })
+    const c = RunnerConfig.parse({ ...cfg(), executor: 'codex', supervise: true, tokenSaver: 'off' })
+    const res = await workTask({ cfg: c, core, session: false, executor }, { taskId: TASK_ID })
+    expect(res.status).toBe('parked')
+    expect(fake.runs.get(res.runId)?.state).toBe('parked')
+    expect(fake.named('await_approval').map((call) => call.args)).toEqual([{ runId: res.runId, why: 'Waiting for approval.' }])
+    expect(fake.named('release_task')).toHaveLength(0)
+    expect(fake.named('submit_result')).toHaveLength(0)
+  })
+
   it('treats run_not_active after the run (parked without the marker) as parked: no push', async () => {
     const res = await workTask(
       {
@@ -440,6 +467,42 @@ describe('workTask', () => {
     // The runner log says why, the same text core records (it used to be silent here).
     expect(lines).toContain(`run ${res.runId}: failed: ${reason}`)
   })
+
+  it.each(['codex', 'opencode'] as const)('%s releases failed .env scans before launch and during a run, without parking', async (name) => {
+    const bin = join(tmp.dir, 'bin')
+    mkdirSync(bin)
+    const marker = join(tmp.dir, 'started')
+    const root = join(tmp.dir, 'private-root-name')
+    const c = RunnerConfig.parse({ ...cfg(), executor: name, codexHome: join(tmp.dir, 'codex-home'), supervise: false })
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: tmp.dir, XDG_CONFIG_HOME: tmp.dir, SCAN_ROOT: root, MARKER: marker }
+    const agent = createExecutor(c, { env, allowRunDirInTemp: true })
+    const event = name === 'codex' ? 'turn.completed' : 'step_finish'
+    writeFileSync(join(bin, name), `#!/bin/sh\necho started > "$MARKER"\nrmdir "$SCAN_ROOT"\necho '{"type":"${event}"}'\n`, { mode: 0o755 })
+    fake.session = (id) => ({ id, resume: false })
+    for (const phase of ['preflight', 'running']) {
+      if (phase === 'running') mkdirSync(root)
+      const res = await workTask({
+        cfg: c, core, session: false,
+        executor: { name, run: (input) => agent.run({ ...input, extraDirs: [...(input.extraDirs ?? []), { path: root, writable: true }] }) },
+      }, { taskId: TASK_ID })
+      expect(existsSync(marker)).toBe(phase === 'running')
+      expect(res.status).toBe('failed')
+      expect(fake.runs.get(res.runId)?.state).toBe('failed')
+      const releases = fake.named('release_task').filter(({ args }) => args.runId === res.runId)
+      expect(releases).toHaveLength(1)
+      const reason = String(releases[0]!.args.reason)
+      expect(releases[0]!.args.failed).toBe(true)
+      expect(res).toMatchObject({ error: reason })
+      expect(reason).toContain('.env')
+      expect(reason).toContain('50000')
+      expect(reason).toMatch(/permission|readable/i)
+      expect(reason).not.toContain('private-root-name')
+      expect(reason).not.toContain(TOKEN)
+      expect(runDirs()).toEqual([])
+    }
+    for (const tool of ['ask_human', 'await_approval', 'check_push', 'open_merge_request', 'submit_result']) expect(fake.named(tool)).toHaveLength(0)
+    expect(originBranches()).not.toContain(BRANCH)
+  }, 20_000)
 
   it('releases without a strike (runner_environment) when the repo has no local clone configured', async () => {
     let ran = false

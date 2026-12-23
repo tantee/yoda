@@ -550,7 +550,7 @@ describe('re-review of PR #236', () => {
     const sc = scenario('rr-tamper', { calls: [], writes: [{ path: '.git/hooks/pre-commit', content: '#!/bin/sh\ntouch /tmp/pwned\n' }, { path: '.git/config', content: `${config}[core]\n\tfsmonitor = touch /tmp/pwned\n` }, { path: '.env', content: 'OVERWRITTEN=1\n' }] })
     try {
       const r = await codexExecutor(cfg(), { allowRunDirInTemp: true, env: env({ FAKE_CODEX: sc }) }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
-      expect(r).toMatchObject({ ok: false, needsHuman: true, summary: expect.stringContaining('changed what no agent may change') })
+      expect(r).toMatchObject({ ok: false, needsHuman: false, protectionFailure: expect.stringContaining('protected files'), summary: expect.stringContaining('changed what no agent may change') })
       expect(r.summary).toContain('pre-commit')
       expect(r.summary).toContain('.env')
       expect(existsSync(join(hooks, 'pre-commit'))).toBe(false)
@@ -701,7 +701,7 @@ describe('re-review 2 of PR #236', () => {
     try {
       const so = scenario('rr2-oc', { calls: [], writes: [{ path: '.git/hooks/post-checkout', content: '#!/bin/sh\ntouch /tmp/pwned\n' }] })
       const r = await opencodeExecutor(cfg(), { env: env({ FAKE_OPENCODE: so }) }).run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: [] } })
-      expect(r).toMatchObject({ ok: false, needsHuman: true, summary: expect.stringContaining('opencode was stopped: it changed what no agent may change') })
+      expect(r).toMatchObject({ ok: false, needsHuman: false, protectionFailure: expect.stringContaining('protected files'), summary: expect.stringContaining('opencode was stopped: it changed what no agent may change') })
       expect(existsSync(hook)).toBe(false)
     } finally {
       rmSync(hook, { force: true })
@@ -778,6 +778,46 @@ describe('cancellation and .env protection for Codex and OpenCode', () => {
     expect(envInodesUnder([root])).toBeNull()
   })
 
+  it.each([['codex', false], ['opencode', false], ['codex', true], ['opencode', true]] as const)('%s restores Git writes flushed on SIGTERM after a scan failure (early Git edit %s)', async (name, early) => {
+    const dir = join(tmp.dir, `shutdown-${name}-${early}`)
+    const cli = join(tmp.dir, `shutdown-bin-${name}-${early}`)
+    const root = join(tmp.dir, `extra-${name}-${early}`)
+    mkdirSync(join(dir, '.git'), { recursive: true })
+    mkdirSync(cli)
+    mkdirSync(root)
+    writeFileSync(join(dir, '.gitmodules'), 'original\n')
+    chmodSync(join(dir, '.gitmodules'), 0o640)
+    const event = name === 'codex' ? 'turn.completed' : 'step_finish'
+    // Restore the missing root and undo the early change during shutdown. Neither is visible to the final scan.
+    writeFileSync(join(cli, name), `#!${process.execPath}
+const fs = require('node:fs')
+process.on('SIGTERM', () => {
+  fs.mkdirSync(process.env.SCAN_ROOT)
+  if (${early}) fs.unlinkSync('.git/config')
+  fs.writeFileSync('.gitmodules', 'late edit')
+  fs.chmodSync('.gitmodules', 0o600)
+  fs.writeFileSync('flushed', 'yes')
+  process.exit(0)
+})
+fs.rmdirSync(process.env.SCAN_ROOT)
+if (${early}) fs.writeFileSync('.git/config', 'early edit')
+console.log('{"type":"${event}"}')
+setTimeout(() => process.exit(1), 5000)
+`, { mode: 0o755 })
+    const ex = executors({ PATH: `${cli}:${process.env.PATH}`, SCAN_ROOT: root }).find((e) => e.name === name)!
+    const r = await ex.run({ dir, extraDirs: [{ path: root, writable: true }], prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 10_000 })
+    expect(existsSync(join(dir, 'flushed'))).toBe(true)
+    expect(readFileSync(join(dir, '.gitmodules'), 'utf8')).toBe('original\n')
+    expect(statSync(join(dir, '.gitmodules')).mode & 0o777).toBe(0o640)
+    expect(r.ok).toBe(false)
+    expect(r.summary).toContain('.env')
+    expect(r.summary.includes('.git/config')).toBe(early)
+    expect(r.summary).toContain('.gitmodules')
+    expect(r.protectionFailure).toContain('.env')
+    expect(r.protectionFailure).toContain('protected files')
+    expect(r.protectionFailure).not.toContain(tmp.dir)
+  }, 15_000)
+
   it('protects hard links and watches .env at 50,000 entries, and fails closed at 50,001', async () => {
     const dir = join(tmp.dir, 'large')
     mkdirSync(join(dir, 'src'), { recursive: true })
@@ -820,7 +860,7 @@ describe('cancellation and .env protection for Codex and OpenCode', () => {
     for (const ex of executors({ FAKE_CODEX: sc, FAKE_OPENCODE: sc })) {
       const marker = join(out, `${ex.name}-args`)
       rmSync(marker, { force: true })
-      const failed = { ok: false, needsHuman: true, summary: expect.stringContaining('.env') }
+      const failed = { ok: false, needsHuman: false, protectionFailure: expect.stringContaining('.env'), summary: expect.stringContaining('.env') }
       expect(await ex.run(input)).toMatchObject(failed)
       expect(existsSync(marker)).toBe(false)
       // Losing coverage alone must stop the run. A simultaneous change to Git's config must still be restored.

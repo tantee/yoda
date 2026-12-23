@@ -13,7 +13,7 @@ import { agentRunDir, copySkills, runsRoot, loadAgentSession, readBaseline, save
 import { claudeRules, networkFailure } from './claude.js'
 import { CODEX_HOOK_SOURCE, startGate, supervisorClient } from './gate.js'
 import { runProcess } from './process.js'
-import { runnerUserFiles, tamperResult, watchProtected } from './tamper.js'
+import { runnerUserFiles, watchRun } from './tamper.js'
 import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
 
 /**
@@ -298,7 +298,7 @@ export function codexExecutor(
         const items = new Set<string>()
         // Re-review of PR #236, B1-R, defence in depth: git's config and hooks, the .env files, and what lies outside
         // the sandbox's folders, looked at after every turn and at the end; a change stops the run.
-        const watch = watchProtected({
+        const watch = watchRun('codex', stop, {
           worktree: input.dir,
           envRoots: [input.dir, ...(input.extraDirs ?? []).filter((d) => d.writable).map((d) => d.path)],
           outside: [
@@ -307,13 +307,7 @@ export function codexExecutor(
             ...runnerUserFiles(realHome),
           ],
         })
-        if (watch.envProblem) return { ok: false, summary: `codex could not be started: ${watch.envProblem}`, needsHuman: true }
-        let tampered: string[] = []
-        const lookAgain = () => {
-          if (tampered.length || watch.envProblem) return
-          tampered = watch.changed()
-          if (tampered.length || watch.envProblem) stop.abort()
-        }
+        if (watch.preflight) return watch.preflight
         const p = await runProcess('codex', args, {
           cwd: input.dir,
           // Codex reads the MCP token from this variable; the commands the agent runs never get it (security re-review N3).
@@ -339,15 +333,15 @@ export function codexExecutor(
               if (/^\{"type":"item\.completed"/.test(line)) check()
               else setTimeout(check, 2000).unref()
             }
-            if (/^\{"type":"turn\.(completed|failed)"/.test(line)) lookAgain()
+            if (/^\{"type":"turn\.(completed|failed)"/.test(line)) watch.onTurn()
             const m = /"type":"thread\.started","thread_id":"([^"]+)"/.exec(line)
             if (m && input.session && !resumeId) void saveAgentSession(cfg.workRoot, 'codex', input.session.id, m[1]!)
           },
           keepStdoutTail: true,
         })
         if (p.spawnError) return notStarted('codex', p.spawnError)
-        lookAgain()
-        if (tampered.length || watch.envProblem) return tamperResult('codex', watch, tampered, g.stats.denied)
+        const failure = watch.finish(g.stats.denied)
+        if (failure) return failure
         if (bypassed) return { ok: false, summary: "codex was stopped: its tool calls did not reach the runner's gate (its hooks did not run), so nothing it does could be supervised", needsHuman: false }
         if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return stopped
