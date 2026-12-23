@@ -467,6 +467,8 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     draft,
     drafts,
     loaded,
+    // A labelled draft from a split should still get its next question or card after a button answer.
+    advanced: button && !!draft?.title,
     catalog,
     workflows: await intakeWorkflows(db),
     projects: projectsList,
@@ -478,8 +480,10 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     dirty,
     asked: false,
     cards: [],
-    // M3: this turn's own message is the join button's label (an earlier press does not carry over).
-    meTooJoin: meToo.join && isMeTooJoin(text),
+    // A button belongs to the draft and match shown before this turn, even if a tool changes focus.
+    meTooJoin: meToo.join && isMeTooJoin(text) && draft?.triage?.similar?.requestId
+      ? { intakeId: draft.id, requestId: draft.triage.similar.requestId }
+      : null,
   }
   return { turn, status: draft ? await intakeStatus(db, me, draft, catalog) : null }
 }

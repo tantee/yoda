@@ -270,9 +270,9 @@ development, testing, close), and each step holds tasks for people and AI.
   cannot approve as owner); the AI proposes assignees by role and current load.
 - **Autonomy**: *Propose* (the AI proposes who should do each task and a PM confirms) or *Auto-assign* (the
   proposed person is assigned straight away).
-- **AI intake** (*Allow AI to complete intake*, auto-assign projects only, on unless a PM turns it off): when a
-  requester confirms a complete, clear summary in the chat, the AI accepts the request itself and the PM is told,
-  not asked. Urgent or unclear requests still go to the PM; in *Propose* projects the PM always confirms intake.
+- **AI intake** (*Allow AI to complete intake*) lets the AI accept eligible requests and notify the PM in
+  *Auto-assign* projects. When triage is on, the PM must also enable **Confirmed requests may start at once**
+  under **Triage rules and labels**. Otherwise ordinary requests wait in the inbox.
 
 ![The AI intake setting under the autonomy setting](../images/staff-project-ai-intake.webp)
 - **Knowledge** holds the project's facts, decisions and documents, shared by people and AI. Facts the AI saves
@@ -1447,7 +1447,8 @@ the request's history. **No, mine is different** files theirs as usual.
 **What may start without triage (1.116.4).** **Members & settings** → **Triage rules and labels** has two switches that
 every member can see and the PM can change. **Confirmed requests may start at once** is off by default; on, a PM's or
 admin's own confirmed request becomes a work item straight away, and so do the requests the AI may take on itself in an
-auto-assign project. **Incidents start at once** is on by default.
+auto-assign project. **Incidents start at once** is on by default and alerts the PMs. Turn it off to hold incidents
+for triage even if the first switch is on.
 
 **When the AI may skip triage.** In an auto-assign project with that first switch on, the AI takes some requests on itself. A request still
 waits in the inbox when it may be a duplicate, when its category is one the PM chose under **Categories I always
@@ -1821,9 +1822,9 @@ its own questions and its own summary card, and you confirm or edit each card on
 
 Then it shows a **request summary**: title, type, project, a short description, your answers quoted word for
 word, urgency and files. Press **ยืนยันส่ง** (*Confirm and send*) to create it, or **แก้ไข** (*Edit*) to change
-something; nothing is created before you confirm. In a project with request triage on, every confirmed
-request, the PM's too, waits in the project's **Requests** tab until it is triaged (see *The request inbox* above);
-with triage off, a staff member's becomes a work item straight away, and a requester's goes to the team or, in an auto-assign project where the AI may complete intake,
+something. Nothing is created before you confirm. With triage on, ordinary requests including the PM's wait in
+the project's **Requests** tab by default. See *The request inbox* above for exceptions.
+With triage off, a staff member's becomes a work item straight away, and a requester's goes to the team or, in an auto-assign project where the AI may complete intake,
 starts past the intake step. The secretary never sets priority or assigns anyone itself:
 the urgency in the summary is the one you confirmed.
 

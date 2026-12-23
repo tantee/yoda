@@ -3804,8 +3804,8 @@ export const telegramUpdatesSeen = pgTable(
 
 /**
  * The secretary's intake of one new request in a person's own conversation (web, LINE and Telegram share it):
- * what is known so far, the questions asked, and the summary waiting for the person's confirmation. At most one
- * open (collecting / summarised) intake per conversation.
+ * what is known so far, the questions asked, and the summary waiting for the person's confirmation. Several may
+ * be open in a conversation, with at most one collecting answers.
  */
 export const intakeSessions = pgTable(
   'intake_sessions',

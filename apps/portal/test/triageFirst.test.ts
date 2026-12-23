@@ -2,14 +2,16 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { BUILTIN_REQUEST_TYPES } from '@yoda/shared'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { computed, defineComponent, h, onMounted, reactive, ref, watch } from 'vue'
+import { computed, defineComponent, h, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import TriageSettings from '../app/components/triage/TriageSettings.vue'
 import WorkItemCreateDialog from '../app/components/WorkItemCreateDialog.vue'
+import ChatActionCard from '../app/components/chat/ActionCard.vue'
+import MessageList from '../app/components/chat/MessageList.vue'
 import { errorKey } from '../app/utils/errors'
-import { useI18n } from './support/imports'
+import { useDateFormat, useI18n, useMe } from './support/imports'
 
 /** 1.116.4: a PM's new item is a request unless they switch on "start work now"; the settings show what skips triage. */
 const PROJECT = '00000000-0000-4000-8000-0000000000aa'
@@ -68,5 +70,47 @@ describe('what may start without triage', () => {
     await flushPromises()
     expect(at(w, 'triage-auto-accept').attributes('disabled')).toBeDefined()
     expect(at(w, 'triage-incidents').attributes('disabled')).toBeDefined()
+  })
+})
+
+describe('split requests in the chat', () => {
+  it('shows the question above the buttons and keeps it actionable after the other request is sent', async () => {
+    for (const [k, v] of Object.entries({ ref, computed, watch, nextTick, onMounted, onBeforeUnmount, useI18n, useMe })) vi.stubGlobal(k, v)
+    vi.stubGlobal('useDateFormat', () => ({ ...useDateFormat(), time: String }))
+    const summary = { title: 'AI ช่วยสร้าง template', typeLabel: { th: 'ความสามารถใหม่', en: 'Feature' }, fields: [], attachments: [], missing: [] }
+    const question = { type: 'intake_question', intakeId: 'flow', field: 'urgency', question: 'เร่งแค่ไหนครับ', about: 'ย้ายและคุมเวอร์ชัน', choices: ['ปกติ', 'สูง'] }
+    const date = '2026-12-23T10:00:00Z'
+    const message = { id: 'reply', authorKind: 'ai', text: 'แยกเป็นสองเรื่องแล้ว', createdAt: date, attachments: [], actions: [
+      { type: 'intake_summary', intakeId: 'ai', version: 2, summary }, question,
+    ] }
+    const flow = { id: 'flow', state: 'collecting' }
+    const ai = { id: 'ai', state: 'summarised', version: 2 }
+    const w = mount(MessageList, {
+      props: { conversationId: 'chat', kind: 'personal', messages: [message], intakes: [flow, ai], proposals: {}, decidable: [], hasMore: false, typing: false } as never,
+      global: {
+        plugins: [createVuetify({ components, directives })],
+        components: { ChatActionCard },
+        stubs: {
+          MarkdownView: true, ChatThinkingPanel: true, AttachmentList: true, StatusChip: true, PriorityMark: true,
+          AgentChatTask: true, TimesheetLoggedCard: true, MeetingsProposalCard: true, MeetingsAnswerCard: true,
+          MeetingsPersonalCard: true, InfraServerTargetsCard: true, InfraServerFactsCard: true, InfraServerPlanCard: true,
+          InfraServerRunCard: true, XpDeliveredCard: true, XpAnswerCard: true, ErrorState: true, ProposalPreview: true,
+          XpSendCardPreview: true, XpQuestionCardPreview: true, GuardNote: true, ProposalDecide: true,
+        },
+      },
+    })
+    expect(w.get('[data-testid="intake-title"]').text()).toBe(summary.title)
+    expect(w.get('[data-testid="intake-question-about"]').text()).toContain(question.about)
+    const q = w.get('[data-testid="intake-question"]')
+    expect(q.text()).toBe(question.question)
+    expect(q.element.nextElementSibling).toBe(w.get('[data-testid="intake-choices"]').element)
+    await w.get('[data-testid="intake-confirm"]').trigger('click')
+    expect(w.emitted('confirmIntake')).toEqual([['ai', 2]])
+    const sent = { ...message, id: 'receipt', authorKind: 'system', text: '[[intake.sent]]', actions: [] }
+    await w.setProps({ messages: [message, sent], intakes: [{ ...ai, state: 'confirmed' }, flow] } as never)
+    expect(w.find('[data-testid="intake-confirm"]').exists()).toBe(false)
+    await w.get('[data-testid="intake-choice"]').trigger('click')
+    expect(w.emitted('answer')).toEqual([['ปกติ']])
+    w.unmount()
   })
 })

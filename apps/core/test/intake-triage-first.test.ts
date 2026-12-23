@@ -1,10 +1,10 @@
 import type { Conversation, IntakeView, Message } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { and, eq, ne } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { intakeSessions, messages, requests, workItems } from '../src/db/schema.js'
+import { intakeSessions, notifications, requests, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -115,15 +115,23 @@ describe('a confirmed request waits in the inbox', () => {
 
   it('an incident starts at once by default (D7); with the setting off it waits too', async () => {
     const p = await project()
-    const report = async () => {
-      const c = await personal(nurse)
-      play({ toolCalls: [update(p, INCIDENT, 'incident')] }, { toolCalls: [summary('ระบบล่ม', { workflow: 'incident' })] }, { text: 'ตรวจนะครับ' })
-      await say(nurse, c.id, 'ระบบห้องฉุกเฉินล่ม')
-      return (await confirm(nurse, c.id, (await intakes(nurse, c.id))[0]!)).outcome.kind
+    const report = async (who: Who) => {
+      const c = await personal(who)
+      const title = who === pm ? 'ห้องฉุกเฉินใช้งานไม่ได้' : 'ระบบล่ม'
+      play({ toolCalls: [update(p, INCIDENT, 'incident')] }, { toolCalls: [summary(title, { workflow: 'incident' })] }, { text: 'ตรวจนะครับ' })
+      await say(who, c.id, 'ระบบห้องฉุกเฉินล่ม')
+      return (await confirm(who, c.id, (await intakes(who, c.id))[0]!)).outcome.kind
     }
-    expect(await report()).toBe('work_item')
+    expect(await report(nurse)).toBe('work_item')
+    const db = await testDb()
+    const [item] = await db.select().from(workItems)
+    expect(await db.select().from(notifications).where(eq(notifications.dedupeKey, `fast-track:${item!.id}`))).toMatchObject([{ personId: pm.id }])
     expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { incidentsAtOnce: false } })).statusCode).toBe(200)
-    expect(await report()).toBe('request')
+    expect(await report(nurse)).toBe('request')
+    // The separate incident switch still governs when ordinary PM requests may start at once.
+    expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { autoAccept: true } })).statusCode).toBe(200)
+    expect(await report(pm)).toBe('request')
+    expect(await db.select().from(workItems)).toHaveLength(1)
   })
 })
 
@@ -182,6 +190,35 @@ describe('several requests in one conversation', () => {
     expect(actions[1]).toMatchObject({ field: 'why', about: 'เรื่องที่สอง', question: expect.stringContaining('ปัญหาที่ต้องการแก้') })
   })
 
+  it('a missing answer on the first draft does not hide a complete second one, and the button finishes the first', async () => {
+    const p = await project()
+    const c = await personal(pm)
+    const problem = 'ต้องคัดลอกขึ้นระบบจริงด้วยมือและไม่มีประวัติรุ่น'
+    play(
+      { toolCalls: [{ name: 'split_intake', input: { projectId: p, requests: [
+        { title: 'ย้ายและคุมเวอร์ชัน', type: 'feature', answers: { ...FLOW, problem } },
+        { title: 'AI ช่วยสร้าง template', type: 'feature', answers: FEATURE },
+      ] } }] },
+      { text: 'แยกแล้วครับ' },
+    )
+    await say(pm, c.id, `${problem} ส่วน AI ช่วยสร้าง template แยกอีกเรื่อง`)
+    const actions = (await last(pm, c.id)).actions
+    expect(actions).toHaveLength(2)
+    const question = actions.find(a => a.type === 'intake_question')!
+    expect(question).toMatchObject({ field: 'urgency', about: 'ย้ายและคุมเวอร์ชัน', question: expect.stringContaining('ความเร่งด่วน') })
+    const ready = actions.find(a => a.type === 'intake_summary')!
+    expect(ready.summary.title).toBe('AI ช่วยสร้าง template')
+    expect((await confirm(pm, c.id, ready)).outcome.kind).toBe('request')
+    // The model tries to ask again instead of making the remaining summary.
+    play({ toolCalls: [{ name: 'ask_intake_question', input: { field: 'urgency' } }] }, { text: 'รับทราบครับ' })
+    await say(pm, c.id, 'ปกติ')
+    expect(toolOutputs()).toContain('already known')
+    expect((await last(pm, c.id)).actions).toMatchObject([{
+      type: 'intake_summary', intakeId: question.intakeId,
+      summary: { title: 'ย้ายและคุมเวอร์ชัน', urgency: 'normal', fields: expect.arrayContaining([expect.objectContaining({ key: 'why', value: problem })]) },
+    }])
+  })
+
   it('nothing missing in either: two cards at once, and editing one leaves the other to confirm', async () => {
     const p = await project()
     const c = await personal(pm)
@@ -230,6 +267,19 @@ describe('several requests in one conversation', () => {
 })
 
 describe('questions', () => {
+  it('removes a question answered later in the same reply and lets the next missing field have the buttons', async () => {
+    const c = await personal(dev)
+    play({ toolCalls: [
+      update(null, FLOW),
+      { name: 'ask_intake_question', input: { field: 'why' } },
+      { name: 'intake_update', input: { answers: { why: 'ต้องคัดลอกด้วยมือ' } } },
+      { name: 'ask_intake_question', input: { field: 'urgency', question: 'เร่งแค่ไหนครับ' } },
+    ] }, { text: 'ครับ' })
+    await say(dev, c.id, 'ต้องคัดลอกด้วยมือ ขอระบบคุมเวอร์ชัน')
+    expect((await last(dev, c.id)).actions).toMatchObject([{ type: 'intake_question', field: 'urgency', question: 'เร่งแค่ไหนครับ' }])
+    expect((await intakes(dev, c.id))[0]!.questionsAsked).toBe(1)
+  })
+
   it('the question text is on the card and in the next turn\'s prompt; with none open the assistant is told so', async () => {
     const p = await project()
     const c = await personal(dev)
@@ -266,11 +316,15 @@ describe('questions', () => {
 
   it('changing the type hands back the answers it has no field for, so they are not asked again', async () => {
     const c = await personal(dev)
-    play({ toolCalls: [update(null, { problem: 'คัดลอกด้วยมือ', urgency: 'ปกติ' }, 'bug')] }, { text: 'ครับ' })
+    play({ toolCalls: [update(null, { problem: 'คัดลอกด้วยมือ', since: 'เมื่อวาน', urgency: 'ปกติ' }, 'bug')] }, { text: 'ครับ' })
     await say(dev, c.id, 'คัดลอก template ด้วยมือ')
-    play({ toolCalls: [{ name: 'intake_update', input: { type: 'feature' } }] }, { text: 'ครับ' })
+    play({ toolCalls: [{ name: 'intake_update', input: { type: 'feature' } }, { name: 'ask_intake_question', input: { field: 'why' } }] }, { text: 'ครับ' })
     await say(dev, c.id, 'เป็นความสามารถใหม่')
     expect(toolOutputs()).toContain('answersOfTheOldType')
-    expect(toolOutputs()).toContain('คัดลอกด้วยมือ')
+    expect(toolOutputs()).toContain('เมื่อวาน')
+    expect(toolOutputs()).toContain('already known')
+    const [s] = await (await testDb()).select().from(intakeSessions)
+    expect(s!.fields).toMatchObject({ why: { value: 'คัดลอกด้วยมือ' }, urgency: { value: 'normal' } })
+    expect((await last(dev, c.id)).actions).toEqual([])
   })
 })

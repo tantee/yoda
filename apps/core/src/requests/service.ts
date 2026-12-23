@@ -66,14 +66,11 @@ export const UNDECIDED = [...OPEN_REQUEST_STATES, 'deferred', 'parked'] as reado
 
 export const requestLabel = (n: number) => `R-${n}`
 
-/** Whether requests to `projectId` wait in an inbox (D1: on unless the PM turned it off; no project: always). */
 /** Whether the project triages requests (D1: on unless a PM turned it off); no project: the shared space's setting. */
 export async function triageOn(db: Conn, projectId: string | null): Promise<boolean> {
   const pid = await inboxProject(db, projectId)
   // No shared space (only a database that was never started): no inbox can hold it, so the paths without triage apply.
-  if (!pid) return false
-  const [row] = await db.select({ triage: projects.triage }).from(projects).where(eq(projects.id, pid))
-  return ProjectTriage.parse(row?.triage ?? {}).enabled
+  return pid ? (await triageSettings(db, pid)).enabled : false
 }
 
 /** The project's triage settings, the defaults filled in. */
@@ -87,8 +84,8 @@ export async function triageSettings(db: Conn, projectId: string): Promise<Proje
  * the project's own setting lets its PMs (and admins) do so (1.116.4; before, a PM's always did, without a word).
  */
 export async function startsAtOnce(db: Conn, me: Me, projectId: string): Promise<boolean> {
-  if (!(await triageOn(db, projectId))) return true
-  return (await triageSettings(db, projectId)).autoAccept && (await isPmOrAdmin(db, me, projectId))
+  const settings = await triageSettings(db, projectId)
+  return !settings.enabled || (settings.autoAccept && (await isPmOrAdmin(db, me, projectId)))
 }
 
 export type Access = { see: boolean; triage: boolean; decide: boolean }

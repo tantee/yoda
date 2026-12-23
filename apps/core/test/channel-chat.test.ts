@@ -639,6 +639,19 @@ describe('chat from LINE / Telegram: intake buttons', () => {
     expect(new Set(last.quickReplies!.map((q) => q.data)).size).toBe(4)
   })
 
+  it('Telegram keeps the confirm and edit buttons even for the last of six requests', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    const requests = Array.from({ length: 6 }, (_, i) => ({
+      title: `ขอสิทธิ์ระบบ ${i + 1}`, type: 'access', answers: { system: `ระบบ ${i + 1}`, who: 'ตัวฉันเอง', level: 'ดูอย่างเดียว', reason: 'ดูผล', urgency: 'ปกติ' },
+    }))
+    play({ toolCalls: [{ name: 'split_intake', input: { requests } }] }, { text: 'แยกเป็นหกคำขอครับ' })
+    await tgWebhook(tgMsg({ text: 'ขอสิทธิ์แยกกันหกระบบ' }))
+    await settle()
+    const buttons = tg.buttons.at(-1)!
+    expect(buttons.map(b => b.text)).toEqual(requests.flatMap((_, i) => [`ยืนยันส่ง ${i + 1}`, `แก้ไข ${i + 1}`]))
+    expect(new Set(buttons.map(b => b.data)).size).toBe(12)
+  })
+
   it('Telegram: answer buttons are inline keyboard callbacks; pressing one answers like typing it', async () => {
     await link(nurse, 'telegram', String(TG_CHAT))
     play(...askWho)

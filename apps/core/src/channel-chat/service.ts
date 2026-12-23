@@ -21,6 +21,7 @@ import { RateLimiter } from '../settings/rate-limit.js'
 import { undoChatMessage } from '../timesheet/service.js'
 import { runWork } from '../work/context.js'
 import {
+  LINE_MAX_BUTTONS,
   lineContent,
   lineLoading,
   lineReply,
@@ -808,6 +809,9 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
     if (line) parts.push(cardText(line))
   }
   if (files) parts.push(`ไฟล์แนบอยู่ในแชตบนเว็บ / Attached files are in the web chat:\n${portal}/chat`)
+  if (channel === 'line' && summaries && quick.length > LINE_MAX_BUTTONS) {
+    parts.push(th ? `ดูคำถามและยืนยันคำขอทั้งหมดได้ที่ ${portal}/chat` : `See the question and confirm all requests at ${portal}/chat`)
+  }
   const body = parts.join('\n\n') || '…'
   return { texts: splitText(body, maxText(channel)), quickReplies: quick.length ? quick : undefined }
 }

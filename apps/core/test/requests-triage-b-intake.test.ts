@@ -230,6 +230,44 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     expect((await intake(nurse, c.id))!.state).toBe('collecting')
   })
 
+  async function splitWithMatch() {
+    const { p, requestId } = await withOpenRequest()
+    const c = await personal(nurse)
+    play({ toolCalls: [{ name: 'split_intake', input: { projectId: p, requests: [
+      { type: 'bug', title: 'พิมพ์ใบสั่งยาไม่ได้', answers: ANSWERS },
+      { type: 'bug', title: 'นัดหมายไม่ได้', answers: { problem: 'บันทึกนัดไม่ได้' } },
+    ] } }] }, summary(), { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' })
+    await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้กับบันทึกนัดไม่ได้ แยกกันนะ')
+    expect((await thread(nurse, c.id)).at(-1)!.actions).toMatchObject([{ type: 'choice', purpose: 'me_too' }])
+    return { p, c, requestId }
+  }
+
+  it('joining a match on one draft continues the next in the same reply', async () => {
+    const { c, requestId } = await splitWithMatch()
+    play({ toolCalls: [{ name: 'join_request', input: {} }] }, { text: 'ร่วมคำขอแล้วครับ' })
+    await say(nurse, c.id, ME_TOO_JOIN.th)
+    const joined = await (await testDb()).select().from(requestRequesters).where(eq(requestRequesters.role, 'me_too'))
+    expect(joined).toMatchObject([{ requestId, personId: nurse.id }])
+    expect((await thread(nurse, c.id)).at(-1)!.actions).toMatchObject([
+      { type: 'link' }, { type: 'intake_question', field: 'where', question: expect.any(String) },
+    ])
+  })
+
+  it('changing focus cannot apply a join button to a different draft', async () => {
+    const { c } = await splitWithMatch()
+    const db = await testDb()
+    const [second] = await db.select().from(intakeSessions).where(eq(intakeSessions.state, 'waiting'))
+    play(
+      { toolCalls: [{ name: 'focus_intake', input: { intakeId: second!.id } }] },
+      summary(), // The model proposes the same match for another draft after the person already pressed join.
+      { toolCalls: [{ name: 'join_request', input: {} }] },
+      { text: 'ตรวจอีกครั้งครับ' },
+    )
+    await say(nurse, c.id, ME_TOO_JOIN.th)
+    expect(await db.select().from(requestRequesters).where(eq(requestRequesters.role, 'me_too'))).toHaveLength(0)
+    expect(JSON.stringify(model.doStreamCalls.at(-1)!.prompt)).toContain('has not pressed the join button for this request')
+  })
+
   it('NEW-L1: the offered request stays the one joined, even when a later summary would find another', async () => {
     const { p, requestId: offeredId } = await withOpenRequest()
     const c = await personal(nurse)
