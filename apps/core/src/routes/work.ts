@@ -29,6 +29,7 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { workItems } from '../db/schema.js'
 import { projectsOfUnit, todoOfProjects } from '../projects/owner-unit.js'
+import { requireActiveProject } from '../projects/access.js'
 import { HttpError, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { requireDirectStart } from '../requests/service.js'
 import { getDiscussion } from '../discussions/queries.js'
@@ -106,6 +107,7 @@ export function workRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const body = WorkflowSuggestRequest.parse(request.body ?? {})
     if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    await requireActiveProject(db(), id)
     const pw = await projectWorkflows(db(), id)
     const s = await suggestWorkflow({ db: db(), ai: app.deps.ai }, pw, { title: body.title, description: body.description })
     const suggestionId = await recordChoice(db(), {

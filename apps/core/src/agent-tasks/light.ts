@@ -7,7 +7,7 @@ import { z } from 'zod'
 import type { AppDeps } from '../app.js'
 import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
 import { HttpError } from '../auth/plugin.js'
-import { agentTasks } from '../db/schema.js'
+import { agentTasks, projects } from '../db/schema.js'
 import { artifactOwner, storeArtifact } from './artifacts.js'
 import { SYSTEM_ME } from '../knowledge/context-pack.js'
 import { SHARED_FROM_NOTE, searchKnowledge } from '../knowledge/search.js'
@@ -71,7 +71,12 @@ export async function runLightAgentTask(
   const started = await runWork(deps, { id: null, kind: 'ai' }, async (ctx) => {
     const row = await lockAgentTask(ctx.tx, id).catch(() => null)
     if (!row || row.route !== 'gateway' || (row.state !== 'queued' && row.state !== 'running')) return null
-    if (row.state === 'queued') await ctx.tx.update(agentTasks).set({ state: 'running', updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
+    if (row.state === 'queued') {
+      // An archived project takes no new AI work; a task already running may still finish its turn.
+      const [p] = await ctx.tx.select({ status: projects.status }).from(projects).where(eq(projects.id, row.projectId))
+      if (!p || p.status !== 'active') return null
+      await ctx.tx.update(agentTasks).set({ state: 'running', updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
+    }
     return row
   })
   if (!started) return

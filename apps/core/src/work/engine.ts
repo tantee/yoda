@@ -67,7 +67,7 @@ import { usableLabelIds } from '../requests/labels.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import { confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
-import { lockProject } from '../projects/access.js'
+import { lockProject, requireActiveProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
 import { holdingRule, skipFacts, skipRuleText, type SkipFacts } from '../workflow/skip.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
@@ -268,6 +268,7 @@ export async function createWorkItem(
   // Waits for any in-flight member removal, so the new item's tasks never go to a departing member.
   await lockProject(tx, projectId, 'share')
   if (opts.system ? !input.ownerId : !me.isAdmin && !(await memberRoles(tx, projectId, me.id))) throw notFound()
+  await requireActiveProject(tx, projectId)
   const ownerId = input.ownerId ?? me.id
   if (!(await memberRoles(tx, projectId, ownerId))) throw notMember()
   // Any person may be the requester (staff or not); they need not be a project member.
@@ -888,6 +889,7 @@ export async function applyStepAdvance(ctx: WorkCtx, item: WorkItemRow, status: 
 export async function advanceWorkItem(ctx: WorkCtx, me: Me, workItemId: string): Promise<void> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
+  await requireActiveProject(tx, item.projectId)
   if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   const status = await stepAdvanceReady(tx, item, item.currentStepKey, undefined)
   if (!status) throw invalidState()
@@ -907,6 +909,7 @@ export async function advanceWorkItem(ctx: WorkCtx, me: Me, workItemId: string):
 export async function reopenWorkItem(ctx: WorkCtx, me: Me, workItemId: string, stepKey: string): Promise<void> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
+  await requireActiveProject(tx, item.projectId)
   if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (item.state !== 'active') throw invalidState()
   const def = await definitionOf(tx, item)
@@ -1081,6 +1084,7 @@ async function sendBackFromPhase(ctx: WorkCtx, me: Me, parentId: string, childId
 async function sendBackLocked(ctx: WorkCtx, me: Me, item: WorkItemRow, input: { toStep: string; reason: string; redoBetween: boolean }, authorized: boolean): Promise<void> {
   const { tx } = ctx
   const workItemId = item.id
+  await requireActiveProject(tx, item.projectId)
   if (item.state !== 'active' || !item.currentStepKey) throw invalidState()
   const def = await definitionOf(tx, item)
   const current = def.steps.findIndex((s) => s.key === item.currentStepKey)
@@ -1192,6 +1196,7 @@ async function sendBackLocked(ctx: WorkCtx, me: Me, item: WorkItemRow, input: { 
 
 export async function startTask(ctx: WorkCtx, me: Me, taskId: string): Promise<void> {
   const { task } = await lockTask(ctx.tx, taskId)
+  await requireActiveProject(ctx.tx, task.projectId)
   await requireCanActOn(ctx.tx, me, task)
   if (task.state !== 'open') throw invalidState()
   await ctx.tx.update(tasks).set({ state: 'in_progress', updatedAt: sql`now()` }).where(eq(tasks.id, taskId))
@@ -1579,6 +1584,7 @@ export async function recordAcceptedKnowledge(ctx: WorkCtx, item: WorkItemRow, t
 export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
+  await requireActiveProject(tx, task.projectId)
   if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (!isActive(task.state)) throw invalidState()
   // A REQUESTER task may also go (back) to the work item's requester, who is usually not a member.
@@ -1612,6 +1618,7 @@ export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId:
 export async function confirmTask(ctx: WorkCtx, me: Me, taskId: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
+  await requireActiveProject(tx, task.projectId)
   if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (task.state !== 'proposed' || !task.proposedAssigneeId) throw invalidState()
   const assigneeId = task.proposedAssigneeId
@@ -1711,6 +1718,7 @@ export async function unassignMemberTasks(
 export async function cancelWorkItem(ctx: WorkCtx, me: Me, workItemId: string): Promise<void> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
+  await requireActiveProject(tx, item.projectId)
   // A phase item is cancelled as a phase of its work item (a planner, with a reason, recorded there): phases.ts.
   if (item.parentId) throw invalidState('phase_item')
   const ownerStillMember = item.ownerId === me.id && (await memberRoles(tx, item.projectId, me.id)) !== null
@@ -1754,6 +1762,7 @@ export async function patchWorkItem(ctx: WorkCtx, me: Me, workItemId: string, pa
   const { tx } = ctx
   if (patch.targetDate === undefined && patch.streamId === undefined && patch.featureFlag === undefined && patch.breaking === undefined) throw emptyPatch()
   const item = await lockItem(tx, workItemId)
+  await requireActiveProject(tx, item.projectId)
   const roles = await memberRoles(tx, item.projectId, me.id)
   const ownerStillMember = item.ownerId === me.id && roles !== null
   const pmOrLead = await isPmOrLead(tx, me, item)
@@ -1906,6 +1915,7 @@ export async function testsFailingEvent(tx: Tx, taskId: string): Promise<{ paylo
 export async function overrideFailingTests(ctx: WorkCtx, me: Me, taskId: string, reason: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
+  await requireActiveProject(tx, task.projectId)
   const roles = await memberRoles(tx, task.projectId, me.id)
   if (!me.isAdmin && !roles?.includes('PM') && !roles?.includes('DEV')) throw forbidden()
   if (item.state !== 'active' || !awaitingAi(task) || task.supersededAt || task.stepKey !== item.currentStepKey) throw invalidState()
@@ -1987,6 +1997,7 @@ export async function failAiTask(ctx: WorkCtx, taskId: string, reason: string): 
 export async function retryAiTask(ctx: WorkCtx, me: Me, taskId: string): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
+  await requireActiveProject(tx, task.projectId)
   if (!(await isPmOrLead(tx, me, item))) throw forbidden()
   if (item.state !== 'active' || !awaitingAi(task)) throw invalidState()
   const def = await definitionOf(tx, item)

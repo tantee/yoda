@@ -107,8 +107,9 @@ export type AgentTaskSpec = {
  */
 export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promise<string> {
   const { tx } = ctx
-  const [project] = await tx.select({ noAi: projects.noAi, agentExec: projects.agentExec }).from(projects).where(eq(projects.id, spec.projectId))
+  const [project] = await tx.select({ noAi: projects.noAi, agentExec: projects.agentExec, status: projects.status }).from(projects).where(eq(projects.id, spec.projectId))
   if (!project) throw notFound()
+  if (project.status !== 'active') throw invalidState('project_archived')
   if (project.noAi) throw invalidState('no_ai')
   const p = spec.preset
   // Repo write (§6.1): a person's task only, on one repo the project lets agent tasks write; the secretary, workflow
@@ -296,9 +297,10 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
     const [ref] = await tx.select({ projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, workItemId))
     if (!ref || !(await canSeeProject(tx, me, ref.projectId))) throw notFound()
     await lockProject(tx, ref.projectId, 'share')
-    const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, ref.projectId))
+    const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, ref.projectId))
     if (!project) throw notFound()
     if (project.noAi) throw invalidState('no_ai')
+    if (project.status !== 'active') throw invalidState('project_archived')
     const [item] = await tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, workItemId))
     if (item?.state !== 'active') throw invalidState('work_item_not_active')
     if (body.taskId) {
@@ -885,8 +887,9 @@ export async function confirmAgentTask(deps: WorkDeps, me: Me, id: string, input
     const row = await lockForPerson(ctx.tx, me, id)
     await requireDecider(ctx.tx, me, row)
     if (row.state !== 'proposed') throw invalidState('not_proposed')
-    const [project] = await ctx.tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, row.projectId))
+    const [project] = await ctx.tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, row.projectId))
     if (!project || project.noAi) throw invalidState('no_ai')
+    if (project.status !== 'active') throw invalidState('project_archived')
     if (row.workItemId) {
       const [item] = await ctx.tx.select({ state: workItems.state }).from(workItems).where(eq(workItems.id, row.workItemId))
       if (item?.state !== 'active') throw invalidState('work_item_not_active')

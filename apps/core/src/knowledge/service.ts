@@ -277,6 +277,9 @@ async function assertWritable(tx: Tx, me: Me | null, projectId: string | null): 
     return
   }
   if (!(await canSeeProject(tx, me, projectId))) throw notFound()
+  // People make no new or changed knowledge in an archived project (an AI run already under way may still record its draft).
+  const [p] = await tx.select({ status: projects.status }).from(projects).where(eq(projects.id, projectId))
+  if (p?.status === 'archived') throw invalidState('project_archived')
 }
 
 async function recordKnowledgeEvent(

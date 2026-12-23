@@ -56,7 +56,7 @@ async function load() {
 onMounted(async () => {
   load()
   const [p, r] = await Promise.all([api<Project[]>('/projects').catch(() => []), api<Runner[]>('/runners', { query: { all: '1' } }).catch(() => [])])
-  projects.value = p
+  projects.value = p.filter((x) => x.status === 'active')
   runners.value = r
 })
 

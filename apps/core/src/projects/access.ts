@@ -1,8 +1,8 @@
 import { and, eq, sql } from 'drizzle-orm'
 import type { Me } from '@yoda/shared'
-import { notFound } from '../auth/plugin.js'
+import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { projectMembers } from '../db/schema.js'
+import { projectMembers, projects } from '../db/schema.js'
 
 /** Admins, or members holding the `PM` role on the project. */
 export async function canManageProject(db: Db | Tx, me: Me, projectId: string): Promise<boolean> {
@@ -12,6 +12,13 @@ export async function canManageProject(db: Db | Tx, me: Me, projectId: string): 
     .from(projectMembers)
     .where(and(eq(projectMembers.projectId, projectId), eq(projectMembers.personId, me.id)))
   return row?.roles.includes('PM') ?? false
+}
+
+/** 404 when the project does not exist, 409 `project_archived` when it is archived. */
+export async function requireActiveProject(db: Db | Tx, projectId: string): Promise<void> {
+  const [row] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, projectId))
+  if (!row) throw notFound()
+  if (row.status !== 'active') throw invalidState('project_archived')
 }
 
 /**

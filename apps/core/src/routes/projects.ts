@@ -57,6 +57,7 @@ const toProject = (row: ProjectRow): Project =>
     description: row.description,
     kind: row.kind,
     status: row.status,
+    archivedAt: row.archivedAt ? row.archivedAt.toISOString() : null,
     noAi: row.noAi,
     autonomy: row.autonomy,
     aiBudgetUsd: row.aiBudgetUsd === null ? null : Number(row.aiBudgetUsd),
@@ -167,6 +168,7 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
 
 const ProjectParams = z.object({ id: z.string().uuid() })
 const MemberParams = z.object({ id: z.string().uuid(), personId: z.string().uuid() })
+const ProjectArchiveBody = z.object({ reason: z.string().trim().max(2000).optional() }).default({})
 
 /** True if `personId` is a PM and no other PM exists while other members remain. */
 async function isLastPm(tx: Tx, projectId: string, personId: string): Promise<boolean> {
@@ -263,6 +265,8 @@ export function projectRoutes(app: FastifyInstance): void {
       await lockProject(tx, id)
       // Re-check under the lock: the caller may have been demoted or removed meanwhile.
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
+      const [locked] = await tx.select({ status: projects.status }).from(projects).where(eq(projects.id, id))
+      if (locked?.status === 'archived') throw invalidState('project_archived')
       const [person] = await tx
         .select({
           isAdmin: people.isAdmin,
@@ -321,6 +325,8 @@ export function projectRoutes(app: FastifyInstance): void {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, me, id))) throw forbidden()
+      const [locked] = await tx.select({ status: projects.status }).from(projects).where(eq(projects.id, id))
+      if (locked?.status === 'archived') throw invalidState('project_archived')
       const [current] = await tx
         .select({ roles: projectMembers.roles })
         .from(projectMembers)
@@ -348,6 +354,52 @@ export function projectRoutes(app: FastifyInstance): void {
     return reply.status(204).send()
   })
 
+  app.post('/projects/:id/archive', async (request) => {
+    requireStaff(request)
+    const { id } = ProjectParams.parse(request.params)
+    const body = ProjectArchiveBody.parse(request.body ?? {})
+    await requireManage(request, id)
+    return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
+      const { tx } = ctx
+      await lockProject(tx, id)
+      if (!(await canManageProject(tx, request.me, id))) throw forbidden()
+      const [row] = await tx.select({ kind: projects.kind, status: projects.status }).from(projects).where(eq(projects.id, id))
+      if (!row) throw notFound()
+      if (row.kind === 'shared') throw invalidState('shared_space_not_archivable')
+      // Repeated calls are a no-op: no new event, and the original archivedAt stays.
+      if (row.status !== 'archived') {
+        await tx.update(projects).set({ status: 'archived', archivedAt: new Date() }).where(eq(projects.id, id))
+        await recordEvent(ctx, { type: 'project.archived', projectId: id, workItemId: null, taskId: null, reason: body.reason || null })
+      }
+      const detail = await loadDetail(tx, id)
+      if (!detail) throw notFound()
+      return detail
+    })
+  })
+
+  app.post('/projects/:id/restore', async (request) => {
+    requireStaff(request)
+    const { id } = ProjectParams.parse(request.params)
+    const body = ProjectArchiveBody.parse(request.body ?? {})
+    await requireManage(request, id)
+    return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
+      const { tx } = ctx
+      await lockProject(tx, id)
+      if (!(await canManageProject(tx, request.me, id))) throw forbidden()
+      const [row] = await tx.select({ kind: projects.kind, status: projects.status }).from(projects).where(eq(projects.id, id))
+      if (!row) throw notFound()
+      if (row.kind === 'shared') throw invalidState('shared_space_not_archivable')
+      // Repeated calls are a no-op: no new event.
+      if (row.status === 'archived') {
+        await tx.update(projects).set({ status: 'active', archivedAt: null }).where(eq(projects.id, id))
+        await recordEvent(ctx, { type: 'project.restored', projectId: id, workItemId: null, taskId: null, reason: body.reason || null })
+      }
+      const detail = await loadDetail(tx, id)
+      if (!detail) throw notFound()
+      return detail
+    })
+  })
+
   app.patch('/projects/:id', async (request) => {
     requireStaff(request)
     const { id } = ProjectParams.parse(request.params)
@@ -367,7 +419,8 @@ export function projectRoutes(app: FastifyInstance): void {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
-      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, triage: projects.triage, ownerUnitId: projects.ownerUnitId }).from(projects).where(eq(projects.id, id))
+      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, triage: projects.triage, ownerUnitId: projects.ownerUnitId, status: projects.status }).from(projects).where(eq(projects.id, id))
+      if (before?.status === 'archived') throw invalidState('project_archived')
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
       if (patch.aiIntake !== undefined) set.aiIntake = patch.aiIntake
@@ -529,6 +582,8 @@ export function projectRoutes(app: FastifyInstance): void {
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async ({ tx }) => {
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
+      const [locked] = await tx.select({ status: projects.status }).from(projects).where(eq(projects.id, id))
+      if (locked?.status === 'archived') throw invalidState('project_archived')
       return replaceAppUrls(tx, id, body, request.me.id)
     })
   })

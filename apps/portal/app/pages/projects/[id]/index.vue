@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
-import { projectName, SHARED_SPACE_ICON } from '~/utils/projects'
+import { canArchiveProject, canRestoreProject, projectArchiveBody, projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
 const { t, locale } = useI18n()
 const { me } = useMe()
@@ -34,6 +34,47 @@ const isMember = computed(() => !!project.value?.members.some(m => m.personId ==
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
 const isPm = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id && m.roles.includes('PM')))
 const canManage = computed(() => !!me.value?.isAdmin || isPm.value)
+/** The department's shared space (งานส่วนกลาง): its PMs are its coordinators; its items can move to a project. */
+const shared = computed(() => project.value?.kind === 'shared')
+/** An archived project is read only until restored: only the archive/restore action stays available to its managers. */
+const canManageActive = computed(() => canManage.value && project.value?.status !== 'archived')
+const canArchive = computed(() => canArchiveProject(project.value, !!me.value?.isAdmin, isPm.value))
+const canRestore = computed(() => canRestoreProject(project.value, !!me.value?.isAdmin, isPm.value))
+const archiveOpen = ref(false)
+const restoreOpen = ref(false)
+const archiveReason = ref('')
+const restoreReason = ref('')
+const archiveBusy = ref(false)
+const archiveError = ref('')
+function openArchive() {
+  archiveReason.value = ''
+  archiveError.value = ''
+  archiveOpen.value = true
+}
+function openRestore() {
+  restoreReason.value = ''
+  archiveError.value = ''
+  restoreOpen.value = true
+}
+async function setArchived(archived: boolean) {
+  if (archiveBusy.value) return
+  archiveBusy.value = true
+  archiveError.value = ''
+  try {
+    const updated = await api<ProjectDetail>(`/projects/${id}/${archived ? 'archive' : 'restore'}`, {
+      method: 'POST',
+      body: projectArchiveBody(archived ? archiveReason.value : restoreReason.value),
+    })
+    project.value = updated
+    archiveOpen.value = false
+    restoreOpen.value = false
+    await Promise.all([loadBot(), loadInboxCount()])
+  } catch (e) {
+    archiveError.value = t(errorKey(e))
+  } finally {
+    archiveBusy.value = false
+  }
+}
 // 1.108.0, the owning unit: PMs and admins change it; while none is set they see a hint. 1.113.6: also while the tree
 // is empty (the picker lets admins and HR admins add a unit, and tells others who can).
 const unitOpen = ref(false)
@@ -74,8 +115,6 @@ watch(tab, async (v) => {
   if (v !== 'infra' || infraPeople.value.length || !canEditInfra.value) return
   infraPeople.value = people.value.length ? people.value : await api<Person[]>('/people').catch(() => [])
 }, { immediate: true })
-/** The department's shared space (งานส่วนกลาง): its PMs are its coordinators; its items can move to a project. */
-const shared = computed(() => project.value?.kind === 'shared')
 const activeList = computed(() => workItems.value?.filter(w => w.state === 'active') ?? [])
 /** Coordinators and admins move any item; anyone else the items they own. */
 const movable = computed(() => (canManage.value ? activeList.value : activeList.value.filter(w => w.ownerId === me.value?.id)))
@@ -216,13 +255,29 @@ useLiveEvents((e) => {
             :to="{ path: '/chat', query: { bot: id } }"
             data-testid="project-bot-chat"
           >{{ t('bot.chatWith', { name: bot.name }) }}</v-btn>
+          <v-btn
+            v-if="canArchive"
+            variant="text"
+            color="error"
+            prepend-icon="mdi-archive-outline"
+            data-testid="project-archive"
+            @click="openArchive"
+          >{{ t('projects.archive.action') }}</v-btn>
+          <v-btn
+            v-if="canRestore"
+            variant="tonal"
+            color="primary"
+            prepend-icon="mdi-archive-arrow-up-outline"
+            data-testid="project-restore"
+            @click="openRestore"
+          >{{ t('projects.restore.action') }}</v-btn>
           <v-btn v-if="canCreate" color="primary" prepend-icon="mdi-plus" data-testid="new-work-item" @click="createOpen = true">{{ t('workItems.new') }}</v-btn>
         </template>
         <template #meta>
           <v-chip v-if="shared" size="small" color="primary" variant="tonal" :prepend-icon="SHARED_SPACE_ICON" data-testid="shared-chip">{{ t('shared.chip') }}</v-chip>
           <StatusHealthChip v-if="status" :health="status.health" />
           <StatusChip v-if="project.status === 'archived'" kind="project" value="archived" />
-          <ProjectUnitChip :unit="project.ownerUnit" size="small" :editable="canManage" @edit="unitOpen = true" />
+          <ProjectUnitChip :unit="project.ownerUnit" size="small" :editable="canManageActive" @edit="unitOpen = true" />
           <span class="d-inline-flex align-center ga-1" data-testid="project-pm">
             <v-icon icon="mdi-account-tie-outline" size="16" aria-hidden="true" />
             <template v-if="shared">{{ pmNames.length ? t('shared.coordinators', { names: pmNames.join(', ') }) : t('shared.noCoordinator') }}</template>
@@ -289,7 +344,7 @@ useLiveEvents((e) => {
             :project-id="id"
             :status="status"
             :no-ai="project.noAi"
-            :can-manage="canManage"
+            :can-manage="canManageActive"
             @refresh="loadStatusSoon"
             @show-overdue="overdueRequest++; tab = 'items'"
           />
@@ -313,32 +368,32 @@ useLiveEvents((e) => {
           <MeetingsCalendarView v-if="tab === 'calendar' && !shared" scope="project" :project-id="id" />
         </v-window-item>
         <v-window-item value="streams">
-          <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManage" :me-id="me?.id ?? null" @changed="loadItems" />
+          <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManageActive" :me-id="me?.id ?? null" @changed="loadItems" />
         </v-window-item>
         <v-window-item value="releases">
-          <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManage" :release-branches="project.releaseBranches" @changed="load" />
+          <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManageActive" :release-branches="project.releaseBranches" @changed="load" />
         </v-window-item>
         <v-window-item value="overview">
-          <ProjectMembersTab :project="project" :people="people" :can-manage="canManage" @changed="load" />
+          <ProjectMembersTab :project="project" :people="people" :can-manage="canManageActive" @changed="load" />
         </v-window-item>
         <v-window-item value="repos">
-          <ProjectReposTab :project-id="id" :can-manage="canManage" :can-import="canCreate" @changed="loadStatusSoon" />
+          <ProjectReposTab :project-id="id" :can-manage="canManageActive" :can-import="canCreate" @changed="loadStatusSoon" />
         </v-window-item>
         <v-window-item value="relations">
           <XpRelationsTab v-if="tab === 'relations' && !shared" :project-id="id" :members="project.members" />
         </v-window-item>
         <v-window-item value="appUrls">
-          <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManage" />
-          <ProjectAppUrlsTab :project-id="id" :can-manage="canManage" />
+          <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManageActive" />
+          <ProjectAppUrlsTab :project-id="id" :can-manage="canManageActive" />
         </v-window-item>
         <v-window-item value="infra">
-          <InfraTab v-if="tab === 'infra'" :project-id="id" :can-edit="canEditInfra && project.status !== 'archived'" :can-manage="canManage" :people="infraPeople" />
+          <InfraTab v-if="tab === 'infra'" :project-id="id" :can-edit="canEditInfra && project.status !== 'archived'" :can-manage="canManageActive" :people="infraPeople" />
         </v-window-item>
         <v-window-item value="knowledge">
-          <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManage" @changed="loadKnowledgeTotal" />
+          <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManageActive" @changed="loadKnowledgeTotal" />
         </v-window-item>
         <v-window-item value="ai">
-          <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin" :can-tune="canManage" @changed="load" />
+          <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin && project.status !== 'archived'" :can-tune="canManageActive" @changed="load" />
           <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
         </v-window-item>
         <v-window-item value="bot">
@@ -349,7 +404,7 @@ useLiveEvents((e) => {
         </v-window-item>
         <v-window-item v-if="canManage" value="baseline">
           <!-- 1.83.0: the project's part of the agent baseline (its PM): instructions, memory, org items on or off. -->
-          <BaselineScope v-if="tab === 'baseline'" :project-id="id" :can-edit="canManage" :is-admin="!!me?.isAdmin" />
+          <BaselineScope v-if="tab === 'baseline'" :project-id="id" :can-edit="canManageActive" :is-admin="!!me?.isAdmin" />
         </v-window-item>
       </v-window>
 
@@ -367,6 +422,36 @@ useLiveEvents((e) => {
         @created="onCreated"
         @filed="onFiled"
       />
+      <AppDialog
+        v-model="archiveOpen"
+        :title="t('projects.archive.title', { name: projectName(project, locale) })"
+        :busy="archiveBusy"
+        :dirty="!!archiveReason.trim()"
+        data-testid="project-archive-dialog"
+      >
+        <v-alert v-if="archiveError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="project-archive-error">{{ archiveError }}</v-alert>
+        <p class="text-body-2 mb-3">{{ t('projects.archive.message') }}</p>
+        <v-textarea v-model="archiveReason" :label="t('projects.archive.reason')" rows="2" auto-grow data-testid="project-archive-reason" />
+        <template #actions>
+          <v-btn variant="text" :disabled="archiveBusy" @click="archiveOpen = false">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="error" variant="flat" :loading="archiveBusy" data-testid="project-archive-confirm" @click="setArchived(true)">{{ t('projects.archive.confirm') }}</v-btn>
+        </template>
+      </AppDialog>
+      <AppDialog
+        v-model="restoreOpen"
+        :title="t('projects.restore.title', { name: projectName(project, locale) })"
+        :busy="archiveBusy"
+        :dirty="!!restoreReason.trim()"
+        data-testid="project-restore-dialog"
+      >
+        <v-alert v-if="archiveError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="project-restore-error">{{ archiveError }}</v-alert>
+        <p class="text-body-2 mb-3">{{ t('projects.restore.message') }}</p>
+        <v-textarea v-model="restoreReason" :label="t('projects.restore.reason')" rows="2" auto-grow data-testid="project-restore-reason" />
+        <template #actions>
+          <v-btn variant="text" :disabled="archiveBusy" @click="restoreOpen = false">{{ t('common.cancel') }}</v-btn>
+          <v-btn color="primary" variant="flat" :loading="archiveBusy" data-testid="project-restore-confirm" @click="setArchived(false)">{{ t('projects.restore.confirm') }}</v-btn>
+        </template>
+      </AppDialog>
     </template>
   </div>
 </template>

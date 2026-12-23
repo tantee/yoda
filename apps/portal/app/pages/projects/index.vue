@@ -100,7 +100,7 @@ watch(unit, () => unitReady.value && load())
         <ProjectUnitFilter v-model="unit" :units="units" :state="unitState" />
         <v-btn v-if="me?.isAdmin" color="primary" prepend-icon="mdi-plus" data-testid="create-project" @click="dialog = true">{{ t('projects.create') }}</v-btn>
       </template>
-      <template v-if="loaded && rows.archived.length" #tabs>
+      <template v-if="loaded" #tabs>
         <v-tabs v-model="tab" density="compact" color="primary" data-testid="projects-tabs">
           <v-tab value="active" data-testid="projects-tab-active">{{ t('projects.list.active') }}<span class="count-pill ml-2">{{ rows.active.length }}</span></v-tab>
           <v-tab value="archived" data-testid="projects-tab-archived">{{ t('projects.list.archived') }}<span class="count-pill ml-2">{{ rows.archived.length }}</span></v-tab>

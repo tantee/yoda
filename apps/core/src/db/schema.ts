@@ -333,6 +333,8 @@ export const projects = pgTable(
     /** `shared`: the department's shared space (งานส่วนกลาง, 1.43.0), at most one, never archived; else `project`. */
     kind: text('kind').notNull().default('project'),
     status: text('status').notNull().default('active'),
+    /** When the project was archived (status `archived`); null while active. Never set on the shared space. */
+    archivedAt: timestamp('archived_at', { withTimezone: true }),
     noAi: boolean('no_ai').notNull().default(false),
     autonomy: text('autonomy').notNull().default('propose'),
     aiBudgetUsd: numeric('ai_budget_usd', { precision: 12, scale: 2 }),

@@ -25,7 +25,7 @@ watch(
   async (needs) => {
     if (needs && !projects.value.length) {
       try {
-        projects.value = await api<Project[]>('/projects')
+        projects.value = (await api<Project[]>('/projects')).filter(p => p.status === 'active')
       } catch {
         projects.value = []
       }

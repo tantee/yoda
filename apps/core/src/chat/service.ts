@@ -17,7 +17,7 @@ import {
 import { isUniqueViolation } from '../defects/upload.js'
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
-import { HttpError, notFound } from '../auth/plugin.js'
+import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { attachmentsByIds } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
 import { attachments, channelChatPrefs, conversationReads, conversations, messages, people, projectBots, projectMembers, projects, workItems } from '../db/schema.js'
@@ -304,8 +304,9 @@ export async function createConversation(db: Db, me: Me, body: ConversationCreat
   let workItemId: string | null = null
   let title: string
   if (body.kind === 'project') {
-    const [p] = await db.select({ id: projects.id, name: projects.name }).from(projects).where(eq(projects.id, body.projectId!))
+    const [p] = await db.select({ id: projects.id, name: projects.name, status: projects.status }).from(projects).where(eq(projects.id, body.projectId!))
     if (!p || !(await canSeeProject(db, me, p.id))) throw notFound()
+    if (p.status !== 'active') throw invalidState('project_archived')
     projectId = p.id
     title = p.name
   } else {
@@ -315,6 +316,8 @@ export async function createConversation(db: Db, me: Me, body: ConversationCreat
       .where(eq(workItems.id, body.workItemId!))
     if (!w || !(await canSeeProject(db, me, w.projectId))) throw notFound()
     if (body.projectId && body.projectId !== w.projectId) throw notFound()
+    const [p] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, w.projectId))
+    if (!p || p.status !== 'active') throw invalidState('project_archived')
     projectId = w.projectId
     workItemId = w.id
     title = w.title

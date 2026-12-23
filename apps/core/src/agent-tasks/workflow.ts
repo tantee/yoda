@@ -49,10 +49,11 @@ export async function queueWorkflowAgentTask(
   const { tx } = ctx
   const spec = input.task.agent
   if (!spec) return
-  const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, input.projectId))
+  const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, input.projectId))
   if (!project || project.noAi) return
   const skip = (reason: string) =>
     recordEvent(ctx, { type: 'agent_task.skipped', projectId: input.projectId, workItemId: input.workItemId, taskId: input.taskId, reason })
+  if (project.status !== 'active') return skip('project_archived')
   const preset = await presetByKey(tx, input.projectId, spec.preset)
   if (!preset || !preset.startableBy.includes('workflow')) return skip('unknown_preset')
   const repoIds = preset.repos ? await taskRepos(tx, input.projectId, input.workItemId) : []

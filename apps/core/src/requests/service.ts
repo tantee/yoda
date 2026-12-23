@@ -36,6 +36,7 @@ import { checkLabelIds, labelsFor, usableLabelIds } from './labels.js'
 import { linksOf } from './similar.js'
 import { notify } from '../notifications/service.js'
 import { isSharedSpace, sharedSpaceId } from '../projects/shared-space.js'
+import { requireActiveProject } from '../projects/access.js'
 import { linkIntakeUploads } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { createWorkItem, isPmOrAdmin, lockItem, memberRoles } from '../work/engine.js'
@@ -175,6 +176,7 @@ async function insertRequest(
   input: FileRequestInput,
   state: { state: 'new' } | { state: 'converted'; workItemId: string; convertedBy: 'person' | 'auto' },
 ): Promise<{ id: string; number: number }> {
+  if (input.projectId) await requireActiveProject(ctx.tx, input.projectId)
   const [row] = await ctx.tx
     .insert(requests)
     .values({

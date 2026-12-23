@@ -157,6 +157,11 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
   // The author may have lost access to the thread since (e.g. removed from the project): no reply.
   const conversation = me ? await visibleConversation(db, me, m.conversationId) : null
   if (!me || !conversation) return
+  // The project was archived while the message waited: no AI reply in its threads (a bot is checked below too).
+  if (conversation.projectId) {
+    const [p] = await db.select({ status: projects.status }).from(projects).where(eq(projects.id, conversation.projectId))
+    if (!p || p.status !== 'active') return
+  }
 
   // The job queue kills a job 10 minutes after it starts: the model run's time is cut to what is left of that.
   const jobStarted = Date.now()

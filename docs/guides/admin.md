@@ -1201,6 +1201,26 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
 - Project membership and roles are set on each project's **Members & settings** tab (a project keeps at least
   one PM).
 
+### Archiving a project (1.117.6)
+
+A project's PM or an admin archives it from the project page's **Archive project** action (เก็บโครงการเข้า Archive)
+and restores it with **Restore project** (กู้คืนโครงการ). Each asks for confirmation and accepts an optional reason,
+kept on the project's timeline (`project.archived` / `project.restored`, with who and when).
+
+- **What archiving does.** The project becomes read-only: it leaves active project lists, the project directory,
+  search and every project picker, and takes no new work items, requests, agent tasks, chat messages, project-bot
+  changes, runner task claims or edits. Its members, roles, linked repositories, knowledge and history stay, and the
+  project page keeps showing them with a banner; work already under way can still record its results.
+- **Restoring.** An admin or the project's PM restores it from the archived project's page; it returns to the active
+  lists and takes new work again. Archiving and restoring are recorded on the project's history; repeating either
+  changes nothing and records nothing new.
+- **Shared work (งานส่วนกลาง)** can never be archived. Its page has no Archive action, and the API refuses it with
+  409 `shared_space_not_archivable`.
+- **Projects page.** The **Active** and **Archived** tabs are always shown on the Projects page; archived projects
+  are listed under **Archived** and open read-only with the Restore action for admins and the project's PMs.
+- **API.** `POST /projects/:id/archive` and `POST /projects/:id/restore` (project PM or admin; optional
+  `{ "reason": "…" }`) return the updated project detail with `status` and `archivedAt`.
+
 ## Staff directory (1.73)
 
 The staff directory (บุคลากร) keeps each staff member's employee ID, position, unit and direct supervisor (with dates),

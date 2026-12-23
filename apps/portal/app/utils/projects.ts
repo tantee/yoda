@@ -27,6 +27,22 @@ export function showsCoordinatorNote(shared: boolean, roles: readonly string[]):
 export function projectName(p: { name: string; kind?: string }, locale: string): string {
   return p.kind === 'shared' ? localized(SHARED_SPACE_NAME, locale) : p.name
 }
+
+/** Who may archive a project: an admin or its PM, only while it is active and not the shared space. */
+export function canArchiveProject(project: { status?: string; kind?: string } | null, isAdmin: boolean, isPm: boolean): boolean {
+  return !!project && (isAdmin || isPm) && project.kind !== 'shared' && project.status === 'active'
+}
+
+/** Who may restore a project: an admin or its PM, only while it is archived (the shared space is never archived). */
+export function canRestoreProject(project: { status?: string; kind?: string } | null, isAdmin: boolean, isPm: boolean): boolean {
+  return !!project && (isAdmin || isPm) && project.kind !== 'shared' && project.status === 'archived'
+}
+
+/** The body of archive / restore: the trimmed reason when one was typed, else an empty object. */
+export function projectArchiveBody(reason?: string): { reason?: string } {
+  const text = (reason ?? '').trim()
+  return text ? { reason: text } : {}
+}
 import type { StepStatus } from './steps'
 
 export interface ProjectRow {
