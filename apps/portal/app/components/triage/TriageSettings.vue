@@ -5,7 +5,7 @@ import { localized } from '~/utils/localized'
 
 /**
  * Request triage phase B settings (docs/design/request-triage.md §5, §6). For a project: the categories the PM always
- * reviews, what may start without triage (1.116.4: nothing but incidents until the PM says so) and the most work that may wait to start before a request stops skipping triage (auto-assign projects),
+ * reviews, what may start without triage (1.117.2: nothing but incidents until the PM says so) and the most work that may wait to start before a request stops skipping triage (auto-assign projects),
  * and the project's own labels. With no `projectId`: the department's labels (admins).
  */
 const props = defineProps<{ projectId: string | null; triage?: ProjectTriage; canManage: boolean; autoAssign?: boolean }>()
@@ -25,7 +25,7 @@ const waitingValid = computed(() => maxWaiting.value.trim() === '' || /^\d{1,4}$
 const rulesDirty = computed(() =>
   JSON.stringify([...alwaysReview.value].sort()) !== JSON.stringify([...(props.triage?.alwaysReview ?? [])].sort())
   || (maxWaiting.value.trim() === '' ? null : Number(maxWaiting.value)) !== (props.triage?.maxWaiting ?? null))
-// --- What may start without a triager (1.116.4) ---
+// --- What may start without a triager (1.117.2) ---
 const directBusy = ref(false)
 async function saveDirect(patch: Partial<Pick<ProjectTriage, 'autoAccept' | 'incidentsAtOnce'>>) {
   if (!props.projectId) return

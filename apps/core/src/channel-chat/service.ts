@@ -703,7 +703,7 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
     : []
   const decidable = me.isStaff && props.some((p) => p.state === 'pending') ? new Set((await pendingForDecider(deps.db, me)).map((p) => p.id)) : new Set<string>()
   let n = 0
-  // Several requests summarised in one reply (1.116.4): their buttons carry the card's number.
+  // Several requests summarised in one reply (1.117.2): their buttons carry the card's number.
   const summaries = cards.filter((c) => c.type === 'intake_summary').length
   let summaryN = 0
   let answerN = 0

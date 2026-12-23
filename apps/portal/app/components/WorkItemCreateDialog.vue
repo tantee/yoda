@@ -13,7 +13,7 @@ const props = defineProps<{
   ownerRequired?: boolean
   /** Request triage (1.90.0, D2): a member who is not the PM files a request into the project's inbox instead. */
   asRequest?: boolean
-  /** A PM or admin of a project with triage on: a request too, unless they choose to start the work now (1.116.4). */
+  /** A PM or admin of a project with triage on: a request too, unless they choose to start the work now (1.117.2). */
   mayStart?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; created: [string]; filed: [RequestFiled] }>()

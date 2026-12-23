@@ -12,7 +12,7 @@ import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 /**
- * 1.116.4, the owner's report on chat intake: a confirmed request waits in the inbox whoever confirms it; several
+ * 1.117.2, the owner's report on chat intake: a confirmed request waits in the inbox whoever confirms it; several
  * requests in one message are several drafts, each with its own card; a question is always shown with its buttons, and
  * what the person already said stays with the assistant while an intake is open.
  */

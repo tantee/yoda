@@ -115,7 +115,7 @@ export function chatRoutes(app: FastifyInstance): void {
   // confirm (which creates the request) and edit (which reopens it). Other people's conversations → 404.
   const ownConversation = (me: Me, id: string) => requireOwnConversation(db(), me, id)
 
-  /** `intakes`: every request of the conversation, for its cards; `intake`: the current (or last) one, as before 1.116.4. */
+  /** `intakes`: every request of the conversation, for its cards; `intake`: the current (or last) one, as before 1.117.2. */
   const views = async (id: string) => {
     const intakes = await intakeViews(db(), id)
     return { intake: intakes[0] ?? null, intakes }

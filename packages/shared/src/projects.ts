@@ -64,7 +64,7 @@ export const ProjectTriage = z.object({
    */
   maxWaiting: z.number().int().min(0).max(1000).nullable().default(null),
   /**
-   * 1.116.4: a confirmed request may become work without a triager accepting it: a PM's or admin's own, and, in an
+   * 1.117.2: a confirmed request may become work without a triager accepting it: a PM's or admin's own, and, in an
    * auto-assign project, one that passes every skip rule. Off by default: everything waits in the inbox.
    */
   autoAccept: z.boolean().default(false),

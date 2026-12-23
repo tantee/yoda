@@ -375,7 +375,7 @@ Each work item runs one **workflow**: the steps it goes through and who does wha
   changes code needs QC. Yoda reads this from the request itself, not from the AI. A workflow that lacks one is
   refused ("This workflow lacks an approval this request needs") and the AI's choice is replaced.
 - **When the AI may decide.** In auto-assign projects that let confirmed requests start at once (off by default since
-  1.116.4), a request starts on its own only when the AI is
+  1.117.2), a request starts on its own only when the AI is
   highly confident, the workflow keeps every floor, and it is not lighter than the project's default for that
   request type. Otherwise it waits for a PM, with the reason ("The workflow the AI chose needs a PM to confirm it").
 - **Incidents** reported as such start at once (unless the PM turned *Incidents start at once* off); the PMs are told, the first step moves on without a
@@ -1347,7 +1347,7 @@ number such as **R-1042** that you and the requester can quote.
 
 **What lands in the inbox.** A request confirmed in the chat, LINE or Telegram, a work item proposed by the AI
 secretary, a work-item action confirmed in a discussion or meeting, and the AI's follow-up from a runner. Since
-1.116.4 this holds for the PM's and admins' own requests too. Pending *create work item* proposals from before 1.90 were moved
+1.117.2 this holds for the PM's and admins' own requests too. Pending *create work item* proposals from before 1.90 were moved
 into the inbox when you upgraded; they show **Earlier proposal** as their source. Defects from Yoda Tester still
 become work items at once, as before, and are listed as converted requests.
 
@@ -1444,7 +1444,7 @@ The person joins only by pressing the button. **Yes, join this request** adds th
 request instead of filing a new one, and they follow it on **My requests**; the team sees *… has the same request* in
 the request's history. **No, mine is different** files theirs as usual.
 
-**What may start without triage (1.116.4).** **Members & settings** → **Triage rules and labels** has two switches that
+**What may start without triage (1.117.2).** **Members & settings** → **Triage rules and labels** has two switches that
 every member can see and the PM can change. **Confirmed requests may start at once** is off by default; on, a PM's or
 admin's own confirmed request becomes a work item straight away, and so do the requests the AI may take on itself in an
 auto-assign project. **Incidents start at once** is on by default and alerts the PMs. Turn it off to hold incidents

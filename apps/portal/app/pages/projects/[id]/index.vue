@@ -44,7 +44,7 @@ const unitHint = computed(() => canManage.value && !project.value?.ownerUnit && 
 const triageOn = computed(() => project.value?.triage?.enabled !== false)
 // The shared space stays open: every staff member creates its items directly.
 const asRequest = computed(() => triageOn.value && !canManage.value && project.value?.kind !== 'shared')
-/** A PM or admin files a request as well, unless they switch on "start work now" (1.116.4). */
+/** A PM or admin files a request as well, unless they switch on "start work now" (1.117.2). */
 const mayStart = computed(() => triageOn.value && canManage.value && project.value?.kind !== 'shared')
 const inboxOpen = ref<number | null>(null)
 // The shared space's inbox is for admins and PMs (security review of 1.90.0, B1): its tab shows only when it loads.

@@ -374,7 +374,7 @@ describe('intake: the AI completes intake in auto-assign projects', () => {
     expect(await (await testDb()).select().from(events).where(eq(events.type, 'work_item.intake_by_ai'))).toHaveLength(0)
   })
 
-  it('triage on (1.90): staff in an auto-assign project whose request passes the gates start at once only where the project turned that on (D13, 1.116.4), recorded as a converted request', async () => {
+  it('triage on (1.90): staff in an auto-assign project whose request passes the gates start at once only where the project turned that on (D13, 1.117.2), recorded as a converted request', async () => {
     const p = await autoProject({ triage: true })
     expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { autoAccept: true } })).statusCode).toBe(200)
     const c = await personal(qc)

@@ -66,7 +66,7 @@ import { canSeeProject } from '../work/queries.js'
  * question per turn (with suggested answers as buttons) for what the type's template needs, a summary the person
  * confirms or edits, and only then the request in the project's inbox (triage). The state lives in
  * `intake_sessions`, so it carries across turns, LINE / Telegram batches and the web chat (one conversation). A
- * conversation may hold several requests at once (1.116.4): one is asked about, the others wait their turn or for the
+ * conversation may hold several requests at once (1.117.2): one is asked about, the others wait their turn or for the
  * person's confirm, and each gets its own summary card.
  *
  * Prompt-injection guard: the secretary only records answers and writes a title and a short description; the
@@ -853,7 +853,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
       if (!type.fields.some((f) => f.key === key)) unknown.push(key)
       else set[key] = { value: '', by: 'skipped' }
     }
-    // Another type has other fields: answers whose key it shares are kept; the rest go back to the model (1.116.4), so
+    // Another type has other fields: answers whose key it shares are kept; the rest go back to the model (1.117.2), so
     // it records them under the new fields instead of asking again.
     const dropped = Object.fromEntries(Object.entries(d?.fields ?? {}).flatMap(([k, v]) => (keys.has(k) || v.by === 'skipped' || (k === 'problem' && set.why === v) ? [] : [[k, v.value]])))
     return {
@@ -1356,7 +1356,7 @@ export function intakeOutcomeCard(outcome: IntakeOutcome): { card: ActionCard; m
 
 /**
  * The person confirmed the summary (`version` is the one they saw): creates the request, posts the outcome in the
- * conversation and closes the intake. With triage on it waits in the inbox, whoever confirms it (1.116.4), except an
+ * conversation and closes the intake. With triage on it waits in the inbox, whoever confirms it (1.117.2), except an
  * incident (`incidentsAtOnce`), or, where the project's own `autoAccept` setting is on, a PM's request and one the AI
  * may take on in an auto-assign project (complete, confident, past every skip rule). With triage off: staff get the
  * work item, a requester's goes to the team as a proposal unless the AI may complete the intake. 409 when the summary

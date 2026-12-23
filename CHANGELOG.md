@@ -4,30 +4,10 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
-<<<<<<< HEAD
-## 1.117.1 — 2026-12-23
-
-**The SRS and the next step of work carry the agreed workspace mockups.** No migration.
-
-- The SRS preview and handed-in document show each mockup next to its first story, with its name, a short caption
-  and the round shown. Other stories point to it. The Screens section lists every screen, including any still
-  waiting for a picture. A screen without a story appears there.
-- The preview fits a desktop screenshot at full width. On smaller displays, use **View at full size** to read the
-  detail. Downloading Markdown embeds the same PNGs in the file. Flow diagrams still use Mermaid.
-- Yoda selects the round ready at agreement, including hand edits and adopted alternatives. When there was no
-  picture then, it uses the latest ready round. Handing in the document fixes its round references so later edits
-  leave that result intact.
-- Handing in the SRS also attaches the selected screens for the next step: each screen's HTML page (or runner
-  screenshots) and a `screens.json` manifest with its key, name, caption, stories, states and round. The design
-  workspace, its document and its AI see those screens, and the design hand-off keeps the references for review
-  and implementation.
-- Requester acceptance and UAT tasks can read the SRS screens pinned by the hand-off, including an adopted
-  alternative's hand edit. Requester sign-off's plain view shows the same selected rounds.
-=======
 ## 1.117.2 — 2026-12-23
 
 **A confirmed request waits in the inbox, whoever confirms it**, and the chat intake keeps every request apart (the
-owner's test). Migration 0126.
+owner's test). Migrations 0126, 0127.
 
 - **A PM's or admin's own request no longer becomes a work item at once.** That was the cause of the report: with
   triage on, a request confirmed in the chat by the project's PM (or an admin) skipped the inbox without saying so.
@@ -50,7 +30,24 @@ owner's test). Migration 0126.
   could look like a new topic and older messages were dropped, so it asked again what had been said. Answers that a
   changed request type has no field for go back to the model instead of being lost.
 
->>>>>>> f92259f2 (fix: 1.116.4 — a confirmed request waits in the inbox whoever confirms it; several requests in one chat; questions shown with their buttons)
+## 1.117.1 — 2026-12-23
+
+**The SRS and the next step of work carry the agreed workspace mockups.** No migration.
+
+- The SRS preview and handed-in document show each mockup next to its first story, with its name, a short caption
+  and the round shown. Other stories point to it. The Screens section lists every screen, including any still
+  waiting for a picture. A screen without a story appears there.
+- The preview fits a desktop screenshot at full width. On smaller displays, use **View at full size** to read the
+  detail. Downloading Markdown embeds the same PNGs in the file. Flow diagrams still use Mermaid.
+- Yoda selects the round ready at agreement, including hand edits and adopted alternatives. When there was no
+  picture then, it uses the latest ready round. Handing in the document fixes its round references so later edits
+  leave that result intact.
+- Handing in the SRS also attaches the selected screens for the next step: each screen's HTML page (or runner
+  screenshots) and a `screens.json` manifest with its key, name, caption, stories, states and round. The design
+  workspace, its document and its AI see those screens, and the design hand-off keeps the references for review
+  and implementation.
+- Requester acceptance and UAT tasks can read the SRS screens pinned by the hand-off, including an adopted
+  alternative's hand edit. Requester sign-off's plain view shows the same selected rounds.
 
 ## 1.117.0 — 2026-12-22
 

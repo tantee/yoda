@@ -81,7 +81,7 @@ export async function triageSettings(db: Conn, projectId: string): Promise<Proje
 
 /**
  * Whether something `me` confirms in the chat or on a topic becomes work without triage: only with triage off, or when
- * the project's own setting lets its PMs (and admins) do so (1.116.4; before, a PM's always did, without a word).
+ * the project's own setting lets its PMs (and admins) do so (1.117.2; before, a PM's always did, without a word).
  */
 export async function startsAtOnce(db: Conn, me: Me, projectId: string): Promise<boolean> {
   const settings = await triageSettings(db, projectId)

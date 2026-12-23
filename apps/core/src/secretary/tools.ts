@@ -362,7 +362,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         }
         if (input.requesterId) await requirePerson(db, input.requesterId)
         const payload = WorkItemCreate.parse({ ...input, projectId: undefined })
-        // Request triage (1.90.0): a request into the project's inbox instead, a PM's too (1.116.4).
+        // Request triage (1.90.0): a request into the project's inbox instead, a PM's too (1.117.2).
         if (!(await startsAtOnce(db, me, input.projectId))) {
           pending.push(async (ctx) => {
             if (!me.isAdmin && !(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()

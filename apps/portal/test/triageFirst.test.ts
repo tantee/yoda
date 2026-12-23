@@ -13,7 +13,7 @@ import MessageList from '../app/components/chat/MessageList.vue'
 import { errorKey } from '../app/utils/errors'
 import { useDateFormat, useI18n, useMe } from './support/imports'
 
-/** 1.116.4: a PM's new item is a request unless they switch on "start work now"; the settings show what skips triage. */
+/** 1.117.2: a PM's new item is a request unless they switch on "start work now"; the settings show what skips triage. */
 const PROJECT = '00000000-0000-4000-8000-0000000000aa'
 const TEMPLATES = [{ key: 'new-feature', name: { th: 'ความสามารถใหม่', en: 'New feature' }, description: null, steps: [] }]
 

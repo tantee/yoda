@@ -186,7 +186,7 @@ describe('intake cards', () => {
     const asked = msg({ createdAt: '2026-12-01T03:00:00Z', authorKind: 'ai', actions: [question] })
     expect(liveQuestionId([asked])).toBe(asked.id)
     expect(liveQuestionId([asked, msg({ createdAt: '2026-12-01T03:01:00Z', text: 'วันนี้' })])).toBeNull()
-    // The first of two requests was sent meanwhile (1.116.4): the question about the second still counts.
+    // The first of two requests was sent meanwhile (1.117.2): the question about the second still counts.
     expect(liveQuestionId([asked, msg({ createdAt: '2026-12-01T03:01:00Z', authorKind: 'system', text: '[[intake.sent]]' })])).toBe(asked.id)
     expect(questionLive(question, view(), true)).toBe(true)
     expect(questionLive(question, view(), false)).toBe(false)

@@ -49,7 +49,7 @@ export const IntakeSummary = z.object({
 export type IntakeSummary = z.infer<typeof IntakeSummary>
 
 /**
- * `waiting` (1.116.4): one of several requests in the same conversation, kept until its turn; at most one is
+ * `waiting` (1.117.2): one of several requests in the same conversation, kept until its turn; at most one is
  * `collecting` (asked about now), any number may be `summarised` (each its own card to confirm).
  */
 export const IntakeState = z.enum(['collecting', 'waiting', 'summarised', 'confirmed', 'cancelled'])
@@ -85,7 +85,7 @@ export const IntakeQuestionCard = z.object({
   questionId: uuid.optional(),
   field: z.string(),
   choices: z.array(z.string().min(1).max(80)).max(6),
-  /** The question itself, shown with its buttons (1.116.4; empty on older cards, whose message asks it). */
+  /** The question itself, shown with its buttons (1.117.2; empty on older cards, whose message asks it). */
   question: z.string().max(500).default(''),
   /** Which request it is about, when several are open. */
   about: z.string().max(200).nullable().default(null),

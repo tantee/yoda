@@ -366,7 +366,7 @@ async function applyAction(ctx: WorkCtx, me: Me | null, row: ActionRow, d: Discu
   switch (row.kind as ActionKind) {
     case 'work_item': {
       if (!row.projectId) throw actionError('project_required', 422)
-      // Request triage (1.90.0, D6): the action files a request into the project's inbox, whoever confirms it (1.116.4),
+      // Request triage (1.90.0, D6): the action files a request into the project's inbox, whoever confirms it (1.117.2),
       // unless the project lets its PMs start work at once.
       if (!(await startsAtOnce(tx, actor, row.projectId))) {
         const filed = await fileRequest(ctx, {

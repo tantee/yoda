@@ -91,7 +91,7 @@ async function project(name: string, opts: { noAi?: boolean; autonomy?: 'propose
   return id
 }
 
-/** The project lets its PMs start work without triage (1.116.4). */
+/** The project lets its PMs start work without triage (1.117.2). */
 const startAtOnce = async (projectId: string) => expect((await call(admin, 'PATCH', `/projects/${projectId}`, { triage: { autoAccept: true } })).statusCode).toBe(200)
 
 async function topic(projectId: string): Promise<Discussion> {
@@ -366,7 +366,7 @@ describe('actions from decisions (1.58)', () => {
     view = (await call(pm, 'GET', `/discussions/${d.id}/actions`)).json()
     const byId = new Map(view.actions.map((a) => [a.id, a]))
     expect(byId.get(work.id)).toMatchObject({ state: 'open' })
-    // 1.116.4: the PM's confirmation files a request too; the inbox makes it work.
+    // 1.117.2: the PM's confirmation files a request too; the inbox makes it work.
     expect(byId.get(work.id)!.workItemId).toBeNull()
     expect((await db.select().from(topicActions).where(eq(topicActions.id, work.id)))[0]!.requestId).toBeTruthy()
     expect(byId.get(follow.id)!.followDiscussionId).toBeTruthy()

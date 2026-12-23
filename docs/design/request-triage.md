@@ -1,7 +1,7 @@
 # Request triage: a request inbox before work is created (proposal)
 
 Status: **approved 2026-12-16**: the owner approved every §16 recommendation (D1–D17) as written and the phase
-order in §15. **Changed 2026-12-23 (1.116.4, the owner's test):** a PM's or admin's confirmation no longer starts work
+order in §15. **Changed 2026-12-23 (1.117.2, the owner's test):** a PM's or admin's confirmation no longer starts work
 by itself (D2, D6), and the AI's skip (D13) is off, until the project turns on *Confirmed requests may start at once*
 (`triage.autoAccept`). Incidents still start at once (D7), now a visible setting (`triage.incidentsAtOnce`). Phase A (the inbox) is being built; phase B starts after phase A is reviewed and released. Main was at
 1.87.1 when it was written.

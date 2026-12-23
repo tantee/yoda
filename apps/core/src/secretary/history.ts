@@ -75,7 +75,7 @@ function hasPromptCard(actions: unknown): boolean {
 /**
  * Picks the rows (oldest first) to send. `turnStart`: the index of the open turn's first row (the person messages
  * after the last reply; in team threads the trigger's own index), always kept with everything after it. `keepFrom`: the
- * first message of an open chat intake: everything since is one request being told, so all of it goes (1.116.4; before,
+ * first message of an open chat intake: everything since is one request being told, so all of it goes (1.117.2; before,
  * a long answer looked like a new topic and the assistant asked again what the person had already said).
  */
 export function selectHistory(
