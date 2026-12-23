@@ -11943,6 +11943,17 @@
       "madeVersion": "Version {n}",
       "working": "working",
       "thinking": "Thinking…",
+      "queued": {
+        "title": "Queued prompts ({n})",
+        "label": "queued",
+        "edit": "Edit",
+        "remove": "Remove",
+        "save": "Save",
+        "cancel": "Cancel",
+        "waiting": "Waiting for AI",
+        "limit": "Cannot send now because today's AI turns are used up. Your queued prompts are kept.",
+        "closed": "Cannot send now because the chat is closed. Your queued prompts are kept."
+      },
       "closed": {
         "noAi": "This project sends nothing to AI, so there is no chat. Change any part of the requirement yourself; every change is a version.",
         "restricted": "This work holds data that is not sent to AI. Change the requirement yourself on the right.",

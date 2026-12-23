@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.4 — 2026-12-23
+
+**Queued prompts in the workspace chat** (พรอมป์ที่รอส่ง). No migration.
+
+- **Type ahead while the AI works.** On the requirements and design workspace chats, the textarea no longer locks
+  while the AI is busy. A prompt sent with Enter or the send button (and its @mentions) waits in a visible queue above
+  the composer, marked *queued* (รอส่ง), with edit (แก้ไข) and remove (ลบ) before it is sent. Several prompts queue and
+  are sent in order, first in, first out. The suggestion chips stay disabled while busy as before.
+- **Sent when the turn finishes.** When `busy` turns false the first queued prompt goes out, then the next after that
+  turn ends. The queue waits until the parent actually starts the turn (never sending two at once), and a send error
+  keeps the existing error message, puts the failed prompt back at the front, and stops the queue until it is edited
+  or removed.
+- **Kept, with a notice, when it cannot send.** A closed chat (no AI, sensitive item, read-only, or turns used up) or
+  `turnsLeft` 0 does not drop the queue: the prompts stay visible with a clear notice that they cannot be sent now
+  (`workspace.chat.queued.limit` / `.closed`). Thai and English strings are in both portal locales.
+
 ## 1.117.3 — 2026-12-23
 
 **Switch the coding agent without hand-editing the config: `yoda-runner agent` and a terminal UI.** Follows the
