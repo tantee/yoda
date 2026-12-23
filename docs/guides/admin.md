@@ -194,6 +194,32 @@ running one stops. Runner agents also refresh knowledge that may be out of date,
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
+### Knowledge from code (1.117.13)
+
+Linking a repository to a project starts onboarding: Yoda queues a read-only runner task (preset **เริ่มความรู้จากโค้ด** / `codebase-onboarding`) that reads the linked repositories and drafts the project's knowledge — what the system is,
+architecture and modules, key flows, APIs and data, conventions, build and test commands and configuration quirks —
+as draft entries with their sources (repository, file, commit). People confirm, edit or discard each draft under
+**Needs review**; the agent never confirms knowledge or shares memory.
+
+- **Automatic and coalesced.** `POST /projects/:id/repos` queues the `knowledge-onboarding` job. A project has at most
+  one live onboarding task: repositories linked while it is still queued join it (up to 10 repositories per task); a
+  repository linked while a run is running is covered by a follow-up task when that run is handed in. Repositories and
+  default branches already covered by a submitted or accepted task are not redone: a new repository or a changed
+  default branch gets its own later task. No task is queued for a no-AI or archived project, with no linked
+  repository, or over the project's or department's runner-minutes budget.
+- **Manual re-run.** Staff who can see the project start or re-run onboarding from the Knowledge tab's
+  **ความรู้จากโค้ด** card (`POST /projects/:id/knowledge/onboarding`). A live task is returned as it is; otherwise a new
+  attempt covers every linked repository. The API answers 409 with `no_ai`, `project_archived`, `budget_exceeded` or
+  `repo_not_linked` when a guard applies. Task creation is recorded on the project timeline (`agent_task.created`) with
+  the trigger (`auto` or `manual`), automatic/rerun flag and repository ids.
+- **Secrets and personal data.** Onboarding instructions forbid copying passwords, tokens, `.env` values, personal or
+  patient data and production identifiers into knowledge or the report. Draft knowledge writes and submitted reports
+  are screened with the secret/personal-data filter; a hit is refused (`knowledge_refused` / `report_refused`) before
+  anything is stored.
+- **Limits.** An onboarding task reads code only: no commands and no web, at most 30 minutes and 2 USD, at most 10
+  repositories and a request for at most 20 focused entries. Its runs show on the Knowledge tab card and the project's
+  task list; it is not offered in the generic agent-task dialog and never runs on the built-in AI gateway.
+
 ### Step-by-step drafting (1.63)
 
 Since 1.63.0 the AI prepares task drafts and discussion briefs step by step, like a careful colleague: it plans,

@@ -234,8 +234,9 @@ watch(sentinel, (el) => {
 onBeforeUnmount(() => io?.disconnect())
 
 const refresh = ref<{ reload: () => Promise<void> } | null>(null)
+const onboarding = ref<{ reload: () => Promise<void> } | null>(null)
 async function onChanged() {
-  await Promise.all([loadEntries(), refresh.value?.reload(), q.value?.trim() ? runSearch() : null])
+  await Promise.all([loadEntries(), onboarding.value?.reload(), refresh.value?.reload(), q.value?.trim() ? runSearch() : null])
   emit('changed')
 }
 
@@ -356,6 +357,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
           <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details class="kb__filter" data-testid="knowledge-group-by" />
         </div>
 
+        <ProjectKnowledgeOnboarding ref="onboarding" :project-id="projectId" :can-start="!!(isMember || canManage)" :can-manage="canManage ?? false" @changed="onChanged" />
         <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="onChanged" />
 
         <ErrorState v-if="loadFailure && !all.length" :error="loadFailure" class="mb-4" data-testid="knowledge-load-error" @retry="loadEntries" />

@@ -8,6 +8,7 @@ import {
   UI_MOCKUP_RENDER_MINUTES,
   UI_MOCKUP_RUNNER_VERSION,
   olderVersion,
+  screenText,
   splitAgentResult,
   type AgentResult,
   type KnowledgeSearchHit,
@@ -497,7 +498,9 @@ export async function agentBrief(
   const web = a.web && (await webPolicy(deps.db, deps.config, { projectId: a.projectId })).enabled
   const startedBy =
     a.origin === 'schedule'
-      ? 'started by the knowledge-refresh schedule'
+      ? a.presetKey === 'codebase-onboarding'
+        ? 'started automatically when this project\'s repositories were linked'
+        : 'started by the knowledge-refresh schedule'
       : a.origin === 'workflow'
         ? 'started by a workflow step of the work item below'
         : a.origin === 'secretary'
@@ -816,7 +819,7 @@ async function logAgentCost(tx: Tx, task: Pick<AgentTaskRow, 'projectId' | 'work
  */
 export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: SubmitInput): Promise<{ outcome: 'accepted' | 'task_unavailable' }> {
   const now = nowOf(deps)
-  const out = await runWork(deps, asOwner(rc), async (ctx): Promise<{ outcome: 'accepted' | 'task_unavailable'; refused?: undefined } | { refused: AgentTaskRow }> => {
+  const out = await runWork(deps, asOwner(rc), async (ctx): Promise<{ outcome: 'accepted' | 'task_unavailable'; refused?: undefined; reportRefused?: undefined } | { refused: AgentTaskRow; reportRefused?: undefined } | { reportRefused: string[]; refused?: undefined }> => {
     const { run, task } = await lockLiveAgentRun(ctx.tx, rc, input.runId, now)
     const usage = input.usage ?? null
     await logAgentCost(ctx.tx, task, usage)
@@ -831,6 +834,15 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     if (task.state !== 'running') {
       await endAgentRun(ctx, run, task, { state: 'released', reason: 'task_unavailable', usage, now })
       return { outcome: 'task_unavailable' as const }
+    }
+    // Codebase onboarding reads code and drafts team-wide knowledge: its report is visible to members too, so
+    // refuse secret or personal data before it is stored; the run stays live to submit a redacted report.
+    if (task.presetKey === 'codebase-onboarding') {
+      const hits = [
+        ...screenText(input.text).blocked,
+        ...(input.agent ? screenText(JSON.stringify(input.agent)).blocked : []),
+      ]
+      if (hits.length) return { reportRefused: [...new Set(hits.map((h) => h.label))] }
     }
     const result: AgentResult = input.agent ?? splitAgentResult(input.text, { withPatch: task.outputs.includes('patch') })
     if (!task.outputs.includes('patch')) result.patch = null
@@ -851,6 +863,7 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     await recordWriteRefused(deps, rc, out.refused, { runId: input.runId, what: 'pushed_branch', reason: 'push_refused', branch: input.branch })
     throw invalidState('read_only_task')
   }
+  if (out.reportRefused) throw invalidState(`report_refused: ${out.reportRefused.join(', ')}`)
   return { outcome: out.outcome }
 }
 

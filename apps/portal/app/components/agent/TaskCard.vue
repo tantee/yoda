@@ -84,7 +84,7 @@ const startedBy = computed(() => {
   return x.origin === 'secretary' ? t('agentTasks.card.secretaryFor', { name: x.createdByName }) : x.createdByName
 })
 /** D13: a runner task still waiting, with no runner online, may run on the built-in AI instead (without the code). */
-const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh' && !props.task.write)
+const offerGateway = computed(() => props.noRunner && props.task.state === 'queued' && props.task.route === 'runner' && props.task.presetKey !== 'refresh' && props.task.presetKey !== 'codebase-onboarding' && !props.task.write)
 const live = computed(() => isLiveAgentTask(props.task))
 /** 1.99.0: a queued runner task says why no runner takes it (the closest runner's reason) and what to do about it. */
 const wait = computed(() => (props.task.state === 'queued' && props.task.route === 'runner' ? waitAdvice(props.task.waitReasons, t, { id: props.task.id, title: title.value }) : null))

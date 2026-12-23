@@ -3501,6 +3501,35 @@ export const agentTasks = pgTable(
 )
 
 /**
+ * Knowledge onboarding from code (1.117.13): the repositories a `codebase-onboarding` task was queued for, with
+ * the default branch each was on then. A repository is initialized for that branch once its task is submitted or
+ * accepted; a new repository or a changed default branch queues a new task without redoing the others.
+ */
+export const knowledgeOnboardings = pgTable(
+  'knowledge_onboardings',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    repoId: uuid('repo_id')
+      .notNull()
+      .references(() => projectRepos.id, { onDelete: 'cascade' }),
+    /** The repository's default branch when the task was queued ('' for an empty repository). */
+    branch: text('branch').notNull().default(''),
+    agentTaskId: uuid('agent_task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('knowledge_onboardings_task_repo_unique').on(t.agentTaskId, t.repoId),
+    index('knowledge_onboardings_project_idx').on(t.projectId, t.repoId),
+    index('knowledge_onboardings_repo_idx').on(t.repoId),
+  ],
+)
+
+/**
  * Reviewers' comments on one file an agent task handed back (1.52: a UI mockup screenshot in the gallery). A later
  * round made "แก้ตามคอมเมนต์" marks the comments it was given (`addressed_by`). Removed with the task or the file.
  */
