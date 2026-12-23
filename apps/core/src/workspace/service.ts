@@ -46,7 +46,7 @@ import { boundWorkspaces, draftWorkspaceOf, enableKindOf, workspaceKindOf } from
 import { bangkokDay } from '../work/briefing.js'
 import { projectLanguages } from '../ai/language.js'
 import type { AiGateway } from '../ai/gateway.js'
-import { createDesignWorkspace, designInfo, openPins } from './design.js'
+import { createDesignWorkspace, designDrafting, designInfo, openPins, queueDesignDraft } from './design.js'
 import { askingOf, closeOpenAsks } from './asks.js'
 
 /**
@@ -380,8 +380,9 @@ export async function workspaceView(deps: Pick<WorkspaceDeps, 'db' | 'ai' | 'con
     pins: await openPins(db, ws.id),
     design: ws.kind === 'design' ? await designInfo(db, me, ws, headModel) : null,
     asking: await askingOf(db, ws, { canAgree: canEdit && (await canAgreeWorkspace(db, me, ws)), live: !!task }),
-    // 1.94.0: the AI's first draft is running (a turn with only the seed so far).
-    drafting: turnBusy(ws) && versions.every((v) => v.source === 'seed'),
+    // 1.94.0: the AI's first draft is running (a turn with only the seed so far). 1.117.8: a design's automatic
+    // first draft is queued or running on a seeded (or rebased-only) workspace.
+    drafting: ws.kind === 'design' ? await designDrafting(db, ws, headModel, versions, turnBusy(ws)) : turnBusy(ws) && versions.every((v) => v.source === 'seed'),
   }
 }
 
@@ -473,7 +474,7 @@ async function newestAttempt(tx: Tx, workItemId: string, stepKey: string, templa
  * for the workspace, one it was turned on for (1.90.3), or the AI draft that feeds such a task (1.90.3: opened from the
  * draft's page, bound to the newest attempt of the person's task, never moved by it).
  */
-export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
+export async function openWorkspace(deps: WorkspaceDeps, me: Me, taskId: string): Promise<{ id: string }> {
   if (!me.isStaff) throw notFound()
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { tx } = ctx
@@ -493,6 +494,8 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
       // Reading an archived project's workspace is fine; it is never moved there (security review of #178, L3). A review
       // or approval task (1.92.0) reads and pins; it never takes the workspace over.
       if (own && !reviewing && existing.taskId !== task.id && !(await projectArchived(tx, item.projectId)) && (await takesOver(tx, me, existing, task))) await moveWorkspace(ctx, existing, task)
+      // 1.117.8: a design workspace still only its seed gets the automatic first AI draft when it is opened.
+      if (kind === 'design') await queueDesignDraft(ctx, deps, existing, own && !reviewing ? task.id : existing.taskId)
       return { id: existing.id }
     }
     if (reviewing) throw invalidState('no_workspace')
@@ -500,7 +503,10 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
     const bindTo = own ? task : await newestAttempt(tx, item.id, task.stepKey, draft!.templateTaskKey)
     if (kind === 'design') {
       if (!bindTo) throw invalidState('no_workspace')
-      return { id: await createDesignWorkspace(ctx, deps.config, item, bindTo, me.id) }
+      const id = await createDesignWorkspace(ctx, deps.config, item, bindTo, me.id)
+      const [ws] = await tx.select().from(workspaces).where(eq(workspaces.id, id))
+      await queueDesignDraft(ctx, deps, ws!, bindTo.id)
+      return { id }
     }
     return { id: (await createWorkspace(ctx, me.id, item, kind, bindTo?.id ?? null)).id }
   })
@@ -521,7 +527,7 @@ export async function openWorkspace(deps: WorkDeps, me: Me, taskId: string): Pro
  * the step's other design tasks too. A design bound to a review or an approval is worked and agreed there; it is not
  * handed in (that task's decision is), its document is downloaded.
  */
-export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): Promise<{ id: string }> {
+export async function enableWorkspace(deps: WorkspaceDeps, me: Me, taskId: string): Promise<{ id: string }> {
   if (!me.isStaff) throw notFound()
   return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const { tx } = ctx
@@ -580,12 +586,14 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
         // Already on for this template task. L2: an older attempt holding it hands it to this live one by the
         // takes-over rule (as opening does), recorded; nothing more is turned on.
         if (cur.id !== bindTo.id && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)
+        if (kind === 'design') await queueDesignDraft(ctx, deps, existing, bindTo.id)
         return { id: existing.id }
       }
       // 1.95.1: a design already on in this step opens from every design task of it. #189 N2: one held by a review or
       // an approval moves to the step's live person's design task (takesOver).
       if (kind === 'design' && cur && cur.stepKey === bindTo.stepKey) {
         if (bindTo.type === 'human' && cur.type !== 'human' && (await takesOver(tx, me, existing, bindTo))) await moveWorkspace(ctx, existing, bindTo)
+        await queueDesignDraft(ctx, deps, existing, bindTo.id)
         return { id: existing.id }
       }
       // M1: another live task (a different template task) keeps it; only a closed, superseded or gone one gives it up.
@@ -610,6 +618,10 @@ export async function enableWorkspace(deps: WorkDeps, me: Me, taskId: string): P
       taskId: bindTo.id,
       payload: { workspaceId: id, ...(kind === 'design' ? { kind } : {}), taskId: bindTo.id, stepKey: bindTo.stepKey, templateTaskKey: bindTo.templateTaskKey, from, ...(bindTo.id !== task.id ? { fromTask: task.id } : {}) },
     })
+    if (kind === 'design') {
+      const [ws] = await tx.select().from(workspaces).where(eq(workspaces.id, id))
+      await queueDesignDraft(ctx, deps, ws!, bindTo.id)
+    }
     return { id }
   })
 }

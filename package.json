@@ -1,6 +1,6 @@
 {
   "name": "yoda",
-  "version": "1.117.7",
+  "version": "1.117.8",
   "license": "Apache-2.0",
   "private": true,
   "packageManager": "pnpm@10.15.0",

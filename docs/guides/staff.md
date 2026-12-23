@@ -956,6 +956,15 @@ then drafts the first version). Work items started earlier keep their workflow v
   newest agreed requirement version (read-only here) and the exploration report (each file it names becomes an
   impact row), then drafts components, sequences, tables, APIs, decisions and risks. In a project that sends nothing
   to AI it only makes the workspace; you design with the editor.
+- **It also drafts by itself on first open (1.117.8).** A design task whose step has the design workspace but no
+  separate AI draft task (a custom workflow, or an item from before 1.92.0 where the design was turned on) no longer
+  waits for you to type the first prompt: opening its workspace makes the seeded workspace and starts one AI draft
+  from the agreed requirement and the exploration report (with the agreed mock screens). The workspace opens at once
+  with *Yoda's AI is drafting the design* over the seeded requirement; when it is ready, version 2 shows the design
+  as usual and you edit it. It does not start for a "no AI" project, a sensitive or restricted item, an archived
+  project, a finished or cancelled item, an unavailable model or AI over budget (the chat says why; the seed stays
+  editable), or when someone has already edited or chatted in the workspace. Reopening or another viewer never
+  drafts a second time; if the workflow also has *AI ร่างการออกแบบ*, the two make one draft, not two.
 - **Your task.** *ออกแบบระบบ* (SA) opens it with **เปิดพื้นที่ทำงาน**. Talk with the AI ("SMS ต้องผ่าน queue เดิมของ
   notification-service") or click any element to edit it. The AI can change only the design; it checks that every
   story is carried and every API and table serves a story before it answers.

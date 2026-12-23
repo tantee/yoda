@@ -5,6 +5,7 @@ import { resumeStepRun } from '../ai/step-jobs.js'
 import { postAnswer, remindOpenQuestions } from '../relations/questions.js'
 import { checkProviderDependencies, dailyDependencies } from '../relations/xp.js'
 import { draftWorkspace } from '../workspace/turn.js'
+import { autoDraftDesignWorkspace } from '../workspace/design-turn.js'
 import { autoSubmit } from '../staff/assessment.js'
 import { failStaleReadings, purgeLeaverEvidence } from '../staff/portfolio.js'
 import { staleWaits, trimStepLogs } from '../ai/steps.js'
@@ -78,6 +79,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('draft-task', (run) => runDraft(deps, run.id, run))
   // 1.94.0: the AI's first draft in a BA step's workspace.
   await deps.jobs.work('workspace-draft', (run) => draftWorkspace(deps, run.id, run))
+  // 1.117.8: the automatic first AI draft of a design workspace opened for a design task.
+  await deps.jobs.work('design-draft', (run) => autoDraftDesignWorkspace(deps, run.id, run))
   // Agentic steps (1.63.0): a step that waited for a runner continues; the daily retention of work logs.
   await deps.jobs.work('step-resume', (run) => resumeStepRun(deps, run.id, run))
   await deps.jobs.work('step-log-retention', async () => {

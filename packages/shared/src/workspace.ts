@@ -1648,8 +1648,8 @@ export const WORKSPACE_MODEL_MAX_BYTES = 512 * 1024
 
 /**
  * Where a version came from: `answers` is the requester's answers brought in (§13 phase 1); `alternative` an alternative
- * made the main line (1.94.0); `draft` the AI's first draft when the BA step started (1.94.0). 1.93.0: `rebase` moves a
- * design onto a newer agreed requirement version.
+ * made the main line (1.94.0); `draft` the AI's first draft in a workspace (1.94.0, a design's too since 1.117.8). 1.93.0:
+ * `rebase` moves a design onto a newer agreed requirement version.
  */
 export const WsVersionSource = z.enum(['seed', 'chat', 'edit', 'restore', 'answers', 'rebase', 'alternative', 'draft'])
 export type WsVersionSource = z.infer<typeof WsVersionSource>

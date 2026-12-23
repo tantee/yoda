@@ -18,7 +18,7 @@ import { tool, type ToolSet } from 'ai'
 import { and, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError } from '../auth/plugin.js'
-import { tasks, workItems, workspaceMessages, workspaces } from '../db/schema.js'
+import { events, tasks, workItems, workspaceMessages, workspaceVersions, workspaces } from '../db/schema.js'
 import { buildContextPack, renderContextPack } from '../knowledge/context-pack.js'
 import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
 import { jsonValues } from '../ai/json-output.js'
@@ -26,7 +26,7 @@ import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/steps.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
-import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
+import { createDesignWorkspace, explorationReport, hasDesignElements, openPins, rebaseLocked } from './design.js'
 import { designScreensBrief } from './screens.js'
 import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceClosed, workspaceView, type WorkspaceRow } from './service.js'
@@ -323,11 +323,115 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
         }
         model = rebased
       }
-      n = await putVersion(ctx, locked, { model, ops, source: 'chat', authorKind: 'ai', authorId: input.personId, summary, aiRunId: runId }, langs.team)
+      n = await putVersion(ctx, locked, { model, ops, source: input.personId ? 'chat' : 'draft', authorKind: 'ai', authorId: input.personId, summary, aiRunId: runId }, langs.team)
     }
     await ctx.tx.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: input.personId, text: reply, versionN: n, aiRunId: runId })
     return n
   })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The automatic first AI draft when a design workspace is first opened (1.117.8)
+
+type DraftRun = { signal?: AbortSignal; isFinalAttempt?: boolean }
+
+/** Records `workspace.draft_started` once for a design workspace (opening already records it; a draft task too). */
+async function recordDesignDraftStarted(deps: TurnDeps, ws: WorkspaceRow, taskId: string | null = null): Promise<void> {
+  const [exists] = await deps.db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.type, 'workspace.draft_started'), sql`${events.payload}->>'workspaceId' = ${ws.id}`))
+    .limit(1)
+  if (exists) return
+  await runWork(deps, { id: null, kind: 'system' }, (ctx) =>
+    recordEvent(ctx, { type: 'workspace.draft_started', projectId: ws.projectId, workItemId: ws.workItemId, taskId: taskId ?? ws.taskId, payload: { workspaceId: ws.id, kind: 'design' } }),
+  )
+}
+
+/** Records `workspace.drafted` for a design's system draft (its version `n`, or null and why it did not finish). */
+async function recordDesignDraftDone(deps: TurnDeps, ws: WorkspaceRow, n: number | null, reason?: string | null): Promise<void> {
+  await runWork(deps, { id: null, kind: 'system' }, (ctx) =>
+    recordEvent(ctx, { type: 'workspace.drafted', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, n, ...(reason ? { reason } : {}) } }),
+  )
+}
+
+/**
+ * `design-draft` job (1.117.8): the automatic first AI draft of a design workspace opened for a design task. It does
+ * nothing when the workspace is no longer only its seed (a draft, a person's edit or chat), when a draft was already
+ * recorded, or when the AI may not work (a no-AI project, a sensitive or restricted item, an archived project or a
+ * finished or cancelled item, or no AI model). It takes the workspace's turn slot and runs one system turn with the
+ * same request as `draft-design` (version source `draft`); a failure leaves the seeded workspace usable and writes why
+ * in the chat. Tracked as a system turn, so stop ends it.
+ */
+export async function autoDraftDesignWorkspace(deps: TurnDeps, workspaceId: string, run: DraftRun = {}): Promise<void> {
+  const { db } = deps
+  const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId))
+  if (!ws || ws.kind !== 'design') return
+  const [done] = await db
+    .select({ id: events.id })
+    .from(events)
+    .where(and(eq(events.type, 'workspace.drafted'), sql`${events.payload}->>'workspaceId' = ${ws.id}`))
+    .limit(1)
+  if (done) return
+  const closed = await workspaceClosed(db, ws)
+  if (closed) {
+    await recordDesignDraftDone(deps, ws, null, closed)
+    return
+  }
+  const versions = await db
+    .select({ n: workspaceVersions.n, source: workspaceVersions.source, model: workspaceVersions.model })
+    .from(workspaceVersions)
+    .where(eq(workspaceVersions.workspaceId, ws.id))
+  if (!versions.length || !versions.every((v) => v.source === 'seed' || v.source === 'rebase')) return
+  const head = versions.find((v) => v.n === ws.headN)
+  if (!head || hasDesignElements(WorkspaceModel.parse(head.model))) return
+  const [talked] = await db
+    .select({ id: workspaceMessages.id })
+    .from(workspaceMessages)
+    .where(and(eq(workspaceMessages.workspaceId, ws.id), eq(workspaceMessages.authorKind, 'person'), eq(workspaceMessages.purpose, 'chat')))
+    .limit(1)
+  if (talked) {
+    await recordDesignDraftDone(deps, ws, null, 'user_active')
+    return
+  }
+  const blocked = await aiBlocked(db, ws, deps.ai)
+  if (blocked) {
+    await recordDesignDraftDone(deps, ws, null, blocked)
+    // The page says why for no_ai, restricted or sensitive; an unavailable model gets a chat line.
+    if (blocked === 'ai_unavailable') await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: null, text: failText('ai_unavailable') })
+    return
+  }
+  const [slot] = await db
+    .update(workspaces)
+    .set({ turnStartedAt: sql`now()`, turnPersonId: null })
+    .where(and(eq(workspaces.id, ws.id), sql`(${workspaces.turnStartedAt} is null or ${workspaces.turnStartedAt} < now() - make_interval(secs => ${TURN_STALE_MS / 1000}))`))
+    .returning({ headN: workspaces.headN })
+  if (!slot) {
+    // Another turn holds the workspace (a person is working it, or the draft task runs): a retry waits; on the last
+    // attempt record that the automatic draft did not run, so opening it again does not start a second one.
+    if (run.isFinalAttempt === false) throw new Error('a turn is running in the design workspace; the automatic draft waits')
+    await recordDesignDraftDone(deps, ws, null, 'turn_running')
+    return
+  }
+  const tracked = trackTurn(ws.id, null, run.signal)
+  try {
+    // The draft task or a person's edit landed between the checks above and taking the slot: nothing left to draft.
+    if (slot.headN !== ws.headN) return
+    await recordDesignDraftStarted(deps, ws)
+    publishTurn(deps, ws, 'started', null)
+    const n = await runDesignTurn(deps, ws, { personId: null, message: DRAFT_MESSAGE, signal: tracked.signal, author: 'What to do' })
+    await recordDesignDraftDone(deps, ws, n)
+  } catch (err) {
+    const stopped = tracked.signal.aborted && !run.signal?.aborted
+    const reason = stopped ? 'ai_stopped' : reasonOf(err)
+    console.warn(`design-draft ${ws.id}: no AI draft (${errorSummary(err)})`)
+    await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: null, text: failText(stopped ? 'ai_failed' : reason) })
+    await recordDesignDraftDone(deps, ws, null, reason)
+  } finally {
+    tracked.done()
+    await endTurn(db, ws.id)
+    publishTurn(deps, ws, 'ended', null)
+  }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -386,11 +490,17 @@ export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSe
       .update(workspaces)
       .set({ turnStartedAt: sql`now()`, turnPersonId: null })
       .where(and(eq(workspaces.id, ws.id), sql`(${workspaces.turnStartedAt} is null or ${workspaces.turnStartedAt} < now() - make_interval(secs => ${TURN_STALE_MS / 1000}))`))
-      .returning({ id: workspaces.id })
+      .returning({ headN: workspaces.headN })
     if (!slot) throw new Error('a turn is running in the design workspace; the draft is retried')
     const tracked = trackTurn(ws.id, null, run.signal)
     try {
-      await runDesignTurn(deps, { ...ws, taskId: task.id }, { personId: null, message: firstDraft ? DRAFT_MESSAGE : REBASED_MESSAGE, signal: tracked.signal, author: 'What to do' })
+      // The automatic draft (1.117.8) may have finished between reading the workspace and taking the slot: one draft.
+      if (!firstDraft || slot.headN === ws.headN) {
+        await recordDesignDraftStarted(deps, ws, task.id)
+        publishTurn(deps, ws, 'started', null)
+        const n = await runDesignTurn(deps, { ...ws, taskId: task.id }, { personId: null, message: firstDraft ? DRAFT_MESSAGE : REBASED_MESSAGE, signal: tracked.signal, author: 'What to do' })
+        await recordDesignDraftDone(deps, ws, n)
+      }
     } catch (err) {
       // A person stopped the draft: no retry (the SA works on without it).
       const stopped = tracked.signal.aborted && !run.signal?.aborted
@@ -398,9 +508,11 @@ export async function runDesignDraft(deps: TurnDeps, task: typeof tasks.$inferSe
       if (!permanent && !run.isFinalAttempt) throw err
       console.warn(`draft-design ${task.id}: no AI draft (${errorSummary(err)})`)
       note = failText(reasonOf(err))
+      await recordDesignDraftDone(deps, ws, null, stopped ? 'ai_stopped' : reasonOf(err))
     } finally {
       tracked.done()
       await endTurn(db, ws.id)
+      publishTurn(deps, ws, 'ended', null)
     }
   } else if (blocked) note = failText(blocked === 'no_ai' ? 'no_ai' : 'ai_unavailable')
 

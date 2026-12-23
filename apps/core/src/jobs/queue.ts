@@ -1,10 +1,11 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
   'workspace-draft',
+  'design-draft',
   'secretary-chat',
   'secretary-event',
   'secretary-sweep',
@@ -169,6 +170,8 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'draft-task': 'exclusive',
   // 1.94.0: one first draft per workspace task (= task id).
   'workspace-draft': 'exclusive',
+  // 1.117.8: one automatic first draft per design workspace (= workspace id).
+  'design-draft': 'exclusive',
   // One light run per agent task (= agent task id) at a time (agent tasks §5.1).
   'agent-light-run': 'exclusive',
   'discussion-brief': 'exclusive',
@@ -234,7 +237,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'work-cleanup-sweep': 'exclusive',
   'xp-questions-daily': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -255,6 +258,7 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   'draft-task': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   // A paid draft is not tried again after it ran (it leaves a line in the chat); a busy workspace is (two tries).
   'workspace-draft': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  'design-draft': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'discussion-brief': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   'step-resume': { expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   // Wave 2 (1.64.0): a phase plan and a deck are agentic steps too.

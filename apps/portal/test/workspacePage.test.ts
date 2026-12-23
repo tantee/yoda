@@ -51,4 +51,17 @@ describe('the workspace page', () => {
     expect(await html({ view: null })).toContain('<skeletondetail')
     expect(await html({ view, teamPart, model: null })).toContain('<skeletondetail')
   })
+
+  it('1.117.8: while the AI drafts the design first version the page shows the design drafting notice and keeps the design screen open', async () => {
+    const out = await html({ view: { ...view, kind: 'design', drafting: true }, teamPart, model, isDesign: true })
+    expect(out).toContain('data-testid="ws-drafting"')
+    expect(out).toContain('workspace.design.drafting')
+    expect(out).toContain('<workspacedesignscreen')
+    expect(out).not.toContain('<skeletondetail')
+    // The requirements workspace keeps its own drafting notice.
+    const req = await html({ view: { ...view, kind: 'requirements', drafting: true }, teamPart, model, isDesign: false })
+    expect(req).toContain('data-testid="ws-drafting"')
+    expect(req).toContain('workspace.drafting')
+    expect(req).not.toContain('workspace.design.drafting')
+  })
 })
