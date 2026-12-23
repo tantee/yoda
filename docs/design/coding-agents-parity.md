@@ -58,7 +58,7 @@ versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
 | Host setup scan (import a host's setup into the baseline) | done | gap | gap | The scan reads Claude Code's layout only. |
 | **Operations** | | | | |
 | `yoda-runner setup` | done | done | done | Asks claude, codex or opencode; says how to sign in. |
-| `yoda-runner doctor` | done | done | done | Codex: runner Codex home and `codex login status`; OpenCode: a provider key or `opencode auth list`. |
+| `yoda-runner doctor` | done | done | done | Codex: runner Codex home and `codex login status`; OpenCode: a provider key or `opencode auth list` (v2 JSON first, then text), with version advice when not 1.2.x. |
 | Installer (`install-runner.sh --executor`) | done | done | done | `@openai/codex@0.179.0`, `opencode-ai@1.2.26`. |
 | Runner image | done | done | done | All three CLIs, pinned. |
 
@@ -73,7 +73,9 @@ versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
   the user's `opencode.json` the run keeps only `model`, `small_model`, `provider`, `enabled_providers` and
   `disabled_providers`; everything else (permissions, plugins, MCP servers, instructions, agents) comes from the
   runner. Project config, `.opencode/`, Claude Code compatibility files and default plugins are switched off with
-  OpenCode's own flags.
+  OpenCode's own flags. Doctor detects the sign-in through `opencode auth list --format json` (v2.x, boolean only)
+  or the text list (1.2.x `N credentials` and v2.x `stored` rows); a differing major/minor (e.g. v2.6.7 vs the
+  tested 1.2.26) shows a non-failing version advice line only (see [install guide](../guides/install.md#install-a-runner)).
 
 ## 3. The runner's gate
 

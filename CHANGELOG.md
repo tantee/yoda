@@ -4,6 +4,14 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.12 — 2026-12-24
+
+**OpenCode sign-in detection works across 1.2.x and v2.x, with advice when the installed CLI differs from the pinned version.**
+
+- **Login checks in doctor, `yoda-runner agent` and the TUI.** OpenCode counts as signed in when at least one provider has a credential. Doctor first tries `opencode auth list --format json` (v2.x: any provider with a non-empty `connections` array; only a boolean is kept, never a credential value or account label), and falls back to `opencode auth list` text: 1.2.26's `N credentials` footer or v2.x table rows ending in `stored`, with ANSI stripped and headers, empty rows and logout/no-credentials guidance ignored. Provider environment keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `GROQ_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY`) still count as before; a failed command or unrecognised output keeps the warn hint.
+- **Version advice only.** The runner is tested against opencode 1.2.26. When the installed OpenCode reports a different major/minor (for example v2.6.7), doctor adds a `warn opencode version` line suggesting `npm install -g --prefix ~/.local opencode-ai@1.2.26` or `install-runner.sh --executor opencode`; it is advice, not a failure, and login still passes. Checked with v2.6.7: `opencode run` accepts `--format json --session` and the runner's config keys are accepted (`debug config` transforms `autoupdate`, `share`, `snapshot`, `formatter`, `lsp`, `permission`, `plugin`, `mcp` and `instructions`); no known incompatibility is reported.
+- **Tests and docs.** Coverage for 1.2.26 text, v2.6.7 text rows, v2.6.7 JSON with connections and with empty connections, provider keys, failed commands, and doctor/agent/TUI output; install, development, operations and parity docs updated.
+
 ## 1.117.11 — 2026-12-24
 
 **Better hand-back channels for tasks done outside Yoda: result files in the วางผลงาน panel and a temporary link
