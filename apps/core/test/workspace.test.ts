@@ -1,10 +1,11 @@
+import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import { applyOps, emptyModel, WORKSPACE_VERSIONS_MAX, type Task, type WorkItemDetail, type WorkspaceDocument, type WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, aiStepRuns, events, knowledgeEntries, projects, tasks, workItems, workspaceMessages, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { aiCalls, aiStepRuns, events, knowledgeEntries, projects, tasks, workItems, workspaceMessages, workspaceScreens, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { modelForPrompt } from '../src/workspace/turn.js'
 import { WORKSPACE_PRUNE_BATCH } from '../src/workspace/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -24,12 +25,12 @@ type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 
 /** A model that plays queued turns while it is offered tools, and answers `oneCall` without tools. */
 function scripted(modelId: string) {
-  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[], onCall: null as null | (() => Promise<void>) }
+  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, tools: [] as string[][], prompts: [] as string[], onCall: null as null | ((signal?: AbortSignal) => Promise<void>) }
   const model = new MockLanguageModelV4({
     modelId,
     doStream: async (opts) => {
       state.calls++
-      if (state.onCall) await state.onCall()
+      if (state.onCall) await state.onCall(opts.abortSignal)
       state.prompts.push(JSON.stringify(opts.prompt))
       const names = (opts.tools ?? []).map((t) => t.name)
       state.tools.push(names)
@@ -1170,6 +1171,210 @@ describe('requirements workspace', () => {
         expect(v1!.intro).toBeNull()
       }, 60_000)
     })
+  })
+
+  describe('1.117.7: stop and undo the latest prompt in the workspace chat', () => {
+    it('undoes a completed turn: removes its prompt and reply, rolls the head back as a restore version (history kept), and refuses a repeat with the same id', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      const db = await testDb()
+      draft.state.turns = [
+        toolCall('apply_ops', { ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นแรก' } }] }),
+        toolCall('submit_result', { reply: 'เพิ่มรุ่นแรกแล้ว', summary: 'SL-1' }),
+      ]
+      const before = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'แบ่งรุ่นแรก', mentions: [pm.id] })).json() as WorkspaceView
+      expect(before).toMatchObject({ headN: 2, ai: { busy: false, turnsLeft: 59 } })
+      expect(before.messages.map((m) => [m.authorKind, m.versionN])).toEqual([['person', null], ['ai', 2]])
+      expect(before.model.slices).toHaveLength(1)
+      const promptId = before.messages[0]!.id
+
+      const res = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(res.statusCode, res.body).toBe(200)
+      const out = res.json() as { text: string; messageId: string; versionN: number | null; restoredN: number | null; stopped: boolean; workspace: WorkspaceView }
+      expect(out).toMatchObject({ text: 'แบ่งรุ่นแรก', messageId: promptId, versionN: 2, restoredN: 3, stopped: false })
+      // The used turn is not refunded: undo is no way around the daily limit.
+      expect(out.workspace).toMatchObject({ headN: 3, ai: { busy: false, turnsLeft: 59 }, turn: null })
+      expect(out.workspace.messages).toEqual([])
+      expect(out.workspace.model.slices).toEqual([])
+      expect(out.workspace.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'chat'], [3, 'restore']])
+      expect(await db.select().from(events).where(and(eq(events.type, 'workspace.turn_undone'), eq(events.workItemId, ws.workItemId)))).toHaveLength(1)
+      expect((await db.select().from(workspaces).where(eq(workspaces.id, ws.id)))[0]!.turnStartedAt).toBeNull()
+
+      // A second click with the same prompt id removes nothing (the older exchange is never borrowed).
+      const again = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(again.statusCode).toBe(422)
+      expect(again.json()).toMatchObject({ reason: 'nothing_to_undo' })
+      expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ headN: 3 })
+
+      // A new prompt is answered again, and undo takes back only that one.
+      draft.state.turns = [
+        toolCall('apply_ops', { ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นสอง' } }] }),
+        toolCall('submit_result', { reply: 'เพิ่มรุ่นสองแล้ว', summary: 'SL-2' }),
+      ]
+      const nextRes = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'แบ่งรุ่นสอง' })
+      expect(nextRes.statusCode, nextRes.body).toBe(200)
+      const next = nextRes.json() as WorkspaceView
+      expect(next.messages.map((m) => m.authorKind)).toEqual(['person', 'ai'])
+      expect(next.messages[0]!.text).toBe('แบ่งรุ่นสอง')
+    }, 90_000)
+
+    it('a double click (concurrent undo of the same prompt) removes one exchange and keeps the one before it; another message after the prompt is refused', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      const db = await testDb()
+      const turn = (field: string, value: string) => [
+        toolCall('apply_ops', { ops: [{ op: 'add', kind: 'slice', fields: { title: value } }] }),
+        toolCall('submit_result', { reply: `เพิ่ม ${field}`, summary: value }),
+      ]
+      draft.state.turns = [...turn('one', 'รุ่นหนึ่ง')]
+      await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ข้อความหนึ่ง' })
+      draft.state.turns = [...turn('two', 'รุ่นสอง')]
+      const second = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ข้อความสอง' })).json() as WorkspaceView
+      expect(second.headN).toBe(3)
+      const target = second.messages.find((m) => m.authorKind === 'person' && m.text === 'ข้อความสอง')!.id
+
+      const [a, b] = await Promise.all([
+        call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: target }),
+        call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: target }),
+      ])
+      expect(a.statusCode, a.body).toBe(200)
+      expect(b.statusCode, b.body).toBe(200)
+      const view = a.json().workspace as WorkspaceView
+      // Only the first exchange stays; its change is still in the model; the second turn's change is rolled back.
+      expect(view.messages.map((m) => [m.authorKind, m.text])).toEqual([['person', 'ข้อความหนึ่ง'], ['ai', 'เพิ่ม one']])
+      expect(view.model.slices).toHaveLength(1)
+      expect(view.headN).toBe(4)
+      expect(view.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'chat'], [3, 'chat'], [4, 'restore']])
+
+      // Someone else's prompt after the caller's makes the caller's no longer the latest (409 not_latest).
+      const first = view.messages.find((m) => m.authorKind === 'person')!
+      await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'person', personId: pm.id, text: 'ตามหลัง' })
+      const refused = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: first.id })
+      expect(refused.statusCode).toBe(409)
+      expect(refused.json()).toMatchObject({ reason: 'not_latest' })
+      expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json().messages).toHaveLength(3)
+    }, 90_000)
+
+    it('refuses side effects and unsafe state (sketch round, agreed version, moved head, archived project, other turn), and scopes auth', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      const db = await testDb()
+      draft.state.turns = [
+        toolCall('apply_ops', { ops: [{ op: 'add', kind: 'slice', fields: { title: 'รุ่นแรก' } }] }),
+        toolCall('submit_result', { reply: 'เพิ่มรุ่นแรกแล้ว', summary: 'SL-1' }),
+      ]
+      const view = (await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'แบ่งรุ่นแรก' })).json() as WorkspaceView
+      const promptId = view.messages[0]!.id
+
+      // Only staff who see the project reach it; a requester is never staff.
+      expect((await call(nurse, 'POST', `/workspaces/${ws.id}/turn/undo`, {})).statusCode).toBe(403)
+      expect((await call(outsider, 'POST', `/workspaces/${ws.id}/turn/undo`, {})).statusCode).toBe(404)
+
+      // Someone else's turn running: refuse and leave the turn alone.
+      await db.update(workspaces).set({ turnStartedAt: new Date(), turnPersonId: pm.id }).where(eq(workspaces.id, ws.id))
+      let res = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(res.statusCode).toBe(409)
+      expect(res.json()).toMatchObject({ reason: 'not_your_turn' })
+      expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json().messages).toHaveLength(2)
+      await db.update(workspaces).set({ turnStartedAt: null, turnPersonId: null }).where(eq(workspaces.id, ws.id))
+
+      // Screens sketched in the turn are kept in the history: not safe to rewind.
+      const [screen] = await db
+        .insert(workspaceScreens)
+        .values({ workspaceId: ws.id, screenKey: 'S-1', round: 1, versionN: 2, source: 'sketch', status: 'ready', html: '<html></html>', personId: ba.id })
+        .returning({ id: workspaceScreens.id })
+      res = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(res.statusCode).toBe(409)
+      expect(res.json()).toMatchObject({ reason: 'has_side_effects' })
+      await db.delete(workspaceScreens).where(eq(workspaceScreens.id, screen!.id))
+
+      // The head moved by someone else's edit: the turn's version is no longer the head.
+      expect((await call(pm, 'POST', `/workspaces/${ws.id}/ops`, { base: 2, rev: view.headRev, ops: [{ op: 'add', kind: 'actor', fields: { title: 'Patient' } }] })).statusCode).toBe(200)
+      res = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(res.statusCode).toBe(409)
+      expect(res.json()).toMatchObject({ reason: 'changed_since' })
+
+      // Once agreed, a version can never be taken back (an earlier version can still be restored by hand).
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: 2 })).statusCode).toBe(200)
+      res = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(res.statusCode).toBe(409)
+      expect(res.json()).toMatchObject({ reason: 'version_agreed' })
+
+      // An archived project's workspace takes no undo either.
+      await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+      res = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: promptId })
+      expect(res.statusCode).toBe(409)
+      expect(res.json()).toMatchObject({ reason: 'project_archived' })
+      expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json().messages).toHaveLength(2)
+    }, 90_000)
+
+    it('undo while the turn is still running aborts it, keeps no reply/version and clears the turn slot', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      let started!: () => void
+      const began = new Promise<void>((r) => (started = r))
+      draft.state.onCall = (signal) =>
+        new Promise<void>((_, reject) => {
+          started()
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      const inflight = call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'กำลังทำ' })
+      await began
+      // The prompt is in the database and the turn is busy.
+      let current = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+      expect(current).toMatchObject({ headN: 1, turn: { personId: ba.id, canStop: true }, ai: { busy: true } })
+      expect(current.messages).toHaveLength(1)
+
+      // A late click on a prompt that is gone does not stop this newer turn.
+      const late = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, { messageId: randomUUID() })
+      expect(late.statusCode).toBe(422)
+      expect((await call(ba, 'GET', `/workspaces/${ws.id}`)).json()).toMatchObject({ ai: { busy: true } })
+
+      const undo = await call(ba, 'POST', `/workspaces/${ws.id}/turn/undo`, {})
+      expect(undo.statusCode, undo.body).toBe(200)
+      const out = undo.json() as { text: string; stopped: boolean; workspace: WorkspaceView }
+      expect(out).toMatchObject({ text: 'กำลังทำ', stopped: true })
+      expect(out.workspace).toMatchObject({ headN: 1, turn: null, ai: { busy: false }, messages: [], model: { slices: [] } })
+      const inflightRes = await inflight
+      expect(inflightRes.statusCode, inflightRes.body).toBe(200)
+      draft.state.onCall = null
+      const db = await testDb()
+      expect(await db.select().from(events).where(and(eq(events.type, 'workspace.turn_stopped'), eq(events.workItemId, ws.workItemId)))).toHaveLength(1)
+      expect(await db.select().from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))).toHaveLength(1)
+      // The workspace takes the next prompt normally.
+      draft.state.turns = [toolCall('submit_result', { reply: 'รับทราบ', summary: '' })]
+      expect((await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'ต่อ' })).json().messages.map((m: { authorKind: string }) => m.authorKind)).toEqual(['person', 'ai'])
+    }, 90_000)
+
+    it('stop aborts the running turn cleanly: no reply, version or failure line; the slot clears and the prompt stays', async () => {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      let started!: () => void
+      const began = new Promise<void>((r) => (started = r))
+      draft.state.onCall = (signal) =>
+        new Promise<void>((_, reject) => {
+          started()
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      const inflight = call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'หยุดก่อน' })
+      await began
+      const stopped = await call(ba, 'POST', `/workspaces/${ws.id}/turn/stop`)
+      expect(stopped.statusCode, stopped.body).toBe(200)
+      const inflightRes = await inflight
+      expect(inflightRes.statusCode, inflightRes.body).toBe(200)
+      draft.state.onCall = null
+      const view = (await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceView
+      expect(view).toMatchObject({ headN: 1, turn: null, ai: { busy: false } })
+      expect(view.messages.map((m) => [m.authorKind, m.text])).toEqual([['person', 'หยุดก่อน']])
+      expect(view.versions).toHaveLength(1)
+      const db = await testDb()
+      expect(await db.select().from(events).where(and(eq(events.type, 'workspace.turn_stopped'), eq(events.workItemId, ws.workItemId)))).toHaveLength(1)
+    }, 90_000)
   })
 })
 

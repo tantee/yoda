@@ -97,6 +97,12 @@ describe('mergeLatest', () => {
     expect(mergeLatest(existing, true, page(2), 50).hasMore).toBe(true)
     expect(mergeLatest(existing, false, page(50), 50).hasMore).toBe(false)
   })
+  it('drops messages taken back meanwhile, keeping older ones and one sent while the page was loading (1.117.7)', () => {
+    const [old, a, undone, reply, sentNow] = page(5)
+    const known = new Set([old, a, undone, reply].map((m) => m!.id))
+    expect(mergeLatest([old!, a!, undone!, reply!, sentNow!], true, [a!], 1, known).messages.map((m) => m.id)).toEqual([old!.id, a!.id, sentNow!.id])
+    expect(mergeLatest([undone!, reply!], false, [], 50, known).messages).toEqual([])
+  })
 })
 
 describe('systemMarkerKey', () => {

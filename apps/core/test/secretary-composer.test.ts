@@ -1,10 +1,10 @@
 import type { ComposerInfo, Conversation, Message } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { attachments } from '../src/db/schema.js'
+import { attachments, awayPeriods, messages } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { viewerAwayMs, viewerClosed, viewerOpened } from '../src/live/viewers.js'
@@ -246,5 +246,108 @@ describe('chat composer: stop', () => {
     await start(true)
     const c = await personal(staff)
     expect((await call(admin, 'POST', `/conversations/${c.id}/stop`)).statusCode).toBe(404)
+  })
+})
+
+describe('chat composer: undo the latest prompt (1.117.7)', () => {
+  it('removes the latest exchange, returns its text and files, keeps earlier ones, and refuses a repeat of the same id', async () => {
+    await start(true)
+    const c = await personal(staff)
+    const first = await say(staff, c.id, 'ข้อความแรก', [])
+    const img = await upload(staff, c.id, 'หน้าจอ.png', 'image/png', PNG)
+    const second = await say(staff, c.id, 'ดูรูป [รูป #1]', [img])
+    let msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.map((m) => m.authorKind)).toEqual(['person', 'ai', 'person', 'ai'])
+    // Someone else cannot undo in this person's conversation.
+    expect((await call(admin, 'POST', `/conversations/${c.id}/undo`, { messageId: second.id })).statusCode).toBe(404)
+
+    const res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: second.id })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toMatchObject({ messageId: second.id, text: 'ดูรูป [รูป #1]', attachments: [expect.objectContaining({ id: img, fileName: 'หน้าจอ.png' })] })
+    msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.map((m) => [m.authorKind, m.id])).toEqual([['person', first.id], ['ai', expect.any(String)]])
+
+    // Same id again: nothing removed (the earlier exchange is never borrowed).
+    const again = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: second.id })
+    expect(again.statusCode).toBe(422)
+    expect(again.json()).toMatchObject({ reason: 'nothing_to_undo' })
+    expect((await call(staff, 'GET', `/conversations/${c.id}/messages`)).json()).toHaveLength(2)
+
+    // After an undo the next prompt is answered normally.
+    await say(staff, c.id, 'ลองใหม่', [])
+    expect((await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]).toHaveLength(4)
+  })
+
+  it('undo while the secretary answers aborts the turn, removes the prompt and leaves no reply or stopped marker', async () => {
+    await start(true)
+    let release!: () => void
+    hold = new Promise<void>((r) => (release = r))
+    const c = await personal(staff)
+    const posted = await call(staff, 'POST', `/conversations/${c.id}/messages`, { text: 'กำลังตอบ', attachmentIds: [] })
+    expect(posted.statusCode).toBe(201)
+    const person = posted.json() as Message
+    for (let i = 0; i < 100 && calls === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    expect(calls).toBe(1)
+    const res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: person.id })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toMatchObject({ messageId: person.id, text: 'กำลังตอบ' })
+    hold = null
+    release()
+    await jobs.drain()
+    expect((await call(staff, 'GET', `/conversations/${c.id}/messages`)).json()).toEqual([])
+    // The next message is answered again.
+    await say(staff, c.id, 'ต่อ', [])
+    expect(((await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]).at(-1)).toMatchObject({ authorKind: 'ai', text: 'เห็นรูปแล้ว' })
+  })
+
+  it('refuses a stopped or failed turn that had already saved an away period (its steps are not in the thread)', async () => {
+    await start(true)
+    const c = await personal(staff)
+    const m = await say(staff, c.id, 'พรุ่งนี้ลา', [])
+    const db = await testDb()
+    await db.update(messages).set({ authorKind: 'system', text: '[[secretary.stopped]]', trace: null as never }).where(and(eq(messages.conversationId, c.id), eq(messages.authorKind, 'ai')))
+    const [away] = await db.insert(awayPeriods).values({ personId: staff.id, startDate: '2026-12-25', endDate: '2026-12-25' }).returning({ id: awayPeriods.id })
+    const res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: m.id })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'has_side_effects' })
+    await db.delete(awayPeriods).where(eq(awayPeriods.id, away!.id))
+    expect((await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: m.id })).statusCode).toBe(200)
+  })
+
+  it('refuses a completed exchange with side effects (cards or intake tool steps) or with someone else’s message after it', async () => {
+    await start(true)
+    const c = await personal(staff)
+    const m = await say(staff, c.id, 'ทำรายการ', [])
+    const db = await testDb()
+    const [ai] = await db.select().from(messages).where(and(eq(messages.conversationId, c.id), eq(messages.authorKind, 'ai')))
+    // A card action (proposal, task, timesheet, calendar...) cannot be reverted safely.
+    await db.update(messages).set({ actions: [{ type: 'link', label: 'x', to: '/x' }] as never }).where(eq(messages.id, ai!.id))
+    let res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: m.id })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'has_side_effects' })
+    // An intake tool step changed a draft (even with no card).
+    await db
+      .update(messages)
+      .set({ actions: [] as never, trace: { plan: [], steps: [{ kind: 'intake', label: 'บันทึกรายละเอียดคำขอ', status: 'done' }], reasoning: null, stats: { steps: 1, toolCalls: 1, inputTokens: 1, outputTokens: 1, ms: 1, stop: 'answered', reasoning: 'off' } } as never })
+      .where(eq(messages.id, ai!.id))
+    res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: m.id })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'has_side_effects' })
+    // A calendar away period is saved at once (no card), so its step refuses the undo too.
+    await db
+      .update(messages)
+      .set({ actions: [] as never, trace: { plan: [], steps: [{ kind: 'calendar', label: 'บันทึกช่วงไม่อยู่', status: 'done' }], reasoning: null, stats: { steps: 1, toolCalls: 1, inputTokens: 1, outputTokens: 1, ms: 1, stop: 'answered', reasoning: 'off' } } as never })
+      .where(eq(messages.id, ai!.id))
+    res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: m.id })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'has_side_effects' })
+    expect((await call(staff, 'GET', `/conversations/${c.id}/messages`)).json()).toHaveLength(2)
+    // Clean exchange, but someone else's message came after it.
+    await db.update(messages).set({ trace: null as never }).where(eq(messages.id, ai!.id))
+    await db.insert(messages).values({ conversationId: c.id, authorKind: 'person', authorId: admin.id, text: 'ตามหลัง' })
+    res = await call(staff, 'POST', `/conversations/${c.id}/undo`, { messageId: m.id })
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'not_latest' })
+    expect((await call(staff, 'GET', `/conversations/${c.id}/messages`)).json()).toHaveLength(3)
   })
 })

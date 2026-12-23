@@ -1270,6 +1270,9 @@
       "resolution_failed": "AI conflict resolution failed"
     },
     "waivedTask": "Approval: {task}",
+    "chat": {
+      "exchange_undone": "A chat prompt was taken back"
+    },
     "workspace": {
       "opened": "Requirements workspace opened",
       "version_created": "New requirements version",
@@ -1299,7 +1302,8 @@
       "member_left": "Teammate left the workspace",
       "owner_changed": "Workspace owner changed",
       "screen_taken_over": "Mock screen taken over in the hand editor",
-      "turn_stopped": "AI turn in the workspace stopped"
+      "turn_stopped": "AI turn in the workspace stopped",
+      "turn_undone": "The latest prompt was taken back and its change undone"
     },
     "request": {
       "filed": "Request filed in the inbox",
@@ -1697,7 +1701,17 @@
       "keptFromAi": "This message's files are not sent to AI (press to allow)",
       "imagesUnread": "This AI model cannot read images: the assistant sees only their names.",
       "projectNoAi": "This project is \"do not send to AI\": the assistant does not answer here.",
-      "stop": "Stop the answer"
+      "stop": "Stop the answer",
+      "undo": "Undo and edit the last prompt",
+      "undoHint": "Stop it if still running, take back your last prompt and put it in the box to edit"
+    },
+    "undo": {
+      "error": {
+        "nothingToUndo": "There is no prompt of yours to take back.",
+        "notLatest": "Someone else's message or a newer change came after yours, so your prompt can no longer be taken back.",
+        "notYours": "Someone else's answer is running in this chat. Wait for it to finish.",
+        "sideEffects": "Your last prompt changed something outside the chat (for example requests, tasks, timesheet, calendar or intake), so it cannot be taken back safely. Change it by hand instead."
+      }
     },
     "list": {
       "new": "New chat",
@@ -11954,6 +11968,9 @@
       "emptyClosed": "No messages yet",
       "placeholder": "Type a requirement or a change…",
       "send": "Send",
+      "stop": "Stop the AI",
+      "undo": "Undo and edit the last prompt",
+      "undoHint": "Stop it if still running, take back your last prompt and put it in the box to edit",
       "suggest1": "Arrange the stories on the story map",
       "suggest2": "Draw the main flow of this work",
       "suggest3": "Look for conflicts and what is missing",
@@ -11972,7 +11989,9 @@
         "cancel": "Cancel",
         "waiting": "Waiting for AI",
         "limit": "Cannot send now because today's AI turns are used up. Your queued prompts are kept.",
-        "closed": "Cannot send now because the chat is closed. Your queued prompts are kept."
+        "closed": "Cannot send now because the chat is closed. Your queued prompts are kept.",
+        "held": "Paused because you stopped or took back a turn.",
+        "resume": "Send the queue"
       },
       "closed": {
         "noAi": "This project sends nothing to AI, so there is no chat. Change any part of the requirement yourself; every change is a version.",
@@ -12310,6 +12329,11 @@
     },
     "error": {
       "turnRunning": "The AI is still on the last turn. Wait a moment.",
+      "nothingToUndo": "There is no prompt of yours to take back.",
+      "notLatest": "Someone else's message or a newer change came after yours, so your prompt can no longer be taken back.",
+      "notYourTurn": "Someone else's request is running here. Wait for it to finish.",
+      "hasSideEffects": "That turn sketched a screen or changed something outside the chat, so it cannot be taken back safely. Undo it by hand instead.",
+      "versionAgreed": "That version was already agreed, so it cannot be taken back. Restore an earlier version instead.",
       "turnLimit": "Today's AI turns are used.",
       "changedSince": "Someone changed this first. The latest version is loaded; try again.",
       "opsRefused": "That change could not be made. Check the fields.",

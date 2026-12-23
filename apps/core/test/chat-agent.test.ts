@@ -397,6 +397,7 @@ describe('progress tracker', () => {
     expect(stepLabel('read_file', { repo: 'his-ui', path: 'src/a.ts', startLine: 10, endLine: 40 }).label).toBe('อ่านไฟล์ his-ui/src/a.ts (บรรทัด 10-40)')
     expect(stepLabel('search_knowledge', { query: 'N-04 login' }).label).toBe('ค้น knowledge: N-04 login')
     expect(stepLabel('fetch_url', { url: 'https://example.org/x?y' }).label).toBe('อ่านหน้าเว็บ example.org')
+    expect(stepLabel('set_away', { startDate: '2026-12-24' })).toEqual({ kind: 'calendar', label: 'บันทึกช่วงไม่อยู่' })
     expect(stepLabel('mystery', {})).toEqual({ kind: 'tool', label: 'ใช้เครื่องมือ' })
   })
 

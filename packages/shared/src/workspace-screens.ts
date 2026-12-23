@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { WorkspaceModel, type WorkspaceView, type WsListKey } from './workspace.js'
-import type { WorkspaceTeamPart } from './workspace-team.js'
+import { WorkspaceModel, WorkspaceView, type WsListKey } from './workspace.js'
+import { WorkspaceTeamPart } from './workspace-team.js'
 
 /**
  * The requirements workspace, phase 2 (1.93.0, docs/design/requirements-workspace.md §8, §6.3, §3.3): screen sketches
@@ -118,6 +118,18 @@ export const WorkspaceScreensPart = z.object({
 export type WorkspaceScreensPart = z.infer<typeof WorkspaceScreensPart>
 /** `GET /workspaces/:id` as the page reads it (1.93.0; 1.98.0 adds the team). */
 export type WorkspaceFullView = WorkspaceView & WorkspaceScreensPart & WorkspaceTeamPart
+const WorkspaceFullViewSchema = WorkspaceView.and(WorkspaceScreensPart).and(WorkspaceTeamPart)
+
+/** `POST /workspaces/:id/turn/undo`: the full view after taking the prompt back, and the prompt for the composer. */
+export const WorkspaceUndoResult = z.object({
+  workspace: WorkspaceFullViewSchema,
+  text: z.string(),
+  messageId: z.string().uuid(),
+  versionN: z.number().int().nullable(),
+  restoredN: z.number().int().nullable(),
+  stopped: z.boolean(),
+})
+export type WorkspaceUndoResult = z.infer<typeof WorkspaceUndoResult>
 
 /** `GET /workspaces/:id/screens/:roundId`: the page, wrapped by Yoda (CSP, no network, its own small script). */
 export const WorkspaceMockDoc = z.object({ id: z.string().uuid(), screenKey: z.string(), doc: z.string(), states: z.array(z.object({ id: z.string(), label: z.string() })) })

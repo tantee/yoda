@@ -868,4 +868,30 @@ describe('design workspace', () => {
     const res = await call(sa, 'POST', `/workspaces/${ws!.id}/ops`, { base: 1, ops: [{ op: 'add', kind: 'component', fields: { title: 'บริการนัด' } }] })
     expect(res.statusCode, res.body).toBe(200)
   }, 90_000)
+
+  it('1.117.7: undo takes back and restores the latest prompt in the design chat and rolls the head back as a restore version', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    draft.state.turns = [
+      toolCall('apply_ops', { ops: [{ op: 'add', kind: 'risk', fields: { title: 'Late SMS', level: 'low', mitigation: 'Retry the queue' } }] }),
+      toolCall('submit_result', { reply: 'Added a risk.', summary: 'A risk' }),
+    ]
+    const made = (await call(sa, 'POST', `/workspaces/${wsId}/messages`, { text: 'เพิ่มความเสี่ยง SMS ช้า' })).json() as WorkspaceView
+    expect(made.headN).toBe(3)
+    expect(made.model.risks.map((r) => r.title.en ?? r.title.team)).toEqual(expect.arrayContaining(['Double booking', 'Late SMS']))
+    const promptId = made.messages.at(-2)!.id
+    const undone = await call(sa, 'POST', `/workspaces/${wsId}/turn/undo`, { messageId: promptId })
+    expect(undone.statusCode, undone.body).toBe(200)
+    const out = undone.json() as { text: string; versionN: number | null; restoredN: number | null; workspace: WorkspaceView }
+    expect(out).toMatchObject({ text: 'เพิ่มความเสี่ยง SMS ช้า', versionN: 3, restoredN: 4 })
+    expect(out.workspace.messages.map((m) => [m.authorKind, m.versionN, m.text])).toEqual([['ai', 2, 'Drafted.']])
+    expect(out.workspace.model.risks.map((r) => r.title.en ?? r.title.team)).toEqual(['Double booking'])
+    expect(out.workspace.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'chat'], [3, 'chat'], [4, 'restore']])
+    expect((await call(sa, 'GET', `/workspaces/${wsId}`)).json()).toMatchObject({ headN: 4, ai: { busy: false }, turn: null })
+  }, 90_000)
 })

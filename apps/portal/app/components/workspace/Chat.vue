@@ -24,12 +24,20 @@ const props = defineProps<{
   design?: boolean
   /** 1.98.0: the people a message may mention (the owner, the teammates, the role editors); none: no @ button. */
   people?: { personId: string; name: string }[]
+  /** 1.117.7: stop / undo in the composer (the page broadcasts who may stop the running turn). */
+  canStop?: boolean
+  canUndo?: boolean
+  stopping?: boolean
+  undoing?: boolean
+  /** 1.117.7: a taken-back prompt to put in the box (nonce changes once per undo). */
+  restored?: { text: string; nonce: number } | null
 }>()
-const emit = defineEmits<{ send: [text: string, mentions: string[]]; version: [n: number] }>()
+const emit = defineEmits<{ send: [text: string, mentions: string[]]; version: [n: number]; stop: []; undo: [] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const text = ref('')
 const list = ref<HTMLElement | null>(null)
+const formEl = ref<HTMLElement | null>(null)
 const opened = ref<Set<string>>(new Set())
 const closedKey = computed(() => chatClosedKey(props.ai))
 const lastStep = computed(() => props.working.at(-1)?.label ?? null)
@@ -47,6 +55,10 @@ let turnStarted = false
 let turnFailed = false
 /** A send failed, so the queue waits for a person instead of retrying the same prompt forever. */
 const paused = ref(false)
+/** 1.117.7: the person stopped or took back a turn: the queue waits until they send something or resume it. */
+const held = ref(false)
+/** The queued prompt whose turn failed (it is back at the head of the queue). */
+let failedId: number | null = null
 
 const canSendNow = computed(() => !closedKey.value && props.ai.turnsLeft > 0)
 const holdKey = computed(() => {
@@ -55,6 +67,7 @@ const holdKey = computed(() => {
   if (closedKey.value) return 'workspace.chat.queued.closed'
   if (props.ai.turnsLeft <= 0) return 'workspace.chat.queued.limit'
   if (props.busy || sending.value) return 'workspace.chat.queued.waiting'
+  if (held.value) return 'workspace.chat.queued.held'
   return null
 })
 
@@ -65,7 +78,7 @@ function enqueue(v: string) {
 
 function send(s = text.value) {
   const v = s.trim()
-  if (!v || closedKey.value) return
+  if (!v || closedKey.value || props.undoing) return
   if (props.busy) {
     enqueue(v)
     text.value = ''
@@ -73,6 +86,7 @@ function send(s = text.value) {
     return
   }
   paused.value = false
+  held.value = false
   // Only the people picked from the @ list whose "@Name" is still in the text are mentioned (D11).
   emit('send', v, mentionsIn(v, picked.value))
   text.value = ''
@@ -115,6 +129,11 @@ function removeQueued(id: number) {
   paused.value = false
   flush()
 }
+function resume() {
+  paused.value = false
+  held.value = false
+  flush()
+}
 
 function restoreSending() {
   const item = sending.value
@@ -123,10 +142,42 @@ function restoreSending() {
   turnStarted = false
   turnFailed = false
   paused.value = true
+  failedId = item.id
   if (!queue.value.some((x) => x.id === item.id)) queue.value = [item, ...queue.value]
 }
+function stop() {
+  if (props.stopping) return
+  held.value = true
+  emit('stop')
+}
+function undo() {
+  if (props.undoing || !props.canUndo || text.value.trim()) return
+  held.value = true
+  emit('undo')
+}
+/** 1.117.7: puts a taken-back prompt in the box, its @mentions picked again and the caret at the end. */
+async function restore(prompt: { text: string }) {
+  text.value = prompt.text
+  // A queued prompt whose turn failed went back to the queue; it is in the box now, so it is not sent twice.
+  if (queue.value[0]?.id === failedId && queue.value[0]?.text === prompt.text) queue.value = queue.value.slice(1)
+  picked.value = (props.people ?? []).filter((p) => prompt.text.includes(`@${p.name}`))
+  await nextTick()
+  const el = formEl.value?.querySelector('textarea')
+  if (el) {
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  }
+}
+watch(
+  () => props.restored?.nonce,
+  async (n) => {
+    if (n && props.restored) await restore(props.restored)
+  },
+)
+defineExpose({ restore })
+
 function flush() {
-  if (props.busy || !canSendNow.value || paused.value || sending.value || editingId.value !== null) return
+  if (props.busy || props.undoing || !canSendNow.value || paused.value || held.value || sending.value || editingId.value !== null) return
   const next = queue.value[0]
   if (!next) return
   queue.value = queue.value.slice(1)
@@ -149,7 +200,7 @@ watch(
   },
 )
 watch(
-  () => [props.busy, closedKey.value, props.ai.turnsLeft, queue.value.length, sending.value?.id, editingId.value] as const,
+  () => [props.busy, props.undoing, closedKey.value, props.ai.turnsLeft, queue.value.length, sending.value?.id, editingId.value] as const,
   ([busy]) => {
     if (busy) {
       if (sending.value) turnStarted = true
@@ -240,6 +291,7 @@ watch(
         <div class="ws-chat__queue-head text-caption">
           <span class="ws-chat__queue-title">{{ t('workspace.chat.queued.title', { n: queue.length }) }}</span>
           <span v-if="holdKey" class="ws-chat__queue-hold" data-testid="ws-queue-hold">{{ t(holdKey) }}</span>
+          <v-btn v-if="held && !busy && !undoing && canSendNow" size="x-small" variant="tonal" color="primary" data-testid="ws-queue-resume" @click="resume">{{ t('workspace.chat.queued.resume') }}</v-btn>
         </div>
         <div v-for="q in queue" :key="q.id" class="ws-chat__queued" data-testid="ws-queued">
           <template v-if="editingId === q.id">
@@ -268,9 +320,10 @@ watch(
         <div v-if="!messages.length" class="ws-chat__suggest">
           <v-chip v-for="s in suggestions" :key="s" size="small" variant="outlined" :disabled="busy" @click="send(s)">{{ s }}</v-chip>
         </div>
-        <form class="ws-chat__form" @submit.prevent="send()">
+        <form ref="formEl" class="ws-chat__form" @submit.prevent="send()">
           <v-textarea
             v-model="text"
+            :readonly="undoing"
             :placeholder="t(k('placeholder'))"
             :aria-label="t(k('placeholder'))"
             rows="2"
@@ -292,6 +345,33 @@ watch(
               </v-list-item>
             </v-list>
           </v-menu>
+          <v-btn
+            v-if="busy && canStop !== false"
+            type="button"
+            icon="mdi-stop"
+            color="primary"
+            variant="flat"
+            size="small"
+            :loading="stopping"
+            :aria-label="t('workspace.chat.stop')"
+            :title="t('workspace.chat.stop')"
+            data-testid="ws-stop"
+            @click="stop"
+          />
+          <v-btn
+            v-else-if="!busy && canUndo"
+            type="button"
+            icon="mdi-undo-variant"
+            color="primary"
+            variant="tonal"
+            size="small"
+            :loading="undoing"
+            :disabled="!!text.trim()"
+            :aria-label="t('workspace.chat.undo')"
+            :title="t('workspace.chat.undoHint')"
+            data-testid="ws-undo"
+            @click="undo"
+          />
           <v-btn type="submit" icon="mdi-send" color="primary" variant="flat" size="small" :disabled="!text.trim()" :aria-label="t('workspace.chat.send')" data-testid="ws-send" />
         </form>
         <p class="ws-chat__note text-caption text-medium-emphasis">

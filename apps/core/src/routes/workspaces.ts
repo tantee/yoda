@@ -13,6 +13,7 @@ import {
   WorkspacePolishInput,
   WorkspaceSketchInput,
   WorkspaceHandScreenInput,
+  WorkspaceUndoInput,
   WorkspaceVersionInput,
   WorkspaceMemberAction,
   WorkspaceMemberInput,
@@ -31,6 +32,7 @@ import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, p
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
 import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
+import { undoWorkspaceTurn } from '../workspace/undo.js'
 import { answerAsk, myAsk, myAsks, previewAsk, sendAsk } from '../workspace/asks.js'
 import { addMember, heartbeat, keepMember, leavePresence, lockScreen, presentIn, removeMember, stopTurn, teamCandidates, teamPart, trackTurn, unlockScreen } from '../workspace/team.js'
 
@@ -480,5 +482,15 @@ function requireRev(body: unknown): unknown {
     const { id } = IdParams.parse(request.params)
     await stopTurn(deps(), request.me, id)
     return fullView(request.me, id, LineQuery.parse(request.query).line)
+  })
+
+  /** 1.117.7: take back the caller's latest prompt in the workspace chat (stop it if running, rewind its reply/version). */
+  app.post('/workspaces/:id/turn/undo', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    const body = WorkspaceUndoInput.parse(request.body ?? {})
+    const out = await undoWorkspaceTurn(deps(), request.me, id, body)
+    return { ...out, workspace: await fullView(request.me, id, LineQuery.parse(request.query).line) }
   })
 }

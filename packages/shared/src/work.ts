@@ -1063,6 +1063,13 @@ export const EventType = z.enum([
    */
   'workspace.member_added', 'workspace.member_kept', 'workspace.member_removed', 'workspace.member_left', 'workspace.owner_changed', 'workspace.screen_taken_over', 'workspace.turn_stopped',
   /**
+   * 1.117.7: a person took back their latest chat prompt in the workspace (payload `{ workspaceId, messageId }`); the
+   * reply and the version only that turn made are rolled back as a new version (or refused when something else moved).
+   */
+  'workspace.turn_undone',
+  /** 1.117.7: a person took back their latest prompt in a project/work_item chat thread (payload `{ conversationId, messageId }`). */
+  'chat.exchange_undone',
+  /**
    * 1.106.0, teammates on any task (payload `{ personId, workspaceIds }`; the task is the event's): added, kept (a
    * previous owner kept with no end), the part given to them changed, removed, left; the task's owner changed (payload
    * `{ from, to, kept, workspaceIds }`). The `workspace.member_*` and `workspace.owner_changed` events of 1.98.0 stay

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type WorkspaceUndoResult, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { z } from 'zod'
 import { workspaceErrorKey } from '~/utils/workspace'
 import { liveAction, WORKSPACE_TEAM, type ScreenLockResult } from '~/utils/workspaceTeam'
@@ -27,7 +27,14 @@ const loadFailure = ref<unknown>(null)
 const viewing = ref(0)
 const oldModel = ref<WorkspaceModel | null>(null)
 const diff = ref<WsDiffEntry[] | null>(null)
-const chat = reactive({ busy: false, working: [] as ChatStep[], error: '' })
+const chat = reactive({ busy: false, working: [] as ChatStep[], error: '', stopping: false, undoing: false })
+/** 1.117.7: a prompt taken back from the chat, put in the composer by the screen. */
+const restored = ref<{ text: string; nonce: number } | null>(null)
+let restoreNonce = 0
+/** The optimistic message while its request runs; it has no server id yet. */
+let optimisticId: string | null = null
+/** Only the newest chat request may apply its response (undo cancels a running send's stale view). */
+let chatSeq = 0
 const saving = ref(false)
 const editError = ref('')
 const doc = reactive({ open: false, loading: false, value: null as WorkspaceDocument | null, busy: false, error: '' })
@@ -252,7 +259,45 @@ const loadCandidates = () => api<WorkspaceCandidate[]>(`/workspaces/${id}/team/c
 const addTeammate = (personId: string, note: string) => teamAct(() => api<WorkspaceFullView>(`/workspaces/${id}/members`, { method: 'POST', body: { personId, ...(note ? { note } : {}) } }))
 const keepTeammate = (personId: string) => teamAct(() => api<WorkspaceFullView>(`/workspaces/${id}/members/${personId}`, { method: 'POST', body: { action: 'keep' } }))
 const removeTeammate = (personId: string) => teamAct(() => api(`/workspaces/${id}/members/${personId}`, { method: 'DELETE' }))
-const stopTurn = () => teamAct(() => api<WorkspaceFullView>(`/workspaces/${id}/turn/stop`, { method: 'POST', query: lineQuery() }))
+const stopTurn = async () => {
+  if (chat.stopping) return
+  chat.stopping = true
+  team.error = ''
+  chat.error = ''
+  try {
+    const v = await api<WorkspaceFullView>(`/workspaces/${id}/turn/stop`, { method: 'POST', query: lineQuery() })
+    take(v)
+    chat.working = []
+    following = null
+  } catch (e) {
+    team.error = messageOf(e)
+    chat.error = messageOf(e)
+  } finally {
+    chat.stopping = false
+  }
+}
+/** 1.117.7: take back the latest prompt (stopping it if it runs) and put it back in the composer to edit. */
+async function undoTurn() {
+  if (chat.undoing || !view.value) return
+  const latest = [...view.value.messages].reverse().find((m) => m.authorKind === 'person')
+  const targetId = latest && latest.authorId === meId.value && latest.id !== optimisticId ? latest.id : undefined
+  const mine = ++chatSeq
+  chat.undoing = true
+  chat.error = ''
+  try {
+    const r = await api<WorkspaceUndoResult>(`/workspaces/${id}/turn/undo`, { method: 'POST', body: targetId ? { messageId: targetId } : {}, query: lineQuery() })
+    if (mine !== chatSeq) return
+    take(r.workspace, true)
+    chat.busy = false
+    chat.working = []
+    following = null
+    restored.value = { text: r.text, nonce: ++restoreNonce }
+  } catch (e) {
+    if (mine === chatSeq) chat.error = messageOf(e)
+  } finally {
+    chat.undoing = false
+  }
+}
 
 async function lockScreen(screenKey: string, takeOver = false): Promise<ScreenLockResult> {
   try {
@@ -284,20 +329,30 @@ onBeforeUnmount(() => {
 
 async function send(text: string, mentions: string[] = []) {
   if (!view.value) return
+  const mine = ++chatSeq
   chat.busy = true
   chat.error = ''
   chat.working = []
   following = null
   // The person's message shows at once; core's answer brings the real list.
-  view.value = { ...view.value, messages: [...view.value.messages, { id: crypto.randomUUID(), authorKind: 'person', authorName: me.value?.displayName ?? null, authorId: meId.value, text, versionN: null, steps: [], alternativeId: line.value, createdAt: new Date().toISOString() }] }
+  const tempId = crypto.randomUUID()
+  optimisticId = tempId
+  view.value = { ...view.value, messages: [...view.value.messages, { id: tempId, authorKind: 'person', authorName: me.value?.displayName ?? null, authorId: meId.value, text, versionN: null, steps: [], alternativeId: line.value, createdAt: new Date().toISOString() }] }
   try {
     const v = await api<WorkspaceFullView>(`/workspaces/${id}/messages`, { method: 'POST', body: { text, alternativeId: line.value, mentions } })
-    take(v, true)
+    // Undo took the prompt back meanwhile: its view is newer; drop this stale one.
+    if (mine === chatSeq) take(v, true)
   } catch (e) {
-    chat.error = messageOf(e)
-    await load()
+    if (mine === chatSeq) {
+      chat.error = messageOf(e)
+      await load()
+    }
   } finally {
-    chat.busy = false
+    // Clear the busy state unless a newer send already owns it (an undo cleared the stale response but the busy).
+    if (optimisticId === tempId) {
+      optimisticId = null
+      chat.busy = false
+    }
   }
 }
 
@@ -525,7 +580,10 @@ function download(markdown: string) {
       :edit-error="editError"
       :doc="doc"
       :note="note"
+      :restored="restored"
       @send="send"
+      @stop="stopTurn"
+      @undo="undoTurn"
       @view="pick"
       @restore="(n: number) => act('restore', { n })"
       @agree="(n: number) => act('agree', { n })"
@@ -551,7 +609,10 @@ function download(markdown: string) {
       :doc="doc"
       :load-doc="loadDoc"
       :screens="screens"
+      :restored="restored"
       @send="send"
+      @stop="stopTurn"
+      @undo="undoTurn"
       @view="pick"
       @restore="(n: number) => act('restore', { n, alternativeId: line })"
       @agree="(n: number) => act('agree', { n })"

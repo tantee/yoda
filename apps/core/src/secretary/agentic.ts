@@ -186,6 +186,8 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   ask_project_choice: { kind: 'project', generic: 'ถามว่าเป็นโครงการไหน' },
   set_focus_project: { kind: 'project', generic: 'ตั้งโครงการของแชต' },
   propose_new_project: { kind: 'propose', generic: 'เตรียมโครงการใหม่' },
+  // Personal calendar (1.71.0): set_away saves an away day at once, without a confirmation card.
+  set_away: { kind: 'calendar', generic: 'บันทึกช่วงไม่อยู่' },
   intake_update: { kind: 'intake', generic: 'บันทึกรายละเอียดคำขอ' },
   ask_intake_question: { kind: 'intake', generic: 'ถามรายละเอียดเพิ่ม' },
   intake_summary: { kind: 'intake', generic: 'สรุปคำขอ' },
