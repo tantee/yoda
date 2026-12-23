@@ -7,7 +7,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.117.6 — 2026-12-23
 
 **Archiving and restoring projects.** A project's PM or an admin can archive it and restore it later.
-Migration 0126 (`projects.archived_at`).
+Migration 0128 (`projects.archived_at`).
 
 - **Who and how.** On a project's page an admin or its PM gets **Archive project** (เก็บโครงการเข้า Archive): a confirmation explains that it hides the project from active lists and stops new work, with an optional reason. An archived project's page shows the read-only banner, stays viewable with its members, history, repositories, knowledge and tabs, and offers **Restore project** (กู้คืนโครงการ) to an admin or its PM. Ordinary members, outsiders and requesters are refused (403); the shared space (งานส่วนกลาง) can never be archived (409 `shared_space_not_archivable`).
 - **API.** `POST /projects/:id/archive` and `POST /projects/:id/restore` take an optional `{ "reason": "…" }`, set `status` (`archived` / `active`) and `archivedAt`, return the project detail, and record `project.archived` / `project.restored` on the project's timeline with who, when and the reason. Repeating either is a no-op (no duplicate event, the original `archivedAt` kept). The project list returns both active and archived projects for the portal's split.
