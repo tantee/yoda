@@ -137,9 +137,12 @@ export function threadIcon(kind: ConversationKind): string {
   return kind === 'project' ? 'mdi-folder-outline' : 'mdi-clipboard-text-outline'
 }
 
-/** The newest message carrying an intake question or a choice, when it is also the newest message: only its buttons are live. */
+/**
+ * The newest message carrying an intake question or a choice, when it is also the newest message: only its buttons are
+ * live. The note that a request was sent does not count (1.116.4): the question may be about the person's next request.
+ */
 export function liveQuestionId(messages: Message[]): string | null {
-  const last = messages.at(-1)
+  const last = messages.findLast(m => !(m.authorKind === 'system' && m.text.startsWith('[[intake.')))
   return last && last.actions.some(a => a.type === 'intake_question' || a.type === 'choice') ? last.id : null
 }
 

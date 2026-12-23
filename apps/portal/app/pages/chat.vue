@@ -51,19 +51,19 @@ const typing = computed(() => !!progress.value || (selected.value ? isSecretaryT
 const own = computed(() => !!selected.value && isOwnKind(selected.value.kind))
 
 // The secretary's intake in the person's own conversation: answer buttons, confirm and edit of the summary.
-const intake = ref<IntakeView | null>(null)
+const intakes = ref<IntakeView[]>([])
 const intakeBusy = ref(false)
 let intakeSeq = 0
 async function loadIntake() {
   const id = selectedId.value
   const mine = ++intakeSeq
   if (!id || !own.value) {
-    intake.value = null
+    intakes.value = []
     return
   }
   try {
-    const res = await api<{ intake: IntakeView | null }>(`/conversations/${id}/intake`)
-    if (mine === intakeSeq && id === selectedId.value) intake.value = res.intake
+    const res = await api<{ intakes: IntakeView[] }>(`/conversations/${id}/intake`)
+    if (mine === intakeSeq && id === selectedId.value) intakes.value = res.intakes
   } catch {
     // the cards just show no buttons; the next message retries
   }
@@ -95,7 +95,7 @@ const editIntake = (intakeId: string, version: number) =>
     onSent(res.message)
   })
 watch(selectedId, () => {
-  intake.value = null
+  intakes.value = []
   composerInfo.value = null
   summary.value = null
   void loadIntake()
@@ -499,7 +499,7 @@ onBeforeUnmount(() => {
             :proposals="proposals"
             :decidable="decidable"
             :proposals-failure="proposalsFailure"
-            :intake="intake"
+            :intakes="intakes"
             :intake-busy="intakeBusy"
             :summary="own ? summary : null"
             :progress="progress"

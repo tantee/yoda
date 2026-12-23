@@ -91,6 +91,9 @@ async function project(name: string, opts: { noAi?: boolean; autonomy?: 'propose
   return id
 }
 
+/** The project lets its PMs start work without triage (1.116.4). */
+const startAtOnce = async (projectId: string) => expect((await call(admin, 'PATCH', `/projects/${projectId}`, { triage: { autoAccept: true } })).statusCode).toBe(200)
+
 async function topic(projectId: string): Promise<Discussion> {
   const res = await call(dev, 'POST', '/discussions', {
     projectId,
@@ -363,8 +366,9 @@ describe('actions from decisions (1.58)', () => {
     view = (await call(pm, 'GET', `/discussions/${d.id}/actions`)).json()
     const byId = new Map(view.actions.map((a) => [a.id, a]))
     expect(byId.get(work.id)).toMatchObject({ state: 'open' })
-    expect(byId.get(work.id)!.workItemId).toBeTruthy()
-    expect(byId.get(work.id)!.templateKey).toBeTruthy()
+    // 1.116.4: the PM's confirmation files a request too; the inbox makes it work.
+    expect(byId.get(work.id)!.workItemId).toBeNull()
+    expect((await db.select().from(topicActions).where(eq(topicActions.id, work.id)))[0]!.requestId).toBeTruthy()
     expect(byId.get(follow.id)!.followDiscussionId).toBeTruthy()
     expect(byId.get(know.id)).toMatchObject({ state: 'done' })
     expect(byId.get(know.id)!.knowledgeId).toBeTruthy()
@@ -376,7 +380,12 @@ describe('actions from decisions (1.58)', () => {
     expect((await call(outsider, 'POST', `/actions/${todo.id}/done`)).statusCode).toBe(404)
     expect((await call(pm, 'POST', `/actions/${todo.id}/done`)).statusCode).toBe(200)
     // The work item done and the follow-up topic decided finish their actions.
-    await db.update(workItems).set({ state: 'done' }).where(eq(workItems.id, byId.get(work.id)!.workItemId!))
+    // (The inbox accepts the request first: the action then follows that work item.)
+    const [filed] = await db.select().from(topicActions).where(eq(topicActions.id, work.id))
+    expect((await call(pm, 'POST', `/requests/${filed!.requestId}/convert`, { mode: 'new', templateKey: 'new-feature' })).statusCode).toBe(200)
+    const [linked] = await db.select().from(topicActions).where(eq(topicActions.id, work.id))
+    expect(linked!.workItemId).toBeTruthy()
+    await db.update(workItems).set({ state: 'done' }).where(eq(workItems.id, linked!.workItemId!))
     expect((await call(pm, 'POST', `/discussions/${byId.get(follow.id)!.followDiscussionId}/decide`, { decision: 'เข้ารหัส AES' })).statusCode).toBe(200)
     await queue.drain()
     view = (await call(pm, 'GET', `/discussions/${d.id}/actions`)).json()
@@ -654,6 +663,7 @@ describe('security review of 1.58 (PR #131)', () => {
     expect((await call(ba, 'POST', `/discussions/${d.id}/close`, { reason: 'ปิด' })).statusCode).toBe(403)
 
     // Chair and lead of the topic work item stream: manages it.
+    await startAtOnce(p)
     const db = await testDb()
     const created = (await call(pm, 'POST', `/discussions/${d.id}/actions`, { kind: 'work_item', title: 'ต้นแบบ', confirm: true, ownerId: dev.id })).json() as { actions: TopicAction[] }
     const wi = created.actions[0]!.workItemId!
@@ -773,6 +783,7 @@ describe('security review of 1.58 (PR #131)', () => {
   it('#6 an action naming a project the viewer cannot see shows no project or work item name', async () => {
     const p = await project('T-HIS')
     const q = await ownProject('ลับ', pm)
+    await startAtOnce(q)
     const d = await topic(p)
     const db = await testDb()
     const created = (await call(pm, 'POST', `/discussions/${d.id}/actions`, { kind: 'work_item', title: 'งานในโครงการลับ', projectId: q, ownerId: pm.id, confirm: true })).json() as { actions: TopicAction[] }

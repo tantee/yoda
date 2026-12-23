@@ -5,7 +5,7 @@ import { localized } from '~/utils/localized'
 
 /**
  * Request triage phase B settings (docs/design/request-triage.md §5, §6). For a project: the categories the PM always
- * reviews and the most work that may wait to start before a request stops skipping triage (auto-assign projects),
+ * reviews, what may start without triage (1.116.4: nothing but incidents until the PM says so) and the most work that may wait to start before a request stops skipping triage (auto-assign projects),
  * and the project's own labels. With no `projectId`: the department's labels (admins).
  */
 const props = defineProps<{ projectId: string | null; triage?: ProjectTriage; canManage: boolean; autoAssign?: boolean }>()
@@ -25,6 +25,21 @@ const waitingValid = computed(() => maxWaiting.value.trim() === '' || /^\d{1,4}$
 const rulesDirty = computed(() =>
   JSON.stringify([...alwaysReview.value].sort()) !== JSON.stringify([...(props.triage?.alwaysReview ?? [])].sort())
   || (maxWaiting.value.trim() === '' ? null : Number(maxWaiting.value)) !== (props.triage?.maxWaiting ?? null))
+// --- What may start without a triager (1.116.4) ---
+const directBusy = ref(false)
+async function saveDirect(patch: Partial<Pick<ProjectTriage, 'autoAccept' | 'incidentsAtOnce'>>) {
+  if (!props.projectId) return
+  directBusy.value = true
+  rulesError.value = ''
+  try {
+    await api(`/projects/${props.projectId}`, { method: 'PATCH', body: { triage: patch } })
+    emit('changed')
+  } catch (e) {
+    rulesError.value = t(errorKey(e), errorParams(e, t))
+  } finally {
+    directBusy.value = false
+  }
+}
 const rulesBusy = ref(false)
 const rulesError = ref('')
 async function saveRules() {
@@ -88,8 +103,33 @@ const swatchItems = computed(() => LABEL_COLORS.map(c => ({ title: t(`triage.col
 <template>
   <div class="triage-settings" data-testid="triage-settings">
     <template v-if="projectId">
+      <div class="text-body-2 font-weight-medium">{{ t('triage.settings.direct') }}</div>
+      <v-switch
+        :model-value="!!triage?.autoAccept"
+        :label="t('triage.settings.autoAccept')"
+        :disabled="!canManage || directBusy"
+        color="primary"
+        density="compact"
+        hide-details
+        inset
+        data-testid="triage-auto-accept"
+        @update:model-value="(v: boolean | null) => saveDirect({ autoAccept: !!v })"
+      />
+      <p class="text-caption text-medium-emphasis mb-1">{{ t('triage.settings.autoAcceptHelp') }}</p>
+      <v-switch
+        :model-value="triage?.incidentsAtOnce !== false"
+        :label="t('triage.settings.incidentsAtOnce')"
+        :disabled="!canManage || directBusy"
+        color="primary"
+        density="compact"
+        hide-details
+        inset
+        data-testid="triage-incidents"
+        @update:model-value="(v: boolean | null) => saveDirect({ incidentsAtOnce: !!v })"
+      />
+      <p class="text-caption text-medium-emphasis mb-4">{{ t('triage.settings.incidentsAtOnceHelp') }}</p>
       <div class="text-body-2 font-weight-medium">{{ t('triage.settings.rules') }}</div>
-      <p class="text-caption text-medium-emphasis mb-2">{{ autoAssign ? t('triage.settings.rulesHelp') : t('triage.settings.rulesProposeOnly') }}</p>
+      <p class="text-caption text-medium-emphasis mb-2">{{ autoAssign && triage?.autoAccept ? t('triage.settings.rulesHelp') : t('triage.settings.rulesProposeOnly') }}</p>
       <div class="triage-settings__rules">
         <v-select
           v-model="alwaysReview"

@@ -3831,6 +3831,8 @@ export const intakeSessions = pgTable(
     /** Bumped by every change after a summary: a confirm must name the version the person saw. */
     version: integer('version').notNull().default(0),
     summary: jsonb('summary').$type<IntakeSummary | null>(),
+    /** Order among requests split from the same message (1.116.4). */
+    position: integer('position').notNull().default(0),
     /** Seq of the first message of the intake: files attached from here on belong to the request. */
     fromSeq: bigint('from_seq', { mode: 'number' }).notNull().default(0),
     workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
@@ -3847,9 +3849,10 @@ export const intakeSessions = pgTable(
     check('intake_sessions_state_check', sql`${t.state} in (${list(IntakeState.options)})`),
     // Request types are declared by workflows (workflow library §5.3): only their shape is fixed here.
     check('intake_sessions_type_check', sql`${t.type} is null or ${t.type} ~ '^[a-z][a-z0-9-]{1,39}$'`),
-    uniqueIndex('intake_sessions_one_open')
+    // One request at a time is asked about; others wait their turn or for the person's confirm (1.116.4).
+    uniqueIndex('intake_sessions_one_collecting')
       .on(t.conversationId)
-      .where(sql`${t.state} in ('collecting', 'summarised')`),
+      .where(sql`${t.state} = 'collecting'`),
   ],
 )
 

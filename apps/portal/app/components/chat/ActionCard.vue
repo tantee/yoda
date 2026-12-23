@@ -16,7 +16,7 @@ const props = defineProps<{
   proposal?: Proposal
   canDecide?: boolean
   conversationKind?: ConversationKind
-  /** The conversation's current intake (own conversations): whether question / summary buttons still apply. */
+  /** The intake this card is about (own conversations): whether question / summary buttons still apply. */
   intake?: IntakeView | null
   /** This message holds the newest question: only its answer buttons are live. */
   latestQuestion?: boolean
@@ -103,6 +103,8 @@ const stateLabel = computed(() => {
       </div>
     </template>
     <template v-else-if="card.type === 'intake_question'">
+      <div v-if="card.about" class="text-caption text-medium-emphasis" data-testid="intake-question-about">{{ t('chat.intake.about', { title: card.about }) }}</div>
+      <div v-if="card.question" class="text-body-2 font-weight-medium mb-2" data-testid="intake-question">{{ card.question }}</div>
       <div class="action-card__choices" role="group" :aria-label="t('chat.intake.answers')" data-testid="intake-choices">
         <v-btn
           v-for="c in card.choices"
@@ -187,6 +189,7 @@ const stateLabel = computed(() => {
           <v-btn color="primary" variant="flat" size="small" prepend-icon="mdi-send" :loading="busy" data-testid="intake-confirm" @click="emit('confirmIntake', card.intakeId, card.version)">{{ th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en }}</v-btn>
           <v-btn variant="outlined" size="small" prepend-icon="mdi-pencil-outline" :disabled="busy" data-testid="intake-edit" @click="emit('editIntake', card.intakeId, card.version)">{{ th ? INTAKE_EDIT.th : INTAKE_EDIT.en }}</v-btn>
         </div>
+        <div v-if="summary === 'live'" class="text-caption text-medium-emphasis" data-testid="intake-next">{{ t('chat.intake.afterConfirm') }}</div>
       </div>
     </template>
     <template v-else-if="card.type === 'agent_task'">

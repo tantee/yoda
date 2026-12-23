@@ -77,7 +77,7 @@ export const inbox: RequestInbox = {
   requests,
   canTriage: true,
   canDecide: true,
-  triage: { enabled: true, alwaysReview: ['access'], maxWaiting: 8 },
+  triage: { enabled: true, alwaysReview: ['access'], maxWaiting: 8, autoAccept: false, incidentsAtOnce: true },
   labels,
   counts: { new: 2, triaging: 2, needs_info: 1, ready: 1, deferred: 2, parked: 1 } as never,
 }

@@ -764,7 +764,7 @@ describe('secretary chat: requesters', () => {
     const c = await personal(nurse)
     await say(nurse, c.id, 'คำขอของฉันถึงไหนแล้ว')
     const tools = model.doStreamCalls[0]!.tools?.map((t) => t.name).sort()
-    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'find_similar_requests', 'intake_summary', 'intake_update', 'join_request', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project', 'update_plan'])
+    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'find_similar_requests', 'focus_intake', 'intake_summary', 'intake_update', 'join_request', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project', 'split_intake', 'update_plan'])
     const out = lastToolOutputs()
     expect(out).toContain('คำขอของพยาบาลหนึ่ง')
     expect(out).not.toContain('คำขอของคนอื่น')

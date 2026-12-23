@@ -40,6 +40,7 @@ page have an allergy field?"
 - When it has enough, it shows a **summary** of your request in plain words, with your own answers. Check it and
   press **ยืนยันส่ง** (*Confirm and send*), or **แก้ไข** (*Edit*) to change something. Nothing is sent before
   you confirm.
+- Asking for several things? Say which belong together. Each request gets its own summary to confirm.
 - A message then confirms it was sent to the IT team (or accepted straight away), with a link to the request.
 - Paste a screenshot, drag a file in, or press **+**. Each one shows as a small numbered picture above your text,
   and a chip such as **รูป #1** goes into the text so you can say "on this page [รูป #1] ...". Press **×** to remove

@@ -4,6 +4,7 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+<<<<<<< HEAD
 ## 1.117.1 — 2026-12-23
 
 **The SRS and the next step of work carry the agreed workspace mockups.** No migration.
@@ -22,6 +23,34 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   and implementation.
 - Requester acceptance and UAT tasks can read the SRS screens pinned by the hand-off, including an adopted
   alternative's hand edit. Requester sign-off's plain view shows the same selected rounds.
+=======
+## 1.117.2 — 2026-12-23
+
+**A confirmed request waits in the inbox, whoever confirms it**, and the chat intake keeps every request apart (the
+owner's test). Migration 0126.
+
+- **A PM's or admin's own request no longer becomes a work item at once.** That was the cause of the report: with
+  triage on, a request confirmed in the chat by the project's PM (or an admin) skipped the inbox without saying so.
+  The workflow's confidence on the card had nothing to do with it. The same silent shortcut is gone from work-item
+  actions of discussions and meetings, and from *propose work item* in a project thread. Every confirmed request now
+  waits until a triager accepts it.
+- **What may start without triage is a project setting**, under **Members & settings** → **Triage rules and labels**.
+  *Confirmed requests may start at once* is **off by default, also for existing projects**: on, it brings back the
+  PM's shortcut and, in an auto-assign project, the AI's (within the skip rules of 1.111). *Incidents start at once*
+  is on by default, as before. **After upgrading, an auto-assign project whose AI took requests on itself needs the
+  first switch turned on to keep doing so.** Projects with triage off are unchanged.
+- **New work item**, for a PM, files a request unless *Start work now* is switched on in the dialog. Importing an
+  issue or a branch is still direct, and Yoda Tester defects still start at once.
+- **Several requests in one conversation.** When a person splits what they asked, the assistant makes one draft per
+  request (at most six open), each with its own questions and its own summary card; several cards can wait for a
+  confirm at the same time, on the web, LINE and Telegram. If the assistant forgets a draft, core itself attaches its
+  next question or its card to the same reply. A summary sent while the assistant is still answering stays sent.
+- **Questions are shown, and not asked twice.** The question is on the card, above its buttons. The assistant is told
+  when no question of its is open. While an intake is open, all its messages go to the model: before, a long answer
+  could look like a new topic and older messages were dropped, so it asked again what had been said. Answers that a
+  changed request type has no field for go back to the model instead of being lost.
+
+>>>>>>> f92259f2 (fix: 1.116.4 — a confirmed request waits in the inbox whoever confirms it; several requests in one chat; questions shown with their buttons)
 
 ## 1.117.0 — 2026-12-22
 

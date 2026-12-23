@@ -221,7 +221,7 @@ export const KNOWLEDGE_MODEL = [
 export function renderProjectContext(c: ProjectContext): string {
   const lines = [
     `Project "${oneLine(c.name)}": mode ${MODE[c.autonomy] ?? c.autonomy}; AI intake ${c.aiIntake ? 'on (the AI may accept a complete, confident request itself)' : 'off (a PM accepts each request)'}.`,
-    ...(c.triage ? ['Request triage is on: new requests wait in the project\'s request inbox (คำขอ) until its PM triages them; only the PM starts work directly.'] : []),
+    ...(c.triage ? ['Request triage is on: new requests wait in the project\'s request inbox (คำขอ) until its PM triages them, whoever files them.'] : []),
   ]
   if (c.repos.length) {
     lines.push(`Linked repositories (${c.repos.length}):`)

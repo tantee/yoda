@@ -699,11 +699,16 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
     : []
   const decidable = me.isStaff && props.some((p) => p.state === 'pending') ? new Set((await pendingForDecider(deps.db, me)).map((p) => p.id)) : new Set<string>()
   let n = 0
+  // Several requests summarised in one reply (1.116.4): their buttons carry the card's number.
+  const summaries = cards.filter((c) => c.type === 'intake_summary').length
+  let summaryN = 0
   let answerN = 0
   let personalN = 0
   for (const c of cards) {
     let line: CardLine | null = null
     if (c.type === 'intake_question') {
+      const asks = [c.about ? (th ? `เรื่อง: ${c.about}` : `About: ${c.about}`) : '', c.question && !main.includes(c.question) ? c.question : ''].filter(Boolean)
+      if (asks.length) parts.push(asks.join('\n'))
       // Answer buttons: on LINE each sends its label as the person's message; on Telegram a callback does.
       c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
       const skip = th ? INTAKE_SKIP.th : INTAKE_SKIP.en
@@ -712,9 +717,10 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
       // Each button sends its label as the person's message (LINE as text; Telegram by callback).
       c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
     } else if (c.type === 'intake_summary') {
-      parts.push(summaryCardText(c.summary, me.isStaff, th))
-      quick.push({ label: th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en, data: `yoda:i:${c.intakeId}:${c.version}:c` })
-      quick.push({ label: th ? INTAKE_EDIT.th : INTAKE_EDIT.en, data: `yoda:i:${c.intakeId}:${c.version}:e` })
+      const no = summaries > 1 ? ` ${++summaryN}` : ''
+      parts.push(`${no ? `(${summaryN}) ` : ''}${summaryCardText(c.summary, me.isStaff, th)}`)
+      quick.push({ label: `${th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en}${no}`, data: `yoda:i:${c.intakeId}:${c.version}:c` })
+      quick.push({ label: `${th ? INTAKE_EDIT.th : INTAKE_EDIT.en}${no}`, data: `yoda:i:${c.intakeId}:${c.version}:e` })
     } else if (c.type === 'work_item_created') {
       line = { th: `สร้างงานแล้ว: ${c.title}`, en: 'Work item created', url: `${portal}${me.isStaff ? `/work-items/${c.workItemId}` : `/requests/${c.workItemId}`}` }
     } else if (c.type === 'knowledge_saved') {

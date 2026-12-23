@@ -15,8 +15,8 @@ const props = defineProps<{
   decidable: string[]
   /** The proposals could not load: a proposal card without its proposal says so, with a retry. */
   proposalsFailure?: unknown
-  /** Own conversations: the current intake, for the question / summary buttons. */
-  intake?: IntakeView | null
+  /** Own conversations: their intakes, for the question / summary buttons. */
+  intakes?: IntakeView[]
   intakeBusy?: boolean
   /** Own conversations: the AI summary of messages older than the assistant's window ("สรุปก่อนหน้า"). */
   summary?: string | null
@@ -190,7 +190,7 @@ function onScroll() {
                 :can-decide="card.type === 'proposal' && decidable.includes(card.proposalId)"
                 :load-failure="card.type === 'proposal' && !proposals[card.proposalId] ? proposalsFailure : null"
                 :conversation-kind="kind"
-                :intake="intake"
+                :intake="'intakeId' in card ? intakes?.find(v => v.id === card.intakeId) ?? null : null"
                 :latest-question="m.id === latestQuestionId"
                 :busy="intakeBusy"
                 @decided="emit('decided')"

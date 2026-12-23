@@ -40,7 +40,7 @@ const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, p
 async function autoProject(triage: Record<string, unknown> = {}): Promise<string> {
   const { id } = (await call(admin, 'POST', '/projects', { name: 'ระบบห้องยา' })).json() as { id: string }
   for (const [who, roles] of [[pm, ['PM']], [dev, ['DEV']]] as [Who, string[]][]) expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
-  expect((await call(admin, 'PATCH', `/projects/${id}`, { autonomy: 'auto-assign', triage: { enabled: true, ...triage } })).statusCode).toBe(200)
+  expect((await call(admin, 'PATCH', `/projects/${id}`, { autonomy: 'auto-assign', triage: { enabled: true, autoAccept: true, ...triage } })).statusCode).toBe(200)
   // An earlier request of the nurse: the project is one her requests may go to.
   expect((await call(pm, 'POST', `/projects/${id}/work-items`, { title: 'คำขอเดิม', templateKey: 'bug-fix', requesterId: nurse.id })).statusCode).toBe(201)
   return id
@@ -142,7 +142,7 @@ describe('phase B: the intake carries the AI\'s triage (§14.5)', () => {
     expect((await call(dev, 'PATCH', `/projects/${p}`, { triage: { maxWaiting: 1 } })).statusCode).toBe(403)
     expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { enabled: true } })).statusCode).toBe(200)
     const got = (await call(pm, 'GET', `/projects/${p}`)).json() as { triage: unknown }
-    expect(got.triage).toEqual({ enabled: true, alwaysReview: ['bug'], maxWaiting: 3 })
+    expect(got.triage).toEqual({ enabled: true, alwaysReview: ['bug'], maxWaiting: 3, autoAccept: true, incidentsAtOnce: true })
   })
 })
 

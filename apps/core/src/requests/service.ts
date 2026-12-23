@@ -76,6 +76,21 @@ export async function triageOn(db: Conn, projectId: string | null): Promise<bool
   return ProjectTriage.parse(row?.triage ?? {}).enabled
 }
 
+/** The project's triage settings, the defaults filled in. */
+export async function triageSettings(db: Conn, projectId: string): Promise<ProjectTriage> {
+  const [row] = await db.select({ triage: projects.triage }).from(projects).where(eq(projects.id, projectId))
+  return ProjectTriage.parse(row?.triage ?? {})
+}
+
+/**
+ * Whether something `me` confirms in the chat or on a topic becomes work without triage: only with triage off, or when
+ * the project's own setting lets its PMs (and admins) do so (1.116.4; before, a PM's always did, without a word).
+ */
+export async function startsAtOnce(db: Conn, me: Me, projectId: string): Promise<boolean> {
+  if (!(await triageOn(db, projectId))) return true
+  return (await triageSettings(db, projectId)).autoAccept && (await isPmOrAdmin(db, me, projectId))
+}
+
 export type Access = { see: boolean; triage: boolean; decide: boolean }
 const NONE: Access = { see: false, triage: false, decide: false }
 

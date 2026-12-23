@@ -588,7 +588,7 @@ describe('chat from LINE / Telegram: intake buttons', () => {
 
   const askWho: Turn[] = [
     { toolCalls: [{ name: 'intake_update', input: { type: 'access', answers: { system: 'ระบบห้องยา' } } }] },
-    { toolCalls: [{ name: 'ask_intake_question', input: { field: 'who', choices: ['ตัวฉันเอง', 'คนในหน่วยงาน'] } }] },
+    { toolCalls: [{ name: 'ask_intake_question', input: { field: 'who', question: 'สิทธิ์นี้สำหรับใครครับ', choices: ['ตัวฉันเอง', 'คนในหน่วยงาน'] } }] },
     { text: 'สิทธิ์นี้สำหรับใครครับ' },
   ]
   const summarise: Turn[] = [
@@ -615,6 +615,28 @@ describe('chat from LINE / Telegram: intake buttons', () => {
     await settle()
     const [s] = await db().select().from(intakeSessions)
     expect(s!.fields.who).toEqual({ value: 'ตัวฉันเอง', by: 'choice' })
+  })
+
+  it('a question the reply leaves out is still shown above its buttons', async () => {
+    await link(nurse, 'line', LINE_USER)
+    play(...askWho.slice(0, 2), { text: 'รับทราบครับ' })
+    await lineWebhook([lineText('ขอสิทธิ์เข้าระบบห้องยา')])
+    await settle()
+    expect(line.sent.at(-1)!.text).toContain('รับทราบครับ')
+    expect(line.sent.at(-1)!.text).toContain('สิทธิ์นี้สำหรับใครครับ')
+  })
+
+  it('several requests: one summary and one numbered pair of buttons each', async () => {
+    await link(nurse, 'line', LINE_USER)
+    const access = (title: string, system: string) => ({ title, type: 'access', answers: { system, who: 'ตัวฉันเอง', level: 'ดูอย่างเดียว', reason: 'ดูผล', urgency: 'ปกติ' } })
+    play({ toolCalls: [{ name: 'split_intake', input: { requests: [access('ขอสิทธิ์ห้องยา', 'ห้องยา'), access('ขอสิทธิ์ห้องแล็บ', 'ห้องแล็บ')] } }] }, { text: 'แยกเป็นสองคำขอครับ' })
+    await lineWebhook([lineText('ขอสิทธิ์ห้องยา และขอสิทธิ์ห้องแล็บ แยกกันนะ')])
+    await settle()
+    const last = line.sent.at(-1)!
+    expect(last.text).toContain('(1) สรุปคำขอ: ขอสิทธิ์ห้องยา')
+    expect(last.text).toContain('(2) สรุปคำขอ: ขอสิทธิ์ห้องแล็บ')
+    expect(last.quickReplies!.map((q) => q.label)).toEqual(['ยืนยันส่ง 1', 'แก้ไข 1', 'ยืนยันส่ง 2', 'แก้ไข 2'])
+    expect(new Set(last.quickReplies!.map((q) => q.data)).size).toBe(4)
   })
 
   it('Telegram: answer buttons are inline keyboard callbacks; pressing one answers like typing it', async () => {
