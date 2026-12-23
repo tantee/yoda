@@ -233,3 +233,34 @@ export function installedServicePath(platform: NodeJS.Platform, home: string, re
   const m = /^Environment="PATH=((?:[^"\\]|\\.)*)"$/m.exec(text)
   return m ? m[1]!.replace(/\\(.)/g, '$1') : null
 }
+
+/** Whether a background service is installed here and, as far as can be told without a terminal, running. */
+export type ServiceState = { installed: boolean; running: boolean | null; detail: string }
+export type ServiceStateDeps = {
+  platform: NodeJS.Platform
+  env: NodeJS.ProcessEnv
+  home: string
+  run?: NonNullable<ServiceDeps['run']>
+}
+
+/** Reads the service's state without attaching a terminal, for the TUI and `yoda-runner agent`. */
+export function serviceState(deps: ServiceStateDeps): ServiceState {
+  const run = deps.run ?? defaultRun
+  if (deps.platform === 'linux') {
+    const unit = unitPath(deps.home)
+    if (!existsSync(unit)) return { installed: false, running: false, detail: 'not installed' }
+    const r = run('systemctl', ['--user', 'is-active', SERVICE_NAME])
+    const state = (r.stdout || '').trim().split('\n')[0] ?? ''
+    if (r.status === 0 && state === 'active') return { installed: true, running: true, detail: 'running (systemd --user)' }
+    return { installed: true, running: false, detail: `installed, not running${state ? ` (${state})` : ''}` }
+  }
+  if (deps.platform === 'darwin') {
+    const plist = plistPath(deps.home)
+    if (!existsSync(plist)) return { installed: false, running: false, detail: 'not installed' }
+    const target = `gui/${process.getuid?.() ?? 501}/${LAUNCHD_LABEL}`
+    const r = run('launchctl', ['print', target])
+    if (r.status === 0) return { installed: true, running: true, detail: 'running (launchd)' }
+    return { installed: true, running: false, detail: 'installed, not running' }
+  }
+  return { installed: false, running: false, detail: `no background service on ${deps.platform}` }
+}

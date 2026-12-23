@@ -16,6 +16,7 @@ import {
   type RawInstance,
 } from './config.js'
 import type { Prompter } from './prompt-io.js'
+import { AGENT_CHOICES, AGENT_INSTALL, defaultCodexHome, isAgentChoice, signInHint, type AgentChoice } from './agent-info.js'
 import { applyDetection, changeLines, detectTools, type DetectDeps } from './tool-detect.js'
 
 export type SetupDeps = {
@@ -159,6 +160,13 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
   say(`yoda-runner: connected to ${coreUrl} as "${r.name}" (${r.mode}, ${r.kind === 'infra' ? '' : `${r.accountType}, `}${r.capabilities.join(', ')}, up to ${r.maxConcurrent} at once)`)
   if (r.mode === 'on-demand') say('yoda-runner: this runner is on demand: it works tasks with `yoda-runner work <taskId>`; set it to unattended in the portal to let the service poll')
 
+  // Rerunning `pair` with a new code for the same Yoda on a one-instance runner updates that instance, so the step
+  // below offers to change the coding agent rather than trying to add a second instance with the same name.
+  if (!existing && !opts.add && !opts.name && opts.url && file.instances.length === 1) {
+    const only = file.instances[0]!
+    if (only.coreUrl && only.coreUrl.replace(/\/+$/, '') === coreUrl.replace(/\/+$/, '')) existing = only
+  }
+
   // 2. The instance's name.
   let name = existing?.name ?? opts.name ?? ''
   if (!name) {
@@ -172,26 +180,49 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
   }
 
   // 3. The executor (shared by all instances).
-  if (file.executor === undefined || !existing) {
-    const found = (['claude', 'codex', 'opencode'] as const).filter((c) => has(c))
-    const current = typeof file.executor === 'string' ? file.executor : (found[0] ?? 'claude')
-    let executor = current
-    if (file.executor === undefined) {
+  const found = AGENT_CHOICES.filter((c) => has(c))
+  let executor: AgentChoice = isAgentChoice(file.executor) ? file.executor : (found[0] ?? 'claude')
+  let executorChanged = false
+  if (file.executor === undefined) {
+    const current = found[0] ?? 'claude'
+    for (;;) {
+      const a = (await p.ask(`Coding agent: claude (Claude Code), codex (Codex) or opencode (OpenCode)${found.length ? `; found: ${found.join(', ')}` : ''}`, current)).toLowerCase()
+      if (isAgentChoice(a)) {
+        executor = a
+        break
+      }
+      say('yoda-runner: answer claude, codex or opencode')
+      if (!p.interactive) return 1
+    }
+    file.executor = executor
+    executorChanged = true
+  } else if (existing && !opts.add && p.interactive) {
+    // Rerunning setup or pair on a configured runner offers to change the shared coding agent instead of a hand edit.
+    const current = isAgentChoice(file.executor) ? file.executor : (found[0] ?? 'claude')
+    executor = current
+    if (await p.confirm(`Change the coding agent (currently ${current})?`, false)) {
       for (;;) {
-        executor = (await p.ask(`Coding agent: claude (Claude Code), codex (Codex) or opencode (OpenCode)${found.length ? `; found: ${found.join(', ')}` : ''}`, current)).toLowerCase()
-        if (executor === 'claude' || executor === 'codex' || executor === 'opencode') break
+        const a = (await p.ask(`Coding agent: claude (Claude Code), codex (Codex) or opencode (OpenCode)${found.length ? `; found: ${found.join(', ')}` : ''}`, current)).toLowerCase()
+        if (isAgentChoice(a)) {
+          executor = a
+          break
+        }
         say('yoda-runner: answer claude, codex or opencode')
         if (!p.interactive) return 1
       }
       file.executor = executor
+      executorChanged = true
+      say(`yoda-runner: coding agent: ${current} -> ${executor}`)
     }
-    if (!has(executor === 'fake' ? 'claude' : executor)) {
-      say(`yoda-runner: warning: the ${executor} CLI is not on PATH; install it (install-runner.sh does) and sign in before working tasks`)
+  }
+  if (executorChanged || !existing) {
+    if (!has(executor)) {
+      say(`yoda-runner: warning: the ${executor} CLI is not on PATH; install it with ${AGENT_INSTALL[executor]} and sign in before working tasks`)
     }
     // 1.117.0: Codex runs with a home of the runner's own (never ~/.codex: its hooks and config would run too), so it
     // signs in there; OpenCode keeps its own sign-in (or a provider key in the service's environment).
-    if (executor === 'codex') say(`yoda-runner: sign Codex in for the runner with: CODEX_HOME=${typeof file.codexHome === 'string' ? file.codexHome : '~/.config/yoda-runner/codex-home'} codex login`)
-    if (executor === 'opencode') say('yoda-runner: sign OpenCode in with `opencode auth login` (or give the service a provider key such as ANTHROPIC_API_KEY)')
+    const codexHome = typeof file.codexHome === 'string' && file.codexHome ? resolve(expandHome(file.codexHome)) : defaultCodexHome()
+    say(`yoda-runner: ${signInHint(executor, codexHome)}`)
   }
 
   // 4. Repos: pick from the repos of the projects this runner may work.

@@ -1,13 +1,14 @@
 import { codexHomeOf, codexHomeProblem, runDirProblem } from './executors/codex.js'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { ApiError, runnerInfo, type Fetch } from './api.js'
 import { configWarnings, readConfigFile, resolveConfig, type RunnerConfig } from './config.js'
 import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './git.js'
 import { tokenSaverStatus } from './token-saver.js'
 import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
+import { AGENT_INSTALL as INSTALL_HINTS, type AgentChoice } from './agent-info.js'
 
 export type Check = { level: 'ok' | 'warn' | 'fail'; what: string; detail: string }
 
@@ -28,7 +29,7 @@ type RunOpts = { cwd?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv }
 export const SKEW_WARN_MS = 30_000
 export const SKEW_FAIL_MS = 120_000
 
-const defaultRun = (cmd: string, args: string[], opts: RunOpts = {}): RunResult => {
+export const defaultRun = (cmd: string, args: string[], opts: RunOpts = {}): RunResult => {
   const r = spawnSync(cmd, args, {
     cwd: opts.cwd,
     encoding: 'utf8',
@@ -42,18 +43,18 @@ const defaultRun = (cmd: string, args: string[], opts: RunOpts = {}): RunResult 
 const firstLine = (s: string) => scrub(s.trim().split('\n')[0] ?? '').slice(0, 200)
 
 /** How to install each coding agent's CLI (install-runner.sh does it too). */
-export const AGENT_INSTALL: Record<'claude' | 'codex' | 'opencode', string> = {
-  claude: 'npm install -g @anthropic-ai/claude-code (or install-runner.sh)',
-  codex: 'npm install -g @openai/codex (or install-runner.sh --executor codex)',
-  opencode: 'npm install -g opencode-ai (or install-runner.sh --executor opencode)',
-}
+export const AGENT_INSTALL = INSTALL_HINTS
 
-/** The executor CLI, and whether it is signed in (as far as can be told without starting a task). */
-function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNullable<DoctorDeps['run']>): Check[] {
-  if (cfg.executor === 'fake') return [{ level: 'warn', what: 'executor', detail: 'fake (tests only): no agent runs' }]
-  const cli = cfg.executor
+/** The switch hint in errors and warns: the path back from a wrong or unconfigured agent. */
+const SWITCH_HINT = 'switch with yoda-runner agent <claude|codex|opencode>'
+
+export type AgentCheckConfig = Partial<Pick<RunnerConfig, 'executor' | 'codexHome' | 'workRoot' | 'agentSettings'>>
+
+/** The checks of one agent: its CLI, version and sign-in (as far as can be told without starting a task). */
+export function agentChecks(agent: AgentChoice, cfg: AgentCheckConfig, env: NodeJS.ProcessEnv, run: NonNullable<DoctorDeps['run']>): Check[] {
+  const cli = agent
   const v = run(cli, ['--version'])
-  if (v.status !== 0) return [{ level: 'fail', what: `${cli} CLI`, detail: `not found or not runnable: ${AGENT_INSTALL[cli]}` }]
+  if (v.status !== 0) return [{ level: 'fail', what: `${cli} CLI`, detail: `not found or not runnable: ${AGENT_INSTALL[cli]}; ${SWITCH_HINT}` }]
   const out: Check[] = [{ level: 'ok', what: `${cli} CLI`, detail: firstLine(v.stdout) || 'installed' }]
   if (cli === 'claude') {
     if (env.ANTHROPIC_API_KEY || env.CLAUDE_CODE_OAUTH_TOKEN) {
@@ -63,7 +64,7 @@ function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNulla
       out.push(
         s.status === 0
           ? { level: 'ok', what: 'claude login', detail: firstLine(s.stdout) || 'signed in' }
-          : { level: 'warn', what: 'claude login', detail: 'could not confirm a sign-in: run `claude` once and /login (or set ANTHROPIC_API_KEY for the service)' },
+          : { level: 'warn', what: 'claude login', detail: `could not confirm a sign-in: run \`claude\` once and /login (or set ANTHROPIC_API_KEY for the service); ${SWITCH_HINT}` },
       )
     }
   } else if (cli === 'codex') {
@@ -73,7 +74,8 @@ function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNulla
     if (problem) out.push({ level: 'fail', what: 'codex home', detail: problem })
     else out.push({ level: 'ok', what: 'codex home', detail: home })
     // Codex's sandbox lets the agent's commands write /tmp and the temp folder: Codex runs are refused there.
-    const tmpProblem = runDirProblem(cfg.workRoot, env)
+    const workRoot = cfg.workRoot ?? join(homedir(), '.local', 'share', 'yoda-runner')
+    const tmpProblem = runDirProblem(workRoot, env)
     if (tmpProblem) out.push({ level: 'fail', what: 'codex workRoot', detail: tmpProblem })
     if (env.OPENAI_API_KEY || env.CODEX_API_KEY) {
       out.push({ level: 'ok', what: 'codex login', detail: 'an API key is set' })
@@ -82,7 +84,7 @@ function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNulla
       out.push(
         s.status === 0
           ? { level: 'ok', what: 'codex login', detail: firstLine(s.stdout || s.stderr) || 'signed in' }
-          : { level: 'warn', what: 'codex login', detail: `not signed in to the runner's Codex home: run \`CODEX_HOME=${home} codex login\` (or set OPENAI_API_KEY for the service)` },
+          : { level: 'warn', what: 'codex login', detail: `not signed in to the runner's Codex home: run \`CODEX_HOME=${home} codex login\` (or set OPENAI_API_KEY for the service); ${SWITCH_HINT}` },
       )
     }
   } else {
@@ -96,11 +98,17 @@ function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNulla
         ? { level: 'ok', what: 'opencode login', detail: `${key} is set` }
         : signedIn
           ? { level: 'ok', what: 'opencode login', detail: 'a provider is signed in (opencode auth list)' }
-          : { level: 'warn', what: 'opencode login', detail: 'could not confirm a provider: run `opencode auth login` as the runner\'s user (or set the provider\'s API key for the service)' },
+          : { level: 'warn', what: 'opencode login', detail: `could not confirm a provider: run \`opencode auth login\` as the runner's user (or set the provider's API key for the service); ${SWITCH_HINT}` },
     )
   }
   if (cli !== 'claude' && (cfg.agentSettings ?? 'isolated') === 'user') out.push({ level: 'warn', what: 'agentSettings', detail: `"user" is Claude Code's: ${cli} always runs with the runner's own settings` })
   return out
+}
+
+/** The executor CLI, and whether it is signed in (as far as can be told without starting a task). */
+function executorChecks(cfg: RunnerConfig, env: NodeJS.ProcessEnv, run: NonNullable<DoctorDeps['run']>): Check[] {
+  if (cfg.executor === 'fake') return [{ level: 'warn', what: 'executor', detail: 'fake (tests only): no agent runs' }]
+  return agentChecks(cfg.executor, cfg, env, run)
 }
 
 /**

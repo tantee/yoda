@@ -4,6 +4,39 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.3 — 2026-12-23
+
+**Switch the coding agent without hand-editing the config: `yoda-runner agent` and a terminal UI.** Follows the
+owner's report after 1.117.0: trying or switching Codex/OpenCode meant editing
+`~/.config/yoda-runner/config.json`, installing the CLI and signing in separately. No migration.
+
+- **`yoda-runner agent [claude|codex|opencode]`.** With no argument on a terminal it shows the current coding
+  agent, then for claude, codex and opencode its CLI version (or missing) and whether it is signed in, and asks
+  which to use. With a name it switches `executor` in the runner config (`YODA_RUNNER_CONFIG` honoured): the rest
+  of the config is kept, validated by the schema, written atomically with mode 0600, and no reinstall or upgrade
+  is needed. A runner that is not configured yet gets a clean error. When the chosen CLI is missing it prints the
+  pinned install (`@openai/codex@0.179.0`, `opencode-ai@1.2.26`, `@anthropic-ai/claude-code@2.1.332`, or
+  `install-runner.sh --executor NAME`); on a terminal it offers the npm install, default no, and never installs
+  without a terminal or with `--yes`. It prints the exact sign-in step (Codex: `CODEX_HOME=<codexHome> codex login`,
+  or `OPENAI_API_KEY` / `CODEX_API_KEY` for the service; OpenCode: `opencode auth login` as the runner's user or a
+  provider key such as `ANTHROPIC_API_KEY`; Claude Code: `claude` then `/login`, or its key), restarts the
+  background service when one is installed, then runs and prints `doctor` for the new agent. Doctor's missing-CLI
+  and sign-in messages now point to `yoda-runner agent`.
+- **Setup and pair reruns offer the switch too.** Rerunning `yoda-runner setup` or `pair` on an already configured
+  runner asks whether to change the coding agent (default no; `--yes` or no terminal keeps the current one).
+  `pair` with a code for the same Yoda on a one-instance runner updates that instance instead of adding a duplicate.
+  The installer's existing upgrade-in-place path is unchanged and still asks nothing.
+- **`yoda-runner tui`.** A dependency-free terminal menu, also opened by bare `yoda-runner` on a terminal (scripts,
+  pipes, `help` and `--help` keep the usage). It shows runner status — version, config path, configured instances,
+  current agent with each CLI/sign-in, service state and doctor summary — and actions to switch agent, show
+  sign-in/install guidance, run doctor, restart the service, refresh status and exit. Arrow keys, number keys,
+  Enter, Esc to go back, `q`/Esc to quit and Ctrl+C (even while an action is pending); works over SSH, restores the
+  terminal in every path, and prints usage without a TTY.
+- **Docs and tests.** README, the install guide, the development runner reference and the operations runbook (Thai
+  note included) describe the commands. Tests cover config preservation and validation, mocked doctor/service
+  calls, missing-CLI instructions and install consent, setup/pair reruns, and TUI menu/render/raw-mode restore and
+  Ctrl+C handling.
+
 ## 1.117.2 — 2026-12-23
 
 **A confirmed request waits in the inbox, whoever confirms it**, and the chat intake keeps every request apart (the
@@ -30,6 +63,7 @@ owner's test). Migrations 0126, 0127.
   could look like a new topic and older messages were dropped, so it asked again what had been said. Answers that a
   changed request type has no field for go back to the model instead of being lost.
 
+
 ## 1.117.1 — 2026-12-23
 
 **The SRS and the next step of work carry the agreed workspace mockups.** No migration.
@@ -48,6 +82,7 @@ owner's test). Migrations 0126, 0127.
   and implementation.
 - Requester acceptance and UAT tasks can read the SRS screens pinned by the hand-off, including an adopted
   alternative's hand edit. Requester sign-off's plain view shows the same selected rounds.
+
 
 ## 1.117.0 — 2026-12-22
 

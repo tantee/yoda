@@ -242,10 +242,26 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
 - `yoda-runner setup`: asks for the Yoda address and a pairing code (or a token), tests it against core
   (`GET /runner/info`), then the agent (`claude`, `codex` or `opencode`), the repositories (picked from those linked to the
   projects the runner's owner sees: an existing clone, or cloned into the work directory) and the tasks at once.
-  `yoda-runner pair <url> <code>` does the same with the code given; `--yes` takes every default.
+  `yoda-runner pair <url> <code>` does the same with the code given; `--yes` takes every default. Rerunning
+  `setup` or `pair` on an already configured runner offers to change the coding agent (default no; `--yes` or no
+  terminal keeps it); `pair` for the same Yoda on a one-instance runner updates that instance.
+- `yoda-runner agent [claude|codex|opencode]`: shows the current coding agent and, for each agent, whether its CLI is
+  installed (with its version) and signed in (doctor's checks); with no argument on a terminal it asks which to use.
+  A name switches `executor` in the runner config (`YODA_RUNNER_CONFIG` honoured; 0600, atomic, schema-validated,
+  everything else kept) with no reinstall or upgrade. A missing CLI prints the pinned install
+  (`@openai/codex@0.179.0`, `opencode-ai@1.2.26`, `@anthropic-ai/claude-code@2.1.332`, or
+  `install-runner.sh --executor NAME`); a terminal offers the npm install, default no, and non-interactive runs
+  print instructions only. Prints the sign-in step (`CODEX_HOME=<codexHome> codex login` or an API key;
+  `opencode auth login` or a provider key; `claude` then `/login` or its key), restarts an installed background
+  service and prints `doctor` for the new agent.
+- `yoda-runner tui`: a dependency-free terminal menu (also bare `yoda-runner` on a terminal; scripts and
+  non-terminals keep the usage) showing version, configured instances, current agent with each CLI/sign-in,
+  service state and doctor summary, with actions to switch agent, show sign-in/install guidance, run doctor,
+  restart the service, refresh and exit. Arrows/number keys/Enter/Esc/q and Ctrl+C; restores the terminal.
 - `yoda-runner instance add | list | remove <name>`: the Yoda instances this runner works for.
 - `yoda-runner doctor`: the config, each instance's token, mode, limits and clock (a skew over 30 s warns, over 2 min
-  fails: leases need it), the agent CLI and its login, git, and `git ls-remote` access to every repository.
+  fails: leases need it), the agent CLI and its login, git, and `git ls-remote` access to every repository. A
+  missing CLI or sign-in message points to `yoda-runner agent <name>` to switch agents.
 - `yoda-runner service install | uninstall | start | stop | restart | status | logs [-f]`: a systemd `--user` unit
   (Linux; `loginctl enable-linger` keeps it running after logout) or a launchd agent (macOS, log in
   `~/Library/Logs/yoda-runner.log`) running `yoda-runner start`. It restarts after a failure, but not after exit 1
@@ -285,7 +301,9 @@ writes it; by hand it looks like this (placeholders only):
 }
 ```
 
-Everything outside `instances` is shared (agent, tool lists, `workRoot`, `pollSeconds` default). Each instance has
+Everything outside `instances` is shared (agent, tool lists, `workRoot`, `pollSeconds` default); switch the agent
+with `yoda-runner agent <name>` (or `yoda-runner tui`, or by rerunning setup and accepting the offer) rather than
+editing this file by hand. Each instance has
 its own URL, token, repos, `maxConcurrent` (at most the runner's max concurrency in the portal: core refuses claims
 beyond it with `at_capacity`) and work directory (`<workRoot>/instances/<name>` unless it sets `workRoot`). The
 top-level `maxConcurrent` caps tasks at once over all instances (default: the sum). One `yoda-runner start` polls
@@ -761,9 +779,10 @@ the Claude executor passes (`claudeRules`), the tool sandbox's hook and the run'
 own sandbox (`workspace-write`, `read-only` for a read-only agent task). The baseline maps to Codex's
 `developer_instructions`, skills and roles, and to OpenCode's `instructions`, `skills/` and `agents/`. The full
 matrix, what is not possible and why: [coding agents parity](design/coding-agents-parity.md).
-`allowExperimentalCodex` is no longer read. Tests: `apps/runner/test/agents.test.ts` (fake CLIs in
-`test/fixtures`) and, opt-in with the real CLIs and a model on 127.0.0.1, `agents-e2e.test.ts`
-(`YODA_E2E_AGENTS=1`).
+`allowExperimentalCodex` is no longer read. `yoda-runner agent [claude|codex|opencode]` shows each CLI and
+sign-in and switches the runner's `executor` without editing the JSON; `yoda-runner tui` opens the same actions in
+a terminal menu. Tests: `apps/runner/test/agents.test.ts` (fake CLIs in `test/fixtures`), `agent.test.ts` and
+`tui.test.ts`, and, opt-in with the real CLIs and a model on 127.0.0.1, `agents-e2e.test.ts` (`YODA_E2E_AGENTS=1`).
 
 **Server runner container.** `apps/runner/Dockerfile` (node:22-slim, git, a pinned
 `@anthropic-ai/claude-code`, `@openai/codex` and `opencode-ai`, non-root `node` user, no secrets in the image) runs `yoda-runner start`.
