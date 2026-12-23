@@ -105,6 +105,9 @@ guard was loosened to fit an agent. A control character or any white space or in
 
 ## 4. Known limits
 
+- Codex and OpenCode scan up to 50,000 entries per root for `.env` files, skipping the contents of `.git` and
+  `node_modules`. If the scan is incomplete, the gate refuses hard-linked files and folder searches. If the
+  runner cannot verify the worktree or a writable extra folder, it refuses to start or stops the run for review.
 - Codex reports no cost; the task page shows its tokens only.
 - Auto mode and `agentSettings: "user"` are Claude Code only.
 - Plugin slash commands and the host setup scan are Claude Code only for now (gaps above).

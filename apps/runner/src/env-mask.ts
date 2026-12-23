@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 
@@ -189,26 +189,32 @@ export function envFileUnder(dir: string, cap = 20_000, nodeModules = false, exc
   return false
 }
 
+export const ENV_SCAN_LIMIT = 50_000
+
 /**
  * Security review of PR #170, B1: the .env files (not templates) under `dir` that are plain files, as the sandbox sees
- * them: links are not followed, `.git` and `node_modules` are skipped. Null past `cap` entries.
+ * them: links are not followed, `.git` and `node_modules` are skipped. Null if the scan is incomplete (past `cap`
+ * entries or a directory could not be read). Read in batches so even a single huge directory stays bounded.
  */
-export function envFilesUnder(dir: string, cap = 50_000): string[] | null {
+export function envFilesUnder(dir: string, cap = ENV_SCAN_LIMIT): string[] | null {
   const out: string[] = []
   const stack = [dir]
   let seen = 0
   while (stack.length) {
     const d = stack.pop()!
-    let entries
     try {
-      entries = readdirSync(d, { withFileTypes: true })
+      const entries = opendirSync(d)
+      try {
+        for (let e = entries.readSync(); e; e = entries.readSync()) {
+          if (++seen > cap) return null
+          if (e.isFile() && isEnvFileName(e.name)) out.push(join(d, e.name))
+          else if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules') stack.push(join(d, e.name))
+        }
+      } finally {
+        entries.closeSync()
+      }
     } catch {
-      continue
-    }
-    for (const e of entries) {
-      if (++seen > cap) return null
-      if (e.isFile() && isEnvFileName(e.name)) out.push(join(d, e.name))
-      else if (e.isDirectory() && e.name !== '.git' && e.name !== 'node_modules') stack.push(join(d, e.name))
+      return null
     }
   }
   return out

@@ -155,6 +155,8 @@ export function codexExecutor(
   return {
     name: 'codex',
     async run(input) {
+      const stopped = { ok: false, summary: 'codex was stopped', needsHuman: false }
+      if (input.signal?.aborted) return stopped
       const home = codexHomeOf(cfg)
       const problem = codexHomeProblem(home) ?? (opts.allowRunDirInTemp ? null : runDirProblem(cfg.workRoot))
       if (problem) return { ok: false, summary: `codex could not be started: ${problem}`, needsHuman: false, notStarted: true }
@@ -168,6 +170,8 @@ export function codexExecutor(
       const lastMessage = join(tmp, 'last-message.txt')
       const realHome = (opts.env ?? process.env).HOME || homedir()
       let gate: Awaited<ReturnType<typeof startGate>> | null = null
+      let saverLink: Awaited<ReturnType<typeof installSaverLink>> | null = null
+      let guard: Awaited<ReturnType<typeof installGitGuard>> = null
       try {
         const common = input.code ? await gitCommonDir(input.dir) : null
         // The run's HOME for Codex itself: its skills (`~/.agents/skills`), nothing of the runner user's.
@@ -277,16 +281,16 @@ export function codexExecutor(
         if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
         if (input.agent?.pathDirs?.length) env.PATH = [...input.agent.pathDirs, env.PATH ?? ''].join(delimiter)
         const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
-        const saverLink = saver ? await installSaverLink(saver) : null
+        saverLink = saver ? await installSaverLink(saver) : null
         if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
-        const guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {})
+        guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {})
+        // Setup yielded to the caller. Check again before launching the CLI.
+        if (input.signal?.aborted) return stopped
         // Re-review 2 of PR #169, R2: sed -i is read as the sed on exactly this PATH reads it.
         if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')
 
         const stream = codexStream(input.onSession)
         const stop = new AbortController()
-        const onAbort = () => stop.abort()
-        input.signal?.addEventListener('abort', onAbort)
         let bypassed = false
         const g = gate
         // Security review of PR #236, M1: every command, patch and MCP call Codex reports must have reached the hook
@@ -303,11 +307,12 @@ export function codexExecutor(
             ...runnerUserFiles(realHome),
           ],
         })
+        if (watch.envProblem) return { ok: false, summary: `codex could not be started: ${watch.envProblem}`, needsHuman: true }
         let tampered: string[] = []
         const lookAgain = () => {
-          if (tampered.length) return
+          if (tampered.length || watch.envProblem) return
           tampered = watch.changed()
-          if (tampered.length) stop.abort()
+          if (tampered.length || watch.envProblem) stop.abort()
         }
         const p = await runProcess('codex', args, {
           cwd: input.dir,
@@ -316,7 +321,7 @@ export function codexExecutor(
           env: { ...withoutCodexSettings(guard?.env ?? env), HOME: runHome, CODEX_HOME: home, [TOKEN_ENV]: cfg.token },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
-          signal: stop.signal,
+          signal: input.signal ? AbortSignal.any([input.signal, stop.signal]) : stop.signal,
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
             stream.line(line)
@@ -339,17 +344,13 @@ export function codexExecutor(
             if (m && input.session && !resumeId) void saveAgentSession(cfg.workRoot, 'codex', input.session.id, m[1]!)
           },
           keepStdoutTail: true,
-        }).finally(async () => {
-          input.signal?.removeEventListener('abort', onAbort)
-          await guard?.cleanup()
-          await saverLink?.cleanup()
         })
         if (p.spawnError) return notStarted('codex', p.spawnError)
         lookAgain()
-        if (tampered.length) return tamperResult('codex', watch, tampered, g.stats.denied)
+        if (tampered.length || watch.envProblem) return tamperResult('codex', watch, tampered, g.stats.denied)
         if (bypassed) return { ok: false, summary: "codex was stopped: its tool calls did not reach the runner's gate (its hooks did not run), so nothing it does could be supervised", needsHuman: false }
         if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
-        if (p.aborted) return { ok: false, summary: 'codex was stopped', needsHuman: false }
+        if (p.aborted) return stopped
         const events = readEvents(p.stdout)
         const last = await readFile(lastMessage, 'utf8').catch(() => '')
         const { needsHuman, summary } = readMarker(last)
@@ -368,8 +369,7 @@ export function codexExecutor(
           ...(!ok && networkFailure(null, `${p.stderr}\n${events.failed ?? ''}`, '') ? { retryable: true } : {}),
         }
       } finally {
-        await gate?.close()
-        await rmTree(tmp)
+        await Promise.all([guard?.cleanup(), saverLink?.cleanup(), gate?.close(), rmTree(tmp)])
       }
     },
   }

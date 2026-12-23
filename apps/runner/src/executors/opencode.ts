@@ -141,6 +141,8 @@ export function opencodeExecutor(
   return {
     name: 'opencode',
     async run(input) {
+      const stopped = { ok: false, summary: 'opencode was stopped', needsHuman: false }
+      if (input.signal?.aborted) return stopped
       let resumeId: string | null = null
       if (input.session?.resume) {
         resumeId = await loadAgentSession(cfg.workRoot, 'opencode', input.session.id)
@@ -150,6 +152,8 @@ export function opencodeExecutor(
       const source = opts.env ?? process.env
       const realHome = source.HOME || homedir()
       let gate: Awaited<ReturnType<typeof startGate>> | null = null
+      let saverLink: Awaited<ReturnType<typeof installSaverLink>> | null = null
+      let guard: Awaited<ReturnType<typeof installGitGuard>> = null
       try {
         const cfgDir = join(tmp, 'config', 'opencode')
         await mkdir(cfgDir, { recursive: true, mode: 0o700 })
@@ -183,9 +187,11 @@ export function opencodeExecutor(
         if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
         if (input.agent?.pathDirs?.length) env.PATH = [...input.agent.pathDirs, env.PATH ?? ''].join(delimiter)
         const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
-        const saverLink = saver ? await installSaverLink(saver) : null
+        saverLink = saver ? await installSaverLink(saver) : null
         if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
-        const guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {})
+        guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {})
+        // Setup yielded to the caller. Check again before launching the CLI.
+        if (input.signal?.aborted) return stopped
         if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')
 
         const args = ['run', '--format', 'json', ...(resumeId ? ['--session', resumeId] : []), ...cfg.extraArgs]
@@ -198,13 +204,12 @@ export function opencodeExecutor(
           outside: [plugin, join(cfgDir, 'opencode.json'), ...runnerUserFiles(realHome)],
         })
         const stop = new AbortController()
-        const onAbort = () => stop.abort()
-        input.signal?.addEventListener('abort', onAbort)
+        if (watch.envProblem) return { ok: false, summary: `opencode could not be started: ${watch.envProblem}`, needsHuman: true }
         let tampered: string[] = []
         const lookAgain = () => {
-          if (tampered.length) return
+          if (tampered.length || watch.envProblem) return
           tampered = watch.changed()
-          if (tampered.length) stop.abort()
+          if (tampered.length || watch.envProblem) stop.abort()
         }
         const p = await runProcess('opencode', args, {
           cwd: input.dir,
@@ -226,7 +231,7 @@ export function opencodeExecutor(
           },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
-          signal: stop.signal,
+          signal: input.signal ? AbortSignal.any([input.signal, stop.signal]) : stop.signal,
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
             stream.line(line)
@@ -239,16 +244,12 @@ export function opencodeExecutor(
             }
           },
           keepStdoutTail: true,
-        }).finally(async () => {
-          input.signal?.removeEventListener('abort', onAbort)
-          await guard?.cleanup()
-          await saverLink?.cleanup()
         })
         if (p.spawnError) return notStarted('opencode', p.spawnError)
         lookAgain()
-        if (tampered.length) return tamperResult('opencode', watch, tampered, gate.stats.denied)
+        if (tampered.length || watch.envProblem) return tamperResult('opencode', watch, tampered, gate.stats.denied)
         if (p.timedOut) return { ok: false, summary: `opencode timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
-        if (p.aborted) return { ok: false, summary: 'opencode was stopped', needsHuman: false }
+        if (p.aborted) return stopped
         const ev = readOpencodeEvents(p.stdout)
         if (resumeId && /session not found|NotFoundError/i.test(`${ev.failed ?? ''}\n${p.stderr}`)) return { ok: false, summary: `opencode has no session ${resumeId} to resume`, needsHuman: false, sessionLost: true }
         const { needsHuman, summary } = readMarker(ev.text)
@@ -265,8 +266,7 @@ export function opencodeExecutor(
           ...(!ok && networkFailure(null, `${p.stderr}\n${ev.failed ?? ''}`, '') ? { retryable: true } : {}),
         }
       } finally {
-        await gate?.close()
-        await rmTree(tmp)
+        await Promise.all([guard?.cleanup(), saverLink?.cleanup(), gate?.close(), rmTree(tmp)])
       }
     },
   }

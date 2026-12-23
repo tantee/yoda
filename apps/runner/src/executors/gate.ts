@@ -127,29 +127,24 @@ export function envExposure(call: ClaudeCall, cwd: string, dirs: readonly string
   if (under(p, roots) && !under(real, roots.map((r) => canon(r)))) return `${raw || '.'} is a link that leads out of this run's folders (to ${real})`
   // Re-review 2, L1: a hard link to a .env of the run's folders (made during the run, or already in a reused clone) is
   // that .env: the same device and inode.
-  let inodes: Set<string> | null = null
-  const envInodes = () => (inodes ??= envInodesUnder(roots))
-  const hardEnv = (() => {
-    try {
-      const st = statSync(real)
-      return st.isFile() && st.nlink > 1 && envInodes().has(`${st.dev}:${st.ino}`)
-    } catch {
-      return false
-    }
-  })()
+  let st
+  try {
+    st = statSync(real, { throwIfNoEntry: false })
+  } catch {
+    return `could not check ${raw || '.'} for links to .env files`
+  }
+  const linkId = st?.isFile() && st.nlink > 1 ? `${st.dev}:${st.ino}` : null
+  const folder = call.tool_name === 'Grep' && st?.isDirectory()
+  // An include glob cannot exclude an alias named e.g. hard.ts. Both checks need every root's inodes.
+  const inodes = linkId || folder ? envInodesUnder(roots) : undefined
+  if (inodes === null) return 'the runner could not scan every folder for .env files to rule out hard links'
+  const hardEnv = linkId && inodes?.has(linkId)
   const envName = isEnvFileName(basename(p)) || isEnvFileName(basename(real)) || hardEnv
   // A .env file (the real one, or what its masked copy stands for) is never written by the agent of these runs either.
   if (file) return envName ? `${raw} is a .env file: the agent does not write one (say in the summary what it should hold)` : null
   if (envName && call.tool_name !== 'Glob' && call.tool_name !== 'LS') return `${raw} is a .env file: its values are shown masked only (in a supervised code run, Read it)`
-  if (call.tool_name !== 'Grep') return null
-  let folder = false
-  try {
-    folder = statSync(real).isDirectory()
-  } catch {
-    folder = false
-  }
   if (!folder) return null
-  const reach = envReach(real, 20_000, envInodes())
+  const reach = envReach(real, 20_000, inodes)
   if (!reach) return null
   if (reach === 'hard') return `${raw || '.'} holds a hard link to a .env file, whose values are never shown: search a folder without one`
   // A search root that is (or passes through) a link to a folder reaching a .env is that .env: no include makes it safe.
@@ -162,18 +157,21 @@ export function envExposure(call: ClaudeCall, cwd: string, dirs: readonly string
   return null
 }
 
-/** The device and inode of every .env file (not a template) under these folders: a hard link to one is one. */
-export function envInodesUnder(roots: readonly string[]): Set<string> {
+/** The device and inode of every .env file under these folders, or null if any check was incomplete. */
+export function envInodesUnder(roots: readonly string[]): Set<string> | null {
   const out = new Set<string>()
-  for (const r of roots)
-    for (const f of envFilesUnder(r) ?? []) {
+  for (const r of roots) {
+    const files = envFilesUnder(r)
+    if (files === null) return null
+    for (const f of files) {
       try {
         const st = statSync(f)
         out.add(`${st.dev}:${st.ino}`)
       } catch {
-        /* gone meanwhile */
+        return null
       }
     }
+  }
   return out
 }
 

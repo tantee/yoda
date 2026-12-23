@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { chmodSync, closeSync, lstatSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
-import { envFilesUnder } from '../env-mask.js'
+import { ENV_SCAN_LIMIT, envFilesUnder } from '../env-mask.js'
 
 /**
  * Re-review of PR #236, B1-R (defence in depth): what no agent of a run may change, looked at after every agent turn
@@ -52,7 +52,7 @@ function hashListing(p: string): string {
 }
 
 /** `listing`: a folder's signature is its listing (a watched folder); else a folder is only a folder. */
-function sigOf(p: string, listing: boolean): { sig: string; content?: Buffer; mode?: number } {
+function sigOf(p: string, listing: boolean): { sig: string; content?: Buffer; mode?: number; readableFile?: boolean } {
   let st
   try {
     st = lstatSync(p)
@@ -80,7 +80,7 @@ function sigOf(p: string, listing: boolean): { sig: string; content?: Buffer; mo
     }
   }
   const hash = content ? createHash('sha256').update(content).digest('hex') : hashFile(p)
-  return { sig: `f:${mode}:${hash ?? 'unreadable'}`, ...(content ? { content } : {}), mode }
+  return { sig: `f:${mode}:${hash ?? 'unreadable'}`, ...(content ? { content } : {}), mode, readableFile: hash !== null }
 }
 
 /** The git folders of a worktree: its own (`.git`, or what a `.git` file points to) and the common one. */
@@ -115,6 +115,8 @@ const listed = (dir: string): string[] => {
 }
 
 export type ProtectedWatch = {
+  /** A failed baseline or recheck stops the run even if no known path changed. */
+  readonly envProblem: string | null
   /** The paths changed since the snapshot (added, removed or changed). */
   changed(): string[]
   /** Puts back what can be put back (git's files): the paths it restored or removed. */
@@ -134,19 +136,35 @@ export function watchProtected(o: { worktree: string; envRoots: string[]; outsid
       ...listed(join(g, 'hooks')).map((f): [string, boolean] => [f, true]),
     ]),
   ]
-  const envFiles = (): string[] => o.envRoots.flatMap((r) => envFilesUnder(r) ?? [])
+  let envProblem: string | null = null
+  // Keep checking the last known files if a later scan fails. Git restoration must still run in that case.
+  const envFiles = new Map<string, string[]>()
   // A watched folder outside: its listing, and the content of what it holds (not deeper: an agent's home writes its
   // own sessions below).
   const outside = (): [string, boolean][] => o.outside.flatMap((p): [string, boolean][] => [[p, true], ...(isDir(p) ? listed(p).map((c): [string, boolean] => [c, false]) : [])])
   const take = (): Map<string, Entry> => {
     const m = new Map<string, Entry>()
     for (const [p, l] of gitFiles()) m.set(p, { ...sigOf(p, l), restore: true })
-    for (const p of envFiles()) m.set(p, { ...sigOf(p, false), restore: false })
+    for (const root of o.envRoots) {
+      const files = envFilesUnder(root)
+      if (files === null) envProblem ??= `the runner could not check every .env file under ${root} (unreadable folder or more than ${ENV_SCAN_LIMIT} entries)`
+      else envFiles.set(root, files)
+    }
+    for (const files of envFiles.values()) {
+      for (const p of files) {
+        const { sig, readableFile } = sigOf(p, false)
+        if (!readableFile) envProblem ??= `the runner could not check a .env file at ${p}`
+        m.set(p, { sig, restore: false })
+      }
+    }
     for (const [p, l] of outside()) if (!m.has(p)) m.set(p, { ...sigOf(p, l), restore: false })
     return m
   }
   const before = take()
   return {
+    get envProblem() {
+      return envProblem
+    },
     changed() {
       const now = take()
       const out: string[] = []
@@ -195,9 +213,11 @@ export const runnerUserFiles = (home: string): string[] =>
 export function tamperResult(agent: string, watch: ProtectedWatch, changed: string[], denied: readonly string[]) {
   const back = watch.restore(changed)
   const shown = changed.slice(0, 10).join(', ')
+  const changes = changed.length ? `it changed what no agent may change (${shown}${changed.length > 10 ? ', …' : ''})` : null
+  const why = [changes, watch.envProblem].filter(Boolean).join(' and ')
   return {
     ok: false as const,
-    summary: `${agent} was stopped: it changed what no agent may change (${shown}${changed.length > 10 ? ', …' : ''})${back.length ? `; the runner put back git's files (${back.length})` : ''}. Check the worktree before it is used again.`,
+    summary: `${agent} was stopped: ${why}${back.length ? `; the runner put back git's files (${back.length})` : ''}. Check the worktree before it is used again.`,
     needsHuman: true,
     ...(denied.length ? { denied: [...denied] } : {}),
   }

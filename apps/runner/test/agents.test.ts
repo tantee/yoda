@@ -6,10 +6,10 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RUNNER_SECRET_DENIALS, RunnerConfig } from '../src/config.js'
 import { secretPath, startSupervisor } from '../src/supervisor.js'
-import { loadAgentSession, readBaseline, saveAgentSession, sessionsRoot } from '../src/executors/agent-home.js'
+import { loadAgentSession, readBaseline, runsRoot, saveAgentSession, sessionsRoot } from '../src/executors/agent-home.js'
 import { claudeRules } from '../src/executors/claude.js'
 import { HOOK_FALLBACK, codexExecutor, codexHomeProblem, readEvents, runDirProblem } from '../src/executors/codex.js'
-import { CODEX_HOOK_SOURCE, createGate, envExposure, envReachable, supervisorClient, type SupervisorClient } from '../src/executors/gate.js'
+import { CODEX_HOOK_SOURCE, createGate, envExposure, envInodesUnder, envReachable, supervisorClient, type SupervisorClient } from '../src/executors/gate.js'
 import { opencodeConfig, opencodeExecutor, parseJsonc, readOpencodeEvents, userOpencodeConfig } from '../src/executors/opencode.js'
 import { codexCall, decideByRules, opencodeCall, patchFiles, patchOddChar, ruleMatches, withCd, wsTrim, type ClaudeCall } from '../src/executors/policy.js'
 import { runnerUserFiles, watchProtected } from '../src/executors/tamper.js'
@@ -737,6 +737,103 @@ describe('re-review 2 of PR #236', () => {
     expect(hooks[0]!.reason).not.toContain('yoda-gate')
     expect(hooks[1]).toMatchObject({ blocked: true, reason: expect.stringContaining("yoda-gate: the runner's hook failed") })
   })
+})
+
+describe('cancellation and .env protection for Codex and OpenCode', () => {
+  const executors = (over: Record<string, string>) => [
+    codexExecutor(cfg(), { allowRunDirInTemp: true, env: env(over) }),
+    opencodeExecutor(cfg(), { env: env(over) }),
+  ]
+
+  it('never launches a cancelled CLI, including cancellation during setup, and still stops a running CLI', async () => {
+    const dir = join(tmp.dir, 'cancel-bin')
+    mkdirSync(dir)
+    const input = { dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 3_000 }
+    for (const ex of executors({ PATH: `${dir}:${process.env.PATH}` })) {
+      const marker = join(dir, `${ex.name}-started`)
+      const event = JSON.stringify({ type: 'error', error: { message: 'running' } })
+      writeFileSync(join(dir, ex.name), `#!/bin/sh\necho started > "${marker}"\necho '${event}'\nexec sleep 10\n`, { mode: 0o755 })
+      const stopped = { ok: false, needsHuman: false, summary: `${ex.name} was stopped` }
+      expect(await ex.run({ ...input, signal: AbortSignal.abort() })).toEqual(stopped)
+      const setup = new AbortController()
+      const starting = ex.run({ ...input, signal: setup.signal })
+      setup.abort()
+      expect(await starting).toEqual(stopped)
+      expect(existsSync(marker)).toBe(false)
+      const live = new AbortController()
+      expect(await ex.run({ ...input, signal: live.signal, onSession: () => live.abort() })).toEqual(stopped)
+      expect(existsSync(marker)).toBe(true)
+      expect(readdirSync(runsRoot(workRoot))).toEqual([])
+    }
+  })
+
+  it('reports a root that could not be scanned even when no .env was previously found', () => {
+    const root = join(tmp.dir, 'vanishing')
+    mkdirSync(root)
+    const watch = watchProtected({ worktree: clone, envRoots: [root], outside: [] })
+    expect(watch.envProblem).toBeNull()
+    rmSync(root, { recursive: true })
+    expect(watch.changed()).toEqual([])
+    expect(watch.envProblem).toContain(root)
+    expect(envInodesUnder([root])).toBeNull()
+  })
+
+  it('protects hard links and watches .env at 50,000 entries, and fails closed at 50,001', async () => {
+    const dir = join(tmp.dir, 'large')
+    mkdirSync(join(dir, 'src'), { recursive: true })
+    const secret = join(dir, '.env')
+    writeFileSync(secret, 'DUMMY=test\n')
+    linkSync(secret, join(dir, 'src', 'hard.ts'))
+    writeFileSync(join(dir, 'src', 'ordinary.ts'), 'x')
+    const fill = join(dir, 'fill')
+    mkdirSync(fill)
+    // Five entries above, plus 49,995 empty files. Keep the grep target small so its own limit cannot mask a failure.
+    for (let i = 0; i < 49_995; i++) writeFileSync(join(fill, String(i)), '')
+    const extra = join(dir, 'extra')
+    const checkGate = async () => {
+      const g = createGate({ agent: 'opencode', rules: { allowed: [], disallowed: [], mode: 'bypassPermissions' }, ctx: { cwd: dir, home: '/h' } })
+      const decide = (tool_name: string, tool_input: Record<string, unknown>) => g.decide({ agent: 'opencode', event: 'pre', tool_name, tool_input })
+      const filePath = 'src/hard.ts'
+      expect(await decide('read', { filePath })).toMatchObject({ decision: 'deny' })
+      expect(await decide('write', { filePath, content: 'changed' })).toMatchObject({ decision: 'deny' })
+      expect(await decide('grep', { path: filePath, pattern: 'DUMMY' })).toMatchObject({ decision: 'deny' })
+      expect(await decide('grep', { path: 'src', pattern: 'DUMMY', include: '*.ts' })).toMatchObject({ decision: 'deny' })
+      expect(await decide('read', { filePath: 'src/ordinary.ts' })).toEqual({ decision: 'allow' })
+    }
+    expect(envInodesUnder([dir])?.size).toBe(1)
+    await checkGate()
+    const watch = watchProtected({ worktree: clone, envRoots: [dir], outside: [] })
+    expect(watch.envProblem).toBeNull()
+    writeFileSync(secret, 'DUMMY=edit\n')
+    expect(watch.changed()).toEqual([secret])
+    writeFileSync(extra, '')
+    expect(watch.changed()).toEqual([secret])
+    expect(watch.envProblem).toContain('.env')
+    await checkGate()
+    expect(envInodesUnder([clone, dir])).toBeNull()
+
+    const config = join(clone, '.git', 'config')
+    const original = readFileSync(config, 'utf8')
+    const addEntry = { path: extra, content: 'x' }
+    const sc = scenario('cross-limit', { writes: [addEntry] })
+    const input = { dir: clone, extraDirs: [{ path: dir, writable: true }], prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 10_000 }
+    for (const ex of executors({ FAKE_CODEX: sc, FAKE_OPENCODE: sc })) {
+      const marker = join(out, `${ex.name}-args`)
+      rmSync(marker, { force: true })
+      const failed = { ok: false, needsHuman: true, summary: expect.stringContaining('.env') }
+      expect(await ex.run(input)).toMatchObject(failed)
+      expect(existsSync(marker)).toBe(false)
+      // Losing coverage alone must stop the run. A simultaneous change to Git's config must still be restored.
+      for (const writes of [[addEntry], [addEntry, { path: config, content: 'changed' }]]) {
+        rmSync(extra)
+        scenario('cross-limit', { writes })
+        expect(await ex.run(input)).toMatchObject(failed)
+        expect(existsSync(extra)).toBe(true)
+        expect(readFileSync(config, 'utf8')).toBe(original)
+        expect(readdirSync(runsRoot(workRoot))).toEqual([])
+      }
+    }
+  }, 30_000)
 })
 
 describe('agent sessions', () => {
