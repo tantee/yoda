@@ -463,6 +463,12 @@ QC → development; a release's deploy → prepare; and from closing steps to th
 - The chosen step is done again: its tasks start over with the reason as feedback, and the people there are told.
   Approvals and reviews in between are always done again; tick **ทำขั้นระหว่างทางใหม่ทั้งหมด** to redo every step
   in between. Open discussions are withdrawn, and the timeline shows *Sent back to an earlier step* with the reason.
+- **Asking for changes on a closing review** does the same when the step has nothing of its own to redo (a review or
+  approval with no work before it in that step, only other decisions or nothing): its comment is the reason, the earlier step's tasks
+  start over with it as feedback, and the review is not retried in the same step. Once the earlier step is done the
+  item returns for a fresh review attempt. This covers the closing review of Research and Document, Document's
+  acceptance, Data request's check, Release's deploy window and Access request's confirmation. A review that depends
+  on work in its own step (such as a code review after the code change) still redoes that work in place.
 - While an item is sent back, a banner says from where to where and why. When the step is done, the item moves on
   by itself, without waiting for a PM, until it is back at the step that sent it; that step's people are told. The
   usual guard rails still apply on the way back (rework, an unsure AI draft, high priority, …): when one trips, the

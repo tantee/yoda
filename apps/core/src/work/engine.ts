@@ -1203,6 +1203,28 @@ export async function startTask(ctx: WorkCtx, me: Me, taskId: string): Promise<v
   await recordEvent(ctx, { type: 'task.started', projectId: task.projectId, workItemId: task.workItemId, taskId })
 }
 
+/**
+ * D14: where a review/approval task's "changes" sends the item back, or null to redo work in the same step. A deciding
+ * task with work before it in its own step, directly or through other decisions, redoes in place (a code review
+ * reopens the code change; a design approval after a feasibility review stays in the design step). With only
+ * decisions or nothing before it, the changes are about an earlier step's work: the closest `sendBackTo` step.
+ * A phase's own item cannot go back before the repeated step, so it keeps redoing in place.
+ */
+function reviewSendBackStep(def: WorkflowTemplateDef, stepKey: string, taskKey: string, isPhase: boolean): string | null {
+  const at = def.steps.findIndex((s) => s.key === stepKey)
+  const step = def.steps[at]
+  const decides = (t: Pick<TemplateTask, 'type'> | undefined) => t?.type === 'review' || t?.type === 'approval'
+  const byKey = new Map(step?.tasks.map((t) => [t.key, t]))
+  if (!step || !decides(byKey.get(taskKey))) return null
+  const before = new Set(byKey.get(taskKey)!.dependsOn)
+  for (const key of before) {
+    if (!decides(byKey.get(key))) return null
+    for (const dep of byKey.get(key)!.dependsOn) before.add(dep)
+  }
+  const from = isPhase ? def.steps.findIndex((s) => s.repeatPerPhase) : 0
+  return def.steps.slice(Math.max(from, 0), at).findLast((s) => step.sendBackTo?.includes(s.key))?.key ?? null
+}
+
 /** Where an applied runner's result came from (1.50.0): the agent task, its run, the apply draft and who asked the runner. */
 export type RunnerResultVia = { agentTaskId: string; runId: string | null; applyId?: string | null; startedBy?: string | null }
 
@@ -1263,13 +1285,22 @@ export async function submitTask(
     const comment = result.text
     await tx.update(tasks).set({ state: 'rejected', result, updatedAt: sql`now()` }).where(eq(tasks.id, taskId))
     await recordEvent(ctx, { type: 'task.rejected', ...base, reason: comment })
-    if (task.role === 'REQUESTER') {
-      await notifyChangesRequested(ctx, { projectId: task.projectId, workItemId: task.workItemId, taskId, comment })
-    }
 
     const def = await definitionOf(tx, item)
     const step = def.steps.find((s) => s.key === task.stepKey)
     const templateTask = step?.tasks.find((t) => t.key === task.templateTaskKey)
+    // D14: a review/approval that asks for changes on the step's work as a whole sends the item back to the earlier
+    // step (with its comment as the reason); the review is tried afresh once the item returns. When work of its own step
+    // comes before it, what it depends on is redone here instead (below, as before).
+    const backTo = item.currentStepKey === task.stepKey ? reviewSendBackStep(def, task.stepKey, task.templateTaskKey, !!item.parentId) : null
+    if (backTo) {
+      await dropTaskDrafts(tx, [taskId])
+      await sendBackLocked(ctx, me, item, { toStep: backTo, reason: comment, redoBetween: false }, true)
+      return
+    }
+    if (task.role === 'REQUESTER') {
+      await notifyChangesRequested(ctx, { projectId: task.projectId, workItemId: task.workItemId, taskId, comment })
+    }
     for (const depKey of templateTask?.dependsOn ?? []) {
       const depDef = step!.tasks.find((t) => t.key === depKey)!
       const [prev] = await tx

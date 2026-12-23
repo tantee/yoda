@@ -67,6 +67,21 @@ describe('stepGroups', () => {
     expect([dev.done, dev.total]).toEqual([1, 2])
   })
 
+  it('opens the step sent back to as current with the reopened attempt feedback, and shows the old close review as its earlier attempt only', () => {
+    const steps = [step('intake', 'done'), step('study', 'current'), step('close', 'pending')]
+    const oldFindings = { ...task('study', 'findings', 'rejected', 1), feedback: 'ยังขาดแหล่งอ้างอิง' }
+    const reopened = { ...task('study', 'findings', 'open', 2), feedback: 'ยังขาดแหล่งอ้างอิง' }
+    const oldReview = task('close', 'review-findings', 'rejected', 1)
+    const groups = stepGroups(steps, [oldFindings, reopened, oldReview])
+    expect(groups.map((g) => [g.step.key, g.step.status, g.expanded, g.done, g.total])).toEqual([
+      ['intake', 'done', false, 0, 0],
+      ['study', 'current', true, 0, 1],
+      ['close', 'pending', false, 0, 1],
+    ])
+    expect(groups[1]!.tasks.find((t) => t.attempt === 2)).toMatchObject({ state: 'open', feedback: 'ยังขาดแหล่งอ้างอิง' })
+    expect(groups[2]!.tasks).toEqual([expect.objectContaining({ templateTaskKey: 'review-findings', attempt: 1, state: 'rejected' })])
+  })
+
   it('expands nothing when no step is current (done or cancelled items)', () => {
     const done = [step('intake', 'done'), step('dev', 'done')]
     expect(stepGroups(done, [task('dev', 'impl', 'accepted')]).some(g => g.expanded)).toBe(false)
