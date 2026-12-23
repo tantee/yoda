@@ -918,21 +918,22 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
 
 ### Result files and a temporary link for an AI assistant (1.117.11)
 
-- **Files in วางผลงาน.** If the result has more than text, drag files onto the drop zone (or click to pick them) in
-  the panel: they are added to your draft with the same allowed types and 25 MB limit as any upload, listed there,
-  and can be removed before you submit. A project that does not use AI keeps these files from AI. When the result
-  names files (the expected result or the pasted bundle), the panel shows each one as attached or missing, with an
-  upload button for that exact name. Files in the draft join the result when you press **ส่งงาน** (Submit) in Yoda;
-  you can still attach or remove files as usual before that.
-- **Temporary link for an AI assistant.** When pasting back is awkward, the assignee of a non-code task marked
-  **ทำนอก Yoda** can create a temporary hand-back link in the panel (**สร้างลิงก์ชั่วคราว**), with a copyable
-  instruction for the AI. The link and its token are shown once; give them to the AI, which can POST the result and
-  upload result files into your draft for 24 hours, but cannot submit, approve or read the task. Check the status and
-  expiry in the panel; **สร้างลิงก์ใหม่** (regenerate) makes the old link stop at once, and **ยกเลิกลิงก์** (revoke)
-  ends it now. The link stops by itself if the task is reassigned or given back, the project becomes no-AI or
-  archived, or you leave the project. The panel checks for a posted result every 15 seconds while open: when one
-  arrives it says so, and you still review the form and files and press Submit in Yoda yourself. The link is not
-  offered in a project that does not use AI.
+- **Files in วางผลงาน.** On a non-code task marked **ทำนอก Yoda**, drag files onto the drop zone (or click to pick
+  them) in the panel. The usual allowed types and 25 MB limit apply. Only you see these files until you press **ส่งงาน**
+  (Submit); you can remove them before that, and they are deleted if the task goes to someone else. A project that does
+  not use AI keeps them from AI. When the result names files, the panel shows each one as attached or missing, with an
+  upload button for that exact name. If a file arrives while you are submitting, Yoda shows it and asks you to check and
+  submit again.
+- **Temporary link for an AI assistant.** When pasting back is awkward, the assignee can create a temporary hand-back
+  link in the panel (**สร้างลิงก์ชั่วคราว**), with a copyable instruction for the AI. It is shown once and works for 24
+  hours. Prefer the instruction, which sends the token in a header; use the URL that contains the token only for a tool
+  that cannot send headers. The AI can post a result and files, but cannot submit, approve or read the task.
+  **สร้างลิงก์ใหม่** (regenerate) makes the old link stop at once, and **ยกเลิกลิงก์** (revoke) ends it now; a planner or
+  an admin can revoke it too. Files the AI already sent stay in your draft until you remove them. The link stops by
+  itself if the task is reassigned or given back, the project becomes no-AI or archived, or you leave the project.
+- **A result from the AI waits for you.** The open panel checks every 15 seconds. When a result arrives, what you typed
+  stays as it is: choose to use the result (with a reason if it has warnings) or dismiss it. After using it you can
+  bring back your earlier draft. You still review the form and files and press Submit yourself.
 
 ### The requirements workspace (1.89)
 

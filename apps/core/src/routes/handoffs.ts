@@ -1,11 +1,10 @@
-import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OUTSIDE_LINK_TOKEN_RE, OutsideBriefInput, OutsideMarkInput, OutsideResultInput } from '@yoda/shared'
+import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OutsideBriefInput, OutsideLinkResultInput, OutsideMarkInput, OutsideProposalAction, OutsideResultInput } from '@yoda/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import type { AttachmentStoredHook } from '../attachments/service.js'
 import { readUpload } from '../attachments/upload.js'
 import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
 import { handoffBundle } from '../handoffs/bundle.js'
-import { outsideBrief, pasteResult } from '../handoffs/outside.js'
+import { decideProposal, outsideBrief, pasteResult } from '../handoffs/outside.js'
 import {
   authenticateOutsideLink,
   issueOutsideLink,
@@ -13,6 +12,7 @@ import {
   postOutsideLinkResult,
   revokeOutsideLink,
   storeOutsideLinkFile,
+  type LinkContext,
 } from '../handoffs/outside-links.js'
 import {
   authenticateHandoff,
@@ -31,7 +31,6 @@ import { takeLimit } from '../local/http.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
-const LinkTokenParams = z.object({ token: z.string().min(1).max(200) })
 const MIN = 60_000
 /** The CLI's version header (the same name as the runner's). */
 const CLI_VERSION_HEADER = 'x-yoda-runner-version'
@@ -58,9 +57,9 @@ export function handoffLimits(now: () => number = Date.now) {
 /** Limits of the public hand-back link (1.117.11). */
 export function outsideLinkLimits(now: () => number = Date.now) {
   return {
-    /** Requests per client address (all link routes). */
+    /** Requests per link (all its routes). */
     calls: new RateLimiter([{ max: 60, windowMs: MIN }, { max: 400, windowMs: 60 * MIN }], now),
-    /** Failed/expired/revoked tokens per client address; checked before use and counted on failure. */
+    /** Bad, expired or revoked tokens per client address: 401 up to here, then 429. Never applied to a live link. */
     failures: new RateLimiter([{ max: 20, windowMs: 15 * MIN }], now),
     /** File uploads per token hash (each may be parsed). */
     uploads: new RateLimiter([{ max: 20, windowMs: MIN }, { max: 100, windowMs: 60 * MIN }], now),
@@ -74,7 +73,6 @@ export function outsideLinkLimits(now: () => number = Date.now) {
  */
 export function handoffRoutes(
   app: FastifyInstance,
-  opts: { onStored: AttachmentStoredHook },
   limits = handoffLimits(),
   linkLimits = outsideLinkLimits(),
 ): void {
@@ -111,6 +109,14 @@ export function handoffRoutes(
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return pasteResult(deps(), request.me, id, OutsideResultInput.parse(request.body))
+  })
+
+  /** 1.117.11: use, dismiss or undo a result an AI posted through the link; answers with the refreshed panel. */
+  app.post('/tasks/:id/outside/proposal', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const done = await decideProposal(deps(), request.me, id, OutsideProposalAction.parse(request.body))
+    return { ...done, view: await outsideView(deps(), request.me, id) }
   })
 
   /**
@@ -205,78 +211,58 @@ export function handoffRoutes(
     return reply.code(204).send()
   })
 
-  // --- The public hand-back link (1.117.11): authenticated only by the scoped `yoda_ob_…` token.
+  // --- The public hand-back link (1.117.11): authenticated only by the scoped `yoda_ob_…` token, sent as
+  // `Authorization: Bearer` (what the instruction says), or in the path for a tool that cannot send headers.
 
   const linkNoStore = (reply: FastifyReply) => {
     reply.header('cache-control', 'no-store')
     reply.header('x-content-type-options', 'nosniff')
   }
-  const linkKey = (token: string, ip: string) => (OUTSIDE_LINK_TOKEN_RE.test(token) ? outsideLinkTokenHash(token) : `ip:${ip}`)
-  const rateLimited = (reply: FastifyReply, retryAfter: number): never => {
-    reply.header('retry-after', String(retryAfter))
-    throw new HttpError(429, { error: 'rate_limited', retryAfter })
-  }
-  /** Per-address call limit and failure window; returns the address key. */
-  function linkGate(request: FastifyRequest, reply: FastifyReply): string {
-    const key = `ip:${request.ip ?? 'unknown'}`
-    const call = linkLimits.calls.take(key)
-    if (!call.ok) rateLimited(reply, call.retryAfter)
-    const failed = linkLimits.failures.check(key)
-    if (!failed.ok) rateLimited(reply, failed.retryAfter)
-    return key
-  }
-  const linkFail = (key: string) => {
-    linkLimits.failures.take(key)
-  }
-  const linkUnauthorized = () => new HttpError(401, { error: 'unauthorized' })
-
-  /** Status and limits only (no task data); a wrong, expired or revoked token answers 401. */
-  app.get('/outside/handback/:token', { config: { public: true } }, async (request, reply) => {
+  const bearerOf = (request: FastifyRequest) => /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? '')?.[1] ?? ''
+  /**
+   * The live link of the request's token, counted per token. The token is looked at first: a 256-bit token cannot be
+   * guessed, so bad ones from an address (a shared office or cloud address, too) slow that address down but never lock
+   * out a valid link. A bad, expired or revoked token is a generic 401, then 429.
+   */
+  async function linkOf(request: FastifyRequest, reply: FastifyReply): Promise<{ token: string; key: string; held: LinkContext }> {
     linkNoStore(reply)
-    const ipKey = linkGate(request, reply)
-    const { token } = LinkTokenParams.parse(request.params)
-    const status = await outsideLinkStatus(deps(), token)
-    if (!status) {
-      linkFail(ipKey)
-      throw linkUnauthorized()
-    }
-    return status
-  })
+    const token = (request.params as { token?: string }).token ?? bearerOf(request)
+    const held = await authenticateOutsideLink(deps(), token)
+    if (!held) throw badLink(request, reply)
+    const key = outsideLinkTokenHash(token)
+    takeOr429(reply, linkLimits.calls, key)
+    return { token, key, held }
+  }
+  const takeOr429 = (reply: FastifyReply, limiter: RateLimiter, key: string) => {
+    const taken = limiter.take(key)
+    if (taken.ok) return
+    reply.header('retry-after', String(taken.retryAfter))
+    throw new HttpError(429, { error: 'rate_limited', retryAfter: taken.retryAfter })
+  }
+  const badLink = (request: FastifyRequest, reply: FastifyReply) => {
+    takeOr429(reply, linkLimits.failures, `ip:${request.ip ?? 'unknown'}`)
+    return new HttpError(401, { error: 'unauthorized' })
+  }
 
-  /** The AI's result bundle: same check and draft as วางผลงาน, channel `link`; never submits or approves. */
-  app.post('/outside/handback/:token', { config: { public: true }, bodyLimit: LINK_RESULT_BODY_LIMIT }, async (request, reply) => {
-    linkNoStore(reply)
-    const ipKey = linkGate(request, reply)
-    const { token } = LinkTokenParams.parse(request.params)
-    if (!(await authenticateOutsideLink(deps(), token))) {
-      linkFail(ipKey)
-      throw linkUnauthorized()
-    }
-    const input = OutsideResultInput.parse(request.body)
-    const outcome = await postOutsideLinkResult(deps(), token, input)
-    if (!outcome) {
-      linkFail(ipKey)
-      throw linkUnauthorized()
-    }
-    return outcome
-  })
+  for (const base of ['/outside/handback', '/outside/handback/:token']) {
+    /** Status and limits only (no task data). */
+    app.get(base, { config: { public: true } }, async (request, reply) => outsideLinkStatus((await linkOf(request, reply)).held))
 
-  /** One result file: same allowed types and size limit as any upload, plus the link's own limits. */
-  app.post('/outside/handback/:token/files', { config: { public: true } }, async (request, reply) => {
-    linkNoStore(reply)
-    const ipKey = linkGate(request, reply)
-    const { token } = LinkTokenParams.parse(request.params)
-    if (!(await authenticateOutsideLink(deps(), token))) {
-      linkFail(ipKey)
-      throw linkUnauthorized()
-    }
-    const { file } = await readUpload(request, reply, linkLimits.uploads, linkKey(token, ipKey))
-    const out = await storeOutsideLinkFile(deps(), token, file)
-    if (!out) {
-      linkFail(ipKey)
-      throw linkUnauthorized()
-    }
-    await opts.onStored(out.row, out.text)
-    return reply.status(201).send({ id: out.row.id, fileName: out.row.fileName, contentType: out.row.contentType, sizeBytes: out.row.sizeBytes })
-  })
+    /** The AI's result bundle: the same check as วางผลงาน, kept as a proposal; never applied, submitted or approved. */
+    app.post(base, { config: { public: true }, bodyLimit: LINK_RESULT_BODY_LIMIT }, async (request, reply) => {
+      const { token } = await linkOf(request, reply)
+      const outcome = await postOutsideLinkResult(deps(), token, OutsideLinkResultInput.parse(request.body))
+      if (!outcome) throw badLink(request, reply)
+      return outcome
+    })
+
+    /** One result file: same allowed types and size limit as any upload, plus the link's own limits. */
+    app.post(`${base}/files`, { config: { public: true } }, async (request, reply) => {
+      const { key, held } = await linkOf(request, reply)
+      const { file } = await readUpload(request, reply, linkLimits.uploads, key)
+      const row = await storeOutsideLinkFile(deps(), held, file)
+      if (!row) throw badLink(request, reply)
+      return reply.status(201).send({ id: row.id, fileName: row.fileName, contentType: row.contentType, sizeBytes: row.sizeBytes })
+    })
+  }
 }

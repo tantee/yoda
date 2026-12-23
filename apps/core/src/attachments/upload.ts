@@ -56,26 +56,44 @@ export async function readUpload(
   return { file, fields }
 }
 
-/** Extracts text, stores the bytes under `<prefix>/<uuid>/<name>` and inserts the row (removing bytes on failure). */
+/** Bytes in storage whose row is not written yet: `insertUpload` it, or remove `storageKey`. */
+export type StoredBytes = { storageKey: string; fileName: string; contentType: string; sizeBytes: number; text: string | null }
+
+/** Extracts text and stores the bytes under `<prefix>/<uuid>/<name>`. Slow: never call it holding a row lock. */
+export async function putUpload(storage: Pick<Storage, 'put'>, prefix: string, file: UploadFile, uploadedBy: string | null): Promise<StoredBytes> {
+  const fileName = sanitizeFileName(file.name)
+  const storageKey = `${prefix}/${randomUUID()}/${fileName}`
+  const text = await orBusy(() => extractText(file.buf, file.type, fileName, uploadedBy, 'throw'))
+  await storage.put(storageKey, file.buf, file.type)
+  return { storageKey, fileName, contentType: file.type, sizeBytes: file.buf.length, text }
+}
+
+export async function insertUpload(
+  db: Db | Tx,
+  stored: StoredBytes,
+  values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'discussionId' | 'noAi' | 'uploadedBy' | 'draft'>,
+): Promise<typeof attachments.$inferSelect> {
+  const { text, ...file } = stored
+  const [row] = await db
+    .insert(attachments)
+    .values({ ...values, ...file, extractedText: text })
+    .returning()
+  return row!
+}
+
+/** Stores the bytes and inserts the row (removing the bytes on failure). */
 export async function storeUpload(
   db: Db | Tx,
   storage: Pick<Storage, 'put' | 'remove'>,
   prefix: string,
   file: UploadFile,
-  values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'discussionId' | 'noAi' | 'uploadedBy'>,
+  values: Parameters<typeof insertUpload>[2],
 ): Promise<{ row: typeof attachments.$inferSelect; text: string | null }> {
-  const fileName = sanitizeFileName(file.name)
-  const storageKey = `${prefix}/${randomUUID()}/${fileName}`
-  const text = await orBusy(() => extractText(file.buf, file.type, fileName, values.uploadedBy ?? null, 'throw'))
-  await storage.put(storageKey, file.buf, file.type)
+  const stored = await putUpload(storage, prefix, file, values.uploadedBy)
   try {
-    const [row] = await db
-      .insert(attachments)
-      .values({ ...values, storageKey, fileName, contentType: file.type, sizeBytes: file.buf.length, extractedText: text })
-      .returning()
-    return { row: row!, text }
+    return { row: await insertUpload(db, stored, values), text: stored.text }
   } catch (err) {
-    await storage.remove(storageKey).catch(() => {})
+    await storage.remove(stored.storageKey).catch(() => {})
     throw err
   }
 }

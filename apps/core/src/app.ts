@@ -274,18 +274,6 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     const r = await readiness(app.deps)
     return reply.status(r.ok ? 200 : 503).send({ status: r.ok ? 'ok' : 'unavailable', checks: r.checks })
   })
-  // Text-bearing uploads become `document` entries. The attachment is already committed, so a failure here
-  // is logged rather than failing the upload (a retried upload would duplicate the file). Defined before the routes
-  // that upload (task draft files and the public hand-back link) so they share the same hook.
-  const onStored: AttachmentStoredHook =
-    deps.onAttachmentStored ??
-    (async (row, text) => {
-      try {
-        await createAttachmentEntry(app.deps, row, text)
-      } catch (err) {
-        app.log.error({ err, attachmentId: row.id }, 'knowledge entry for attachment failed')
-      }
-    })
   publicConfigRoutes(app)
   setupRoutes(app)
   setupWizardRoutes(app)
@@ -293,7 +281,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   meRoutes(app)
   peopleRoutes(app)
   projectRoutes(app)
-  workRoutes(app, { onStored })
+  workRoutes(app)
   stepRoutes(app)
   phaseRoutes(app)
   coordinatorRoutes(app)
@@ -338,7 +326,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   statusRoutes(app)
   shellRoutes(app)
   if (deps.config.mcpEnabled) mcpRoutes(app)
-  handoffRoutes(app, { onStored })
+  handoffRoutes(app)
   workspaceRoutes(app)
   extensionRoutes(app)
   testEnvironmentRoutes(app)
@@ -351,6 +339,17 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   infraOpsRoutes(app)
   proxyRoutes(app)
   streamRoutes(app)
+  // Text-bearing uploads become `document` entries. The attachment is already committed, so a failure here
+  // is logged rather than failing the upload (a retried upload would duplicate the file).
+  const onStored: AttachmentStoredHook =
+    deps.onAttachmentStored ??
+    (async (row, text) => {
+      try {
+        await createAttachmentEntry(app.deps, row, text)
+      } catch (err) {
+        app.log.error({ err, attachmentId: row.id }, 'knowledge entry for attachment failed')
+      }
+    })
   attachmentRoutes(app, { onStored })
   aiRoutes(app)
   knowledgeRoutes(app)

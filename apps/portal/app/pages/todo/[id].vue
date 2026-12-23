@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskInput, type TaskTeam, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail, type WorkspaceCandidate } from '@yoda/shared'
+import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskDraftResponse, type TaskInput, type TaskTeam, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail, type WorkspaceCandidate } from '@yoda/shared'
 import { workspaceErrorKey } from '~/utils/workspace'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
@@ -265,6 +265,8 @@ async function act(path: string, body?: Record<string, unknown>): Promise<boolea
     return true
   } catch (e) {
     error.value = t(errorKey(e), errorParams(e, t))
+    // Files reached the draft after this page last looked: show them, so the next submit sends what the person sees.
+    if ((e as { data?: { reason?: string } })?.data?.reason === 'draft_changed') await refreshDraftFiles()
     await load() // drop stale action buttons
     return false
   } finally {
@@ -277,11 +279,30 @@ const attachmentIds = () => attached.value.map(a => a.id)
 
 /** 1.117.11: draft files from the outside panel / hand-back link join the task page's attachments and submit. */
 const draftFileIds = ref<string[]>([])
+const { removeDraftFile } = useUpload()
 function syncDraftFiles(files: Attachment[]) {
   const ids = new Set(files.map(f => f.id))
   for (const old of draftFileIds.value) if (!ids.has(old)) attached.value = attached.value.filter(a => a.id !== old)
   for (const f of files) if (!attached.value.some(a => a.id === f.id)) attached.value.push(f)
   draftFileIds.value = [...ids]
+}
+const outsidePanel = ref<{ refresh: () => Promise<void> } | null>(null)
+async function refreshDraftFiles() {
+  try {
+    const { draft: now } = await api<TaskDraftResponse>(`/tasks/${id}/draft`)
+    syncDraftFiles(now?.attachments ?? [])
+  } catch {
+    // The files on screen stay; the server still refuses a submit that leaves one out.
+  }
+  void outsidePanel.value?.refresh()
+}
+async function removeFromDraft(a: Attachment) {
+  try {
+    await removeDraftFile(id, a.id)
+  } catch (e) {
+    error.value = t((e as { key?: string }).key ?? 'errors.generic')
+  }
+  await refreshDraftFiles()
 }
 
 /**
@@ -652,7 +673,7 @@ useLiveEvents((e) => {
             />
           </PanelBoundary>
 
-          <TaskOutsideWork v-if="staff && active" :key="task.id" :task-id="task.id" :seed="isAssignee && workable ? initialViewData(task, false, viewStart()) : null" @changed="load" @pasted="takePasted" @files="syncDraftFiles" />
+          <TaskOutsideWork v-if="staff && active" ref="outsidePanel" :key="task.id" :flush="draft.flush" :task-id="task.id" :seed="isAssignee && workable ? initialViewData(task, false, viewStart()) : null" @changed="load" @pasted="takePasted" @files="syncDraftFiles" />
           <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
 
           <TaskProgress
@@ -800,7 +821,11 @@ useLiveEvents((e) => {
                 auto-grow
                 data-testid="result-input"
               />
-              <AttachmentList :attachments="attached" class="mt-2" />
+              <AttachmentList :attachments="attached" :removable="draftFileIds" class="mt-2" @remove="removeFromDraft" />
+              <v-alert v-if="draft.stale.value" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="draft-stale">
+                {{ t('taskView.draft.stale') }}
+                <template #append><v-btn size="small" variant="outlined" data-testid="draft-stale-load" @click="takePasted">{{ t('taskView.draft.loadNew') }}</v-btn></template>
+              </v-alert>
               <template v-if="staff || intakeId">
                 <v-btn
                   v-if="!attachOpen"

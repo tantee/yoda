@@ -7,6 +7,7 @@ import {
   type Me,
   type OutsideBrief,
   type OutsideBriefInput,
+  type OutsideProposalAction,
   type OutsideResultInput,
   type OutsideResultOutcome,
   type ResultCheck,
@@ -20,7 +21,7 @@ import { aiTitle } from '../defects/ai-view.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderContextPack } from '../knowledge/context-pack.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
-import { saveTaskDraft } from '../work/drafts.js'
+import { draftChanged, lockTaskDraft, saveTaskDraft } from '../work/drafts.js'
 import { isPmOrLead } from '../work/engine.js'
 import { canSeeProject, tasksWithContext } from '../work/queries.js'
 import { contractOf, current, lockPlace, markOf, placeOf, type HandoffDeps, type Place } from './service.js'
@@ -187,8 +188,40 @@ export async function pasteResult(deps: HandoffDeps, me: Me, taskId: string, inp
 }
 
 /**
+ * POST /tasks/:id/outside/proposal (1.117.11): what the person does with a result an AI posted through their link. `id`
+ * is the one the page showed; when a newer one took its place the answer is 409 `draft_changed` and the page reloads.
+ */
+export async function decideProposal(deps: HandoffDeps, me: Me, taskId: string, input: OutsideProposalAction): Promise<{ applied: boolean; needsReason: boolean }> {
+  return runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+    const p = await lockPlace(ctx.tx, taskId)
+    if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
+    if (markOf(p.item, p.task.templateTaskKey)?.mode !== 'outside') throw invalidState('not_outside')
+    if (!current(p)) throw invalidState('not_active')
+    if (p.task.assigneeId !== me.id) throw forbidden()
+    const draft = await lockTaskDraft(ctx.tx, taskId, me.id)
+    const mine = and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, me.id))
+    if (input.action === 'restore') {
+      if (!draft?.previous) throw invalidState('draft_changed')
+      await saveTaskDraft(ctx.tx, me, taskId, draft.previous, { replace: true })
+      return { applied: true, needsReason: false }
+    }
+    const proposal = draft?.proposal
+    if (!proposal || proposal.id !== input.id) throw draftChanged()
+    if (input.action === 'dismiss') {
+      await ctx.tx.update(taskDrafts).set({ proposal: null }).where(mine)
+      return { applied: false, needsReason: false }
+    }
+    const reason = input.reason?.trim() || null
+    if (proposal.warnings.length && !reason) return { applied: false, needsReason: true }
+    await applyOutsideResult(ctx, p, await contractOf(ctx.tx, p), { ...proposal, ok: true, blocking: [] }, { me, reason, channel: 'link', linkId: proposal.linkId })
+    await ctx.tx.update(taskDrafts).set({ proposal: null }).where(mine)
+    return { applied: true, needsReason: false }
+  })
+}
+
+/**
  * Puts a checked result in the assignee's draft and records the hand-off and its event. Shared by the panel's paste
- * (`channel: 'paste'`) and a hand-back link (`channel: 'link'`): neither submits or decides the task.
+ * (`channel: 'paste'`) and a link's result the person chose to use (`channel: 'link'`): neither submits the task.
  */
 export async function applyOutsideResult(
   ctx: WorkCtx,
@@ -201,7 +234,7 @@ export async function applyOutsideResult(
     .select({ checks: taskDrafts.checks })
     .from(taskDrafts)
     .where(and(eq(taskDrafts.taskId, p.task.id), eq(taskDrafts.personId, o.me.id)))
-  const saved = await saveTaskDraft(ctx.tx, o.me, p.task.id, { data: check.data, text: check.text, checks: prev?.checks ?? [] })
+  const saved = await saveTaskDraft(ctx.tx, o.me, p.task.id, { data: check.data, text: check.text, checks: prev?.checks ?? [] }, { replace: true })
   const now = new Date()
   await ctx.tx.insert(taskHandoffs).values({
     taskId: p.task.id,

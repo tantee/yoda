@@ -55,8 +55,9 @@ const linkView = (state: OutsideLinkView['state'], o: Partial<OutsideLinkView> =
 const issuedLink = (token: string, link = linkView('active')): OutsideLinkIssued => ({
   link,
   token,
-  url: `http://localhost:3000/api/outside/handback/${token}`,
-  instruction: `1. Post the result as JSON to: POST http://localhost:3000/api/outside/handback/${token}`,
+  url: 'http://localhost:3000/api/outside/handback',
+  tokenUrl: `http://localhost:3000/api/outside/handback/${token}`,
+  instruction: `Authorization: Bearer ${token}\nPOST http://localhost:3000/api/outside/handback`,
 })
 
 function mountWith(
@@ -248,7 +249,7 @@ describe('OutsideResult', () => {
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/tasks/t1/outside/link', { method: 'POST' })
     expect(w.get('[data-testid="outside-link-url"]').text()).toBe('http://localhost:3000/api/outside/handback/yoda_ob_1')
-    expect(w.get('[data-testid="outside-link-instruction"]').text()).toContain('POST http://localhost:3000/api/outside/handback/yoda_ob_1')
+    expect(w.get('[data-testid="outside-link-instruction"]').text()).toContain('Bearer yoda_ob_1')
     await w.get('[data-testid="outside-link-copy"]').trigger('click')
     await flushPromises()
     expect(writeText).toHaveBeenCalledWith('http://localhost:3000/api/outside/handback/yoda_ob_1')
@@ -275,7 +276,7 @@ describe('OutsideResult', () => {
     expect(w.find('[data-testid="outside-link-create"]').exists()).toBe(true)
   })
 
-  it('1.117.11: link status is shown only where hand-back applies, without any token; result posted asks the person to submit', () => {
+  it('1.117.11: link status is shown only where hand-back applies, without any token; a planner may only end it', () => {
     const hidden = mountWith({}, { canPaste: false, canLink: false, link: linkView('active') })
     expect(hidden.w.find('[data-testid="outside-link"]').exists()).toBe(false)
     hidden.w.unmount()
@@ -287,9 +288,57 @@ describe('OutsideResult', () => {
     const status = mountWith({}, { canPaste: true, canLink: false, link: linkView('active', { resultPostedAt: '2026-12-23T10:30:00Z', fileCount: 2 }) })
     expect(status.w.find('[data-testid="outside-link-create"]').exists()).toBe(false)
     expect(status.w.find('[data-testid="outside-link-regenerate"]').exists()).toBe(false)
-    expect(status.w.find('[data-testid="outside-link-revoke"]').exists()).toBe(false)
+    expect(status.w.find('[data-testid="outside-link-revoke"]').exists()).toBe(true)
     expect(status.w.get('[data-testid="outside-link-status"]').text()).toContain('outside.linkFiles')
     expect(status.w.find('[data-testid="outside-link-issued"]').exists()).toBe(false)
-    expect(status.w.get('[data-testid="outside-link-result"]').text()).toBe('outside.linkPosted')
+    status.w.unmount()
+
+    const planner = mountWith({}, { canBrief: false, canPaste: false, canLink: false, canRevokeLink: true, link: linkView('active') })
+    expect(planner.w.find('[data-testid="outside-link-revoke"]').exists()).toBe(true)
+    expect(planner.w.find('[data-testid="outside-link-regenerate"]').exists()).toBe(false)
+    expect(planner.w.find('[data-testid="outside-files"]').exists()).toBe(false)
+  })
+
+  const proposal = { id: 'p1', postedAt: '2026-12-23T10:30:00Z', data: null, text: 'What the AI wrote', files: ['minutes.docx'], warnings: [{ key: 'check:ac', th: 'เกณฑ์น้อย', en: 'Few criteria' }], notes: [] }
+
+  it('1.117.11: a result the AI posted is shown and used only when the person says so, with their reason for its warnings', async () => {
+    const order: string[] = []
+    const { w, api } = mountWith(
+      { 'POST /tasks/t1/outside/proposal': () => (order.push('use'), { applied: true }) },
+      { proposal, flush: async () => (order.push('save'), true) },
+    )
+    expect(w.get('[data-testid="outside-proposal-text"]').text()).toContain('What the AI wrote')
+    expect(w.get('[data-testid="outside-proposal-warnings"]').text()).toContain('เกณฑ์น้อย')
+    expect(w.get('[data-testid="outside-named-files"]').text()).toContain('minutes.docx')
+    expect(w.emitted('pasted')).toBeUndefined()
+    expect(w.get('[data-testid="outside-proposal-use"]').attributes('disabled')).toBeDefined()
+    await w.get('[data-testid="outside-proposal-reason"] input').setValue('fine for now')
+    await w.get('[data-testid="outside-proposal-use"]').trigger('click')
+    await flushPromises()
+    // What is typed is saved first: the server keeps that copy.
+    expect(order).toEqual(['save', 'use'])
+    expect(api).toHaveBeenCalledWith('/tasks/t1/outside/proposal', { method: 'POST', body: { action: 'use', id: 'p1', reason: 'fine for now' } })
+    expect(w.emitted('pasted')).toHaveLength(1)
+  })
+
+  it('1.117.11: nothing is replaced when the typing could not be saved; dismissing and bringing the draft back', async () => {
+    const failing = mountWith({}, { proposal: { ...proposal, warnings: [] }, flush: async () => false })
+    await failing.w.get('[data-testid="outside-proposal-use"]').trigger('click')
+    await flushPromises()
+    expect(failing.api).not.toHaveBeenCalled()
+    expect(failing.w.text()).toContain('outside.saveFirst')
+    expect(failing.w.emitted('pasted')).toBeUndefined()
+    failing.w.unmount()
+
+    const { w, api } = mountWith({ 'POST /tasks/t1/outside/proposal': (b) => ({ applied: (b as { action: string }).action === 'restore' }) }, { proposal, canRestore: true })
+    await w.get('[data-testid="outside-proposal-dismiss"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/tasks/t1/outside/proposal', { method: 'POST', body: { action: 'dismiss', id: 'p1' } })
+    expect(w.emitted('refresh')).toHaveLength(1)
+    expect(w.emitted('pasted')).toBeUndefined()
+    await w.get('[data-testid="outside-restore-btn"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenLastCalledWith('/tasks/t1/outside/proposal', { method: 'POST', body: { action: 'restore' } })
+    expect(w.emitted('pasted')).toHaveLength(1)
   })
 })

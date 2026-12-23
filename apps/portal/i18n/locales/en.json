@@ -524,7 +524,8 @@
     "botConversationOpen": "You already have an open chat with this bot: archive it first to bring this one back.",
     "changedMeanwhile": "Someone changed this at the same time. Reload and try again.",
     "extractionBusy": "Busy reading other files: try again in a few seconds.",
-    "rateLimited": "Too many in a short time. Try again in a minute."
+    "rateLimited": "Too many in a short time. Try again in a minute.",
+    "draftChanged": "New files reached your draft. Check them below, then send again."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -1001,7 +1002,8 @@
       "teammate_noted": "Changed a teammate's part",
       "teammate_removed": "Removed a teammate",
       "teammate_left": "A teammate left the team",
-      "team_owner_changed": "The task's owner changed (the team stays)"
+      "team_owner_changed": "The task's owner changed (the team stays)",
+      "outside_proposed": "Result posted by an AI, waiting for the person"
     },
     "proposal": {
       "created": "Proposal awaiting confirmation",
@@ -8533,7 +8535,9 @@
     },
     "draft": {
       "saved": "Draft saved {time}",
-      "failed": "Draft not saved; keep this page open"
+      "failed": "Draft not saved; keep this page open",
+      "stale": "A result from outside Yoda replaced this draft in another window. What is typed here is not saved; copy what you need, then load the new draft.",
+      "loadNew": "Load the new draft"
     },
     "ai": {
       "kind": {
@@ -11909,8 +11913,6 @@
     "filesNote": "Drop files here or choose them; they are added to your draft. Press Submit in Yoda when everything is ready.",
     "dropHere": "Drop result files here, or click to choose",
     "uploading": "Uploading…",
-    "uploaded": "Added to your draft: {name}",
-    "removeFile": "Remove",
     "fileNamed": "Files named by the result",
     "fileMatched": "Attached to draft",
     "fileMissing": "Not uploaded yet",
@@ -11920,7 +11922,7 @@
     "noAiFiles": "This project does not use AI: your files stay out of AI.",
     "keepFromAi": "Keep these files from AI",
     "linkTitle": "Temporary link for an AI assistant",
-    "linkHint": "Give this link to the AI that worked on the task. It can post the result and files into your draft for 24 hours; it cannot submit, approve or read the task.",
+    "linkHint": "Give the instruction to the AI that worked on the task. For 24 hours it can add files to your draft and post a result for you to use or dismiss; it cannot submit, approve or read the task.",
     "linkCreate": "Create temporary link",
     "linkRegenerate": "Regenerate link",
     "linkRevoke": "Revoke link",
@@ -11928,13 +11930,11 @@
     "linkExpired": "Expired",
     "linkRevoked": "Revoked",
     "linkExpires": "Valid until {time}",
-    "linkOnce": "Copy it now: the link is shown once and only its hash is stored.",
-    "linkCopy": "Copy link",
+    "linkOnce": "Copy it now: the token is shown once, and Yoda keeps only its hash.",
+    "linkCopy": "Copy address with token",
     "linkCopyInstruction": "Copy instruction for the AI",
     "linkInstructionTitle": "Instruction for the AI",
-    "linkPosted": "The AI posted a result into your draft. Check it and press Submit in Yoda yourself.",
     "linkFiles": "Files uploaded through the link: {n}",
-    "linkRefresh": "Check for new result",
     "agent": {
       "claude-code": "Claude Code",
       "codex": "Codex",
@@ -11961,8 +11961,17 @@
       "not_live": "That handoff has already ended",
       "task_unavailable": "This task is no longer yours",
       "checks_failing": "Checks failed",
-      "project_archived": "This project is archived"
-    }
+      "project_archived": "This project is archived",
+      "draft_changed": "This changed while you were looking; the panel now shows the latest"
+    },
+    "proposalTitle": "The AI posted a result ({time})",
+    "proposalHint": "Nothing in your draft has changed. Read it, then use it or dismiss it. Using it replaces your draft; your earlier draft is kept so you can bring it back.",
+    "proposalUse": "Use this result",
+    "proposalDismiss": "Dismiss",
+    "restoreHint": "A result from outside replaced your draft.",
+    "restore": "Bring back the earlier draft",
+    "saveFirst": "What you typed could not be saved, so nothing was replaced. Try again.",
+    "linkUrlHint": "Only for a tool that cannot send a header: this address holds the token, and servers along the way may log it."
   },
   "workspace": {
     "crumb": "Requirements workspace",

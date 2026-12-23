@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import {
   checkResult,
   inferTaskView,
@@ -10,27 +11,25 @@ import {
   type Me,
   type OutsideLinkIssued,
   type OutsideLinkStatus,
-  type OutsideResultInput,
+  type OutsideLinkResultInput,
   type OutsideResultOutcome,
   type OutsideView,
   type TaskViewKey,
 } from '@yoda/shared'
 import { and, eq, isNull, sql } from 'drizzle-orm'
 import type { UploadFile } from '../attachments/upload.js'
-import { storeUpload } from '../attachments/upload.js'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { attachments, outsideLinks, people, tasks, workItems } from '../db/schema.js'
+import { type attachments, outsideLinks, people, taskDrafts, tasks, workItems } from '../db/schema.js'
 import { meFromPerson } from '../runners/records.js'
-import type { Storage } from '../storage/s3.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
-import { addTaskDraftFile, draftFilesOf } from '../work/drafts.js'
 import { isPmOrLead, memberRoles } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
-import { applyOutsideResult } from './outside.js'
+import { insertDraftFile, storeThenWrite, type DraftFileDeps } from './draft-files.js'
 import {
   contractOf,
   current,
+  isCode,
   lockPlace,
   markOf,
   outsideLinkViewOf,
@@ -45,13 +44,13 @@ import { newOutsideLinkToken, outsideLinkTokenHash } from './tokens.js'
  * Temporary hand-back links for non-code work outside Yoda (1.117.11, docs/design/code-agent-handoff.md §14.3-§14.7):
  * the assignee of a task marked ทำนอก Yoda gets a URL + bearer token (`yoda_ob_…`) their AI assistant can POST a
  * result bundle and result files to. Only the token's SHA-256 is stored; it is scoped to one task, person and project,
- * expires after 24 hours, can be revoked/regenerated, adds only to that person's draft, and never submits or approves.
+ * expires after 24 hours, can be revoked/regenerated, only proposes a result and adds files to that person's draft, and
+ * never submits or approves.
  */
 
-export type OutsideLinkDeps = HandoffDeps & { storage: Pick<Storage, 'put' | 'remove'> }
 type LinkRow = typeof outsideLinks.$inferSelect
 type PersonRow = typeof people.$inferSelect
-type LinkContext = { link: LinkRow; p: Place; person: PersonRow }
+export type LinkContext = { link: LinkRow; p: Place; person: PersonRow }
 
 const HOUR = 3_600_000
 const nowOf = (deps: { now?: () => Date }) => deps.now?.() ?? new Date()
@@ -60,7 +59,6 @@ const hashOf = (token: string): string | null => (OUTSIDE_LINK_TOKEN_RE.test(tok
 const viewOf = (p: Place): TaskViewKey | null =>
   p.tt ? inferTaskView({ key: p.tt.key, type: p.tt.type, role: p.tt.role, view: p.tt.view }) : null
 
-const isCodeTask = (p: Place) => p.tt?.capability === 'code-change'
 const dead = (row: LinkRow, now: Date) => !!row.revokedAt || row.expiresAt <= now
 
 /** Does the link still hold its task: marked outside, its assignee, current, non-code, not no-AI/archived, staff member. */
@@ -75,7 +73,7 @@ async function stillHolds(tx: Tx | Db, row: LinkRow): Promise<{ p: Place; person
   if (markOf(item, task.templateTaskKey)?.mode !== 'outside') return null
   if (!current(p)) return null
   if (p.task.assigneeId !== row.personId) return null
-  if (isCodeTask(p)) return null
+  if (isCode(p)) return null
   if (p.noAi || p.archived) return null
   if (p.task.projectId !== row.projectId) return null
   if (!(await canSeeProject(tx, meFromPerson(person), p.task.projectId))) return null
@@ -125,13 +123,13 @@ export async function issueOutsideLink(deps: HandoffDeps, me: Me, taskId: string
   const now = nowOf(deps)
   const { token, hash } = newOutsideLinkToken()
   const expiresAt = new Date(now.getTime() + OUTSIDE_LINK_TTL_HOURS * HOUR)
-  const { row, expected } = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+  const row = await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const p = await lockPlace(ctx.tx, taskId)
     if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
     if (markOf(p.item, p.task.templateTaskKey)?.mode !== 'outside') throw invalidState('not_outside')
     if (!current(p)) throw invalidState('not_active')
     if (p.task.assigneeId !== me.id) throw forbidden()
-    if (isCodeTask(p)) throw invalidState('not_code')
+    if (isCode(p)) throw invalidState('not_code')
     if (p.noAi) throw invalidState('no_ai')
     if (p.archived) throw invalidState('project_archived')
     // One live link per task: rotate any old one (expired rows included, so the unique live index holds).
@@ -161,31 +159,36 @@ export async function issueOutsideLink(deps: HandoffDeps, me: Me, taskId: string
       taskId: p.task.id,
       payload: { linkId: created!.id, expiresAt: expiresAt.toISOString(), kind: contract.kind },
     })
-    return { row: created!, expected: contract }
+    return created!
   })
-  const base = `${deps.config.portalUrl.replace(/\/+$/, '')}/api/outside/handback/${token}`
+  const url = `${deps.config.portalUrl.replace(/\/+$/, '')}/api/outside/handback`
   return {
     link: outsideLinkViewOf(row, now),
     token,
-    url: base,
-    instruction: linkInstruction({ url: base, expiresAt, kind: expected.kind }),
+    url,
+    tokenUrl: `${url}/${token}`,
+    instruction: linkInstruction({ url, token, expiresAt }),
   }
 }
 
 /** The copyable instruction for the AI assistant (contains the token only in the response shown once). */
-export function linkInstruction(o: { url: string; expiresAt: Date; kind: string }): string {
-  const mb = Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))
+export function linkInstruction(o: { url: string; token: string; expiresAt: Date }): string {
+  const mb = (bytes: number) => Math.round(bytes / (1024 * 1024))
   return [
     'Hand the finished work back to Yoda for this task. You cannot submit, approve, decide or read the task.',
     '',
-    `1. Post the result as JSON to: POST ${o.url}`,
-    '   Body: {"bundle": "<the completed yoda-result JSON, or Markdown with one ```yoda-result fenced JSON block>", "reason": "<only if Yoda asks for a reason>"}',
-    `   "bundle" is a string of at most 200000 characters and must be for this task (taskId inside it). The result goes into the person's draft; they review and submit it in Yoda.`,
-    `2. Upload result files (optional, at most ${OUTSIDE_LINK_MAX_FILES} files and ${Math.round(OUTSIDE_LINK_MAX_TOTAL_BYTES / (1024 * 1024))} MB in total) as multipart/form-data field "file" to: POST ${o.url}/files`,
-    `   Each file must be one of: ${UPLOAD_ALLOWED_TYPES.join(', ')}; at most ${mb} MB each.`,
-    '3. GET the same URL to check status and expiry; the response has no task data.',
+    `Send this header with every request: Authorization: Bearer ${o.token}`,
     '',
-    `This link expires at ${o.expiresAt.toISOString()} and can be revoked or regenerated by the person at any time. Do not share it. Results are recorded as channel "link" (files as "upload").`,
+    `1. Upload result files, if any (at most ${OUTSIDE_LINK_MAX_FILES} files and ${mb(OUTSIDE_LINK_MAX_TOTAL_BYTES)} MB in total), one per request, as multipart/form-data field "file" to: POST ${o.url}/files`,
+    `   Each file must be one of: ${UPLOAD_ALLOWED_TYPES.join(', ')}; at most ${mb(MAX_UPLOAD_BYTES)} MB each.`,
+    `2. Post the result as JSON to: POST ${o.url}`,
+    '   Body: {"bundle": "<the completed yoda-result JSON, or Markdown with one ```yoda-result fenced JSON block>"}',
+    '   "bundle" is a string of at most 200000 characters and must be for this task (taskId inside it).',
+    '   If the answer has "blocking" problems nothing was kept: fix them and post again. "warnings" are shown to the person, who decides; fix them if you can.',
+    '   The result waits for the person, who reviews it, chooses to use it, and submits the task in Yoda.',
+    `3. GET ${o.url} to check status and expiry; the answer has no task data.`,
+    '',
+    `The token expires at ${o.expiresAt.toISOString()}, and the person can revoke or replace it at any time. Keep it secret.`,
   ].join('\n')
 }
 
@@ -206,11 +209,8 @@ export async function revokeOutsideLink(deps: HandoffDeps, me: Me, taskId: strin
   return outsideView(deps, me, taskId)
 }
 
-/** GET /outside/handback/:token: status and limits only, never task data. Null when the token is not usable. */
-export async function outsideLinkStatus(deps: HandoffDeps, token: string): Promise<OutsideLinkStatus | null> {
-  const ctx = await authenticateOutsideLink(deps, token)
-  if (!ctx) return null
-  const { link } = ctx
+/** GET /outside/handback: status and limits only, never task data. */
+export function outsideLinkStatus({ link }: LinkContext): OutsideLinkStatus {
   return {
     active: true,
     expiresAt: link.expiresAt.toISOString(),
@@ -224,119 +224,81 @@ export async function outsideLinkStatus(deps: HandoffDeps, token: string): Promi
 }
 
 /**
- * POST /outside/handback/:token: the AI's result bundle, checked exactly like a paste (taskId-bound) and put in the
- * assignee's draft. Null when the token is not usable (401); the task is never submitted or decided here.
+ * POST /outside/handback: the AI's result bundle, checked exactly like a paste (taskId-bound) and kept beside the
+ * assignee's draft as a proposal. Nothing the person typed changes, and warnings are left for them to accept (D17): they
+ * use or dismiss it in the panel (`decideProposal`). A newer result replaces a waiting one. Null: token not usable.
  */
-export async function postOutsideLinkResult(deps: HandoffDeps, token: string, input: OutsideResultInput): Promise<OutsideResultOutcome | null> {
-  const hash = hashOf(token)
-  if (!hash) return null
-  const now = nowOf(deps)
-  const [found] = await deps.db.select().from(outsideLinks).where(eq(outsideLinks.tokenHash, hash))
-  if (!found || dead(found, now)) return null
-  return runWork(deps, { id: found.personId, kind: 'ai' }, async (ctx) => {
-    const p = await lockPlace(ctx.tx, found.taskId)
-    const [link] = await ctx.tx.select().from(outsideLinks).where(eq(outsideLinks.id, found.id)).for('update')
-    if (!link || dead(link, now)) return null
-    const holds = await stillHolds(ctx.tx, link)
-    if (!holds || holds.p.task.id !== p.task.id) {
-      await endLink(ctx, link, 'task_unavailable', null, now)
-      return null
-    }
-    const me = meFromPerson(holds.person)
-    const expected = await contractOf(ctx.tx, holds.p)
-    const check = checkResult(expected, input.bundle, { taskId: holds.p.task.id, view: viewOf(holds.p) })
-    const reason = input.reason?.trim() || null
-    const needsReason = check.ok && check.warnings.length > 0 && !reason
-    if (!check.ok || needsReason) {
-      await ctx.tx
-        .update(outsideLinks)
-        .set({ lastUsedAt: now, updatedAt: sql`now()` })
-        .where(eq(outsideLinks.id, link.id))
-      return { ...check, applied: false, needsReason }
-    }
-    const outcome = await applyOutsideResult(ctx, holds.p, expected, check, { me, reason, channel: 'link', linkId: link.id })
+export async function postOutsideLinkResult(deps: HandoffDeps, token: string, input: OutsideLinkResultInput): Promise<OutsideResultOutcome | null> {
+  return withLiveLink(deps, token, async (ctx, { link, p, person }) => {
+    const now = nowOf(deps)
+    const expected = await contractOf(ctx.tx, p)
+    const check = checkResult(expected, input.bundle, { taskId: p.task.id, view: viewOf(p) })
     await ctx.tx
       .update(outsideLinks)
-      .set({ lastUsedAt: now, resultPostedAt: now, updatedAt: sql`now()` })
+      .set({ lastUsedAt: now, ...(check.ok ? { resultPostedAt: now } : {}), updatedAt: sql`now()` })
       .where(eq(outsideLinks.id, link.id))
-    return outcome
+    if (!check.ok) return { ...check, applied: false, needsReason: false, proposed: false }
+    const { data, text, files, warnings, notes } = check
+    const proposal = { id: randomUUID(), postedAt: now.toISOString(), linkId: link.id, data, text, files, warnings, notes }
+    await ctx.tx
+      .insert(taskDrafts)
+      .values({ taskId: p.task.id, personId: person.id, proposal })
+      .onConflictDoUpdate({ target: [taskDrafts.taskId, taskDrafts.personId], set: { proposal } })
+    await recordEvent(ctx, {
+      type: 'task.outside_proposed',
+      projectId: p.task.projectId,
+      workItemId: p.task.workItemId,
+      taskId: p.task.id,
+      payload: { channel: 'link', linkId: link.id, kind: expected.kind, warnings: warnings.map((w) => w.key), files },
+    })
+    return { ...check, applied: false, needsReason: false, proposed: true }
   })
 }
 
-/**
- * Uploads one result file through the link: stored as that person's task attachment and added to their draft.
- * Null when the token is not usable (401). Enforces expiry/revocation, the allowed types (by the route's readUpload),
- * the per-file limit (multipart plugin), and the link's file-count/total-bytes limits.
- */
-export async function storeOutsideLinkFile(
-  deps: OutsideLinkDeps,
-  token: string,
-  file: UploadFile,
-): Promise<{ row: typeof attachments.$inferSelect; text: string | null; link: LinkRow; taskId: string; projectId: string; workItemId: string; draftFiles: Awaited<ReturnType<typeof draftFilesOf>> } | null> {
+/** Locks the task and its live link, checks the link still holds, and runs `fn`; null (a generic 401) when it does not. */
+async function withLiveLink<T>(deps: HandoffDeps, token: string, fn: (ctx: WorkCtx, held: LinkContext) => Promise<T>): Promise<T | null> {
   const hash = hashOf(token)
   if (!hash) return null
-  const now = nowOf(deps)
   const [found] = await deps.db.select().from(outsideLinks).where(eq(outsideLinks.tokenHash, hash))
-  if (!found || dead(found, now)) return null
-  let savedKey: string | null = null
-  try {
-    const out = await runWork(deps, { id: found.personId, kind: 'ai' }, async (ctx) => {
-      const p = await lockPlace(ctx.tx, found.taskId)
-      const [link] = await ctx.tx.select().from(outsideLinks).where(eq(outsideLinks.id, found.id)).for('update')
-      if (!link || dead(link, now)) return null
-      const holds = await stillHolds(ctx.tx, link)
-      if (!holds || holds.p.task.id !== p.task.id) {
-        await endLink(ctx, link, 'task_unavailable', null, now)
-        return null
-      }
-      if (link.uploadCount >= OUTSIDE_LINK_MAX_FILES) throw invalidState('too_many_files')
-      if (link.uploadBytes + file.buf.length > OUTSIDE_LINK_MAX_TOTAL_BYTES) throw invalidState('link_size_limit')
-      const stored = await storeUpload(ctx.tx, deps.storage, `projects/${holds.p.task.projectId}`, file, {
-        projectId: holds.p.task.projectId,
-        workItemId: holds.p.task.workItemId,
-        taskId: holds.p.task.id,
-        noAi: false,
-        uploadedBy: link.personId,
-      })
-      savedKey = stored.row.storageKey
-      await addTaskDraftFile(ctx.tx, holds.p.task.id, link.personId, stored.row.id)
+  if (!found || dead(found, nowOf(deps))) return null
+  return runWork(deps, { id: found.personId, kind: 'ai' }, (ctx) => heldLink(deps, ctx, found, (held) => fn(ctx, held)))
+}
+
+async function heldLink<T>(deps: HandoffDeps, ctx: WorkCtx, found: LinkRow, fn: (held: LinkContext) => Promise<T>): Promise<T | null> {
+  await lockPlace(ctx.tx, found.taskId)
+  const now = nowOf(deps)
+  const [link] = await ctx.tx.select().from(outsideLinks).where(eq(outsideLinks.id, found.id)).for('update')
+  if (!link || dead(link, now)) return null
+  const holds = await stillHolds(ctx.tx, link)
+  if (!holds) {
+    await endLink(ctx, link, 'task_unavailable', null, now)
+    return null
+  }
+  return fn({ link, ...holds })
+}
+
+/** The link's own limits: 20 files and 100 MB in total. */
+function requireRoom(link: LinkRow, bytes: number): void {
+  if (link.uploadCount >= OUTSIDE_LINK_MAX_FILES) throw invalidState('too_many_files')
+  if (link.uploadBytes + bytes > OUTSIDE_LINK_MAX_TOTAL_BYTES) throw invalidState('link_size_limit')
+}
+
+/**
+ * One result file through the link, into that person's draft (`draft-files.ts`). `held` is the link the route already
+ * authenticated: its limits are checked before the file is parsed, then again under the lock, where the link must still
+ * be live. Null when it no longer is (401).
+ */
+export async function storeOutsideLinkFile(deps: DraftFileDeps, held: LinkContext, file: UploadFile): Promise<typeof attachments.$inferSelect | null> {
+  requireRoom(held.link, file.buf.length)
+  return storeThenWrite(deps, { projectId: held.link.projectId, personId: held.link.personId, actor: 'ai', file }, (ctx, stored) =>
+    heldLink(deps, ctx, held.link, async ({ link, p }) => {
+      requireRoom(link, stored.sizeBytes)
+      const row = await insertDraftFile(ctx, p, link.personId, stored, { keepFromAi: false, linkId: link.id })
       await ctx.tx
         .update(outsideLinks)
-        .set({
-          uploadCount: link.uploadCount + 1,
-          uploadBytes: link.uploadBytes + file.buf.length,
-          lastUsedAt: now,
-          updatedAt: sql`now()`,
-        })
+        .set({ uploadCount: link.uploadCount + 1, uploadBytes: link.uploadBytes + stored.sizeBytes, lastUsedAt: nowOf(deps), updatedAt: sql`now()` })
         .where(eq(outsideLinks.id, link.id))
-      await recordEvent(ctx, {
-        type: 'task.outside_upload',
-        projectId: holds.p.task.projectId,
-        workItemId: holds.p.task.workItemId,
-        taskId: holds.p.task.id,
-        payload: {
-          channel: 'upload',
-          linkId: link.id,
-          attachmentId: stored.row.id,
-          fileName: stored.row.fileName,
-          contentType: stored.row.contentType,
-          sizeBytes: stored.row.sizeBytes,
-          noAi: stored.row.noAi,
-        },
-      })
-      return {
-        row: stored.row,
-        text: stored.text,
-        link,
-        taskId: holds.p.task.id,
-        projectId: holds.p.task.projectId,
-        workItemId: holds.p.task.workItemId,
-        draftFiles: await draftFilesOf(ctx.tx, holds.p.task.id, link.personId),
-      }
-    })
-    return out
-  } catch (err) {
-    if (savedKey) await deps.storage.remove(savedKey).catch(() => {})
-    throw err
-  }
+      return row
+    }),
+  )
 }

@@ -86,11 +86,16 @@ function clarifyTask(o: Partial<TaskWithContext> = {}): TaskWithContext {
 }
 
 let enableFails: string | null = null
+const refreshPanel = vi.fn(async () => undefined)
+/** Answers a call before the defaults below; undefined leaves it to them. */
+let answer: ((url: string, opts?: { method?: string; body?: Record<string, unknown> }) => unknown) | null = null
 const project = { id: 'p1', name: 'T-HIS', members: [{ personId: ME.id, roles: ['BA'] }] }
 const workItem = { id: 'w1', title: 'T-HIS', steps: [], description: '' }
 
 async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: string[] = ['BA']) {
   const api = vi.fn(async (url: string, _opts?: unknown) => {
+    const own = answer?.(url, _opts as never)
+    if (own !== undefined) return own
     if (url === '/tasks/t-clarify/workspace/enable' && enableFails) throw Object.assign(new Error('409'), { data: { reason: enableFails } })
     if (url === '/tasks/t-clarify/workspace' || url === '/tasks/t-clarify/workspace/enable') return { id: 'ws-1' }
     if (url === '/tasks/t-clarify') return task
@@ -118,6 +123,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
     errorParams: () => ({}),
     useTaskDraft,
     useTaskBriefing,
+    useUpload: () => ({ removeDraftFile: async () => undefined }),
   }
   const navigateTo = vi.fn(async (_to: string) => undefined)
   stubs.navigateTo = navigateTo
@@ -127,7 +133,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
-      components: { TaskWorkspaceCard },
+      components: { TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
       config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
@@ -143,6 +149,7 @@ process.on('unhandledRejection', onUnhandled)
 
 afterEach(() => {
   enableFails = null
+  answer = null
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
   unhandled.length = 0
@@ -166,6 +173,30 @@ describe('the task page with the AI draft’s requirements as input', () => {
     const design = { view: 'design', version: 1, diagram: { kind: 'mermaid', text: 'flowchart TD\nA-->B' } }
     const designing = vue.reactive(clarifyTask({ view: 'design', inputs: [{ ...clarifyTask().inputs[0]!, kind: 'design', result: { text: 'D', data: design } }] as never }))
     expect((initialViewData(designing, false) as { diagram: unknown }).diagram).toEqual(design.diagram)
+  })
+
+  it('1.117.11: a submit refused because a file reached the draft shows that file; only the next one sends it', async () => {
+    const f = (id: string) => ({ id, fileName: `${id}.txt` })
+    const sent: unknown[] = []
+    let files = [f('seen')]
+    answer = (url, opts) => {
+      if (url === '/tasks/t-clarify/draft' && !opts?.method) return { draft: { data: null, text: 'typed', checks: [], updatedAt: 'x', attachments: files } }
+      if (url !== '/tasks/t-clarify/submit') return undefined
+      sent.push(opts?.body?.attachmentIds)
+      if (sent.length > 1) return clarifyTask({ state: 'accepted' } as never)
+      files = [f('seen'), f('late')]
+      throw Object.assign(new Error('409'), { data: { error: 'invalid_state', reason: 'draft_changed' } })
+    }
+    const { w } = await mountPage(clarifyTask())
+    const page = w.vm as unknown as { send: () => Promise<void>; text: string }
+    await page.send()
+    await flushPromises()
+    expect(sent).toEqual([['seen']])
+    expect(refreshPanel).toHaveBeenCalled()
+    // What the person typed is still there.
+    expect(page.text).toBe('typed')
+    await page.send()
+    expect(sent[1]).toEqual(['seen', 'late'])
   })
 
   it('mounts with the draft in the form and the workspace card (เปิดพื้นที่ทำงาน) shown', async () => {

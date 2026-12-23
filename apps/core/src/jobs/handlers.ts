@@ -12,6 +12,7 @@ import { staleWaits, trimStepLogs } from '../ai/steps.js'
 import type { AppDeps } from '../app.js'
 import { runPhasePlan, runPhaseSync, runRepoScope, sweepUndecidedRepos } from '../work/phases.js'
 import { runWorkCleanup, sweepWorkCleanup } from '../work/cleanup.js'
+import { removeDroppedFiles } from '../work/drafts.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
 import { runBrief } from '../discussions/brief.js'
@@ -239,6 +240,9 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('work-cleanup', (run) => runWorkCleanup(deps, run))
   await deps.jobs.work('work-cleanup-sweep', async () => {
     await sweepWorkCleanup(deps)
+    // 1.117.11: the bytes of files that went with a dropped task draft.
+    const files = await removeDroppedFiles(deps)
+    if (files) console.info(`work-cleanup-sweep: removed ${files} dropped draft file(s)`)
   })
   // The phase coordinator, phase A (watch): a tick per item after a phase changes, a sweep every 10 minutes, the digest.
   await deps.jobs.work('coordinator-tick', async (run) => {

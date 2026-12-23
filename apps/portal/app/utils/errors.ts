@@ -113,6 +113,8 @@ const REASONS: Record<string, string> = {
   repo_not_covered: 'errors.repos.repo_not_covered',
   unknown_repo: 'errors.repos.unknown_repo',
   repos_pending: 'errors.repos.repos_pending',
+  // 1.117.11: a file or result reached the draft after the page last showed it.
+  draft_changed: 'errors.draftChanged',
   repo_has_mr: 'errors.repos.repo_has_mr',
   code_step_passed: 'errors.repos.code_step_passed',
   // 1.80.0: supervised approvals.

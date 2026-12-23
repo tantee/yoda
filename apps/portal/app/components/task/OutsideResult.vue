@@ -5,11 +5,13 @@ import type {
   OutsideBrief,
   OutsideLinkIssued,
   OutsideLinkView,
+  OutsideProposal,
   OutsideResultOutcome,
   OutsideView,
   ResultIssue,
   TaskViewData,
 } from '@yoda/shared'
+import { composeResultText } from '@yoda/shared'
 import { validateUpload } from '~/utils/upload'
 
 /**
@@ -27,8 +29,14 @@ const props = defineProps<{
   link?: OutsideLinkView | null
   canLink?: boolean
   noAi?: boolean
+  canRevokeLink?: boolean
+  /** A result the AI posted, waiting for the person. */
+  proposal?: OutsideProposal | null
+  canRestore?: boolean
+  /** Saves what is being typed on the page; false when it could not. */
+  flush?: () => Promise<boolean>
 }>()
-const emit = defineEmits<{ pasted: []; files: [Attachment[]]; 'link-changed': [OutsideLinkView | null] }>()
+const emit = defineEmits<{ pasted: []; refresh: []; files: [Attachment[]]; 'link-changed': [OutsideLinkView | null] }>()
 const { t, te, locale } = useI18n()
 const api = useApi()
 const { uploadDraftFile, removeDraftFile } = useUpload()
@@ -75,8 +83,19 @@ const linkBusy = ref('')
 const linkCopied = ref(false)
 const instructionCopied = ref(false)
 const canCreateLink = computed(() => props.canLink === true)
-const showLink = computed(() => props.canPaste && (canCreateLink.value || !!currentLink.value))
 const linkActive = computed(() => currentLink.value?.state === 'active')
+/** The assignee; also a planner or an admin, who only see it to end it. */
+const canRevoke = computed(() => linkActive.value && (props.canPaste || props.canRevokeLink === true))
+const showLink = computed(() => canRevoke.value || (props.canPaste && (canCreateLink.value || !!currentLink.value)))
+
+const proposalText = computed(() => (props.proposal ? composeResultText(props.proposal.data, props.proposal.text, th.value ? 'th' : 'en') : ''))
+const useReason = ref('')
+watch(
+  () => props.proposal?.id,
+  () => {
+    useReason.value = ''
+  },
+)
 
 const time = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString(th.value ? 'th-TH' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''
@@ -87,7 +106,7 @@ const namedFiles = computed(() => {
   if (props.expected) {
     for (const o of props.expected.outputs) if (o.kind === 'files') for (const f of o.files) names.add(f.name)
   }
-  for (const n of outcome.value?.files ?? []) names.add(n)
+  for (const n of [...(outcome.value?.files ?? []), ...(props.proposal?.files ?? [])]) names.add(n)
   return [...names]
 })
 const normName = (name: string) => (name.split(/[\\/]/).pop() ?? name).trim().toLowerCase()
@@ -137,10 +156,39 @@ function download() {
   URL.revokeObjectURL(url)
 }
 
+/** Replacing the draft keeps a copy of it on the server, so what is on screen must be there first. */
+async function saved(): Promise<boolean> {
+  if (!props.flush || (await props.flush())) return true
+  error.value = t('outside.saveFirst')
+  return false
+}
+
+/** The AI's waiting result: use it (the earlier draft is kept), dismiss it; or bring the earlier draft back. */
+async function decide(action: 'use' | 'dismiss' | 'restore') {
+  busy.value = action
+  error.value = ''
+  try {
+    if (action !== 'dismiss' && !(await saved())) return
+    const reason = useReason.value.trim()
+    const out = await api<{ applied: boolean }>(`/tasks/${props.taskId}/outside/proposal`, {
+      method: 'POST',
+      body: { action, ...(action === 'restore' ? {} : { id: props.proposal?.id }), ...(action === 'use' && reason ? { reason } : {}) },
+    })
+    if (out.applied) emit('pasted')
+    else emit('refresh')
+  } catch (e) {
+    fail(e)
+    emit('refresh')
+  } finally {
+    busy.value = ''
+  }
+}
+
 async function check(withReason = false) {
   busy.value = withReason ? 'keep' : 'check'
   error.value = ''
   try {
+    if (!(await saved())) return
     outcome.value = await api<OutsideResultOutcome>(`/tasks/${props.taskId}/outside/result`, {
       method: 'POST',
       body: { bundle: bundle.value, ...(withReason && reason.value.trim() ? { reason: reason.value.trim() } : {}) },
@@ -246,7 +294,7 @@ async function revokeLink() {
 async function copyLink() {
   if (!issued.value) return
   try {
-    await navigator.clipboard.writeText(issued.value.url)
+    await navigator.clipboard.writeText(issued.value.tokenUrl)
     linkCopied.value = true
   } catch {
     // the URL stays selectable
@@ -308,6 +356,27 @@ async function copyInstruction() {
         </div>
         <ul v-if="outcome.notes.length" class="outside-list text-body-2 text-medium-emphasis mt-2" data-testid="outside-paste-notes"><li v-for="(i, n) in outcome.notes" :key="n">{{ say(i) }}</li></ul>
       </template>
+    </div>
+
+    <!-- 1.117.11: a result the AI posted waits here; nothing the person typed changes until they use it. -->
+    <div v-if="proposal && canPaste" class="outside-box mb-2" data-testid="outside-proposal">
+      <h3 class="text-subtitle-2 mb-1">{{ t('outside.proposalTitle', { time: time(proposal.postedAt) }) }}</h3>
+      <p class="text-body-2 text-medium-emphasis mb-2">{{ t('outside.proposalHint') }}</p>
+      <pre class="outside-instruction mb-2" tabindex="0" data-testid="outside-proposal-text">{{ proposalText }}</pre>
+      <div v-if="proposal.warnings.length" class="mb-2" data-testid="outside-proposal-warnings">
+        <div class="text-subtitle-2 text-warning">{{ t('outside.warnings') }}</div>
+        <ul class="outside-list text-body-2"><li v-for="(i, n) in proposal.warnings" :key="n">{{ say(i) }}</li></ul>
+        <v-text-field v-model="useReason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="mt-1" data-testid="outside-proposal-reason" />
+      </div>
+      <ul v-if="proposal.notes.length" class="outside-list text-body-2 text-medium-emphasis mb-2"><li v-for="(i, n) in proposal.notes" :key="n">{{ say(i) }}</li></ul>
+      <div class="d-flex flex-wrap ga-2">
+        <v-btn size="small" color="primary" :disabled="!!busy || (proposal.warnings.length > 0 && !useReason.trim())" :loading="busy === 'use'" data-testid="outside-proposal-use" @click="decide('use')">{{ t('outside.proposalUse') }}</v-btn>
+        <v-btn size="small" variant="text" :disabled="!!busy" :loading="busy === 'dismiss'" data-testid="outside-proposal-dismiss" @click="decide('dismiss')">{{ t('outside.proposalDismiss') }}</v-btn>
+      </div>
+    </div>
+    <div v-if="canRestore && canPaste" class="d-flex flex-wrap align-center ga-2 mb-2 text-body-2" data-testid="outside-restore">
+      <span>{{ t('outside.restoreHint') }}</span>
+      <v-btn size="small" variant="outlined" :disabled="!!busy" :loading="busy === 'restore'" data-testid="outside-restore-btn" @click="decide('restore')">{{ t('outside.restore') }}</v-btn>
     </div>
 
     <!-- 1.117.11: result files in the draft: drop zone / file picker, list with remove, and named files matched. -->
@@ -373,21 +442,21 @@ async function copyInstruction() {
         <span class="text-medium-emphasis">{{ t('outside.linkExpires', { time: time(currentLink.expiresAt) }) }}</span>
         <span v-if="currentLink.fileCount" class="text-medium-emphasis">{{ t('outside.linkFiles', { n: currentLink.fileCount }) }}</span>
       </div>
-      <v-alert v-if="currentLink?.resultPostedAt" type="success" variant="tonal" density="compact" class="mb-2" data-testid="outside-link-result">{{ t('outside.linkPosted') }}</v-alert>
       <div v-if="issued && linkActive" class="mb-2" data-testid="outside-link-issued">
         <p class="text-caption text-medium-emphasis mb-1">{{ t('outside.linkOnce') }}</p>
-        <div class="d-flex flex-wrap align-center ga-2 mb-2">
-          <code class="outside-command outside-link-url" data-testid="outside-link-url">{{ issued.url }}</code>
-          <v-btn size="small" :variant="linkCopied ? 'tonal' : 'outlined'" :color="linkCopied ? 'success' : undefined" :prepend-icon="linkCopied ? 'mdi-check' : 'mdi-content-copy'" data-testid="outside-link-copy" @click="copyLink">{{ linkCopied ? t('outside.copied') : t('outside.linkCopy') }}</v-btn>
-        </div>
         <div class="text-subtitle-2 mb-1">{{ t('outside.linkInstructionTitle') }}</div>
         <pre class="outside-instruction mb-2" data-testid="outside-link-instruction">{{ issued.instruction }}</pre>
         <v-btn size="small" :variant="instructionCopied ? 'tonal' : 'outlined'" :color="instructionCopied ? 'success' : undefined" :prepend-icon="instructionCopied ? 'mdi-check' : 'mdi-content-copy'" data-testid="outside-link-copy-instruction" @click="copyInstruction">{{ instructionCopied ? t('outside.copied') : t('outside.linkCopyInstruction') }}</v-btn>
+        <p class="text-caption text-medium-emphasis mt-2 mb-1">{{ t('outside.linkUrlHint') }}</p>
+        <div class="d-flex flex-wrap align-center ga-2 mb-2">
+          <code class="outside-command outside-link-url" data-testid="outside-link-url">{{ issued.tokenUrl }}</code>
+          <v-btn size="small" :variant="linkCopied ? 'tonal' : 'outlined'" :color="linkCopied ? 'success' : undefined" :prepend-icon="linkCopied ? 'mdi-check' : 'mdi-content-copy'" data-testid="outside-link-copy" @click="copyLink">{{ linkCopied ? t('outside.copied') : t('outside.linkCopy') }}</v-btn>
+        </div>
       </div>
-      <div v-if="canCreateLink" class="d-flex flex-wrap ga-2">
-        <v-btn v-if="linkActive" size="small" variant="outlined" :loading="linkBusy === 'create'" data-testid="outside-link-regenerate" @click="createLink">{{ t('outside.linkRegenerate') }}</v-btn>
-        <v-btn v-else size="small" color="primary" :loading="linkBusy === 'create'" data-testid="outside-link-create" @click="createLink">{{ t('outside.linkCreate') }}</v-btn>
-        <v-btn v-if="linkActive" size="small" variant="text" color="error" :loading="linkBusy === 'revoke'" data-testid="outside-link-revoke" @click="revokeLink">{{ t('outside.linkRevoke') }}</v-btn>
+      <div v-if="canCreateLink || canRevoke" class="d-flex flex-wrap ga-2">
+        <v-btn v-if="canCreateLink && linkActive" size="small" variant="outlined" :loading="linkBusy === 'create'" data-testid="outside-link-regenerate" @click="createLink">{{ t('outside.linkRegenerate') }}</v-btn>
+        <v-btn v-else-if="canCreateLink" size="small" color="primary" :loading="linkBusy === 'create'" data-testid="outside-link-create" @click="createLink">{{ t('outside.linkCreate') }}</v-btn>
+        <v-btn v-if="canRevoke" size="small" variant="text" color="error" :loading="linkBusy === 'revoke'" data-testid="outside-link-revoke" @click="revokeLink">{{ t('outside.linkRevoke') }}</v-btn>
       </div>
     </div>
   </div>

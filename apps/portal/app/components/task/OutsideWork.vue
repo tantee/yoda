@@ -6,7 +6,7 @@ import type { AgentKind, Attachment, HandoffIssued, OutsideLinkView, OutsideView
  * deliver, and for a code step open it in the developer's own code agent with a one-time code. The code is shown
  * once; the token it becomes never reaches the portal.
  */
-const props = defineProps<{ taskId: string; seed?: TaskViewData | null }>()
+const props = defineProps<{ taskId: string; seed?: TaskViewData | null; /** Saves what is being typed; false when it could not. */ flush?: () => Promise<boolean> }>()
 const emit = defineEmits<{ changed: []; pasted: []; files: [Attachment[]] }>()
 const { t, te, locale } = useI18n()
 const api = useApi()
@@ -99,8 +99,8 @@ async function onPasted() {
 }
 
 /**
- * While a hand-back link is active, check the task every 15 s so its result and files appear in the person's draft
- * and the panel says the result is ready. It goes on after a result: the AI may still add files or post again, and the
+ * While a hand-back link is active, check the task every 15 s so files appear in the person's draft and a result shows
+ * in the panel, where they choose whether to use it (their own typing is never replaced by itself). It goes on after a result: the AI may still add files or post again, and the
  * person must see everything their submit will send. Nothing here submits the task (D16).
  */
 let poll: ReturnType<typeof setInterval> | null = null
@@ -114,15 +114,15 @@ function syncPoll() {
   if (!l || l.state !== 'active' || !view.value?.canLink) return
   poll = setInterval(() => void pollLink(), 15000)
 }
+let filesTouched = 0
 async function pollLink() {
-  const before = view.value?.link
+  const touched = filesTouched
   try {
     const next = await api<OutsideView>(`/tasks/${props.taskId}/outside`)
-    if (next.taskId !== props.taskId) return
-    const posted = !!next.link?.resultPostedAt && next.link.resultPostedAt !== before?.resultPostedAt
+    // A file added or removed here meanwhile: this answer is older than the list on screen.
+    if (next.taskId !== props.taskId || touched !== filesTouched) return
     view.value = next
-    if (next.draftFiles?.length) emit('files', next.draftFiles)
-    if (posted) emit('pasted')
+    emit('files', next.draftFiles)
     syncPoll()
   } catch {
     // Keep the current view; the next tick tries again.
@@ -133,9 +133,12 @@ function onLinkChanged(link: OutsideLinkView | null) {
   syncPoll()
 }
 function onFiles(files: Attachment[]) {
+  filesTouched++
+  if (view.value) view.value.draftFiles = files
   emit('files', files)
 }
 
+defineExpose({ refresh: pollLink })
 onMounted(load)
 onBeforeUnmount(stopPoll)
 watch(() => props.taskId, load)
@@ -185,7 +188,7 @@ watch(() => props.taskId, load)
 
       <!-- Any other task (§14): the brief, วางผลงาน, draft files and a temporary hand-back link. -->
       <TaskOutsideResult
-        v-if="view.canBrief || view.canPaste"
+        v-if="view.canBrief || view.canPaste || view.canRevokeLink"
         :task-id="taskId"
         :can-brief="view.canBrief"
         :can-paste="view.canPaste"
@@ -195,6 +198,11 @@ watch(() => props.taskId, load)
         :link="view.link ?? null"
         :can-link="!!view.canLink"
         :no-ai="!!view.noAi"
+        :can-revoke-link="!!view.canRevokeLink"
+        :proposal="view.proposal ?? null"
+        :can-restore="!!view.canRestore"
+        :flush="flush"
+        @refresh="load"
         @pasted="onPasted"
         @files="onFiles"
         @link-changed="onLinkChanged"

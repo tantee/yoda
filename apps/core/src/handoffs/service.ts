@@ -38,7 +38,7 @@ import { openMrFromRead, readMrTarget, runnerBranchPattern, type MrDeps } from '
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { definitionOf, isPmOrLead, lockItem, memberRoles, requireOwnerApprover, submitTask, type WorkItemRow } from '../work/engine.js'
-import { draftFilesOf, dropTaskDrafts } from '../work/drafts.js'
+import { draftFilesOf, dropTaskDrafts, outsideDraftOf } from '../work/drafts.js'
 import { canSeeProject } from '../work/queries.js'
 import { itemRepoLinks, mrListText, putRepoScope } from '../work/repo-plan.js'
 import { revokePersonOutsideLinks, revokeTaskOutsideLinks } from './revoke.js'
@@ -72,7 +72,7 @@ export async function placeOf(tx: Tx | Db, task: TaskRow, item: WorkItemRow): Pr
   return { task, item, tt, noAi: !!project?.noAi, archived: project?.status === 'archived', sensitive }
 }
 
-const isCode = (p: Place) => p.tt?.capability === 'code-change'
+export const isCode = (p: Place) => p.tt?.capability === 'code-change'
 const isDecision = (p: Place) => p.task.type === 'review' || p.task.type === 'approval'
 /** Is the task still the current work of its item? */
 export const current = (p: Place) => p.item.state === 'active' && !p.task.supersededAt && p.task.stepKey === p.item.currentStepKey && ACTIVE.has(p.task.state)
@@ -351,6 +351,7 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
   const mode = mark?.mode ?? (isCode(p) ? 'code_agent' : 'outside')
   const blocked = blockedFor(p, mode)
   const canPaste = mark?.mode === 'outside' && current(p) && task.assigneeId === me.id && !isCode(p)
+  const mine = task.assigneeId === me.id ? await outsideDraftOf(db, task.id, me.id) : null
   const [linkRow] = await db.select().from(outsideLinks).where(eq(outsideLinks.taskId, task.id)).orderBy(desc(outsideLinks.createdAt)).limit(1)
   return {
     taskId: task.id,
@@ -366,6 +367,9 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
     canPaste,
     canLink: canPaste && !p.noAi && !p.archived,
     link: linkRow ? outsideLinkViewOf(linkRow, now) : null,
+    canRevokeLink: !!linkRow && !linkRow.revokedAt && linkRow.expiresAt > now && (planner || me.isAdmin || task.assigneeId === me.id),
+    proposal: canPaste ? (mine?.proposal ?? null) : null,
+    canRestore: canPaste && !!mine?.canRestore,
     draftFiles: task.assigneeId === me.id ? await draftFilesOf(db, task.id, me.id) : [],
     handoff: shown ? handoffView(shown as HandoffRow, await personName(db, shown.personId)) : null,
   }

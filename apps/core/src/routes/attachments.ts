@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { sharedFileOf } from '../agent-tasks/shares.js'
 import { forbidden, HttpError, invalidState, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { attachmentInConversation, requireConversation } from '../chat/service.js'
-import { getAttachment, listAttachments, type AttachmentStoredHook } from '../attachments/service.js'
+import { getAttachment, isTaskDraftFile, listAttachments, type AttachmentStoredHook } from '../attachments/service.js'
 import { readUpload as readMultipart, storeUpload as storeMultipart } from '../attachments/upload.js'
 import { attachments, defectReports, discussions, tasks, workItems } from '../db/schema.js'
 import { purgeOne } from '../defects/retention.js'
@@ -150,6 +150,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const { id } = IdParams.parse(request.params)
     const [row] = await db().select().from(attachments).where(eq(attachments.id, id))
     if (!row?.projectId || !(await canSeeProject(db(), request.me, row.projectId))) throw notFound()
+    if (isTaskDraftFile(row) && row.uploadedBy !== request.me.id) throw notFound()
     return sendFile(reply, row)
   })
 
@@ -164,6 +165,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const me = request.me
     const [row] = await db().select().from(attachments).where(eq(attachments.id, id))
     if (!row?.projectId || !(await canSeeProject(db(), me, row.projectId))) throw notFound()
+    if (isTaskDraftFile(row) && row.uploadedBy !== me.id) throw notFound()
     if (!row.role) throw invalidState('not_defect_attachment')
     if (row.uploadedBy !== me.id && !(await canManageProject(db(), me, row.projectId))) throw forbidden()
     await purgeOne(app.deps, id, { kind: 'person', personId: me.id, reason })
@@ -177,6 +179,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const me = request.me
     const [row] = await db().select().from(attachments).where(eq(attachments.id, id))
     if (!row?.projectId || !(await canSeeProject(db(), me, row.projectId))) throw notFound()
+    if (isTaskDraftFile(row) && row.uploadedBy !== me.id) throw notFound()
     if (row.uploadedBy !== me.id && !(await canManageProject(db(), me, row.projectId))) throw forbidden()
     // A Yoda Tester file may go to AI only when its own report is neither from a production site nor sensitive
     // (core decides both, never the extension): marking it "do not send" is always allowed, clearing it is not there.

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Attachment } from './knowledge.js'
+import type { OutsideProposal } from './outside-results.js'
 import type { TaskViewKey } from './task-views.js'
 import { SessionDigest } from './work-sessions.js'
 
@@ -306,7 +307,10 @@ export type OutsideLinkView = {
 export type OutsideLinkIssued = {
   link: OutsideLinkView
   token: string
+  /** The address without the token, which goes in `Authorization: Bearer`. */
   url: string
+  /** The same address with the token in it, for a tool that cannot send headers (proxies may log it). */
+  tokenUrl: string
   /** Copyable instruction for the AI assistant: what to POST, limits, expiry, and what it cannot do. */
   instruction: string
 }
@@ -344,6 +348,12 @@ export type OutsideView = {
   canLink: boolean
   /** 1.117.11: the latest hand-back link's status (no token). */
   link: OutsideLinkView | null
+  /** 1.117.11: may end the active link (the assignee, a planner or an admin). */
+  canRevokeLink: boolean
+  /** 1.117.11: a result the AI posted, waiting for the caller to use or dismiss it (the assignee only). */
+  proposal: OutsideProposal | null
+  /** 1.117.11: the caller's draft from before a result replaced it can be brought back. */
+  canRestore: boolean
   /** 1.117.11: files already added to the caller's draft for this task. */
   draftFiles: Attachment[]
   handoff: HandoffView | null

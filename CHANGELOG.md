@@ -7,40 +7,25 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.117.11 — 2026-12-24
 
 **Better hand-back channels for tasks done outside Yoda: result files in the วางผลงาน panel and a temporary link
-an AI assistant can post the result back to.** Migration 0129 (`task_drafts.attachment_ids`, `outside_links`,
-`task_handoffs.channel` accepts `link`).
+an AI assistant can post the result back to.** Migration 0129 (`outside_links`, `storage_removals`, new `task_drafts`
+columns, `task_handoffs.channel` accepts `link`).
 
-- **Drop box / file picker in วางผลงาน.** The panel now uploads result files into the person's task draft
-  (`POST /tasks/:id/draft/files`, remove with `DELETE /tasks/:id/draft/files/:attachmentId`), with the same allowed
-  types, 25 MB per-file limit, active-project and staff visibility rules as any attachment; a "do not send to AI"
-  project keeps the files from AI (`noAi` forced) and the uploader may also choose to keep them from AI. Files are
-  listed on the panel with remove and in the draft; when the expected result or the pasted bundle names files, each
-  is shown as matched or missing with an upload button for that exact name. On submit the draft's files join the
-  result's `attachmentIds`; the person still reviews and presses Submit in Yoda.
-- **Temporary return URL + token for an AI assistant.** The assignee of a non-code task marked ทำนอก Yoda (never a
-  no-AI or archived project, and only while the task is current and theirs) can create a hand-back link in the panel:
-  `POST /tasks/:id/outside/link` returns a URL + `yoda_ob_…` bearer token and a copyable instruction for the AI, shown
-  once. Only a domain-separated SHA-256 of the token is stored; it lasts 24 hours, one live link per task, and can be
-  regenerated (the previous token stops at once; `POST /tasks/:id/outside/link/revoke` ends it). The public routes
-  `POST /outside/handback/:token` (the JSON result bundle, checked with the same `checkResult` and taskId-bound,
-  applied to the person's draft like วางผลงาน, recorded with channel `link`), `POST /outside/handback/:token/files`
-  (one result file, added to the draft; recorded with channel `upload`, allowed types and size as any upload plus the
-  link's 20 files / 100 MB total and the draft's 20-file cap) and `GET /outside/handback/:token` (status and limits
-  only, no task data) need no Yoda login and are authenticated only by that scoped token. Bad, expired or revoked
-  tokens answer a generic 401; requests are rate limited per address (60 calls a minute, and 20 failed tokens in 15
-  minutes blocks the address) and per token for uploads (20 a minute), with `cache-control: no-store` and tokens
-  masked in request logs. Links stop when the task is reassigned, given back, marked otherwise, moved off `outside`,
-  the project becomes no-AI or archived, the person leaves the project or their account is disabled. The link can
-  never submit, approve, decide, read the task or download files.
-- **The person still submits in Yoda.** The panel shows the link's status, expiry, file count and, while the link is
-  active, checks every 15 s for a posted result or files (also files sent after the result): when the AI posts, the result and files appear in the draft with a banner
-  saying to check and press Submit (D16). `GET /tasks/:id/outside` now carries `noAi`, `canLink`, `link` (no secret)
-  and `draftFiles`, and `GET /tasks/:id/draft` lists the draft's files. Thai and English strings are in both locales.
-- **Tests and docs.** Core tests (`outside-handbacks.test.ts`) cover link creation, auth, expiry, rotation, revoke,
-  every refusal and revocation path, wrong-task bundles, upload types/size/count/total/draft limits, rate limits, no
-  secrets in events/responses, draft upload/remove/no-AI forcing and draft files joining submit; existing paste tests
-  stay. Portal tests cover the drop box, named-file matching, link create/copy/regenerate/revoke visibility and
-  polling. Design doc §14.3-§14.6/§15.2 and the staff guide describe the new channels.
+- **Result files in วางผลงาน.** On a non-code task marked ทำนอก Yoda, a drop box / file picker adds files to the
+  person's draft (`POST /tasks/:id/draft/files`, `DELETE /tasks/:id/draft/files/:attachmentId`), with the usual allowed
+  types and 25 MB limit; a no-AI project keeps them from AI. Files the result names show as attached or missing.
+- **Draft files stay private until submit.** Only the uploader can see or download them, and they join the project's
+  knowledge only when the submitted result is accepted. A draft that ends another way (reassignment, give-back,
+  cancel) deletes its files. A submit that would send a file the page has not shown is refused (`draft_changed`) and the page shows it.
+- **Temporary link for an AI assistant.** The assignee of a non-code task marked ทำนอก Yoda (never in a no-AI or
+  archived project) creates a 24-hour link with a copyable instruction, shown once (`POST /tasks/:id/outside/link`). The
+  AI uses `GET`/`POST /outside/handback` and `POST /outside/handback/files` with the token as `Authorization: Bearer`,
+  or `/outside/handback/:token` when it cannot send a header. Only a hash of the token is stored. One live link per task;
+  the assignee, a planner or an admin can revoke it. At most 20 files and 100 MB per link. It cannot submit, approve,
+  decide, read the task or download files.
+- **The AI's result waits for the person.** It is kept beside the draft; the person uses or dismisses it, and can
+  restore the draft it replaced (`POST /tasks/:id/outside/proposal`). Only they can accept its warnings. `PUT
+  /tasks/:id/draft` now takes `basis`, so an open page cannot overwrite a newer draft.
+- **Operators:** if a reverse proxy logs request paths, drop or mask `/api/outside/handback/` (operations guide).
 
 ## 1.117.10 — 2026-12-23
 

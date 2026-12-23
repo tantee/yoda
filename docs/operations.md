@@ -2410,6 +2410,11 @@ year's holidays under **System settings → Working hours and holidays** ([admin
   path as `/cal/[redacted]` in its request log; **if a reverse proxy in front of the portal logs request paths, drop
   or mask `/api/cal/`** there too, or the log holds working links. A link revoked on the profile page or by an admin
   stops at once; calendar apps keep what they last fetched until they refresh.
+- **Temporary hand-back links** (1.117.11) let an AI assistant post a result without a login, for 24 hours. The
+  instruction Yoda gives sends the token in the `Authorization` header, but a tool that cannot do that uses
+  `/api/outside/handback/<token>`. Core masks the token in its request log; **if a reverse proxy in front of the portal
+  logs request paths, drop or mask `/api/outside/handback/`** there too, and do not log the `Authorization` header.
+  Files of a dropped draft leave storage at the next hourly cleanup.
 - A link carries meeting titles and times, due dates, release dates and away days for 30 days back and 180 ahead, with
   a link to each in the portal, never descriptions, places, online links or minutes; with *busy only* the titles are
   "ไม่ว่าง". Private meetings appear only in the links of the people in them.

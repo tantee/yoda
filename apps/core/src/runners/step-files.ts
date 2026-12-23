@@ -192,7 +192,7 @@ async function earlierStepFiles(
   const onTasks = await db
     .select()
     .from(attachments)
-    .where(and(inArray(attachments.taskId, ids), ...sendable()))
+    .where(and(inArray(attachments.taskId, ids), eq(attachments.draft, false), ...sendable()))
     .orderBy(asc(attachments.createdAt), asc(attachments.id))
   const kept = await db
     .select({ a: attachments, taskId: agentTasks.taskId })

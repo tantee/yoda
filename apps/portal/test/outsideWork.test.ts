@@ -38,6 +38,9 @@ const view = (o: Partial<OutsideView> = {}): OutsideView => ({
   canBrief: false,
   canPaste: false,
   canLink: false,
+  canRevokeLink: false,
+  proposal: null,
+  canRestore: false,
   link: null,
   draftFiles: [],
   handoff: null,
@@ -160,7 +163,7 @@ describe('OutsideWork', () => {
     expect(w.find('[data-testid="outside-paste-text"]').exists()).toBe(true)
   })
 
-  it('1.117.11: hands the link and draft files to the result panel and picks up an AI-posted result by polling', async () => {
+  it('1.117.11: hands the link and draft files to the result panel and shows an AI-posted result by polling, never taking it by itself', async () => {
     vi.useFakeTimers()
     const link = { id: 'l1', state: 'active' as const, createdAt: '2026-12-23T10:00:00Z', expiresAt: '2026-12-24T10:00:00Z', revokedAt: null, revokedReason: null, resultPostedAt: null, fileCount: 0, maxFiles: 20 }
     const posted = { ...link, resultPostedAt: '2026-12-23T10:30:00Z' }
@@ -173,7 +176,7 @@ describe('OutsideWork', () => {
         gets++
         return gets === 1
           ? view({ mark, canPaste: true, canLink: true, link })
-          : view({ mark, canPaste: true, canLink: true, link: gets < 4 ? posted : { ...posted, state: 'revoked' as const, fileCount: 2 }, draftFiles: gets < 3 ? [f] : [f, late] })
+          : view({ mark, canPaste: true, canLink: true, link: gets < 5 ? posted : { ...posted, state: 'revoked' as const, fileCount: 2 }, proposal: { id: 'p1', postedAt: posted.resultPostedAt, data: null, text: 'AI text', files: [], warnings: [], notes: [] }, draftFiles: gets < 3 ? [f] : gets < 4 ? [f, late] : [] })
       },
     })
     await flushPromises()
@@ -184,18 +187,22 @@ describe('OutsideWork', () => {
     await vi.advanceTimersByTimeAsync(15000)
     await flushPromises()
     expect(gets).toBe(2)
-    expect(w.emitted('pasted')).toHaveLength(1)
+    expect(w.get('[data-testid="outside-proposal-text"]').text()).toContain('AI text')
     expect(w.emitted('files')?.at(-1)).toEqual([[f]])
-    // The AI uploads files after its result: polling goes on, the late file shows, the result is not taken again.
+    // The AI uploads files after its result: polling goes on and the late file shows.
     await vi.advanceTimersByTimeAsync(15000)
     await flushPromises()
     expect(gets).toBe(3)
     expect(w.emitted('files')?.at(-1)).toEqual([[f, late]])
-    expect(w.emitted('pasted')).toHaveLength(1)
+    // Every file removed in another tab: the page hears that too, or its submit would name files that are gone.
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(w.emitted('files')?.at(-1)).toEqual([[]])
+    expect(w.emitted('pasted')).toBeUndefined()
     // Once the link has ended, polling stops.
     await vi.advanceTimersByTimeAsync(60000)
     await flushPromises()
-    expect(gets).toBe(4)
+    expect(gets).toBe(5)
     w.unmount()
     vi.useRealTimers()
   })

@@ -129,6 +129,7 @@ import {
   type RunUsage,
   type GiveBackCategory,
   type TaskResult,
+  type StoredProposal,
   type TaskViewData,
   type TaskBriefing,
   type BriefingSource,
@@ -1091,6 +1092,12 @@ export const taskDrafts = pgTable(
     checks: jsonb('checks').$type<number[]>().notNull().default([]),
     /** 1.117.11: result files uploaded for the draft (outside panel or a hand-back link); linked on submit. */
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** 1.117.11: a result an AI posted through a hand-back link, waiting for the person to use or dismiss it. */
+    proposal: jsonb('proposal').$type<StoredProposal>(),
+    /** What the draft held before a result from outside replaced it, so nothing typed is lost. */
+    previous: jsonb('previous').$type<{ data: TaskViewData | null; text: string; checks: number[] }>(),
+    /** Changes each time a result from outside replaces the draft: a save based on an older one is refused. */
+    appliedId: uuid('applied_id'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.taskId, t.personId] })],
@@ -1607,7 +1614,10 @@ export const attachments = pgTable(
     purgedAt: timestamp('purged_at', { withTimezone: true }),
     /** A defect screenshot or video (1.38): its place in the report's gallery, caption and page. */
     capture: jsonb('capture').$type<DefectCaptureInfo>(),
-    /** A file an agent task handed back (§9): a draft until its result is kept; listed on the task's card. */
+    /**
+     * `draft`: a file an agent task handed back (§9) until its result is kept, listed on the task's card; or
+     * (1.117.11, no agent task) a file in a person's unsent task draft: only its uploader sees it until they submit.
+     */
     agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'cascade' }),
     draft: boolean('draft').notNull().default(false),
     format: text('format'),
@@ -2849,6 +2859,15 @@ export const taskHandoffs = pgTable(
     index('task_handoffs_item_idx').on(t.workItemId),
   ],
 )
+
+/**
+ * Stored files whose row was deleted in a transaction (1.117.11: the files of a dropped task draft). The bytes are
+ * removed after the commit by `removeDroppedFiles`, which tries again until storage answers.
+ */
+export const storageRemovals = pgTable('storage_removals', {
+  storageKey: text('storage_key').primaryKey(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
 
 /**
  * Temporary hand-back links for non-code work outside Yoda (1.117.11, docs/design/code-agent-handoff.md §14.3): a

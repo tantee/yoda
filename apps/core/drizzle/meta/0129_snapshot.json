@@ -1,5 +1,5 @@
 {
-  "id": "ad6c4ad0-857a-4823-96b9-6312e8849d40",
+  "id": "0ed2984b-1947-4f4a-bd2d-493f105d2d9f",
   "prevId": "cb34ef02-9b07-4ee1-a0d7-7d89d2ce9f69",
   "version": "7",
   "dialect": "postgresql",
@@ -28133,6 +28133,32 @@
       },
       "isRLSEnabled": false
     },
+    "public.storage_removals": {
+      "name": "storage_removals",
+      "schema": "",
+      "columns": {
+        "storage_key": {
+          "name": "storage_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.streams": {
       "name": "streams",
       "schema": "",
@@ -28552,6 +28578,24 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::uuid[]"
+        },
+        "proposal": {
+          "name": "proposal",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "previous": {
+          "name": "previous",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "applied_id": {
+          "name": "applied_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "updated_at": {
           "name": "updated_at",
