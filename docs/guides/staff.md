@@ -1057,10 +1057,13 @@ requirements workspace. There is no separate AI draft task and no separate *Answ
 requester any more.
 
 - **The AI's first draft.** When the step starts, Yoda makes the workspace and its AI drafts the requirement from the
-  request and what Yoda knows: goals, stories with acceptance criteria on a story map, rules, the main flow and open
-  questions. It is the version after the seed (*AI ของ Yoda ร่างฉบับแรก* in History), with its reply in the chat. Open
+  request and what Yoda knows: goals, stories with acceptance criteria on a story map, rules, the main flow, the list of
+  main screens (since 1.117.14) and open questions. It is the version after the seed (*AI ของ Yoda ร่างฉบับแรก* in History), with its reply in the chat. Open
   the workspace while it works and you see *Yoda's AI is drafting*; it appears when ready. A "no AI" project starts
   with an empty workspace, and if the draft fails the chat says so (ask the AI to draft in the chat).
+  The screens come as a list: each has its purpose, the stories it shows and its states, and no picture yet. Pick one
+  under *หน้าจอจำลอง* and press **ให้ AI ร่าง** to sketch it. Yoda never sketches by itself, because each sketch
+  uses the project's AI budget and one of the day's sketches.
 - **Ask the requester from the workspace.** The questions card shows who the requester is. **ถามผู้ขอ (n)** opens a
   dialog with each open question for the requester exactly as they will read it: the question and, beside it, what it
   holds up (a story, a flow) in plain words. Read each one, check it says nothing only the team should know (an

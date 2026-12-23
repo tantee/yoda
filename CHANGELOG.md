@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.14 — 2026-12-24
+
+**The AI's first requirements draft also lists the screens.** People almost always asked for them next. No migration.
+
+- **The draft.** When the BA step starts (*New feature*, *Software change*, or any task set to be drafted by the AI), the draft now also adds the main screens its stories and flow imply, each with its purpose, the stories it shows and its states. Work without a user interface gets none. It is still one AI turn and one version with the source `draft`, under the same conditions as before: once per task attempt, never over existing stories or a person's edits, and not for "no AI" projects or sensitive and restricted items. An archived project is now skipped before the AI call, not after it.
+- **Mockups stay one click away.** Yoda does not sketch the screens by itself: every sketch is a separate call to the strongest model and uses one of the day's sketches. Each listed screen has its **ให้ AI ร่าง** button.
+- **More room for the one-call draft.** With step-by-step drafting off, the first draft may hold 60 changes instead of 30 (and 9,000 output tokens instead of 6,000), so the screens do not push the rest out. Chat turns keep their limits.
+- **Page, docs and tests.** The drafting notice and the workflow editor's hint mention the screens; staff guides and the design doc updated; core tests for the drafted screens, a refused screen, the one-call draft, stopping, and the skip conditions.
+
 ## 1.117.13 — 2026-12-24
 
 **Knowledge from code: linking a repository starts a read-only onboarding task that drafts the project's knowledge for people to confirm.** Migration 0130 (`knowledge_onboardings`, `agent_tasks.preset_key` allows `codebase-onboarding`).

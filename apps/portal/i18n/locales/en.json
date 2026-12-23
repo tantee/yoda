@@ -7351,7 +7351,7 @@
     "workspaceRequirements": "Requirements (story map, flows, SRS)",
     "workspaceDesign": "System design (components, sequences, tables, API)",
     "aiDraft": "AI drafts it when the task starts",
-    "aiDraftHint": "Yoda's AI drafts the requirement in the workspace when this task starts, so the step needs no separate draft task; the BA asks the requester from the workspace"
+    "aiDraftHint": "Yoda's AI drafts the requirement and its list of screens in the workspace when this task starts, so the step needs no separate draft task; the BA asks the requester from the workspace"
   },
   "workflowReport": {
     "open": "Overview",
@@ -12763,7 +12763,7 @@
       "title": "{n} sent back from the design",
       "done": "Dealt with"
     },
-    "drafting": "Yoda's AI is drafting the first version of the requirement. It shows here when it is ready; you can read along or start writing.",
+    "drafting": "Yoda's AI is drafting the first version of the requirement, with its list of screens. It shows here when it is ready; you can read along or start writing.",
     "ask": {
       "waiting": "Sent to {name}, waiting for answers: {ids}",
       "answered": "The requester answered (version {n})",

@@ -719,6 +719,13 @@ to become one BA workspace step. As built:
   sketches, not counted against anyone's turns). Its version has the source `draft`. It is skipped when the main line
   already has stories, and nothing is drafted for a "no AI" project or a sensitive or restricted item. A failure is a
   line in the chat; the BA asks the AI in the chat instead.
+- *The draft lists the screens (1.117.14).* The same turn also adds the main screens the stories and flows imply
+  (`screen` elements: title, purpose, stories, states; ids by code, the usual checks and `WS_LIMITS`), asked for as 3
+  to 8 and never more than 12, and none for work without a user interface. It does not sketch them. A sketch is a
+  deep-model call of its own (two when values must be masked), counts against the 20 sketches a day, and is recorded
+  under the person who asked; a draft nobody has read yet should not spend that. Each listed screen has the sketch
+  button. When the step loop is off, the one-call draft may hold 60 operations and 9,000 output tokens (a chat turn
+  keeps 30 and 6,000), so the list does not push the rest out.
 - *Questions go to the requester from the workspace.* The open questions marked for the requester are sent as an
   *ask* (`workspace_asks`: the question ids, a note, the requester, one open per workspace). The requester gets a
   notification and an entry on *Questions for me* and on the request, not a task. They answer on `/questions/<id>`,
