@@ -8,6 +8,7 @@ import {
   REQUIREMENT_KINDS,
   WorkspaceModel,
   WS_LIMITS,
+  WS_OPS_MAX,
   WsOp,
   type Me,
   type WorkspaceView,
@@ -47,6 +48,8 @@ export type TurnDeps = StepDeps
 /** The longest a turn may work (the person waits for it in the page). */
 export const TURN_SECONDS_MAX = 240
 export const TURN_MAX_OUTPUT_TOKENS = 6000
+/** The first draft in one call writes the whole requirement and its screen list at once (1.117.14): more room. */
+export const DRAFT_ONE_CALL_OUTPUT_TOKENS = 9000
 /** Characters of the work item's context pack in the prompt (the model and the chat come on top). */
 const PACK_CHARS = 24_000
 const KNOWLEDGE_HITS = 3
@@ -384,8 +387,8 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
         feature: 'workspace',
         system: `${system}\n\nYou have no tools in this answer: answer with one JSON object {"reply", "summary", "ops"} where "ops" are the operations apply_ops would take (an empty list when nothing changes).`,
         prompt: p,
-        schema: TurnOutput.extend({ ops: z.array(WsOp).max(30).default([]) }),
-        maxOutputTokens: TURN_MAX_OUTPUT_TOKENS,
+        schema: TurnOutput.extend({ ops: z.array(WsOp).max(me ? 30 : WS_OPS_MAX).default([]) }),
+        maxOutputTokens: me ? TURN_MAX_OUTPUT_TOKENS : DRAFT_ONE_CALL_OUTPUT_TOKENS,
         signal: opts.signal,
       })
       const r = applyOps(start, object.ops, 'ai', REQUIREMENT_KINDS)
@@ -502,13 +505,15 @@ export const DRAFT_REQUEST = [
   'The business analysis step of this work item just started. Draft the requirement from the work item, its request and what Yoda knows, as a first version the BA will work on with you:',
   'goals, actors, user stories with acceptance criteria placed on a story map (activities, their steps and a first release slice), business rules, the main flow, non-functional needs, terms and what is out of scope.',
   'Use what the requester already wrote and what lookups find. For what nothing answers, add open questions for the requester (add_question, to: requester, with what they block) or for the team; keep each question short and plain, answerable by someone outside IT.',
-  'Do not invent facts the request does not support: leave them as questions. Do not sketch screens.',
+  'Then, once the stories and the flow are in, add the list of the main screens they imply (add, kind screen), usually 3 to 8 and never more than 12: each with a title, its purpose (detail), the stories it shows (every screen shows at least one), and the states those stories, rules or flows call for (such as empty or error). When the work has no screens for people (an integration, a batch job), add none and say so in the reply.',
+  'Do not invent facts the request does not support, in the screens too: leave them as questions. Only list the screens, do not draw them: the BA asks for each mockup when they want it.',
 ].join(' ')
 
 /**
  * `workspace-draft` job (1.94.0): when a workspace task whose template asks for it (`aiDraft`) starts, Yoda makes its
  * workspace (version 1 seeded by code) and the AI drafts the requirement as the next version (source `draft`), with its
- * reply in the chat. Skipped when the task is no longer live, or the main line already has stories (a send-back, or the
+ * reply in the chat. Since 1.117.14 the draft also lists the main screens (elements only): a mockup is a deep-model call
+ * each and counts against the day's sketches, so the BA starts those, one click per screen. Skipped when the task is no longer live, or the main line already has stories (a send-back, or the
  * BA wrote first); not counted against anyone's daily turns. A failure leaves a line in the chat (no retry: the BA can
  * ask the AI in the chat).
  */
@@ -533,6 +538,8 @@ export async function draftWorkspace(deps: TurnDeps, taskId: string, run: { sign
   // of PR #182, L5).
   const [started] = await db.select({ id: events.id }).from(events).where(and(eq(events.type, 'workspace.draft_started'), eq(events.taskId, taskId))).limit(1)
   if (started) return
+  // No paid call whose version could not land (an archived project).
+  if (await workspaceClosed(db, ws)) return
   const blocked = await aiBlocked(db, ws, deps.ai)
   if (blocked) {
     // A "no AI" project or a sensitive item: the BA writes the requirement (no message: the page says why).

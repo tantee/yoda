@@ -4,9 +4,10 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { events, notifications, projects, tasks, workspaceAsks, workspaces } from '../src/db/schema.js'
-import { InlineJobQueue } from '../src/jobs/queue.js'
+import { events, notifications, projects, tasks, workItems, workspaceAsks, workspaces, workspaceScreens } from '../src/db/schema.js'
+import { InlineJobQueue, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
+import { stopTurns } from '../src/workspace/team.js'
 import { draftWorkspace } from '../src/workspace/turn.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
@@ -21,7 +22,7 @@ import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './su
 
 type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 function scripted(modelId: string) {
-  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, prompts: [] as string[], tools: [] as string[][] }
+  const state = { turns: [] as Turn[], fallback: { text: 'done' } as Turn, oneCall: '{}', calls: 0, prompts: [] as string[], tools: [] as string[][], onCall: null as (() => Promise<void>) | null }
   const model = new MockLanguageModelV4({
     modelId,
     doStream: async (opts) => {
@@ -29,6 +30,7 @@ function scripted(modelId: string) {
       state.prompts.push(JSON.stringify(opts.prompt))
       const names = (opts.tools ?? []).map((t) => t.name)
       state.tools.push(names)
+      await state.onCall?.()
       if (!names.length) return { stream: turnStream({ text: state.oneCall }) }
       return { stream: turnStream(state.turns.shift() ?? state.fallback) }
     },
@@ -61,16 +63,19 @@ let dev: Who
 let nurse: Who
 let other: Who
 let draft: ReturnType<typeof scripted>
+/** Jobs this test's queue leaves alone (a test adds to it to run one by hand). */
+let ignored: JobName[]
 
-const call = async (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
+const call = async (who: Who, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, payload?: unknown) => app.inject({ method, url, headers: auth(who), payload: (await withRev(url, payload)) as object | undefined })
 
 async function boot() {
   const db = await testDb()
   draft = scripted('claude-opus-5-5')
   const fast = scripted('claude-haiku-5-5')
   const bus = new LiveBus()
+  ignored = ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-effect', 'gitlab-mr-reconcile', 'phase-plan', 'step-suggest', 'topic-actions', 'task-briefing', 'knowledge-capture'] as never
   queue = new InlineJobQueue({
-    ignore: ['draft-task', 'secretary-chat', 'secretary-event', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-effect', 'gitlab-mr-reconcile', 'phase-plan', 'step-suggest', 'topic-actions', 'task-briefing', 'knowledge-capture'] as never,
+    ignore: ignored,
     onError: (err, name) => console.error(`JOB ${name}`, err),
   })
   const config = testConfig()
@@ -177,6 +182,109 @@ describe('the BA step as one workspace (1.94.0)', () => {
     expect(draft.state.calls).toBe(calls)
     await db.update(workspaces).set({ headN: 2 }).where(eq(workspaces.id, id))
     expect(((await call(ba, 'GET', `/workspaces/${id}`)).json() as WorkspaceView).headN).toBe(2)
+  }, 60_000)
+
+  // 1.117.14: the draft lists the screens too (the elements only; each mockup waits for a person to ask).
+  it('the draft lists the screens its stories imply: ids by code, checked, and no mockup is sketched', async () => {
+    const p = await project()
+    const [ops, ...rest] = DRAFT_TURNS()
+    draft.state.turns = [
+      ops!,
+      toolCall('apply_ops', {
+        ops: [
+          { op: 'add', kind: 'screen', fields: { title: 'My appointments', detail: 'See and pick an appointment to move', stories: ['US-1'], states: [{ id: 'empty', label: 'No appointments' }] } },
+          { op: 'add', kind: 'screen', fields: { title: 'Pick a new time', detail: 'Choose another slot', stories: ['US-1'] } },
+          { op: 'add', kind: 'screen', fields: { title: 'Reports', stories: ['US-99'] } },
+        ],
+      }),
+      ...rest,
+    ]
+    const { itemId, taskId } = await atBaStep(p)
+    const id = await workspaceOf(itemId)
+    const ws = (await call(ba, 'GET', `/workspaces/${id}`)).json() as WorkspaceView
+    expect(ws.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'draft']])
+    // The screen of a story that does not exist is refused; the others are kept, in the same version as the stories.
+    expect(ws.model.screens.map((s) => [s.id, s.title.en, s.stories, s.states.map((x) => x.id)])).toEqual([
+      ['S-1', 'My appointments', ['US-1'], ['empty']],
+      ['S-2', 'Pick a new time', ['US-1'], []],
+    ])
+    expect(ws.model.stories).toHaveLength(1)
+    expect(draft.state.prompts[0]).toContain('add the list of the main screens they imply')
+    // No sketch, and none of the day's sketches used.
+    expect(draft.state.tools.flat()).not.toContain('sketch_screen')
+    expect(await (await testDb()).select().from(workspaceScreens).where(eq(workspaceScreens.workspaceId, id))).toHaveLength(0)
+    const calls = draft.state.calls
+    await draftWorkspace(app.deps, taskId)
+    expect(draft.state.calls).toBe(calls)
+  }, 60_000)
+
+  it('with step-by-step drafting off, the one-call draft holds the stories and the screens (up to 60 operations)', async () => {
+    const p = await project()
+    const settings = (await call(admin, 'GET', '/admin/ai-settings')).json() as { stepAgent: Record<string, unknown> }
+    expect((await call(admin, 'PATCH', '/admin/ai-settings', { stepAgent: { ...settings.stepAgent, draft: { ...(settings.stepAgent.draft as object), enabled: false } } })).statusCode).toBe(200)
+    const ops = [
+      { op: 'add', kind: 'story', as: '$s1', fields: { title: 'Reschedule', role: 'patient', want: 'to move it', so: 'no call', ac: [{ text: 'At most twice' }] } },
+      ...Array.from({ length: 32 }, (_, i) => ({ op: 'add', kind: 'term', fields: { title: `Term ${i + 1}` } })),
+      ...Array.from({ length: 3 }, (_, i) => ({ op: 'add', kind: 'screen', fields: { title: `Screen ${i + 1}`, stories: ['$s1'] } })),
+    ]
+    draft.state.oneCall = JSON.stringify({ reply: 'Drafted.', summary: 'First draft', ops })
+    const { itemId } = await atBaStep(p)
+    const ws = (await call(ba, 'GET', `/workspaces/${await workspaceOf(itemId)}`)).json() as WorkspaceView
+    expect(draft.state.tools[0]).toEqual([])
+    expect(ws.versions.at(-1)).toMatchObject({ n: 2, source: 'draft' })
+    expect(ws.model.terms).toHaveLength(32)
+    expect(ws.model.screens.map((s) => [s.id, s.stories])).toEqual([['S-1', ['US-1']], ['S-2', ['US-1']], ['S-3', ['US-1']]])
+  }, 60_000)
+
+  it('a stopped draft keeps nothing (no screens either) and does not start again', async () => {
+    const p = await project()
+    draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'add', kind: 'story', fields: { title: 'Reschedule', ac: [{ text: 'x' }] } }, { op: 'add', kind: 'screen', fields: { title: 'My appointments', stories: ['US-1'] } }] })]
+    draft.state.onCall = async () => {
+      if (draft.state.calls === 2) for (const w of await (await testDb()).select({ id: workspaces.id }).from(workspaces)) stopTurns(w.id)
+    }
+    const { itemId, taskId } = await atBaStep(p)
+    const id = await workspaceOf(itemId)
+    const ws = (await call(ba, 'GET', `/workspaces/${id}`)).json() as WorkspaceView
+    expect(ws).toMatchObject({ headN: 1, drafting: false })
+    expect(ws.model.screens).toEqual([])
+    draft.state.onCall = null
+    const calls = draft.state.calls
+    await draftWorkspace(app.deps, taskId)
+    expect(draft.state.calls).toBe(calls)
+  }, 60_000)
+
+  it('no draft, so no screens and no AI call: an archived project, no budget left, a restricted item, a BA who wrote first', async () => {
+    ignored.push('workspace-draft')
+    const db = await testDb()
+    const p = await project()
+    const { itemId, taskId } = await atBaStep(p)
+    const id = ((await call(ba, 'POST', `/tasks/${taskId}/workspace`)).json() as { id: string }).id
+    const skipped = async () => {
+      // Each case starts afresh: the attempt's start is not what stops it.
+      await db.delete(events).where(eq(events.type, 'workspace.draft_started'))
+      draft.state.turns = DRAFT_TURNS()
+      await draftWorkspace(app.deps, taskId)
+      expect(draft.state.calls).toBe(0)
+      expect(await headOf(id)).toBe(1)
+    }
+    await db.update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+    await skipped()
+    await db.update(projects).set({ status: 'active', aiBudgetUsd: '0' }).where(eq(projects.id, p))
+    await skipped()
+    await db.update(projects).set({ aiBudgetUsd: null }).where(eq(projects.id, p))
+    const [item] = await db.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, itemId))
+    await db.update(workItems).set({ title: 'ขอรายชื่อผู้ป่วยนัดทั้งหมด' }).where(eq(workItems.id, itemId))
+    await skipped()
+    await db.update(workItems).set({ title: item!.title }).where(eq(workItems.id, itemId))
+
+    // The BA wrote a story first: theirs stays as it is.
+    expect((await call(ba, 'POST', `/workspaces/${id}/ops`, { base: 1, ops: [{ op: 'add', kind: 'story', fields: { title: 'เลื่อนนัดเอง' } }] })).statusCode).toBe(200)
+    await db.delete(events).where(eq(events.type, 'workspace.draft_started'))
+    await draftWorkspace(app.deps, taskId)
+    expect(draft.state.calls).toBe(0)
+    const ws = (await call(ba, 'GET', `/workspaces/${id}`)).json() as WorkspaceView
+    expect(ws.model.stories.map((x) => x.title.team)).toEqual(['เลื่อนนัดเอง'])
+    expect(ws.model.screens).toEqual([])
   }, 60_000)
 
   it('the Software change workflow too; a "no AI" project starts with the BA writing (no draft, no call)', async () => {
