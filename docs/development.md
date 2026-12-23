@@ -255,7 +255,7 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   `opencode auth login` or a provider key; `claude` then `/login` or its key), restarts an installed background
   service and prints `doctor` for the new agent. OpenCode login is read from `opencode auth list --format json`
   (v2.x, boolean only) or its text output (1.2.x `N credentials`, v2.x `stored` rows); a major/minor other than the
-  pinned 1.2.x prints a non-failing `warn opencode version` advice line with the pinned install command.
+  pinned 1.2.x prints an informational `ok opencode version` line (no warning) with the tested version and its install command.
 - `yoda-runner tui`: a dependency-free terminal menu (also bare `yoda-runner` on a terminal; scripts and
   non-terminals keep the usage) showing version, configured instances, current agent with each CLI/sign-in,
   service state and doctor summary, with actions to switch agent, show sign-in/install guidance, run doctor,

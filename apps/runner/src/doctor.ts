@@ -164,14 +164,14 @@ export function agentChecks(agent: AgentChoice, cfg: AgentCheckConfig, env: Node
           ? { level: 'ok', what: 'opencode login', detail: 'a provider is signed in (opencode auth list)' }
           : { level: 'warn', what: 'opencode login', detail: `could not confirm a provider: run \`opencode auth login\` as the runner's user (or set the provider's API key for the service); ${SWITCH_HINT}` },
     )
-    // A newer/different OpenCode is advice only (never a failed check): the executor was checked against 1.2.26.
+    // Another major/minor than the tested one is information, not a warning: a working OpenCode needs no action.
     const installed = cliVersion(v.stdout || v.stderr)
     const pinned = cliVersion(AGENT_PACKAGES.opencode)
     if (installed && pinned && installed.split('.').slice(0, 2).join('.') !== pinned.split('.').slice(0, 2).join('.')) {
       out.push({
-        level: 'warn',
+        level: 'ok',
         what: 'opencode version',
-        detail: `opencode ${installed} differs from the tested ${pinned}: it accepts \`opencode run --format json --session\` and the runner's config, but if a run fails install the pinned version: ${AGENT_INSTALL.opencode}`,
+        detail: `${installed} (runner tested against ${pinned}); if a run fails, install the tested version: ${AGENT_INSTALL.opencode}`,
       })
     }
   }

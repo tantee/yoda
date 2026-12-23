@@ -84,24 +84,24 @@ describe('OpenCode sign-in detection', () => {
     expect(c.calls.map((x) => x.join(' '))).toEqual(['opencode --version', 'opencode auth list --format json', 'opencode auth list'])
   })
 
-  it('accepts v2.6.7 JSON connections and gives advice only for the version difference', () => {
+  it('accepts v2.6.7 JSON connections and notes the version difference without a warning', () => {
     const json = JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }])
     const c = cli({ json: { status: 0, stdout: json, stderr: '' }, version: 'opencode v2.6.7' })
     const checks = agentChecks('opencode', cfg, {}, c.run)
     expect(loginOf(checks)).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
     const version = versionOf(checks)!
-    expect(version.level).toBe('warn')
+    expect(version.level).toBe('ok')
     expect(version.detail).toContain('2.6.7')
     expect(version.detail).toContain('1.2.26')
     expect(version.detail).toContain('opencode-ai@1.2.26')
     expect(version.detail).toContain('install-runner.sh --executor opencode')
-    expect(checks.filter((c) => c.level === 'fail')).toEqual([])
+    expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
     // JSON succeeded, so the text command was not needed.
     expect(c.calls.map((x) => x.join(' '))).toEqual(['opencode --version', 'opencode auth list --format json'])
   })
 
-  it('accepts v2.6.7 stored text rows when --format json is unavailable, without a version warning at the pin', () => {
+  it('accepts v2.6.7 stored text rows when --format json is unavailable, without a version note at the pin', () => {
     const c = cli({
       text: { status: 0, stdout: 'OpenCode            poompis@yahoo.com           stored\nRamathibodi Ollama  API key                     stored\n', stderr: '' },
     })

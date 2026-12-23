@@ -142,7 +142,7 @@ describe('agent status and guidance', () => {
     expect(signedOut.detail).toContain('switch with yoda-runner agent')
   })
 
-  it('shows OpenCode v2.6.7 as signed in and advises the pinned version without failing', () => {
+  it('shows OpenCode v2.6.7 as signed in and names the tested version without a warning', () => {
     const cfg = { workRoot: tmp.dir, codexHome: join(tmp.dir, 'codex-home') }
     const json = JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }])
     const run: NonNullable<DoctorDeps['run']> = (cmd, args) => {
@@ -153,10 +153,10 @@ describe('agent status and guidance', () => {
     const checks = agentChecks('opencode', cfg, {}, run)
     expect(checks.find((c) => c.what === 'opencode login')).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
     expect(checks.find((c) => c.what === 'opencode version')).toMatchObject({
-      level: 'warn',
+      level: 'ok',
       detail: expect.stringContaining('opencode-ai@1.2.26'),
     })
-    expect(checks.filter((c) => c.level === 'fail')).toEqual([])
+    expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
     expect(agentGuidance('opencode', {}, statusFromChecks('opencode', checks)).join('\n')).toContain('opencode-ai@1.2.26')
   })
