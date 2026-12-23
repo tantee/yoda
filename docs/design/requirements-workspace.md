@@ -493,6 +493,17 @@ design document (context, components, flows and sequences, data, API, screens, d
 traceability). A department can copy and edit them in the file template library (as runner file templates today);
 export to DOCX and PDF comes later through the existing document pipeline.
 
+Since 1.116.4, the BA document places each mock screen beside the first story it shows, cross-references it from
+other stories and lists all screens in the Screens section. Screens without linked stories appear in that section.
+The preview uses the latest ready round at agreement, or the latest ready round if the screen was drawn later.
+The portal renders the default state at desktop width in the same sandbox as the workspace, then embeds the PNG in
+the downloaded Markdown. A runner round with only a screenshot uses the existing file for project staff.
+
+The same example SRS is shown [before the fix](screenshots/requirements-workspace/srs-before.png),
+[with the hand edit and runner design](screenshots/requirements-workspace/srs-after.png),
+[with the long sketch](screenshots/requirements-workspace/srs-sketch.png) and
+[with the flow and screen index](screenshots/requirements-workspace/srs-index.png).
+
 ### 9.2 Hand-off to the next steps
 
 The BA submits the generated document as the result of `clarify-requirements`:
@@ -500,9 +511,15 @@ The BA submits the generated document as the result of `clarify-requirements`:
 - `result.text`: the SRS Markdown (what runners and later steps read today);
 - `result.data`: **`RequirementsData`, derived from the model** (stories, criteria, out of scope, open questions), so
   `questionsOf`, `testCasesFromRequirements`, the test case drafter and the QC views keep working unchanged;
-- `result.workspace`: `{ workspaceId, versionId }`, new and optional, so the steps that understand it (design
-  workspace, implement step files, phase plan) read the model;
-- attachments: the diagram images and the agreed screen images.
+- `result.workspace` records `workspaceId`, `versionN` and, for an illustrated SRS, the screen keys and fixed round ids.
+  The portal renders these pictures and the Mermaid diagrams in place. The stored result text stays small enough
+  for subsequent steps to read without carrying base64 image data.
+- 1.117.1: the hand-off also attaches the selected screens to the result as step files for the next steps: each
+  screen's sanitized HTML page (or the runner's desktop/phone PNGs when no page is kept) and `screens.json` with
+  the screen's key, name, caption, stories, home story, states, the round and its files. Selection is the same
+  `documentPages` set as the SRS, so hand edits, adopted alternatives and the latest ready rounds match.
+  The runner-backed tasks of the next step copy them into `in/`; the design workspace, its document and the design
+  AI see the same selected screens, and its hand-off keeps the same screen references and round ids.
 
 Then: `signoff-scope` shows the pictures and the document; `capture: requirements` drafts knowledge as today, plus
 the glossary and the rules as their own entries; the **story map's release slices** are offered to the dev phase plan

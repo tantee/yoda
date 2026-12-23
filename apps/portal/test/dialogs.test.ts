@@ -5,7 +5,7 @@ import { render } from './support/render'
 
 describe('dialogWidth', () => {
   it('uses the proposal widths: confirm 480, form 560, editor 800', () => {
-    expect(DIALOG_WIDTHS).toEqual({ confirm: 480, form: 560, editor: 800 })
+    expect(DIALOG_WIDTHS).toEqual({ confirm: 480, form: 560, editor: 800, document: 1380 })
     expect(dialogWidth('confirm')).toBe(480)
     expect(dialogWidth('editor')).toBe(800)
   })
@@ -33,6 +33,7 @@ describe('dialogLayout', () => {
     expect(dialogLayout('confirm', true)).toBe('sheet')
     expect(dialogLayout('form', true)).toBe('fullscreen')
     expect(dialogLayout('editor', true)).toBe('fullscreen')
+    expect(dialogLayout('document', true)).toBe('fullscreen')
     expect(dialogLayout(undefined, true)).toBe('fullscreen')
   })
 })

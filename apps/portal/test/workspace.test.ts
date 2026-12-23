@@ -190,7 +190,7 @@ describe('words', () => {
       ...NFR_CATEGORIES.map((k) => `workspace.category.${k}`),
       ...FLOW_NODE_TYPES.map((k) => `workspace.node.${k}`),
       ...['criteria', 'map', 'drawn', 'answered'].map((k) => `workspace.completeness.${k}`),
-      ...['agreed', 'criteria', 'drawn', 'questions'].map((k) => `workspace.doc.check.${k}`),
+      ...['agreed', 'criteria', 'drawn', 'screens', 'questions'].map((k) => `workspace.doc.check.${k}`),
       ...['added', 'changed', 'removed'].map((k) => `workspace.change.${k}`),
       ...['actor', 'nfr', 'outOfScope', 'term'].map((k) => `workspace.kindPlural.${k}`),
       // The design workspace (1.92.0).

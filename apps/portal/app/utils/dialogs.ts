@@ -2,9 +2,9 @@
  * Dialog rules (proposal §4.2, §6.6): one width per kind, full screen below 600 px, and Escape / backdrop close
  * only when nothing would be lost.
  */
-export type DialogSize = 'confirm' | 'form' | 'editor'
+export type DialogSize = 'confirm' | 'form' | 'editor' | 'document'
 
-export const DIALOG_WIDTHS: Record<DialogSize, number> = { confirm: 480, form: 560, editor: 800 }
+export const DIALOG_WIDTHS: Record<DialogSize, number> = { confirm: 480, form: 560, editor: 800, document: 1380 }
 
 export function dialogWidth(size: DialogSize = 'form'): number {
   return DIALOG_WIDTHS[size] ?? DIALOG_WIDTHS.form

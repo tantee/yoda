@@ -27,7 +27,7 @@ import { HttpError, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
 import { actOnAlternative, createAlternative } from '../workspace/alternatives.js'
-import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, saveHandScreen, screenDoc, screensPart, sketchFromButton } from '../workspace/screens.js'
+import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, previewDocScreen, saveHandScreen, screenDoc, screensPart, sketchFromButton, taskDocScreen } from '../workspace/screens.js'
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
 import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
@@ -256,6 +256,20 @@ function requireRev(body: unknown): unknown {
     const { id, roundId } = RoundParams.parse(request.params)
     reply.header('cache-control', 'no-store')
     return screenDoc(deps(), request.me, id, roundId, StateQuery.parse(request.query).state ?? null)
+  })
+
+  /** 1.116.4: a mock screen of a written document, for the portal to draw as a picture: the preview's, and a task's. */
+  app.get('/workspaces/:id/document-screens/:roundId', async (request, reply) => {
+    requireStaff(request)
+    const { id, roundId } = RoundParams.parse(request.params)
+    reply.header('cache-control', 'no-store')
+    return previewDocScreen(deps(), request.me, id, roundId)
+  })
+  app.get('/tasks/:id/document-screens/:roundId', async (request, reply) => {
+    requireSignedIn(request)
+    const { id, roundId } = RoundParams.parse(request.params)
+    reply.header('cache-control', 'no-store')
+    return taskDocScreen(deps(), request.me, id, roundId)
   })
 
   app.post('/workspaces/:id/screen-pins', async (request, reply) => {

@@ -260,6 +260,40 @@ describe('requirements workspace: screens, pins, plain view, alternatives', { ti
     expect((await call(nurse, 'GET', `/tasks/${answerTaskId}/workspace-plain/screens/${round.id}`)).statusCode).toBe(404)
   })
 
+  it('requester acceptance and UAT tasks read the SRS mock screens pinned by the hand-off (1.117.1)', async () => {
+    const { ws, itemId, taskId } = await workspace()
+    sketchAnswer(EVIL)
+    const sketched = (await call(ba, 'POST', `/workspaces/${ws.id}/screens/sketch`, { screen: 'S-1', request: '' })).json() as { workspace: WorkspaceFullView }
+    const round = sketched.workspace.screens.find((r) => r.screenKey === 'S-1')!
+    vi.restoreAllMocks()
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: ws.headN })).statusCode).toBe(200)
+    const off = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: ws.headN })
+    expect(off.statusCode, off.body).toBe(200)
+    const submitted = (await call(ba, 'GET', `/tasks/${taskId}`)).json()
+    expect(submitted.result.workspace.screens).toEqual([{ key: 'S-1', roundId: round.id }])
+    const db = await testDb()
+    // An extra ready round is not pinned by the hand-off and stays unreadable to requesters.
+    const [odd] = await db.insert(workspaceScreens).values({ workspaceId: ws.id, screenKey: 'S-1', round: 99, source: 'sketch', status: 'ready', html: '<p>odd</p>' } as never).returning()
+    for (const [stepKey, templateTaskKey] of [['qc', 'uat'], ['close', 'accept-delivery']] as const) {
+      await db.update(workItems).set({ currentStepKey: stepKey }).where(eq(workItems.id, itemId))
+      const [t] = await db
+        .insert(tasks)
+        .values({ workItemId: itemId, projectId: ws.projectId, stepKey, templateTaskKey, attempt: 1, type: 'human', role: 'REQUESTER', executor: 'human', state: 'open', assigneeId: nurse.id })
+        .returning()
+      const path = `/tasks/${t!.id}/document-screens/${round.id}`
+      const res = await call(nurse, 'GET', path)
+      expect(res.statusCode, `${templateTaskKey}: ${res.body}`).toBe(200)
+      expect(res.headers['cache-control']).toBe('no-store')
+      expect((res.json() as { doc: string; image: string | null }).doc).toContain('นัดของฉัน')
+      expect((res.json() as { doc: string; image: string | null }).image).toBeNull()
+      expect((await call(nurse, 'GET', `/tasks/${t!.id}/document-screens/${odd!.id}`)).statusCode).toBe(404)
+      // The requester's own task only; other requesters and project outsiders see nothing, project staff do.
+      expect((await call(other, 'GET', path)).statusCode).toBe(404)
+      expect((await call(outsider, 'GET', path)).statusCode).toBe(404)
+      expect((await call(dev, 'GET', path)).statusCode).toBe(200)
+    }
+  })
+
   it('alternatives: a named line of versions; only the main line is agreed; adopting makes it the main line', async () => {
     const { ws } = await workspace()
     const made = await call(ba, 'POST', `/workspaces/${ws.id}/alternatives`, { name: 'เลื่อนผ่าน LINE', fromN: 2 })
@@ -299,6 +333,44 @@ describe('requirements workspace: screens, pins, plain view, alternatives', { ti
     expect(after.alternatives.find((a) => a.id === line)?.state).toBe('adopted')
     expect(after.alternatives.some((a) => a.state === 'parked' && a.name.includes('เดิม'))).toBe(true)
     expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n: after.headN })).statusCode).toBe(200)
+  })
+
+  it('uses a runner’s desktop picture when HTML is missing, without granting requesters file access', async () => {
+    const { ws, itemId, taskId } = await workspace()
+    const db = await testDb()
+    const base = `/workspaces/${ws.id}`
+    expect((await call(ba, 'POST', base + '/agree', { n: ws.headN })).statusCode).toBe(200)
+    const picture = async (device: string) => {
+      const key = `s-1-${device}.png`
+      const bytes = Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from(device)])
+      await app.deps.storage.put(key, bytes, 'image/png')
+      const [f] = await db.insert(attachments).values({
+        projectId: ws.projectId, workItemId: itemId, storageKey: key, fileName: key, contentType: 'image/png', sizeBytes: bytes.length, uploadedBy: pm.id,
+      }).returning()
+      return { id: f!.id, image: 'data:image/png;base64,' + bytes.toString('base64') }
+    }
+    const phone = await picture('phone')
+    const desktop = await picture('desktop')
+    const [r] = await db.insert(workspaceScreens).values({
+      workspaceId: ws.id, screenKey: 'S-1', source: 'runner', round: 1, status: 'ready', imageIds: [phone.id, desktop.id],
+    }).returning()
+    const path = `/document-screens/${r!.id}`
+    expect((await call(ba, 'GET', base + path)).json()).toMatchObject({ image: desktop.image, doc: null })
+    expect((await call(ba, 'POST', base + '/handoff', { n: ws.headN })).statusCode).toBe(200)
+    expect((await call(dev, 'GET', `/tasks/${taskId}${path}`)).json().image).toBe(desktop.image)
+    // 1.117.1: the hand-off also copies the runner's screenshot PNGs and a manifest for the next step's runner.
+    const copied = (await db.select().from(attachments).where(eq(attachments.taskId, taskId))).sort((a, b) => a.fileName.localeCompare(b.fileName))
+    expect(copied.map((f) => f.fileName)).toEqual(['screen-S-1-desktop.png', 'screen-S-1-phone.png', 'screens.json'])
+    const screen = JSON.parse(copied.find((f) => f.fileName === 'screens.json')!.extractedText!).screens[0]
+    expect(screen).toMatchObject({ key: 'S-1', roundId: r!.id })
+    expect(screen.files.map((f: { name: string; kind: string }) => f).sort((a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name))).toEqual([
+      { name: 'screen-S-1-desktop.png', kind: 'png' },
+      { name: 'screen-S-1-phone.png', kind: 'png' },
+    ])
+    const signoff = (await latest(itemId, 'signoff-scope'))!
+    expect((await call(nurse, 'GET', `/tasks/${signoff.id}${path}`)).statusCode).toBe(404)
+    await db.update(attachments).set({ purgedAt: new Date() }).where(eq(attachments.id, desktop.id))
+    expect((await call(ba, 'GET', base + path)).json().image).toBe(phone.image)
   })
 
   it('polish: sends sketched screens to a runner as a ui-mockup agent task (its starters only); a pending runner round shows', async () => {

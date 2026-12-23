@@ -89,6 +89,33 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
     expect(r.hits).toContain('/leaked?control')
   })
 
+  it('paints the visible state as a desktop PNG without loading anything, including on long pages', async () => {
+    const doc = await mockDocument(storedMock(sanitizeMockHtml(
+      `<style>body{background:blue}</style><img src="${base}/leaked"><div data-state="a" style="background:red;height:1400px">นัด</div><div data-state="b" style="height:3000px"></div>`,
+    )), { state: 'a' })
+    const r = await frame(doc, async (f) => {
+      await f.page().evaluate('document.querySelector("iframe").contentWindow.postMessage({yoda:"snapshot"},"*")')
+      await f.page().waitForFunction('window.got.some(m=>m.yoda==="snapshot")', undefined, { timeout: 5000 })
+      // A blank canvas of the right size would still be a valid PNG.
+      const pixel = await f.page().evaluate(`(async () => {
+        const image = new Image()
+        image.src = window.got.find(m => m.yoda === 'snapshot').image
+        await image.decode()
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.drawImage(image, 0, -1300)
+        return Array.from(ctx.getImageData(10, 10, 1, 1).data)
+      })()`)
+      expect(pixel).toEqual([255, 0, 0, 255])
+    })
+    expect(r.hits).toEqual([])
+    const shot = r.got.find((m) => (m as { yoda: string }).yoda === 'snapshot') as { image: string }
+    expect(shot.image).toMatch(/^data:image\/png;base64,/)
+    const png = Buffer.from(shot.image.split(',')[1]!, 'base64')
+    expect(png.readUInt32BE(16)).toBe(1280)
+    expect(png.readUInt32BE(20)).toBeGreaterThanOrEqual(1400)
+    expect(png.readUInt32BE(20)).toBeLessThan(1500)
+  })
+
   const hostile = (b: string) => ({
     head: `<meta http-equiv="refresh" content="0;url=${b}/leaked?head"><base href="${b}/base/">`,
     body: [

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { hasTranslatedMark, withNoteMarks, type WorkLanguage } from '@yoda/shared'
+import { hasTranslatedMark, withNoteMarks, type WorkLanguage, type WorkspaceRef } from '@yoda/shared'
 import { computed, ref, useApi, useI18n, useMe, watch } from '#imports'
 import { markdownSegments, renderMarkdown } from '~/utils/markdown'
 
@@ -9,7 +9,7 @@ import { markdownSegments, renderMarkdown } from '~/utils/markdown'
  * documents handed in from a workspace), with its source behind a toggle; see `markdownSegments`. Such a document is
  * written by Yoda and carries no machine note, so none is stripped from it (1.100.0 re-review 2, RRM1).
  */
-const props = withDefaults(defineProps<{ source: string; links?: boolean; diagrams?: boolean }>(), { links: true, diagrams: false })
+const props = withDefaults(defineProps<{ source: string; links?: boolean; diagrams?: boolean; taskId?: string; screens?: WorkspaceRef['screens'] }>(), { links: true, diagrams: false })
 const { t } = useI18n()
 const api = useApi()
 const { me } = useMe()
@@ -45,7 +45,7 @@ function onCopy(e: ClipboardEvent) {
 }
 // markdown-it runs with html disabled, so this is the one place v-html is allowed.
 const html = computed(() => (props.diagrams ? '' : renderMarkdown(props.source ?? '', { links: props.links })))
-const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links, notes: false }) : []))
+const segments = computed(() => (props.diagrams ? markdownSegments(props.source ?? '', { links: props.links, notes: false, screens: props.taskId ? props.screens : undefined }) : []))
 const originalHtml = computed(() => (original.value ? renderMarkdown(original.value.text, { links: props.links }) : ''))
 const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings.option.th') : t('settings.option.en')))
 </script>
@@ -56,6 +56,7 @@ const originalLang = computed(() => (original.value?.lang === 'th' ? t('settings
       <template v-for="(s, i) in segments" :key="i">
         <!-- eslint-disable-next-line vue/no-v-html -->
         <div v-if="s.kind === 'html'" v-html="s.html" />
+        <WorkspaceDocumentScreen v-else-if="s.kind === 'screen'" :task-id="taskId" :round-id="s.roundId" :alt="s.alt" />
         <WorkspaceMermaid v-else :code="s.code" :label="t('workspace.diagram.title')" lazy class="my-3" data-testid="markdown-diagram" />
       </template>
     </div>

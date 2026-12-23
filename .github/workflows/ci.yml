@@ -33,6 +33,9 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm typecheck
+        # vue-tsc for the portal now reaches Node's default 4 GiB heap limit.
+        env:
+          NODE_OPTIONS: --max-old-space-size=7168
       # Security re-review 2 of PR #161, R1: bash 3.2 (macOS) runs a command hidden in a heredoc; the reader reads none.
       - name: bash 3.2 heredoc control
         run: sh .github/scripts/heredoc-bash32.sh

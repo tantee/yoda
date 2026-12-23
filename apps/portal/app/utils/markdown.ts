@@ -1,5 +1,5 @@
 import MarkdownIt from 'markdown-it'
-import { stripMachineNotes, withoutTranslatedMark } from '@yoda/shared'
+import { SCREEN_MARK, stripMachineNotes, withoutTranslatedMark, type WorkspaceRef } from '@yoda/shared'
 import { headingSlug, type KnowledgeHeading } from './knowledgeView'
 
 // `html: false` escapes any raw HTML in the source, so the output is safe to bind with v-html.
@@ -86,7 +86,7 @@ export function renderMarkdownDoc(src: string): { html: string; headings: Knowle
 }
 
 /** A document cut at its diagrams (1.95.1): HTML as `renderMarkdown` makes it, and the Mermaid of each diagram. */
-export type MarkdownSegment = { kind: 'html'; html: string } | { kind: 'mermaid'; code: string }
+export type MarkdownSegment = { kind: 'html'; html: string } | { kind: 'mermaid'; code: string } | { kind: 'screen'; roundId: string; alt: string }
 
 /**
  * At most this many diagrams are drawn in one text, each at most this long and all together at most the total; the
@@ -105,7 +105,7 @@ export const MARKDOWN_DIAGRAM_TOTAL_CHARS_MAX = 150_000
  * label, failing closed; Mermaid runs in strict mode without HTML labels, and the SVG is cleaned before it is shown.
  * The SRS and the design document escape the model's text, so model text never makes a fence of its own.
  */
-export function markdownSegments(src: string, opts: MarkdownOptions = {}): MarkdownSegment[] {
+export function markdownSegments(src: string, opts: MarkdownOptions & { screens?: WorkspaceRef['screens'] } = {}): MarkdownSegment[] {
   const it = opts.links === false ? mdNoLinks : md
   const env = {}
   const tokens = it.parse(withoutNotes(src ?? '', opts), env)
@@ -113,10 +113,22 @@ export function markdownSegments(src: string, opts: MarkdownOptions = {}): Markd
   let from = 0
   let drawn = 0
   let chars = 0
+  // Only the standalone markers and round ids core recorded on this hand-off. Markdown images stay disabled.
+  const screens = new Map(opts.screens?.map((s) => [s.key, s.roundId]))
   const flush = (to: number) => {
     if (to > from) out.push({ kind: 'html', html: it.renderer.render(tokens.slice(from, to), it.options, env) })
   }
   tokens.forEach((tok, i) => {
+    if (screens.size && tok.type === 'paragraph_open' && tok.level === 0 && tokens[i + 2]?.type === 'paragraph_close') {
+      const match = SCREEN_MARK.exec(tokens[i + 1]!.content)
+      const roundId = match && screens.get(match[2]!)
+      if (match && roundId) {
+        flush(i)
+        out.push({ kind: 'screen', roundId, alt: it.utils.unescapeAll(match[1]!) })
+        screens.delete(match[2]!)
+        from = i + 3
+      }
+    }
     if (tok.type !== 'fence' || tok.level !== 0 || tok.info.trim().toLowerCase() !== 'mermaid') return
     const code = tok.content.trim()
     if (!code || code.length > MARKDOWN_DIAGRAM_CHARS_MAX || drawn >= MARKDOWN_DIAGRAMS_MAX) return

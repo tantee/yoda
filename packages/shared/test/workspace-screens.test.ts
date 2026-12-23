@@ -11,7 +11,9 @@ import {
   MOCK_TAGS,
   scriptJson,
   plainModel,
+  srsParts,
   srsMarkdown,
+  withScreenImages,
   stateMermaid,
   ScreenPinInput,
   type WorkspaceModel,
@@ -100,6 +102,38 @@ describe('ER and state pictures', () => {
 })
 
 describe('the SRS', () => {
+  it('places one picture by the first linked story, indexes all screens and keeps a standalone screen with its description', () => {
+    const m = applyOps(model(), [
+      { op: 'add', kind: 'story', fields: { title: 'Second story' } },
+      { op: 'update', id: 'S-1', fields: { detail: 'Reschedule an appointment', stories: ['US-2', 'US-1'] } },
+      { op: 'add', kind: 'screen', fields: { title: 'Notes [staff] | results', detail: '![bad](yoda-screen:S-1)' } },
+      { op: 'add', kind: 'screen', fields: { title: 'Planned' } },
+    ], 'person').model
+    const pages = [
+      { key: 'S-1', roundId: 'hand', round: 4, state: 'List' },
+      { key: 'S-2', roundId: 'runner', round: 2, state: null },
+    ]
+    const opts = { lang: 'en' as const, title: 'Clinic', versionN: 3, agreedAt: null, pages }
+    const parts = srsParts(m, opts)
+    expect(parts.filter((p) => p.kind === 'screen').map((p) => p.roundId)).toEqual(['hand', 'runner'])
+    const md = srsMarkdown(m, opts)
+    expect(md.indexOf('![S-1')).toBeGreaterThan(md.indexOf('**US-1'))
+    expect(md.indexOf('![S-1')).toBeLessThan(md.indexOf('**US-2'))
+    expect(md.indexOf('![S-2')).toBeGreaterThan(md.indexOf('| Screen | Name |'))
+    expect(md).toContain('Reschedule an appointment · State shown: List · Picture round 4')
+    expect(md).toContain('S-1 นัดของฉัน (with US-1)')
+    expect(md).toContain('| S-3 | Planned |  | no picture yet |')
+    expect(md).toContain('erDiagram')
+    const file = withScreenImages(md, new Map([['S-1', 'data:image/png;base64,AA=='], ['S-2', 'data:image/png;base64,BB==']]))
+    expect(file.match(/^!\[/gm)).toHaveLength(2)
+    expect(file).toContain('![S-1 นัดของฉัน][S-1]')
+    expect(file).toContain('![S-2 Notes \\[staff\\] | results][S-2]')
+    expect(file.match(/data:image\/png/g)).toHaveLength(2)
+    expect(file).toContain('[S-1]: data:image/png;base64,AA==')
+    expect(file).not.toContain('![bad]')
+    expect(withScreenImages(md, new Map())).not.toContain('![S-1')
+  })
+
   it('adds data, lifecycles and screens sections when there are some, numbered in order', () => {
     const md = srsMarkdown(model(), { lang: 'en', title: 'x', versionN: 2, agreedAt: null })
     const heads = md.split('\n').filter((l) => /^## \d+\./.test(l))

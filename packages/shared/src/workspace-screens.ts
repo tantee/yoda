@@ -123,6 +123,13 @@ export type WorkspaceFullView = WorkspaceView & WorkspaceScreensPart & Workspace
 export const WorkspaceMockDoc = z.object({ id: z.string().uuid(), screenKey: z.string(), doc: z.string(), states: z.array(z.object({ id: z.string(), label: z.string() })) })
 export type WorkspaceMockDoc = z.infer<typeof WorkspaceMockDoc>
 
+/**
+ * A mock screen of a document (1.116.4), for the portal to draw as a picture: the page wrapped as for the frame, or
+ * (`image`, a `data:` PNG) the runner's own screenshot when its page could not be brought in.
+ */
+export const WorkspaceDocScreen = z.object({ roundId: z.string().uuid(), screenKey: z.string(), doc: z.string().nullable(), image: z.string().nullable(), state: z.string().nullable() })
+export type WorkspaceDocScreen = z.infer<typeof WorkspaceDocScreen>
+
 export const WorkspaceSketchInput = z.object({ screen: z.string().max(24), request: z.string().trim().max(2000).default(''), alternativeId: z.string().uuid().nullable().optional() })
 /**
  * `POST /workspaces/:id/screens/hand` (1.96.0): a page edited by hand, kept as the screen's next round. Made from the
@@ -248,6 +255,30 @@ export const MOCK_SVG_ATTRS: readonly string[] = [
 const set = (l: readonly string[]) => JSON.stringify(Object.fromEntries(l.map((x) => [x, 1])))
 
 /**
+ * For the SRS, paint the already built page in its current state, inside the same opaque, network-free sandbox.
+ * SVG as an image is static. Nothing from the page is inserted into the portal, only the resulting PNG leaves the
+ * frame. Use the desktop viewport and the same height limit as MockFrame, including long screens below the fold.
+ */
+const MOCK_SNAPSHOT = `async function snapshot(){
+  try {
+    await D.fonts.ready;
+    var w=1280,h=Math.min(6000,Math.max(D.documentElement.scrollHeight,D.body.scrollHeight,300));
+    var root=D.documentElement.cloneNode(true);
+    root.querySelectorAll('meta,script').forEach(function(el){el.remove()});
+    var xml=new XMLSerializer().serializeToString(root);
+    var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'"><foreignObject width="100%" height="100%">'+xml+'</foreignObject></svg>';
+    var img=new Image();
+    img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);
+    await img.decode();
+    var canvas=D.createElement('canvas');
+    canvas.width=w;canvas.height=h;
+    var ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,w,h);ctx.drawImage(img,0,0);
+    post({yoda:'snapshot',image:canvas.toDataURL('image/png')});
+  } catch(e) {post({yoda:'snapshot',image:null})}
+}`
+
+/**
  * Yoda's script in the frame (the only script that runs there). The page never reaches the frame as markup: it comes
  * as JSON data (`<script type="application/json">`, never run), is parsed by `DOMParser` into an inert document (no
  * refresh, no load, no script there), and is **built again element by element** from the lists above with
@@ -284,7 +315,9 @@ function size(){post({yoda:'height',h:Math.ceil(Math.max(D.documentElement.scrol
 function show(st){cur=st;var all=D.querySelectorAll('[data-state]');for(var i=0;i<all.length;i++){var el=all[i];var l=(el.getAttribute('data-state')||'').split(/\\s+/);el.style.display=l.indexOf(st)>=0?'':'none'}D.documentElement.setAttribute('data-yoda-state',st);size()}
 D.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target:null;if(!t)return;var g=t.closest('[data-goto]');if(editing||g||t.closest('a,form,button[type=submit],input[type=submit]'))e.preventDefault();if(g&&!editing)post({yoda:'goto',key:g.getAttribute('data-goto')})},true);
 D.addEventListener('submit',function(e){e.preventDefault()},true);
+${MOCK_SNAPSHOT}
 window.addEventListener('message',function(e){if(e.source!==P)return;var d=e.data;if(!d)return;if(d.yoda==='state'&&typeof d.state==='string')show(d.state);
+else if(d.yoda==='snapshot')snapshot();
 else if(d.yoda==='edit'){editing=!!d.on;queueLayout()}
 else if(d.yoda==='page'&&typeof d.head==='string'&&typeof d.body==='string'&&d.head.length+d.body.length<4000000){render({head:d.head,body:d.body});show(cur)}});
 show(D.documentElement.getAttribute('data-yoda-state')||'');window.addEventListener('load',size);if(window.ResizeObserver)new ResizeObserver(size).observe(D.documentElement)})();`

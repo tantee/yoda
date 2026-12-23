@@ -58,7 +58,7 @@ const emit = defineEmits<{
   document: []
   closeDocument: []
   handoff: []
-  download: []
+  download: [markdown: string]
   pin: [elementId: string, text: string, done: (ok: boolean) => void]
   resolve: [pinId: string]
   sendBack: [elementId: string, reason: string, done: (ok: boolean) => void]
@@ -663,6 +663,7 @@ function pickVersion(n: number) {
       @submit="submitNote"
     />
     <WorkspaceDocumentDialog
+      :workspace-id="view.id"
       :model-value="doc.open"
       :doc="doc.value"
       :loading="doc.loading"
@@ -673,7 +674,7 @@ function pickVersion(n: number) {
       kind="design"
       @update:model-value="(v: boolean) => !v && emit('closeDocument')"
       @handoff="emit('handoff')"
-      @download="emit('download')"
+      @download="emit('download', $event)"
     />
   </div>
 </template>

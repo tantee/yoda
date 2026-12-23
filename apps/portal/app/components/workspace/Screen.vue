@@ -49,7 +49,7 @@ const emit = defineEmits<{
   document: []
   closeDocument: []
   handoff: []
-  download: []
+  download: [markdown: string]
   sketch: [screen: string, request: string]
   /** A mock page edited by hand (1.96.0); `done` gets '' when it was kept, else the error to show. */
   hand: [input: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void]
@@ -322,6 +322,7 @@ const tabs = computed(() => [
     </AppDialog>
     <WorkspaceEditDialog v-model="editing" :model="model" :target="target" :can-edit="canEdit" :busy="saving" :error="editError" @save="save" />
     <WorkspaceDocumentDialog
+      :workspace-id="view.id"
       :model-value="doc.open"
       :doc="doc.value"
       :loading="doc.loading"
@@ -331,7 +332,7 @@ const tabs = computed(() => [
       :error="doc.error"
       @update:model-value="(v: boolean) => !v && emit('closeDocument')"
       @handoff="emit('handoff')"
-      @download="emit('download')"
+      @download="emit('download', $event)"
     />
   </div>
 </template>

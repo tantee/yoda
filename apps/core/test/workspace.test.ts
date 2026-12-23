@@ -698,7 +698,7 @@ describe('requirements workspace', () => {
       expect(diagrams[0]).toMatchObject({ kind: 'mermaid', code: expect.stringMatching(/^flowchart LR/) })
       for (const x of doc.parts) {
         if (x.kind === 'md') expect(x.text).not.toMatch(/^\s*(```|~~~)/m)
-        else expect(x.code).not.toContain('evil.example')
+        else if (x.kind === 'mermaid') expect(x.code).not.toContain('evil.example')
       }
       expect(doc.markdown.match(/^```mermaid$/gm)).toHaveLength(1)
     }, 60_000)

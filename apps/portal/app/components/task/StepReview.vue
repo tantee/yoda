@@ -110,7 +110,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
             <span class="tabular-nums">{{ dateTime(task.updatedAt) }}</span>
             <span v-if="task.attempt > 1">{{ t('task.steps.attempt', { n: task.attempt }) }}</span>
           </div>
-          <TaskResultBody v-if="task.result" :result="task.result" :executor="task.executor" :staff="staff" class="mt-2" />
+          <TaskResultBody v-if="task.result" :result="task.result" :task-id="task.id" :executor="task.executor" :staff="staff" class="mt-2" />
           <p v-else class="text-body-2 text-medium-emphasis mt-2 mb-0">{{ t('task.steps.noResult') }}</p>
           <div class="step-review__links">
             <v-btn
@@ -144,7 +144,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
                 <StatusChip kind="task" :value="task.state" size="x-small" />
               </div>
               <p v-if="task.feedback" class="text-body-2 mb-1"><b>{{ t('task.changesRequested') }}:</b> {{ task.feedback }}</p>
-              <TaskResultBody v-if="task.result" :result="task.result" :executor="task.executor" :staff="staff" />
+              <TaskResultBody v-if="task.result" :result="task.result" :task-id="task.id" :executor="task.executor" :staff="staff" />
               <v-btn :to="`/todo/${task.id}`" size="small" variant="text" color="primary" append-icon="mdi-arrow-right">{{ t('task.steps.openTask') }}</v-btn>
             </article>
           </template>

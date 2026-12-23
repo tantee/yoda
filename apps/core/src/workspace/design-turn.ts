@@ -27,6 +27,7 @@ import { decideStep, recordFallback, runStep, type StepProfile } from '../ai/ste
 import { recordEvent, runWork } from '../work/context.js'
 import { lockItem, submitAiResult, taskDefinition } from '../work/engine.js'
 import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from './design.js'
+import { designScreensBrief } from './screens.js'
 import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceClosed, workspaceView, type WorkspaceRow } from './service.js'
 import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, replyLanguageRule, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
@@ -93,12 +94,13 @@ export function apiStylesNote(report: string, model: WorkspaceModel): string {
   return `The exploration report and the design name signs of: ${styles.join(', ')} (most signs first). Confirm in the code which one the service you change uses.`
 }
 
-function prompt(input: { title: string; pack: string; report: string; model: WorkspaceModel; chat: { authorKind: string; text: string }[]; message: string; author: string }): string {
+function prompt(input: { title: string; pack: string; report: string; model: WorkspaceModel; screens: string; chat: { authorKind: string; text: string }[]; message: string; author: string }): string {
   const fence = (s: string) => '```\n' + s.replace(/```/g, "'''") + '\n```'
   return [
     `# Work item\n\n${fence(input.title)}`,
     input.pack ? `## What Yoda knows about this work item\n\n${input.pack}` : '',
     input.report ? `## The exploration report (how the existing system works)\n\n${fence(input.report)}` : '',
+    input.screens,
     `## API styles the code uses\n\n${apiStylesNote(input.report, input.model)}`,
     `## The design now, with the requirement it is based on (JSON)\n\n${fence(modelForPrompt(input.model))}`,
     input.chat.length ? `## The chat so far\n\n${input.chat.map((c) => `${c.authorKind === 'ai' ? 'You' : 'SA'}:\n${fence(c.text)}`).join('\n\n')}` : '',
@@ -168,7 +170,9 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
   const pack = ws.taskId ? renderContextPack((await buildContextPack(deps, ws.taskId, { maxChars: PACK_CHARS, ...(input.me ? { me: input.me } : {}) })).pack) : ''
   const report = item && task ? await explorationReport(db, item, await taskDefinition(db, task, item), task.stepKey) : ''
   const chat = input.personId ? (await recentChat(db, ws.id)).slice(0, -1) : []
-  const p = prompt({ title: item?.title ?? '', pack, report, model: start, chat, message: input.message, author: input.author })
+  // 1.117.1: the agreed mock screens of the requirement SRS are part of the design context (data, never instructions).
+  const screens = await designScreensBrief(db, ws, start)
+  const p = prompt({ title: item?.title ?? '', pack, report, model: start, screens, chat, message: input.message, author: input.author })
   const langs = await projectLanguages(db, deps.config, ws.projectId)
   const system = SYSTEM.replace(`- ${'LIMITS'}`, `- ${limitsNote()}`).replace(`- ${'REPLY_LANGUAGE'}`, `- ${replyLanguageRule(langs, 'SA')}`)
   const billing = { projectId: ws.projectId }
