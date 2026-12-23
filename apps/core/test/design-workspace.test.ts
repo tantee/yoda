@@ -891,7 +891,7 @@ describe('design workspace', () => {
     expect(out).toMatchObject({ text: 'เพิ่มความเสี่ยง SMS ช้า', versionN: 3, restoredN: 4 })
     expect(out.workspace.messages.map((m) => [m.authorKind, m.versionN, m.text])).toEqual([['ai', 2, 'Drafted.']])
     expect(out.workspace.model.risks.map((r) => r.title.en ?? r.title.team)).toEqual(['Double booking'])
-    expect(out.workspace.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'chat'], [3, 'chat'], [4, 'restore']])
+    expect(out.workspace.versions.map((v) => [v.n, v.source])).toEqual([[1, 'seed'], [2, 'draft'], [3, 'chat'], [4, 'restore']])
     expect((await call(sa, 'GET', `/workspaces/${wsId}`)).json()).toMatchObject({ headN: 4, ai: { busy: false }, turn: null })
   }, 90_000)
 })
