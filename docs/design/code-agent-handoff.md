@@ -648,7 +648,12 @@ The contract is a JSON document (`ExpectedResult`, in `packages/shared`). The ta
 
 The bundle is plain text so that it survives a copy and paste through a chat window. The `yoda-result` block holds
 `{ "schema": "yoda-result/1", "taskId": …, "kind": …, "data": …, "text": …, "files": [names] }`. Files are uploaded
-beside it.
+beside it. Plain JSON is accepted too: raw JSON, a fenced `json` / `yoda-result` / plain ``` block (also several
+blocks in one answer), with or without the wrapper. For a form task, bare form fields (`{ "view": …, … }`, the
+fields alone, or `{ "data": { … } }`) are wrapped and validated as the task's form; a wrong view, wrong task, missing
+data or malformed JSON blocks with the reason. For a text task, plain Markdown and bare JSON stay text content
+(a JSON array only there); a valid ResultBundle uses its `text`. The brief states the exact expected JSON for the
+task kind.
 
 ### 14.4 Data model (general)
 

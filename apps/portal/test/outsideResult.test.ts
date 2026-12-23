@@ -89,8 +89,21 @@ describe('OutsideResult', () => {
     await flushPromises()
     expect(bodies[2]).toEqual({ bundle: '```yoda-result\n{}\n```', reason: 'criteria come Monday' })
     expect(w.find('[data-testid="outside-paste-applied"]').exists()).toBe(true)
+    expect(w.get('[data-testid="outside-paste-applied"]').text()).toContain('outside.pasteAppliedText')
+    expect(w.get('[data-testid="outside-paste-warnings"]').text()).toContain('เกณฑ์ยอมรับ')
     expect(w.get('[data-testid="outside-paste-notes"]').text()).toContain('minutes.docx')
     expect(w.emitted('pasted')).toHaveLength(1)
+  })
+
+  it('says a recognized form result was applied to the form', async () => {
+    const { w } = mountWith({
+      'POST /tasks/t1/outside/result': () => outcome({ data: { view: 'requirements', version: 1, stories: [], outOfScope: [], openQuestions: [] }, text: 'Notes', applied: true }),
+    })
+    await w.get('[data-testid="outside-paste"]').trigger('click')
+    await w.get('[data-testid="outside-paste-text"] textarea').setValue('{"view":"requirements","stories":[]}')
+    await w.get('[data-testid="outside-paste-check"]').trigger('click')
+    await flushPromises()
+    expect(w.get('[data-testid="outside-paste-applied"]').text()).toBe('outside.pasteAppliedForm')
   })
 
   it('offers only what the person may do', async () => {

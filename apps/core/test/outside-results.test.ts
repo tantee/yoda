@@ -108,6 +108,34 @@ describe('the brief (§14.5)', () => {
     expect(b.markdown).toContain('ห้ามส่งข้อความนี้ให้ AI')
     expect(b.markdown).toContain('Nurses need the ward bed list.')
     expect(b.markdown).not.toContain('For an AI assistant')
+    expect(b.markdown).not.toContain('Reply with one')
+  })
+
+  it('says the exact JSON format per kind: form data for a form, plain Markdown or text JSON for a text task', async () => {
+    const formId = await taskAt('ba', 'clarify-requirements', 'human')
+    await markOutside(deps, pm, formId, { mode: 'outside' })
+    const formBrief = await outsideBrief(deps, ba, formId, { seed: null })
+    expect(formBrief.markdown).toContain('This task expects a **form** result')
+    expect(formBrief.markdown).toContain('`"kind": "form"`')
+    expect(formBrief.markdown).toContain('`data`')
+    expect(formBrief.markdown).toContain('`data.stories`')
+    expect(formBrief.markdown).toContain('Fill this JSON in the `yoda-result` block')
+    expect(formBrief.markdown).toContain('## For an AI assistant')
+    expect(formBrief.markdown).toContain('Format: `kind: "form"`')
+    expect(formBrief.markdown).toContain(`"taskId": "${formId}"`)
+
+    const textId = await taskAt('qc', 'deploy-test', 'human', 'DEV')
+    await markOutside(deps, pm, textId, { mode: 'outside' })
+    const textBrief = await outsideBrief(deps, ba, textId, { seed: null })
+    expect(textBrief.markdown).toContain('This task expects a **text** result')
+    expect(textBrief.markdown).toContain('No form fields (`data`) are required')
+    expect(textBrief.markdown).toContain('Plain Markdown is also accepted')
+    expect(textBrief.markdown).toContain('```yoda-result')
+    expect(textBrief.markdown).toContain(`"kind": "text"`)
+    expect(textBrief.markdown).not.toContain('`data.stories`')
+    expect(textBrief.markdown).not.toContain('`"kind": "form"`')
+    expect(textBrief.markdown).toContain('## For an AI assistant')
+    expect(textBrief.markdown).toContain('No form `data` is required')
   })
 })
 
@@ -180,6 +208,72 @@ describe('วางผลงาน (§14.3, D17)', () => {
     expect(wrong.blocking.map((b) => b.key)).toEqual(['wrong_task'])
     await (await testDb()).update(tasks).set({ state: 'submitted' }).where(eq(tasks.id, id))
     await expect(pasteResult(deps, ba, id, { bundle: 'x' })).rejects.toMatchObject({ statusCode: 409, body: { reason: 'not_active' } })
+  })
+})
+
+describe('pasted JSON results (1.117.10)', () => {
+  it('raw JSON bundles, fenced json form data and { data } wrappers go into the draft; bad JSON/view/task block clearly', async () => {
+    const id = await taskAt('ba', 'clarify-requirements', 'human')
+    await markOutside(deps, pm, id, { mode: 'outside' })
+
+    const rawBundle = JSON.stringify({
+      schema: 'yoda-result/1',
+      taskId: id,
+      kind: 'form',
+      data: { view: 'requirements', version: 1, stories: [story(2)] },
+      text: 'From raw JSON',
+      files: ['notes.md'],
+    })
+    const kept = await pasteResult(deps, ba, id, { bundle: rawBundle })
+    expect(kept).toMatchObject({ ok: true, applied: true, text: 'From raw JSON', files: ['notes.md'] })
+    expect(kept.notes.map((n) => n.key)).toContain('attach_named')
+    expect((await draftOf(id, ba))?.data).toMatchObject({ view: 'requirements', stories: [{ id: 'US-1' }] })
+
+    // ```json fence, bare form fields: no view/version needed.
+    const bare = `\`\`\`json\n${JSON.stringify({ stories: [story(2)], outOfScope: [], openQuestions: [] })}\n\`\`\``
+    expect(await pasteResult(deps, ba, id, { bundle: bare })).toMatchObject({ ok: true, applied: true })
+
+    // ```json fence, ResultBundle shape wrapped in { data } without schema marker.
+    const wrapped = `\`\`\`json\n${JSON.stringify({ data: { view: 'requirements', version: 1, stories: [story(2)] }, text: 'Wrapped notes' })}\n\`\`\``
+    expect(await pasteResult(deps, ba, id, { bundle: wrapped })).toMatchObject({ ok: true, applied: true, text: 'Wrapped notes' })
+    expect((await draftOf(id, ba))?.text).toBe('Wrapped notes')
+
+    const before = await draftOf(id, ba)
+    const bad = await pasteResult(deps, ba, id, { bundle: '```json\n{ broken }\n```' })
+    expect(bad).toMatchObject({ ok: false, applied: false })
+    expect(bad.blocking[0]).toMatchObject({ key: 'bad_json' })
+    expect(bad.blocking[0]!.en).toContain('not valid JSON')
+    const wrongView = await pasteResult(deps, ba, id, { bundle: JSON.stringify({ view: 'test-cases', version: 1, cases: [] }) })
+    expect(wrongView.blocking[0]).toMatchObject({ key: 'wrong_view' })
+    const wrongTask = await pasteResult(deps, ba, id, {
+      bundle: JSON.stringify({ schema: 'yoda-result/1', taskId: '99999999-2222-4333-8444-555555555555', data: { view: 'requirements', version: 1, stories: [story(2)] } }),
+    })
+    expect(wrongTask.blocking[0]).toMatchObject({ key: 'wrong_task' })
+    const noData = await pasteResult(deps, ba, id, { bundle: JSON.stringify({ text: 'notes only' }) })
+    expect(noData.blocking[0]).toMatchObject({ key: 'no_data' })
+    expect(await draftOf(id, ba)).toEqual(before)
+  })
+
+  it('a text task keeps plain Markdown and bare JSON as the result text', async () => {
+    const id = await taskAt('qc', 'deploy-test', 'human', 'DEV')
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    const md = '## Deployed\n\nTest server at 10:00.'
+    expect(await pasteResult(deps, ba, id, { bundle: md })).toMatchObject({ ok: true, applied: true, text: md })
+    const json = JSON.stringify({ summary: 'Deployed', checks: ['ok'] })
+    expect(await pasteResult(deps, ba, id, { bundle: json })).toMatchObject({ ok: true, applied: true, text: json })
+    expect((await draftOf(id, ba))?.data).toBeNull()
+    expect(await pasteResult(deps, ba, id, { bundle: `\`\`\`json\n${json}\n\`\`\`` })).toMatchObject({ ok: true, applied: true, text: json })
+  })
+
+  it('a decision from bare form JSON clears what the reviewer attests and still decides in Yoda', async () => {
+    const id = await taskAt('sa', 'approve-design', 'approval', 'SA')
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    const bare = JSON.stringify({ view: 'design', version: 1, sections: [{ key: 'overview', verdict: 'ok', comment: 'fine' }] })
+    const r = await pasteResult(deps, ba, id, { bundle: bare, reason: 'Reviewer confirms in Yoda' })
+    expect(r).toMatchObject({ ok: true, applied: true })
+    expect((await draftOf(id, ba))?.data).toMatchObject({ view: 'design', sections: [{ key: 'overview', verdict: null, comment: 'fine' }] })
+    expect(r.notes.map((n) => n.key)).toEqual(expect.arrayContaining(['attestations_cleared', 'decide_in_yoda']))
+    expect((await taskOf(id)).state).toBe('open')
   })
 })
 

@@ -114,15 +114,15 @@ async function check(withReason = false) {
       <v-btn size="small" color="primary" :disabled="!bundle.trim()" :loading="busy === 'check'" data-testid="outside-paste-check" @click="check(false)">{{ t('outside.pasteCheck') }}</v-btn>
 
       <template v-if="outcome">
-        <v-alert v-if="outcome.applied" type="success" variant="tonal" density="compact" class="mt-2" data-testid="outside-paste-applied">{{ t('outside.pasteApplied') }}</v-alert>
+        <v-alert v-if="outcome.applied" type="success" variant="tonal" density="compact" class="mt-2" data-testid="outside-paste-applied">{{ t(outcome.data ? 'outside.pasteAppliedForm' : 'outside.pasteAppliedText') }}</v-alert>
         <div v-if="outcome.blocking.length" class="mt-2" data-testid="outside-paste-blocking">
           <div class="text-subtitle-2 text-error">{{ t('outside.missing') }}</div>
           <ul class="outside-list text-body-2"><li v-for="(i, n) in outcome.blocking" :key="n">{{ say(i) }}</li></ul>
         </div>
-        <div v-if="outcome.warnings.length && !outcome.applied" class="mt-2" data-testid="outside-paste-warnings">
+        <div v-if="outcome.warnings.length" class="mt-2" data-testid="outside-paste-warnings">
           <div class="text-subtitle-2 text-warning">{{ t('outside.warnings') }}</div>
           <ul class="outside-list text-body-2"><li v-for="(i, n) in outcome.warnings" :key="n">{{ say(i) }}</li></ul>
-          <div v-if="outcome.ok" class="d-flex flex-wrap align-center ga-2 mt-1">
+          <div v-if="outcome.ok && !outcome.applied" class="d-flex flex-wrap align-center ga-2 mt-1">
             <v-text-field v-model="reason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="outside-keep-reason" data-testid="outside-paste-reason" />
             <v-btn size="small" color="warning" variant="tonal" :disabled="!reason.trim()" :loading="busy === 'keep'" data-testid="outside-paste-keep" @click="check(true)">{{ t('outside.keepAnyway') }}</v-btn>
           </div>
