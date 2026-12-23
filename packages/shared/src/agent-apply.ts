@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DropDraft } from './handoffs.js'
 
 const uuid = z.string().uuid()
 const Localized = z.object({ th: z.string(), en: z.string() })
@@ -182,7 +183,7 @@ export type AgentApplyView = z.infer<typeof AgentApplyView>
 
 /** `POST /agent-tasks/:id/apply`: the actions the person keeps (edited or not); the rest are left out. */
 export const AgentApplyInput = z
-  .object({ actions: z.array(ApplyAction).min(1).max(APPLY_MAX_ACTIONS) })
+  .object({ actions: z.array(ApplyAction).min(1).max(APPLY_MAX_ACTIONS), dropDraft: DropDraft })
   .superRefine((v, ctx) => {
     const kinds = v.actions.map((a) => a.kind)
     if (kinds.includes('send_back') && kinds.includes('task_result')) {

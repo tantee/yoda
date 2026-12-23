@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, ref, useI18n, watch } from '#imports'
 import {
+  type WaitingDraft,
   API_CHANGES,
   apiBadge,
   apiFilterKind,
@@ -45,7 +46,7 @@ const props = defineProps<{
   restored?: { text: string; nonce: number } | null
   saving: boolean
   editError: string
-  doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string }
+  doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string; waiting?: WaitingDraft | null }
   /** The pin or send-back dialog's state (the page sends it). */
   note: { busy: boolean; error: string }
   initialTab?: DesignTab
@@ -62,7 +63,7 @@ const emit = defineEmits<{
   edit: [ops: WsOp[], done: (ok: boolean) => void]
   document: []
   closeDocument: []
-  handoff: []
+  handoff: [dropDraft?: string[]]
   download: [markdown: string]
   pin: [elementId: string, text: string, done: (ok: boolean) => void]
   resolve: [pinId: string]
@@ -690,9 +691,10 @@ function pickVersion(n: number) {
       :agreed="!!view.agreedN && doc.value?.n === view.agreedN"
       :busy="doc.busy"
       :error="doc.error"
+      :waiting="doc.waiting"
       kind="design"
       @update:model-value="(v: boolean) => !v && emit('closeDocument')"
-      @handoff="emit('handoff')"
+      @handoff="(d?: string[]) => emit('handoff', d)"
       @download="emit('download', $event)"
     />
   </div>

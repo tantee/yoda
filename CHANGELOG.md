@@ -4,6 +4,23 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.15 — 2026-12-24
+
+**Follow-up fixes to the hand-back channels of 1.117.11, from its security re-review.** No migration.
+
+- **Handing a task in from elsewhere never deletes your draft files unasked.** A workspace hand-off, or applying a
+  runner's result, is refused (409 `draft_changed`, with what waits in `waiting`) while your own draft of the task holds
+  files or an AI's undecided result. The dialog lists them; open the task to send them, or confirm to delete exactly
+  those (`dropDraft` on `POST /workspaces/:id/handoff` and `POST /agent-tasks/:id/apply`). An automatic apply fails
+  instead of deleting them, and your own runner does not start such a task.
+- **Names of private files stay out of the timeline.** `task.outside_upload` keeps the file's id, type and size;
+  `task.outside_proposed` and `task.outside_result` keep how many files the result names. Events recorded by 1.117.11 are
+  not changed.
+- **Using several outside results in a row keeps what you typed.** *Bring back the earlier draft* returns the last draft
+  you typed or edited, not the result before.
+- **A file removed in another tab no longer blocks submit.** The task page refreshes its files when a submit answers 404, and
+  a file whose removal failed stays in the panel's list.
+
 ## 1.117.14 — 2026-12-24
 
 **The AI's first requirements draft also lists the screens.** People almost always asked for them next. No migration.

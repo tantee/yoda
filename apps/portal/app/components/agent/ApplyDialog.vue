@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { AgentApplyView, AgentTask } from '@yoda/shared'
+import type { AgentApplyView, AgentTask, WaitingDraft } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
 import { actionsToSend, type EditableAction } from '~/utils/agentApply'
+import { waitingDraftOf } from '~/utils/waitingDraft'
 
 /**
  * "ใช้ผลนี้กับงาน" (1.50.0): the AI's draft of what a runner's result changes on the work item's current step, as a
@@ -21,6 +22,9 @@ const loading = ref(false)
 const drafting = ref(false)
 const saving = ref(false)
 const error = ref('')
+/** Files or an AI's result in the person's own task draft that applying would delete: they confirm first. */
+const waiting = ref<WaitingDraft | null>(null)
+let agreed: string[] = []
 const showDiff = ref<Record<string, boolean>>({})
 
 const taskOf = (id: string) => view.value?.tasks.find(x => x.id === id) ?? null
@@ -53,6 +57,8 @@ function edit(v: AgentApplyView) {
 async function load() {
   loading.value = true
   error.value = ''
+  waiting.value = null
+  agreed = []
   try {
     const v = await api<AgentApplyView>(`/agent-tasks/${props.task.id}/apply`)
     const needsDraft = !v.apply || v.stale || v.apply.state === 'discarded' || v.apply.state === 'failed'
@@ -79,15 +85,19 @@ async function redraft() {
   }
 }
 
-async function apply() {
+async function apply(drop: string[] = []) {
   saving.value = true
   error.value = ''
+  waiting.value = null
+  // Several tasks are refused one at a time: what was agreed for the first still counts for the next.
+  agreed = [...new Set([...agreed, ...drop])]
   try {
-    await api(`/agent-tasks/${props.task.id}/apply`, { method: 'POST', body: { actions: toSend.value } })
+    await api(`/agent-tasks/${props.task.id}/apply`, { method: 'POST', body: { actions: toSend.value, ...(agreed.length ? { dropDraft: agreed } : {}) } })
     emit('applied')
     emit('update:modelValue', false)
   } catch (e) {
-    error.value = agentErrorText(e, t, te)
+    waiting.value = waitingDraftOf(e)
+    if (!waiting.value) error.value = agentErrorText(e, t, te)
   } finally {
     saving.value = false
   }
@@ -136,6 +146,7 @@ watch(() => props.modelValue, (open) => { if (open) void load() }, { immediate: 
     @update:model-value="v => emit('update:modelValue', v)"
   >
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="agent-apply-error">{{ error }}</v-alert>
+    <TaskWaitingDraft v-if="waiting" :waiting="waiting" :busy="saving" class="mb-3" @confirm="apply" />
     <div v-if="loading || drafting" class="agent-apply__wait text-body-2 text-medium-emphasis" data-testid="agent-apply-drafting">
       <v-progress-circular indeterminate size="20" width="2" color="primary" />
       {{ t(drafting ? 'agentTasks.apply.drafting' : 'agentTasks.apply.loading') }}
@@ -232,7 +243,7 @@ watch(() => props.modelValue, (open) => { if (open) void load() }, { immediate: 
       <v-btn v-if="view?.canDraft && !applied" variant="text" :disabled="saving || drafting" prepend-icon="mdi-refresh" data-testid="agent-apply-redraft" @click="redraft">{{ t('agentTasks.apply.redraft') }}</v-btn>
       <v-spacer />
       <v-btn variant="text" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
-      <v-btn v-if="!applied" color="primary" variant="flat" :loading="saving" :disabled="!toSend.length || drafting || draft?.state !== 'draft'" data-testid="agent-apply-submit" @click="apply">{{ t('agentTasks.apply.submit') }}</v-btn>
+      <v-btn v-if="!applied" color="primary" variant="flat" :loading="saving" :disabled="!toSend.length || drafting || draft?.state !== 'draft'" data-testid="agent-apply-submit" @click="apply()">{{ t('agentTasks.apply.submit') }}</v-btn>
     </template>
   </AppDialog>
 </template>

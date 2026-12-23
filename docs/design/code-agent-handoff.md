@@ -679,8 +679,8 @@ files.
   - `bundle jsonb`: the result bundle handed back, kept for the audit;
   - `check jsonb`: what the check found.
 - **`task_drafts`** (1.117.11, migration 0129): `attachment_ids`, the files uploaded for the person's draft; `proposal`,
-  the result a link posted that the person has not used yet; `previous`, the draft a used result replaced, so it can be
-  restored; `applied_id`, which changes each time the draft is replaced as a whole. A save names the version it was
+  the result a link posted that the person has not used yet; `previous`, the last draft the person typed before
+  used results replaced it (a result they edited counts as typed), so it can be restored; `applied_id`, which changes each time the draft is replaced as a whole. A save names the version it was
   typed on (`basis`) and gets 409 `draft_changed` when another one has replaced it.
 - **`storage_removals`** (1.117.11, migration 0129): stored bytes of dropped draft files, removed after the transaction
   that deleted their rows (at once for a single remove, else by the hourly cleanup).
@@ -805,6 +805,11 @@ keeping the person's submit in Yoda (D16) and every existing guard:
   result.
 - **Submit sends what the page shows.** When the draft holds a file the page did not list, submit answers 409
   `draft_changed`; the page refreshes its files and the person submits again.
+- **A hand-off from anywhere else asks first** (1.117.15). A workspace hand-off or an applied runner's result does not
+  carry the draft's files, so while the person's draft holds files or an undecided proposal it answers 409
+  `draft_changed` with `waiting` (names and ids, to that person only). Repeating it with those ids in `dropDraft` deletes
+  them. An automatic apply fails (`task_changed`), and the person's own runner is refused the claim.
+- **Events never name a draft file** (1.117.15): the project reads events, so they hold ids, types, sizes and counts.
 - **Temporary hand-back link for an AI assistant.** The assignee of a current, non-code task marked `outside`
   (and only them) creates one from the panel: `POST /tasks/:id/outside/link` returns the URL, the token and a copyable
   instruction once; only its domain-separated SHA-256 is stored in `outside_links` (migration 0129). It expires after 24

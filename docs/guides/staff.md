@@ -930,7 +930,8 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
   (Submit); you can remove them before that, and they are deleted if the task goes to someone else. A project that does
   not use AI keeps them from AI. When the result names files, the panel shows each one as attached or missing, with an
   upload button for that exact name. If a file arrives while you are submitting, Yoda shows it and asks you to check and
-  submit again.
+  submit again. Handing the task in from its workspace, or with a runner's result, does not send these files: Yoda lists
+  them first, and you either open the task to send them or confirm that they are deleted.
 - **Temporary link for an AI assistant.** When pasting back is awkward, the assignee can create a temporary hand-back
   link in the panel (**สร้างลิงก์ชั่วคราว**), with a copyable instruction for the AI. It is shown once and works for 24
   hours. Prefer the instruction, which sends the token in a header; use the URL that contains the token only for a tool
@@ -940,7 +941,7 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
   itself if the task is reassigned or given back, the project becomes no-AI or archived, or you leave the project.
 - **A result from the AI waits for you.** The open panel checks every 15 seconds. When a result arrives, what you typed
   stays as it is: choose to use the result (with a reason if it has warnings) or dismiss it. After using it you can
-  bring back your earlier draft. You still review the form and files and press Submit yourself.
+  bring back the last draft you typed, even after using several results in a row. You still review the form and files and press Submit yourself.
 
 ### The requirements workspace (1.89)
 

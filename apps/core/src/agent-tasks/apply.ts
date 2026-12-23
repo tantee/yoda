@@ -386,7 +386,7 @@ function checkActions(actions: ApplyAction[], c: ApplyContext): void {
 }
 
 /** Applies the actions (under the locks); the caller records the event and the new state. */
-async function applyActions(ctx: WorkCtx, me: Me, row: AgentTaskRow, item: WorkItemRow, actions: ApplyAction[], apply: AgentApply): Promise<void> {
+async function applyActions(ctx: WorkCtx, me: Me, row: AgentTaskRow, item: WorkItemRow, actions: ApplyAction[], apply: AgentApply, dropDraft: string[]): Promise<void> {
   const via = { agentTaskId: row.id, runId: apply.runId, applyId: apply.id, startedBy: row.createdBy }
   for (const a of actions) {
     if (a.kind === 'answer') await respond(ctx, me, a.discussionId, { kind: 'opinion', text: a.text })
@@ -430,7 +430,7 @@ async function applyActions(ctx: WorkCtx, me: Me, row: AgentTaskRow, item: WorkI
   }
   for (const a of actions) {
     if (a.kind !== 'task_result') continue
-    await submitTask(ctx, me, a.taskId, { text: a.text, attachmentIds: a.attachmentIds }, via)
+    await submitTask(ctx, me, a.taskId, { text: a.text, attachmentIds: a.attachmentIds }, via, undefined, undefined, { drop: dropDraft })
   }
 }
 
@@ -481,7 +481,7 @@ export async function applyResult(deps: ApplyDeps, me: Me, id: string, input: Ag
       () => false,
     )
     if (row.state === 'submitted' && decider) await keepAgentResult(ctx, me.id, row)
-    await applyActions(ctx, me, row, item, body.actions, apply)
+    await applyActions(ctx, me, row, item, body.actions, apply, body.dropDraft)
     const done = AgentApply.parse({ ...apply, state: 'applied', actions: body.actions, appliedById: me.id, appliedAt: new Date().toISOString(), hold: null, applyAt: null })
     await ctx.tx.update(agentTasks).set({ apply: done, applyDueAt: null, updatedAt: sql`now()` }).where(eq(agentTasks.id, id))
     await recordAgentEvent(ctx, row, 'agent_task.applied', {

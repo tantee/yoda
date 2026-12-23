@@ -250,13 +250,17 @@ async function removeFile(a: Attachment) {
   error.value = ''
   try {
     await removeDraftFile(props.taskId, a.id)
-    files.value = files.value.filter((x) => x.id !== a.id)
-    emit('files', files.value)
   } catch (e) {
-    fail(e)
+    // 404: already removed in another tab, so it leaves this list too.
+    if ((e as { key?: string })?.key !== 'errors.notFound') {
+      fail(e)
+      return
+    }
   } finally {
     removing.value = ''
   }
+  files.value = files.value.filter((x) => x.id !== a.id)
+  emit('files', files.value)
 }
 
 async function createLink() {
@@ -404,15 +408,18 @@ async function copyInstruction() {
       <v-checkbox v-if="!noAi" v-model="keepFromAi" :label="t('outside.keepFromAi')" density="compact" hide-details data-testid="outside-files-keep" />
       <p v-if="files.length" class="text-caption text-medium-emphasis mt-1 mb-1">{{ t('outside.filesNeedSubmit') }}</p>
       <div v-if="files.length" class="d-flex flex-wrap ga-2 mt-2" data-testid="outside-file-list">
+        <!-- Controlled: the chip goes when the file does, not when a removal that may fail is asked for. -->
         <v-chip
           v-for="f in files"
           :key="f.id"
+          :model-value="true"
           size="small"
           variant="tonal"
           color="primary"
           closable
           :disabled="removing === f.id"
           data-testid="outside-file-chip"
+          @update:model-value="() => {}"
           @click:close="removeFile(f)"
         >
           <v-icon icon="mdi-paperclip" size="14" class="me-1" aria-hidden="true" />{{ f.fileName }}

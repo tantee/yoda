@@ -266,7 +266,13 @@ async function act(path: string, body?: Record<string, unknown>): Promise<boolea
   } catch (e) {
     error.value = t(errorKey(e), errorParams(e, t))
     // Files reached the draft after this page last looked: show them, so the next submit sends what the person sees.
-    if ((e as { data?: { reason?: string } })?.data?.reason === 'draft_changed') await refreshDraftFiles()
+    // 404: one of them is gone (removed in another tab), and its id must not go with the next submit either.
+    const gone = path === 'submit' && errorKind(e).status === 404
+    if (gone || (e as { data?: { reason?: string } })?.data?.reason === 'draft_changed') {
+      const before = attachmentIds()
+      await refreshDraftFiles()
+      if (gone && before.some(x => !attachmentIds().includes(x))) error.value = t('errors.draftFileGone')
+    }
     await load() // drop stale action buttons
     return false
   } finally {

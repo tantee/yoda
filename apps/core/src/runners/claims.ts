@@ -17,6 +17,7 @@ import { notDecidingRepos, reposDeciding } from '../work/repo-plan.js'
 import { upstreamWait } from '../work/repo-order.js'
 import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
+import { draftChanged, waitingDraft } from '../work/drafts.js'
 import type { Db, Tx } from '../db/client.js'
 import { agentRuns, agentTasks, discussions, events, projectMembers, projects, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
 import { lockProject, requireActiveProject } from '../projects/access.js'
@@ -272,6 +273,8 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     if (!eligible) throw invalidState('task_unavailable')
     // 1.85.0: work marked to be done outside Yoda is a person's, even for their own runner.
     if (Object.hasOwn(item.outsideTasks ?? {}, task.templateTaskKey)) throw invalidState('done_outside')
+    // 1.117.15: files or an AI's result still wait in their draft: its result would be refused, so do not start.
+    if (own && (await waitingDraft(tx, task.id, rc.owner.id))) throw draftChanged()
     // Coordinator phase B: nobody takes work of a held phase (it waits for a person's answer or a resume).
     if (!own && (await isHeldPhase(tx, item.id))) throw invalidState('phase_on_hold')
     if (!own && (await isWaitingOnProject(tx, item))) throw invalidState('waiting_on_project')

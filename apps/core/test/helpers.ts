@@ -1,6 +1,7 @@
 import { MockLanguageModelV4 } from 'ai/test'
 import { NO_TRUNCATE } from '../src/db/append-only.js'
-import { sql } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { eq, sql } from 'drizzle-orm'
 import { createDb, type Db } from '../src/db/client.js'
 import { seedTemplates } from '../src/workflow/seed.js'
 import { runMigrations } from '../src/db/migrate.js'
@@ -16,7 +17,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { textStream } from './ai-mocks.js'
 import { localJwks, TEST_CLIENT_ID, TEST_ISSUER } from './jwt.js'
 import { STEP_KIND_DEFAULTS } from '@yoda/shared'
-import { departmentSettings } from '../src/db/schema.js'
+import { attachments, departmentSettings, taskDrafts, tasks } from '../src/db/schema.js'
 
 // DEV ONLY: local docker-compose Postgres credentials
 const DEFAULT_TEST_URL = 'postgres://yoda:yoda@localhost:5432/yoda_test'
@@ -228,4 +229,18 @@ export async function classicDesignStep(itemId: string): Promise<void> {
     .values({ key: `${def.key}~classic-${itemId.slice(0, 8)}`, version: tpl!.version, definition: def })
     .returning()
   await db.update(workItems).set({ templateId: copy!.id }).where(eq(workItems.id, itemId))
+}
+
+/** A file in a person's unsent draft of a task (as the วางผลงาน drop box leaves it), written straight to the tables. */
+export async function addDraftFile(db: Db, taskId: string, personId: string, fileName: string): Promise<string> {
+  const [t] = await db.select({ projectId: tasks.projectId, workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, taskId))
+  const [a] = await db
+    .insert(attachments)
+    .values({ ...t!, taskId, draft: true, uploadedBy: personId, storageKey: `projects/${t!.projectId}/${randomUUID()}`, fileName, contentType: 'text/plain', sizeBytes: 3 })
+    .returning({ id: attachments.id })
+  await db
+    .insert(taskDrafts)
+    .values({ taskId, personId, attachmentIds: [a!.id] })
+    .onConflictDoUpdate({ target: [taskDrafts.taskId, taskDrafts.personId], set: { attachmentIds: sql`${taskDrafts.attachmentIds} || ${a!.id}::uuid` } })
+  return a!.id
 }

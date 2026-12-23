@@ -1094,8 +1094,11 @@ export const taskDrafts = pgTable(
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     /** 1.117.11: a result an AI posted through a hand-back link, waiting for the person to use or dismiss it. */
     proposal: jsonb('proposal').$type<StoredProposal>(),
-    /** What the draft held before a result from outside replaced it, so nothing typed is lost. */
-    previous: jsonb('previous').$type<{ data: TaskViewData | null; text: string; checks: number[] }>(),
+    /**
+     * What the draft held before a result from outside replaced it, so nothing typed is lost. 1.117.15: `underResult`,
+     * the draft now is a result the person has not edited; `isResult`, the kept one is.
+     */
+    previous: jsonb('previous').$type<{ data: TaskViewData | null; text: string; checks: number[]; underResult?: boolean; isResult?: boolean }>(),
     /** Changes each time a result from outside replaces the draft: a save based on an older one is refused. */
     appliedId: uuid('applied_id'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

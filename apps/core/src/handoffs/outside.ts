@@ -202,7 +202,7 @@ export async function decideProposal(deps: HandoffDeps, me: Me, taskId: string, 
     const mine = and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, me.id))
     if (input.action === 'restore') {
       if (!draft?.previous) throw invalidState('draft_changed')
-      await saveTaskDraft(ctx.tx, me, taskId, draft.previous, { replace: true })
+      await saveTaskDraft(ctx.tx, me, taskId, { data: draft.previous.data, text: draft.previous.text, checks: draft.previous.checks }, { replace: 'restore' })
       return { applied: true, needsReason: false }
     }
     const proposal = draft?.proposal
@@ -234,7 +234,7 @@ export async function applyOutsideResult(
     .select({ checks: taskDrafts.checks })
     .from(taskDrafts)
     .where(and(eq(taskDrafts.taskId, p.task.id), eq(taskDrafts.personId, o.me.id)))
-  const saved = await saveTaskDraft(ctx.tx, o.me, p.task.id, { data: check.data, text: check.text, checks: prev?.checks ?? [] }, { replace: true })
+  const saved = await saveTaskDraft(ctx.tx, o.me, p.task.id, { data: check.data, text: check.text, checks: prev?.checks ?? [] }, { replace: 'result' })
   const now = new Date()
   await ctx.tx.insert(taskHandoffs).values({
     taskId: p.task.id,
@@ -260,7 +260,8 @@ export async function applyOutsideResult(
       kind: expected.kind,
       warnings: check.warnings.map((w) => w.key),
       notes: check.notes.map((n) => n.key),
-      files: check.files,
+      // Names stay out of the project's timeline until the person submits.
+      fileCount: check.files.length,
       ...(o.linkId ? { linkId: o.linkId } : {}),
     },
   })

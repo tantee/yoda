@@ -525,7 +525,8 @@
     "changedMeanwhile": "Someone changed this at the same time. Reload and try again.",
     "extractionBusy": "Busy reading other files: try again in a few seconds.",
     "rateLimited": "Too many in a short time. Try again in a minute.",
-    "draftChanged": "New files reached your draft. Check them below, then send again."
+    "draftChanged": "New files reached your draft. Check them below, then send again.",
+    "draftFileGone": "A file in your draft was removed, maybe in another tab. Check the files below, then send again."
   },
   "todo": {
     "myTasks": "My tasks",
@@ -11979,6 +11980,12 @@
     "proposalHint": "Nothing in your draft has changed. Read it, then use it or dismiss it. Using it replaces your draft; your earlier draft is kept so you can bring it back.",
     "proposalUse": "Use this result",
     "proposalDismiss": "Dismiss",
+    "waiting": {
+      "title": "Your draft of this task still holds work you have not sent. Going on deletes it. Nothing has been handed in yet.",
+      "proposal": "A result an AI posted, waiting for you to use or dismiss",
+      "open": "Open the task to send it",
+      "drop": "Delete it and go on"
+    },
     "restoreHint": "A result from outside replaced your draft.",
     "restore": "Bring back the earlier draft",
     "saveFirst": "What you typed could not be saved, so nothing was replaced. Try again.",

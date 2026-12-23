@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, useI18n, watch } from '#imports'
-import { changeMap, kindOfId, type ChatStep, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceView, type WorkspaceScreensPart, type WorkspaceTeamPart, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
+import { changeMap, kindOfId, type ChatStep, type WaitingDraft, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceView, type WorkspaceScreensPart, type WorkspaceTeamPart, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { mentionable, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
@@ -24,7 +24,7 @@ const props = defineProps<{
   restored?: { text: string; nonce: number } | null
   saving: boolean
   editError: string
-  doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string }
+  doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string; waiting?: WaitingDraft | null }
   /** The mock screens: a round's page for the sandboxed frame, and the sketch / pin / polish state. */
   loadDoc: (roundId: string, state: string | null) => Promise<WorkspaceMockDoc>
   /** The requester's view of the open questions before sending (1.94.0). */
@@ -53,7 +53,7 @@ const emit = defineEmits<{
   ask: [body: { questionIds: string[]; baseN: number; note?: string }]
   document: []
   closeDocument: []
-  handoff: []
+  handoff: [dropDraft?: string[]]
   download: [markdown: string]
   sketch: [screen: string, request: string]
   /** A mock page edited by hand (1.96.0); `done` gets '' when it was kept, else the error to show. */
@@ -349,8 +349,9 @@ const tabs = computed(() => [
       :agreed="!!view.agreedN && doc.value?.n === view.agreedN"
       :busy="doc.busy"
       :error="doc.error"
+      :waiting="doc.waiting"
       @update:model-value="(v: boolean) => !v && emit('closeDocument')"
-      @handoff="emit('handoff')"
+      @handoff="(d?: string[]) => emit('handoff', d)"
       @download="emit('download', $event)"
     />
   </div>

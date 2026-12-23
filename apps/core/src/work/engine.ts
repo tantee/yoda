@@ -83,7 +83,7 @@ import { createTaskAttempt } from './tasks.js'
 import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
-import { draftChanged, dropTaskDrafts, myDraftData, unseenDraftFiles } from './drafts.js'
+import { draftChanged, dropTaskDrafts, myDraftData, requireDraftDropped, unseenDraftFiles, waitingDraft } from './drafts.js'
 import { recordKudos } from '../motivation/kudos.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
@@ -1245,10 +1245,11 @@ export async function submitTask(
   /** Task views phase D (D9): ทำได้ดี / ขอบคุณทีม given with an approval (ignored otherwise). */
   kudos?: KudosInput,
   /**
-   * 1.117.11: a person submitting from the task page: 409 `draft_changed` when their draft holds a file they did not
-   * send, so nothing goes in unseen. Other callers bring their own result; the draft's files are dropped with it.
+   * What happens to the files in the person's own draft, which go when the task is submitted. `page`: the task page sends
+   * every file it shows, so one it left out is 409 `draft_changed`. Any other caller brings its own result, so a file
+   * or an AI's waiting result there is 409 `draft_changed` too, unless `drop` (the ids the person agreed to lose) has it.
    */
-  fromPage = false,
+  draft: 'page' | { drop: readonly string[] } = { drop: [] },
 ): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
@@ -1270,7 +1271,8 @@ export async function submitTask(
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
   const { confidence: _confidence, missing: _missing, ...submitted } = result
   result = { ...submitted, attachmentIds: [...new Set(result.attachmentIds)] }
-  if (fromPage && (await unseenDraftFiles(tx, taskId, me.id, result.attachmentIds)).length) throw draftChanged()
+  if (draft !== 'page') await requireDraftDropped(tx, taskId, me.id, draft.drop)
+  else if ((await unseenDraftFiles(tx, taskId, me.id, result.attachmentIds)).length) throw draftChanged()
   // A requester may only attach files they uploaded themselves, never other project files.
   const fromDraft = await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
@@ -1487,6 +1489,8 @@ export async function acceptRunnerResultAsSystem(
   if (task.assigneeId !== expect.assigneeId || task.state !== expect.state || task.updatedAt.toISOString() !== expect.updatedAt) return false
   // The same rule as a person's submit (security review M3): a code change is not done while a repository waits.
   if ((await reposBlockingCode(tx, item, task)).length) return false
+  // The assignee has files or an AI's result waiting in their draft: theirs to decide, never dropped by the system.
+  if (task.assigneeId && (await waitingDraft(tx, taskId, task.assigneeId))) return false
   const ids = [...new Set(result.attachmentIds)]
   if (ids.length) {
     const rows = await tx
