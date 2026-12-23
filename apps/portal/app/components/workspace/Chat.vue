@@ -8,6 +8,8 @@ import { initials, mentionsIn, teamColour } from '~/utils/workspaceTeam'
  * The workspace chat (§8.1): the BA says what they learnt; the AI looks things up first, changes the requirement as a
  * new version and says what it did. Its steps show live while it works; each reply links the version it made. Closed
  * (with why) for a "no AI" project, a sensitive item, a reader, or when today's turns are used.
+ * 1.117.4: while the AI works, the composer stays open and the next prompts wait in a queue, sent in order when each
+ * turn ends; a closed chat or a used-up day keeps them with a notice instead of losing them.
  */
 const props = defineProps<{
   messages: WorkspaceMessage[]
@@ -34,9 +36,43 @@ const lastStep = computed(() => props.working.at(-1)?.label ?? null)
 const k = (key: string) => (props.design && ['title', 'empty', 'placeholder', 'suggest1', 'suggest2', 'suggest3'].includes(key) ? `workspace.design.chat.${key}` : `workspace.chat.${key}`)
 const suggestions = computed(() => [t(k('suggest1')), t(k('suggest2')), t(k('suggest3'))])
 
+type QueuedPrompt = { id: number; text: string; mentions: string[]; picked: { personId: string; name: string }[] }
+const queue = ref<QueuedPrompt[]>([])
+let nextQueuedId = 1
+const editingId = ref<number | null>(null)
+const editText = ref('')
+/** The prompt handed to the parent, kept until the turn really starts (busy true) and ends. */
+const sending = ref<QueuedPrompt | null>(null)
+let turnStarted = false
+let turnFailed = false
+/** A send failed, so the queue waits for a person instead of retrying the same prompt forever. */
+const paused = ref(false)
+
+const canSendNow = computed(() => !closedKey.value && props.ai.turnsLeft > 0)
+const holdKey = computed(() => {
+  if (!queue.value.length) return null
+  if (closedKey.value === 'workspace.chat.closed.limit' || (!closedKey.value && props.ai.turnsLeft <= 0)) return 'workspace.chat.queued.limit'
+  if (closedKey.value) return 'workspace.chat.queued.closed'
+  if (props.ai.turnsLeft <= 0) return 'workspace.chat.queued.limit'
+  if (props.busy || sending.value) return 'workspace.chat.queued.waiting'
+  return null
+})
+
+function enqueue(v: string) {
+  const pickedNow = picked.value.map((p) => ({ ...p }))
+  queue.value = [...queue.value, { id: nextQueuedId++, text: v, mentions: mentionsIn(v, pickedNow), picked: pickedNow }]
+}
+
 function send(s = text.value) {
   const v = s.trim()
-  if (!v || props.busy || closedKey.value) return
+  if (!v || closedKey.value) return
+  if (props.busy) {
+    enqueue(v)
+    text.value = ''
+    picked.value = []
+    return
+  }
+  paused.value = false
   // Only the people picked from the @ list whose "@Name" is still in the text are mentioned (D11).
   emit('send', v, mentionsIn(v, picked.value))
   text.value = ''
@@ -48,6 +84,97 @@ function mention(p: { personId: string; name: string }) {
   text.value = `${text.value}${sep}@${p.name} `
   if (!picked.value.some((x) => x.personId === p.personId)) picked.value = [...picked.value, p]
 }
+function startEdit(q: QueuedPrompt) {
+  editingId.value = q.id
+  editText.value = q.text
+}
+function cancelEdit() {
+  editingId.value = null
+  editText.value = ''
+  flush()
+}
+function saveEdit(q: QueuedPrompt) {
+  const v = editText.value.trim()
+  if (!v) return
+  const at = queue.value.findIndex((x) => x.id === q.id)
+  if (at >= 0) {
+    const next: QueuedPrompt = { ...q, text: v, mentions: mentionsIn(v, q.picked) }
+    queue.value = [...queue.value.slice(0, at), next, ...queue.value.slice(at + 1)]
+  }
+  editingId.value = null
+  editText.value = ''
+  paused.value = false
+  flush()
+}
+function removeQueued(id: number) {
+  queue.value = queue.value.filter((x) => x.id !== id)
+  if (editingId.value === id) {
+    editingId.value = null
+    editText.value = ''
+  }
+  paused.value = false
+  flush()
+}
+
+function restoreSending() {
+  const item = sending.value
+  if (!item) return
+  sending.value = null
+  turnStarted = false
+  turnFailed = false
+  paused.value = true
+  if (!queue.value.some((x) => x.id === item.id)) queue.value = [item, ...queue.value]
+}
+function flush() {
+  if (props.busy || !canSendNow.value || paused.value || sending.value || editingId.value !== null) return
+  const next = queue.value[0]
+  if (!next) return
+  queue.value = queue.value.slice(1)
+  sending.value = next
+  turnStarted = false
+  turnFailed = false
+  emit('send', next.text, next.mentions)
+}
+watch(
+  () => props.error,
+  (err) => {
+    if (err) {
+      if (sending.value) {
+        turnFailed = true
+        if (!props.busy) restoreSending()
+      }
+    } else {
+      paused.value = false
+    }
+  },
+)
+watch(
+  () => [props.busy, closedKey.value, props.ai.turnsLeft, queue.value.length, sending.value?.id, editingId.value] as const,
+  ([busy]) => {
+    if (busy) {
+      if (sending.value) turnStarted = true
+      return
+    }
+    if (sending.value) {
+      if (turnStarted) {
+        if (turnFailed || props.error) {
+          restoreSending()
+          return
+        }
+        sending.value = null
+        turnStarted = false
+        turnFailed = false
+      } else if (turnFailed || props.error) {
+        restoreSending()
+        return
+      } else {
+        // The parent has not set busy yet: wait for the turn to start rather than send another prompt.
+        return
+      }
+    }
+    flush()
+  },
+)
 function toggle(id: string) {
   const next = new Set(opened.value)
   if (next.has(id)) next.delete(id)
@@ -109,7 +236,35 @@ watch(
     <footer class="ws-chat__foot">
       <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="ws-chat-error">{{ error }}</v-alert>
       <v-alert v-if="closedKey" type="info" variant="tonal" density="compact" data-testid="ws-chat-closed">{{ t(closedKey) }}</v-alert>
-      <template v-else>
+      <div v-if="queue.length" class="ws-chat__queue" data-testid="ws-queue">
+        <div class="ws-chat__queue-head text-caption">
+          <span class="ws-chat__queue-title">{{ t('workspace.chat.queued.title', { n: queue.length }) }}</span>
+          <span v-if="holdKey" class="ws-chat__queue-hold" data-testid="ws-queue-hold">{{ t(holdKey) }}</span>
+        </div>
+        <div v-for="q in queue" :key="q.id" class="ws-chat__queued" data-testid="ws-queued">
+          <template v-if="editingId === q.id">
+            <v-text-field
+              v-model="editText"
+              hide-details
+              maxlength="4000"
+              :aria-label="t('workspace.chat.queued.edit')"
+              class="ws-chat__queued-edit"
+              data-testid="ws-queued-edit-input"
+              @keydown.enter.exact.prevent="saveEdit(q)"
+              @keydown.esc.prevent="cancelEdit"
+            />
+            <v-btn icon="mdi-check" size="x-small" variant="text" color="primary" :disabled="!editText.trim()" :aria-label="t('workspace.chat.queued.save')" :title="t('workspace.chat.queued.save')" data-testid="ws-queued-save" @click="saveEdit(q)" />
+            <v-btn icon="mdi-close" size="x-small" variant="text" :aria-label="t('workspace.chat.queued.cancel')" :title="t('workspace.chat.queued.cancel')" data-testid="ws-queued-cancel" @click="cancelEdit" />
+          </template>
+          <template v-else>
+            <v-chip size="x-small" color="secondary" variant="tonal" data-testid="ws-queued-label">{{ t('workspace.chat.queued.label') }}</v-chip>
+            <span class="ws-chat__queued-text text-body-2">{{ q.text }}</span>
+            <v-btn icon="mdi-pencil-outline" size="x-small" variant="text" :aria-label="t('workspace.chat.queued.edit')" :title="t('workspace.chat.queued.edit')" data-testid="ws-queued-edit" @click="startEdit(q)" />
+            <v-btn icon="mdi-close" size="x-small" variant="text" :aria-label="t('workspace.chat.queued.remove')" :title="t('workspace.chat.queued.remove')" data-testid="ws-queued-remove" @click="removeQueued(q.id)" />
+          </template>
+        </div>
+      </div>
+      <template v-if="!closedKey">
         <div v-if="!messages.length" class="ws-chat__suggest">
           <v-chip v-for="s in suggestions" :key="s" size="small" variant="outlined" :disabled="busy" @click="send(s)">{{ s }}</v-chip>
         </div>
@@ -123,13 +278,12 @@ watch(
             max-rows="6"
             hide-details
             maxlength="4000"
-            :disabled="busy"
             data-testid="ws-input"
             @keydown.enter.exact.prevent="send()"
           />
           <v-menu v-if="people?.length" location="top">
             <template #activator="{ props: mp }">
-              <v-btn v-bind="mp" icon="mdi-at" variant="text" size="small" :disabled="busy" :aria-label="t('workspace.team.mentionHint')" :title="t('workspace.team.mentionHint')" data-testid="ws-mention" />
+              <v-btn v-bind="mp" icon="mdi-at" variant="text" size="small" :aria-label="t('workspace.team.mentionHint')" :title="t('workspace.team.mentionHint')" data-testid="ws-mention" />
             </template>
             <v-list density="compact" data-testid="ws-mention-list">
               <v-list-subheader>{{ t('workspace.team.mention') }}</v-list-subheader>
@@ -138,7 +292,7 @@ watch(
               </v-list-item>
             </v-list>
           </v-menu>
-          <v-btn type="submit" icon="mdi-send" color="primary" variant="flat" size="small" :loading="busy" :disabled="!text.trim()" :aria-label="t('workspace.chat.send')" data-testid="ws-send" />
+          <v-btn type="submit" icon="mdi-send" color="primary" variant="flat" size="small" :disabled="!text.trim()" :aria-label="t('workspace.chat.send')" data-testid="ws-send" />
         </form>
         <p class="ws-chat__note text-caption text-medium-emphasis">
           <span>{{ t('workspace.chat.lookupFirst') }}</span>
@@ -182,5 +336,11 @@ watch(
 .ws-chat__suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .ws-chat__form { display: flex; align-items: flex-end; gap: 8px; }
 .ws-chat__note { display: flex; justify-content: space-between; gap: 8px; margin: 6px 0 0; }
+.ws-chat__queue { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }
+.ws-chat__queue-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; color: rgb(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.ws-chat__queue-hold { color: rgb(var(--v-theme-primary)); }
+.ws-chat__queued { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 6px; border: 1px solid rgb(var(--v-theme-on-surface), 0.12); border-radius: 8px; background: rgb(var(--v-theme-surface-light)); }
+.ws-chat__queued-text { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.ws-chat__queued-edit { flex: 1; min-width: 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
