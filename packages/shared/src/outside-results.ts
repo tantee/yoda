@@ -65,7 +65,29 @@ export type OutsideResultOutcome = ResultCheck & {
   applied: boolean
   /** Warnings were found and no reason was given. */
   needsReason: boolean
+  /** 1.117.11, a hand-back link only: kept beside the draft; the person decides whether to use it. */
+  proposed?: boolean
 }
+
+/** 1.117.11: POST /outside/handback. No reason: accepting a result despite its warnings is the person's choice (D17). */
+export const OutsideLinkResultInput = OutsideResultInput.pick({ bundle: true })
+export type OutsideLinkResultInput = z.infer<typeof OutsideLinkResultInput>
+
+/** 1.117.11: a result posted through a hand-back link, waiting for the task's person. */
+export type OutsideProposal = Pick<ResultCheck, 'data' | 'text' | 'files' | 'warnings' | 'notes'> & { id: string; postedAt: string }
+/** As stored on the draft, with the link it came through. */
+export type StoredProposal = OutsideProposal & { linkId: string }
+
+/**
+ * 1.117.11: POST /tasks/:id/outside/proposal. `use` puts the waiting result `id` in the draft (with a reason when it has
+ * warnings), `dismiss` drops it, `restore` brings back what the draft held before a result replaced it.
+ */
+export const OutsideProposalAction = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('use'), id: z.string().uuid(), reason: z.string().trim().max(1000).optional() }),
+  z.object({ action: z.literal('dismiss'), id: z.string().uuid() }),
+  z.object({ action: z.literal('restore') }),
+])
+export type OutsideProposalAction = z.infer<typeof OutsideProposalAction>
 
 const issue = (key: string, th: string, en: string, path?: string): ResultIssue => ({ key, th, en, ...(path ? { path } : {}) })
 

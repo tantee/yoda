@@ -129,6 +129,7 @@ import {
   type RunUsage,
   type GiveBackCategory,
   type TaskResult,
+  type StoredProposal,
   type TaskViewData,
   type TaskBriefing,
   type BriefingSource,
@@ -1089,6 +1090,14 @@ export const taskDrafts = pgTable(
     data: jsonb('data').$type<TaskViewData>(),
     text: text('text').notNull().default(''),
     checks: jsonb('checks').$type<number[]>().notNull().default([]),
+    /** 1.117.11: result files uploaded for the draft (outside panel or a hand-back link); linked on submit. */
+    attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** 1.117.11: a result an AI posted through a hand-back link, waiting for the person to use or dismiss it. */
+    proposal: jsonb('proposal').$type<StoredProposal>(),
+    /** What the draft held before a result from outside replaced it, so nothing typed is lost. */
+    previous: jsonb('previous').$type<{ data: TaskViewData | null; text: string; checks: number[] }>(),
+    /** Changes each time a result from outside replaces the draft: a save based on an older one is refused. */
+    appliedId: uuid('applied_id'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.taskId, t.personId] })],
@@ -1605,7 +1614,10 @@ export const attachments = pgTable(
     purgedAt: timestamp('purged_at', { withTimezone: true }),
     /** A defect screenshot or video (1.38): its place in the report's gallery, caption and page. */
     capture: jsonb('capture').$type<DefectCaptureInfo>(),
-    /** A file an agent task handed back (§9): a draft until its result is kept; listed on the task's card. */
+    /**
+     * `draft`: a file an agent task handed back (§9) until its result is kept, listed on the task's card; or
+     * (1.117.11, no agent task) a file in a person's unsent task draft: only its uploader sees it until they submit.
+     */
     agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'cascade' }),
     draft: boolean('draft').notNull().default(false),
     format: text('format'),
@@ -2838,13 +2850,67 @@ export const taskHandoffs = pgTable(
   },
   (t) => [
     check('task_handoffs_kind_check', sql`${t.kind} in ('code', 'form', 'files', 'decision', 'text')`),
-    check('task_handoffs_channel_check', sql`${t.channel} in ('cli', 'brief')`),
+    check('task_handoffs_channel_check', sql`${t.channel} in ('cli', 'brief', 'link')`),
     check('task_handoffs_state_check', sql`${t.state} in ('issued', 'open', 'handed_back', 'released', 'revoked', 'expired')`),
     uniqueIndex('task_handoffs_one_live')
       .on(t.taskId)
       .where(sql`${t.state} in ('issued', 'open')`),
     index('task_handoffs_person_idx').on(t.personId, t.state),
     index('task_handoffs_item_idx').on(t.workItemId),
+  ],
+)
+
+/**
+ * Stored files whose row was deleted in a transaction (1.117.11: the files of a dropped task draft). The bytes are
+ * removed after the commit by `removeDroppedFiles`, which tries again until storage answers.
+ */
+export const storageRemovals = pgTable('storage_removals', {
+  storageKey: text('storage_key').primaryKey(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+/**
+ * Temporary hand-back links for non-code work outside Yoda (1.117.11, docs/design/code-agent-handoff.md §14.3): a
+ * scoped URL + bearer token (`yoda_ob_…`) an AI assistant posts a result bundle and result files back with. Only the
+ * SHA-256 of the token is stored; it can add to the assignee's draft only, never submit or read the task. At most
+ * one live (not revoked) link per task; regenerating revokes the old one.
+ */
+export const outsideLinks = pgTable(
+  'outside_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: uuid('revoked_by').references(() => people.id, { onDelete: 'set null' }),
+    revokeReason: text('revoke_reason'),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    resultPostedAt: timestamp('result_posted_at', { withTimezone: true }),
+    uploadCount: integer('upload_count').notNull().default(0),
+    uploadBytes: bigint('upload_bytes', { mode: 'number' }).notNull().default(0),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('outside_links_one_live_per_task')
+      .on(t.taskId)
+      .where(sql`${t.revokedAt} is null`),
+    index('outside_links_person_idx').on(t.personId),
   ],
 )
 

@@ -63,6 +63,19 @@ export function useUpload() {
     return send(`/api/conversations/${conversationId}/attachments`, file, { noAi: opts.noAi ? 'true' : 'false' })
   }
 
+  /** 1.117.11: a result file added to the caller's task draft (the วางผลงาน drop box). */
+  function uploadDraftFile(taskId: string, file: File, opts: { noAi?: boolean } = {}): Promise<Attachment> {
+    return send(`/api/tasks/${taskId}/draft/files`, file, { noAi: opts.noAi ? 'true' : 'false' })
+  }
+
+  /** 1.117.11: remove a draft file the caller uploaded (before submit). */
+  async function removeDraftFile(taskId: string, attachmentId: string): Promise<void> {
+    const res = await fetch(`/api/tasks/${taskId}/draft/files/${attachmentId}`, { method: 'DELETE', headers: await authHeaders() })
+    if (res.status === 403) throw new UploadError('errors.forbidden')
+    if (res.status === 404) throw new UploadError('errors.notFound')
+    if (!res.ok) throw new UploadError('errors.generic')
+  }
+
   /** Fetches with the bearer token and saves through an object URL (never a token in a URL). */
   async function download(attachmentId: string, fileName: string, conversationId?: string): Promise<void> {
     const path = conversationId
@@ -166,5 +179,5 @@ export function useUpload() {
     setTimeout(() => URL.revokeObjectURL(url), 10000)
   }
 
-  return { upload, uploadToConversation, sendEvidence, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate, downloadPath }
+  return { upload, uploadToConversation, uploadDraftFile, removeDraftFile, sendEvidence, download, downloadShared, fetchBlob, saveTemplate, downloadTemplate, downloadPath }
 }

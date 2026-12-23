@@ -1184,6 +1184,8 @@ export const EventType = z.enum([
    */
   'task.outside_marked', 'task.outside_cleared',
   'handoff.issued', 'handoff.started', 'handoff.progress', 'handoff.repos_pending', 'handoff.handed_back', 'handoff.released', 'handoff.revoked', 'handoff.expired', 'handoff.asked', 'task.outside_result',
+  /** 1.117.11: a temporary hand-back link for an AI assistant (created/revoked; never the token). */
+  'task.outside_link_created', 'task.outside_link_revoked', 'task.outside_upload', 'task.outside_proposed',
   /**
    * Request triage (1.90.0, docs/design/request-triage.md): a request was filed (payload `{ requestId, number, source }`),
    * edited (`{ requestId, fields }`), changed state (`{ requestId, from, to }`, the reason to the requester as the event

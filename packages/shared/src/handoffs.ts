@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { Attachment } from './knowledge.js'
+import type { OutsideProposal } from './outside-results.js'
 import type { TaskViewKey } from './task-views.js'
 import { SessionDigest } from './work-sessions.js'
 
@@ -273,6 +275,58 @@ export type HandBackResult = {
   pending?: string[]
 }
 
+/** 1.117.11: a temporary hand-back link (return URL + bearer token) for an AI assistant, one task and person. */
+export const OUTSIDE_LINK_TOKEN_PREFIX = 'yoda_ob_'
+/** `yoda_ob_` followed by 32 random bytes in base64url (43 characters). */
+export const OUTSIDE_LINK_TOKEN_RE = /^yoda_ob_[A-Za-z0-9_-]{43}$/
+/** The link lives 24 hours from creation; regenerate to get a new one. */
+export const OUTSIDE_LINK_TTL_HOURS = 24
+/** At most this many files a link may upload (and draft results may hold). */
+export const OUTSIDE_LINK_MAX_FILES = 20
+/** At most this many bytes a link may upload in total. */
+export const OUTSIDE_LINK_MAX_TOTAL_BYTES = 100 * 1024 * 1024
+
+export const OutsideLinkState = z.enum(['active', 'revoked', 'expired'])
+export type OutsideLinkState = z.infer<typeof OutsideLinkState>
+
+/** What the task page may show about a hand-back link: never the token or its hash. */
+export type OutsideLinkView = {
+  id: string
+  state: OutsideLinkState
+  createdAt: string
+  expiresAt: string
+  revokedAt: string | null
+  revokedReason: string | null
+  /** When a result was last posted through the link; the person still reviews and submits in Yoda. */
+  resultPostedAt: string | null
+  fileCount: number
+  maxFiles: number
+}
+
+/** POST /tasks/:id/outside/link: the token and URL are shown once (only their hash is stored). */
+export type OutsideLinkIssued = {
+  link: OutsideLinkView
+  token: string
+  /** The address without the token, which goes in `Authorization: Bearer`. */
+  url: string
+  /** The same address with the token in it, for a tool that cannot send headers (proxies may log it). */
+  tokenUrl: string
+  /** Copyable instruction for the AI assistant: what to POST, limits, expiry, and what it cannot do. */
+  instruction: string
+}
+
+/** GET /outside/handback/:token: status without task data. */
+export type OutsideLinkStatus = {
+  active: true
+  expiresAt: string
+  resultPostedAt: string | null
+  fileCount: number
+  maxFiles: number
+  maxFileBytes: number
+  maxTotalBytes: number
+  allowedTypes: string[]
+}
+
 /** The task page's outside-work panel (GET /tasks/:id/outside). */
 export type OutsideView = {
   taskId: string
@@ -281,6 +335,8 @@ export type OutsideView = {
   expected: ExpectedResult
   /** Why it cannot be done outside, if it cannot (`no_ai`, `sensitive`, `decision`, `not_active`). */
   blocked: string | null
+  /** 1.117.11: a "do not send to AI" project; its brief is for a person only and no hand-back link is offered. */
+  noAi: boolean
   canMark: boolean
   canTake: boolean
   canIssue: boolean
@@ -288,6 +344,18 @@ export type OutsideView = {
   canBrief: boolean
   /** 1.86: วางผลงาน, paste a result into the draft (the assignee of a task marked `outside`). */
   canPaste: boolean
+  /** 1.117.11: create/regenerate a temporary hand-back link (the assignee, non-code, not no-AI, not archived). */
+  canLink: boolean
+  /** 1.117.11: the latest hand-back link's status (no token). */
+  link: OutsideLinkView | null
+  /** 1.117.11: may end the active link (the assignee, a planner or an admin). */
+  canRevokeLink: boolean
+  /** 1.117.11: a result the AI posted, waiting for the caller to use or dismiss it (the assignee only). */
+  proposal: OutsideProposal | null
+  /** 1.117.11: the caller's draft from before a result replaced it can be brought back. */
+  canRestore: boolean
+  /** 1.117.11: files already added to the caller's draft for this task. */
+  draftFiles: Attachment[]
   handoff: HandoffView | null
 }
 

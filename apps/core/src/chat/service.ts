@@ -18,7 +18,7 @@ import { isUniqueViolation } from '../defects/upload.js'
 import { and, asc, desc, eq, ilike, inArray, isNull, lt, or, sql, type SQL } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import { HttpError, invalidState, notFound } from '../auth/plugin.js'
-import { attachmentsByIds } from '../attachments/service.js'
+import { attachmentsByIds, notTaskDraftFile } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
 import { attachments, channelChatPrefs, conversationReads, conversations, messages, people, projectBots, projectMembers, projects, workItems } from '../db/schema.js'
 import { avatarUrl, botName } from '../project-bots/service.js'
@@ -334,9 +334,9 @@ export async function createConversation(db: Db, me: Me, body: ConversationCreat
  * only the work item's files in `work_item` threads (the requester sees those), none in personal/intake.
  */
 function shareableScope(c: ConversationRow): SQL | undefined {
-  if (c.kind === 'project' && c.projectId) return eq(attachments.projectId, c.projectId)
+  if (c.kind === 'project' && c.projectId) return and(eq(attachments.projectId, c.projectId), notTaskDraftFile())
   if (c.kind === 'work_item' && c.projectId && c.workItemId) {
-    return and(eq(attachments.projectId, c.projectId), eq(attachments.workItemId, c.workItemId))
+    return and(eq(attachments.projectId, c.projectId), eq(attachments.workItemId, c.workItemId), notTaskDraftFile())
   }
   return undefined
 }

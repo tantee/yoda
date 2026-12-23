@@ -6,6 +6,7 @@ import {
   HANDOFF_IDLE_HOURS,
   HANDOFF_TOKEN_RE,
   inferTaskView,
+  OUTSIDE_LINK_MAX_FILES,
   redactLog,
   skippedCheckLine,
   type AgentKind,
@@ -16,6 +17,7 @@ import {
   type HandoffRedeemed,
   type HandoffView,
   type Me,
+  type OutsideLinkView,
   type OutsideMark,
   type OutsideMarkInput,
   type OutsideTasks,
@@ -25,7 +27,7 @@ import {
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, notMember } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, mergeRequests, people, projectRepos, projects, tasks, taskHandoffs, workItems, workSessions } from '../db/schema.js'
+import { agentRuns, mergeRequests, outsideLinks, people, projectRepos, projects, tasks, taskHandoffs, workItems, workSessions } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { createEntry } from '../knowledge/service.js'
 import { notify } from '../notifications/service.js'
@@ -36,9 +38,10 @@ import { openMrFromRead, readMrTarget, runnerBranchPattern, type MrDeps } from '
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { definitionOf, isPmOrLead, lockItem, memberRoles, requireOwnerApprover, submitTask, type WorkItemRow } from '../work/engine.js'
-import { dropTaskDrafts } from '../work/drafts.js'
+import { draftFilesOf, dropTaskDrafts, outsideDraftOf } from '../work/drafts.js'
 import { canSeeProject } from '../work/queries.js'
 import { itemRepoLinks, mrListText, putRepoScope } from '../work/repo-plan.js'
+import { revokePersonOutsideLinks, revokeTaskOutsideLinks } from './revoke.js'
 import { codeHash, newHandoffCode, newHandoffToken, sha256 } from './tokens.js'
 
 export type HandoffDeps = MrDeps
@@ -59,17 +62,17 @@ export function coreUrlOf(config: { portalUrl: string; runnerCoreUrl?: string })
 // ---------------------------------------------------------------------------------------------------------------
 // Reading a task's place
 
-export type Place = { task: TaskRow; item: WorkItemRow; tt: TemplateTask | null; noAi: boolean; sensitive: boolean }
+export type Place = { task: TaskRow; item: WorkItemRow; tt: TemplateTask | null; noAi: boolean; archived: boolean; sensitive: boolean }
 
 export async function placeOf(tx: Tx | Db, task: TaskRow, item: WorkItemRow): Promise<Place> {
   const def = await definitionOf(tx as Tx, item)
   const tt = def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey) ?? null
-  const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, task.projectId))
+  const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, task.projectId))
   const sensitive = (await sensitiveDefectIds(tx, [item.id, ...(item.parentId ? [item.parentId] : [])])).size > 0
-  return { task, item, tt, noAi: !!project?.noAi, sensitive }
+  return { task, item, tt, noAi: !!project?.noAi, archived: project?.status === 'archived', sensitive }
 }
 
-const isCode = (p: Place) => p.tt?.capability === 'code-change'
+export const isCode = (p: Place) => p.tt?.capability === 'code-change'
 const isDecision = (p: Place) => p.task.type === 'review' || p.task.type === 'approval'
 /** Is the task still the current work of its item? */
 export const current = (p: Place) => p.item.state === 'active' && !p.task.supersededAt && p.task.stepKey === p.item.currentStepKey && ACTIVE.has(p.task.state)
@@ -239,6 +242,9 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
     const changed = p.task.assigneeId !== assigneeId
     // The person it was taken from loses their unsent work on it (as assignTask).
     if (changed) await dropTaskDrafts(ctx.tx, [p.task.id], assigneeId)
+    if (mark.mode !== 'outside' || changed) {
+      await revokeTaskOutsideLinks(ctx, p.task.id, changed ? 'reassigned' : 'mode_changed', me.id)
+    }
     if (changed) {
       const live = await liveHandoff(ctx.tx, p.task.id)
       if (live && live.personId !== assigneeId) await endHandoff(ctx, live, 'revoked', { by: me.id, reason: 'reassigned' })
@@ -290,6 +296,7 @@ export async function clearOutside(deps: HandoffDeps, me: Me, taskId: string): P
       .set({ outsideTasks: sql`${workItems.outsideTasks} - ${p.task.templateTaskKey}::text`, updatedAt: sql`now()` })
       .where(eq(workItems.id, p.item.id))
     await revokeLive(ctx, p.task.id, 'given_back', me.id)
+    await revokeTaskOutsideLinks(ctx, p.task.id, 'given_back', me.id)
     const toAi = p.task.type === 'ai' && ACTIVE.has(p.task.state) && !p.task.supersededAt
     if (toAi) await ctx.tx.update(tasks).set({ executor: 'ai', assigneeId: null, updatedAt: sql`now()` }).where(eq(tasks.id, p.task.id))
     await recordEvent(ctx, {
@@ -343,20 +350,49 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
   const shown = latest && expiredAt(latest, now) ? { ...latest, state: 'expired' } : latest
   const mode = mark?.mode ?? (isCode(p) ? 'code_agent' : 'outside')
   const blocked = blockedFor(p, mode)
+  const canPaste = mark?.mode === 'outside' && current(p) && task.assigneeId === me.id && !isCode(p)
+  const mine = task.assigneeId === me.id ? await outsideDraftOf(db, task.id, me.id) : null
+  const [linkRow] = await db.select().from(outsideLinks).where(eq(outsideLinks.taskId, task.id)).orderBy(desc(outsideLinks.createdAt)).limit(1)
   return {
     taskId: task.id,
     templateTaskKey: task.templateTaskKey,
     mark: mark ? { ...mark, byName: await personName(db, mark.by), assigneeName: await personName(db, task.assigneeId) } : null,
     expected: await contractOf(db, p),
     blocked,
+    noAi: p.noAi,
     canMark: !blocked && (planner || task.assigneeId === me.id || mayPickUp(p, roles)),
     canTake: !!mark && !blocked && mayPickUp(p, roles),
     canIssue: !!mark && mark.mode === 'code_agent' && !blocked && task.assigneeId === me.id,
     canBrief: mark?.mode === 'outside' && current(p) && (planner || task.assigneeId === me.id),
-    canPaste: mark?.mode === 'outside' && current(p) && task.assigneeId === me.id && !isCode(p),
+    canPaste,
+    canLink: canPaste && !p.noAi && !p.archived,
+    link: linkRow ? outsideLinkViewOf(linkRow, now) : null,
+    canRevokeLink: !!linkRow && !linkRow.revokedAt && linkRow.expiresAt > now && (planner || me.isAdmin || task.assigneeId === me.id),
+    proposal: canPaste ? (mine?.proposal ?? null) : null,
+    canRestore: canPaste && !!mine?.canRestore,
+    draftFiles: task.assigneeId === me.id ? await draftFilesOf(db, task.id, me.id) : [],
     handoff: shown ? handoffView(shown as HandoffRow, await personName(db, shown.personId)) : null,
   }
 }
+
+/** The portal's read of a hand-back link: never the token or its hash. */
+export function outsideLinkViewOf(row: typeof outsideLinks.$inferSelect, now: Date): OutsideLinkView {
+  const iso = (d: Date | null) => (d ? d.toISOString() : null)
+  return {
+    id: row.id,
+    state: row.revokedAt ? 'revoked' : row.expiresAt <= now ? 'expired' : 'active',
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    revokedAt: iso(row.revokedAt),
+    revokedReason: row.revokeReason,
+    resultPostedAt: iso(row.resultPostedAt),
+    fileCount: row.uploadCount,
+    maxFiles: OUTSIDE_LINK_MAX_FILES,
+  }
+}
+
+/** 1.117.11: hand-back link revocation (also used by `assignTask` in `work/engine.ts`). */
+export { revokePersonOutsideLinks, revokeTaskOutsideLinks }
 
 // ---------------------------------------------------------------------------------------------------------------
 // The code handoff (§4)

@@ -23,6 +23,7 @@ import {
   type Slide,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { notTaskDraftFile } from '../attachments/service.js'
 import type { AppDeps } from '../app.js'
 import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { recordAiFailure } from '../ai/failures.js'
@@ -741,7 +742,7 @@ export async function deckImages(db: Db, me: Me, deck: Deck): Promise<Map<string
   const rows = await db
     .select({ id: attachments.id, projectId: attachments.projectId, storageKey: attachments.storageKey, contentType: attachments.contentType, purgedAt: attachments.purgedAt })
     .from(attachments)
-    .where(inArray(attachments.id, ids))
+    .where(and(inArray(attachments.id, ids), notTaskDraftFile()))
   const out = new Map<string, { storageKey: string; contentType: string }>()
   for (const r of rows) {
     if (r.purgedAt || !r.projectId || !IMAGE_TYPES.has(r.contentType)) continue

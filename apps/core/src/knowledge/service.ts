@@ -739,23 +739,26 @@ export async function proposeVersion(
 
 /** Upload hook: a text-bearing attachment becomes a confirmed `document` entry. */
 export async function createAttachmentEntry(deps: WorkDeps, a: AttachmentRow, text: string | null): Promise<string | null> {
-  // Conversation attachments (no project) never become knowledge entries.
+  return runWork(deps, { id: a.uploadedBy, kind: 'person' }, (ctx) => addAttachmentEntry(ctx, a, text))
+}
+
+/** The same inside the caller's transaction (1.117.11: a draft file, once its task is submitted). */
+export async function addAttachmentEntry(ctx: WorkCtx, a: AttachmentRow, text: string | null): Promise<string | null> {
+  // Conversation attachments (no project) never become knowledge entries; nor does a file still in someone's draft.
   const projectId = a.projectId
-  if (!text?.trim() || !projectId) return null
-  return runWork(deps, { id: a.uploadedBy, kind: 'person' }, (ctx) =>
-    createEntry(ctx, null, {
-      scope: a.workItemId ? 'work_item' : 'project',
-      projectId,
-      workItemId: a.workItemId ?? undefined,
-      type: 'document',
-      title: a.fileName,
-      body: text,
-      noAi: a.noAi,
-      status: 'confirmed',
-      sourceKind: 'upload',
-      attachmentId: a.id,
-    }),
-  )
+  if (!text?.trim() || !projectId || a.draft) return null
+  return createEntry(ctx, null, {
+    scope: a.workItemId ? 'work_item' : 'project',
+    projectId,
+    workItemId: a.workItemId ?? undefined,
+    type: 'document',
+    title: a.fileName,
+    body: text,
+    noAi: a.noAi,
+    status: 'confirmed',
+    sourceKind: 'upload',
+    attachmentId: a.id,
+  })
 }
 
 /**

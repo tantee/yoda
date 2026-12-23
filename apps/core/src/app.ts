@@ -185,8 +185,9 @@ export const LOGGER_OPTIONS = {
   },
 } satisfies Exclude<FastifyServerOptions['logger'], boolean | undefined>
 
-/** `/cal/<token>.ics` (and `/api/cal/…`) with the token replaced, for logs. */
-export const maskFeedToken = (url: string) => url.replace(/\/cal\/[^/?#]+/, '/cal/[redacted]')
+/** `/cal/<token>.ics` (and `/api/cal/…`), and the public hand-back link `/outside/handback/<token>`, with the token masked in logs. */
+export const maskFeedToken = (url: string) =>
+  url.replace(/\/cal\/[^/?#]+/g, '/cal/[redacted]').replace(/\/outside\/handback\/[^/?#]+/g, '/outside/handback/[redacted]')
 
 /**
  * The client address and scheme come from X-Forwarded-For / -Proto only when the direct peer is internal (the

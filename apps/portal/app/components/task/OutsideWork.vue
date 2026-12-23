@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import type { AgentKind, HandoffIssued, OutsideView, TaskViewData } from '@yoda/shared'
+import type { AgentKind, Attachment, HandoffIssued, OutsideLinkView, OutsideView, TaskViewData } from '@yoda/shared'
 
 /**
  * Work outside Yoda (docs/design/code-agent-handoff.md §6, §14): mark a step as done outside, show what it must
  * deliver, and for a code step open it in the developer's own code agent with a one-time code. The code is shown
  * once; the token it becomes never reaches the portal.
  */
-const props = defineProps<{ taskId: string; seed?: TaskViewData | null }>()
-const emit = defineEmits<{ changed: []; pasted: [] }>()
+const props = defineProps<{ taskId: string; seed?: TaskViewData | null; /** Saves what is being typed; false when it could not. */ flush?: () => Promise<boolean> }>()
+const emit = defineEmits<{ changed: []; pasted: []; files: [Attachment[]] }>()
 const { t, te, locale } = useI18n()
 const api = useApi()
 
@@ -31,8 +31,10 @@ function fail(e: unknown) {
 }
 
 async function load() {
+  stopPoll()
   try {
     view.value = await api<OutsideView>(`/tasks/${props.taskId}/outside`)
+    syncPoll()
   } catch (e) {
     fail(e)
   }
@@ -96,7 +98,49 @@ async function onPasted() {
   emit('pasted')
 }
 
+/**
+ * While a hand-back link is active, check the task every 15 s so files appear in the person's draft and a result shows
+ * in the panel, where they choose whether to use it (their own typing is never replaced by itself). It goes on after a result: the AI may still add files or post again, and the
+ * person must see everything their submit will send. Nothing here submits the task (D16).
+ */
+let poll: ReturnType<typeof setInterval> | null = null
+function stopPoll() {
+  if (poll) clearInterval(poll)
+  poll = null
+}
+function syncPoll() {
+  stopPoll()
+  const l = view.value?.link
+  if (!l || l.state !== 'active' || !view.value?.canLink) return
+  poll = setInterval(() => void pollLink(), 15000)
+}
+let filesTouched = 0
+async function pollLink() {
+  const touched = filesTouched
+  try {
+    const next = await api<OutsideView>(`/tasks/${props.taskId}/outside`)
+    // A file added or removed here meanwhile: this answer is older than the list on screen.
+    if (next.taskId !== props.taskId || touched !== filesTouched) return
+    view.value = next
+    emit('files', next.draftFiles)
+    syncPoll()
+  } catch {
+    // Keep the current view; the next tick tries again.
+  }
+}
+function onLinkChanged(link: OutsideLinkView | null) {
+  if (view.value) view.value.link = link
+  syncPoll()
+}
+function onFiles(files: Attachment[]) {
+  filesTouched++
+  if (view.value) view.value.draftFiles = files
+  emit('files', files)
+}
+
+defineExpose({ refresh: pollLink })
 onMounted(load)
+onBeforeUnmount(stopPoll)
 watch(() => props.taskId, load)
 </script>
 
@@ -142,8 +186,27 @@ watch(() => props.taskId, load)
         </ul>
       </div>
 
-      <!-- Any other task (§14): the brief, and วางผลงาน. -->
-      <TaskOutsideResult v-if="view.canBrief || view.canPaste" :task-id="taskId" :can-brief="view.canBrief" :can-paste="view.canPaste" :seed="seed" @pasted="onPasted" />
+      <!-- Any other task (§14): the brief, วางผลงาน, draft files and a temporary hand-back link. -->
+      <TaskOutsideResult
+        v-if="view.canBrief || view.canPaste || view.canRevokeLink"
+        :task-id="taskId"
+        :can-brief="view.canBrief"
+        :can-paste="view.canPaste"
+        :seed="seed"
+        :expected="view.expected"
+        :draft-files="view.draftFiles ?? []"
+        :link="view.link ?? null"
+        :can-link="!!view.canLink"
+        :no-ai="!!view.noAi"
+        :can-revoke-link="!!view.canRevokeLink"
+        :proposal="view.proposal ?? null"
+        :can-restore="!!view.canRestore"
+        :flush="flush"
+        @refresh="load"
+        @pasted="onPasted"
+        @files="onFiles"
+        @link-changed="onLinkChanged"
+      />
 
       <!-- Open in the code agent: one-time code and command. -->
       <div v-if="view.canIssue" class="mb-3">

@@ -27,6 +27,7 @@ import {
   viewMisfit,
   type ViewLang,
 } from '@yoda/shared'
+import { revokeTaskOutsideLinks } from '../handoffs/revoke.js'
 import { reviewGateHolds } from '../coordinator/gate.js'
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm'
 import {
@@ -65,7 +66,8 @@ import {
 import { recordConvertedRequest } from '../requests/service.js'
 import { usableLabelIds } from '../requests/labels.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
-import { confirmEntry, createEntry } from '../knowledge/service.js'
+import { notTaskDraftFile, taskDraftFile } from '../attachments/service.js'
+import { addAttachmentEntry, confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
 import { lockProject, requireActiveProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
@@ -81,7 +83,7 @@ import { createTaskAttempt } from './tasks.js'
 import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
-import { dropTaskDrafts, myDraftData } from './drafts.js'
+import { draftChanged, dropTaskDrafts, myDraftData, unseenDraftFiles } from './drafts.js'
 import { recordKudos } from '../motivation/kudos.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
@@ -1242,6 +1244,11 @@ export async function submitTask(
   lang: ViewLang = 'th',
   /** Task views phase D (D9): ทำได้ดี / ขอบคุณทีม given with an approval (ignored otherwise). */
   kudos?: KudosInput,
+  /**
+   * 1.117.11: a person submitting from the task page: 409 `draft_changed` when their draft holds a file they did not
+   * send, so nothing goes in unseen. Other callers bring their own result; the draft's files are dropped with it.
+   */
+  fromPage = false,
 ): Promise<void> {
   const { tx } = ctx
   const { item, task } = await lockTask(tx, taskId)
@@ -1263,8 +1270,9 @@ export async function submitTask(
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
   const { confidence: _confidence, missing: _missing, ...submitted } = result
   result = { ...submitted, attachmentIds: [...new Set(result.attachmentIds)] }
+  if (fromPage && (await unseenDraftFiles(tx, taskId, me.id, result.attachmentIds)).length) throw draftChanged()
   // A requester may only attach files they uploaded themselves, never other project files.
-  await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
+  const fromDraft = await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
   if (via && decides) throw invalidState('approval_not_applicable')
   // 1.67.0: a code change across repositories is done only when every repository it needs has its merge request, or a
@@ -1276,6 +1284,8 @@ export async function submitTask(
   if (!decides || result.decision === 'approve') {
     const heads = await reviewedHeads(tx, item, task)
     await acceptTask(ctx, item, task, result, via ? { reason: 'runner_result', payload: { ...heads, ...via } } : { payload: heads })
+    // 1.117.11: only now, with the submit, do files from the draft become project knowledge.
+    for (const f of fromDraft) await addAttachmentEntry(ctx, f, f.extractedText)
     // ทำได้ดี / ขอบคุณทีม go with a person's approval only (never a runner's), stored apart from the result.
     if (kudos && decides && !via) {
       const def = await taskDefinition(tx, task, item)
@@ -1504,10 +1514,11 @@ export async function acceptRunnerResultAsSystem(
  * uploaded), and project-less files the submitter uploaded in their own personal/intake conversation (a
  * requester's samples), which join the task's project. Anything else → 404 (never confirms other projects' or
  * people's ids). A file already linked to another task, or on another work item → 409 `invalid_state`,
- * so a submit never moves files off other tasks. Project-level files join the task's work item.
+ * so a submit never moves files off other tasks. Project-level files join the task's work item. A file of the
+ * submitter's own unsent draft of this task stops being a draft (another person's is 404); those rows are returned.
  */
-async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asRequester: boolean): Promise<void> {
-  if (!ids.length) return
+async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asRequester: boolean): Promise<(typeof attachments.$inferSelect)[]> {
+  if (!ids.length) return []
   const ownChatFile = and(
     isNull(attachments.projectId),
     eq(attachments.uploadedBy, me.id),
@@ -1522,6 +1533,7 @@ async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asR
     .where(
       and(
         inArray(attachments.id, ids),
+        or(notTaskDraftFile(), and(eq(attachments.uploadedBy, me.id), eq(attachments.taskId, task.id))),
         or(
           and(eq(attachments.projectId, task.projectId), asRequester ? eq(attachments.uploadedBy, me.id) : undefined),
           ownChatFile,
@@ -1538,6 +1550,7 @@ async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asR
     .update(attachments)
     .set({ projectId: task.projectId, taskId: task.id, workItemId: task.workItemId })
     .where(inArray(attachments.id, ids))
+  return tx.update(attachments).set({ draft: false }).where(and(inArray(attachments.id, ids), taskDraftFile())).returning()
 }
 
 /**
@@ -1636,6 +1649,8 @@ export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId:
     .where(eq(tasks.id, taskId))
   // The person it was taken from loses their unsent work on it.
   await dropTaskDrafts(tx, [taskId], personId)
+  // 1.117.11: a hand-back link of the previous assignee stops at once.
+  if (task.assigneeId !== personId) await revokeTaskOutsideLinks(ctx, taskId, 'reassigned', me.id)
   await recordEvent(ctx, {
     type: 'task.assigned',
     projectId: task.projectId,

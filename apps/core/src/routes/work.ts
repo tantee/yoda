@@ -6,7 +6,7 @@ import {
   TaskAssign,
   TaskDiscussionCreate,
   TaskSubmit,
-  TaskDraftInput,
+  TaskDraftSave,
   TaskAskInput,
   TaskAskResponse,
   TaskBriefingResponse,
@@ -27,20 +27,24 @@ import {
 import type { FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
+import { getAttachment } from '../attachments/service.js'
+import { readUpload } from '../attachments/upload.js'
 import { workItems } from '../db/schema.js'
 import { projectsOfUnit, todoOfProjects } from '../projects/owner-unit.js'
 import { requireActiveProject } from '../projects/access.js'
-import { HttpError, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
+import { HttpError, invalidState, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { requireDirectStart } from '../requests/service.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
 import { runWork, type WorkCtx } from '../work/context.js'
 import { addTaskTeammate, changeTaskTeammate, getTaskTeam, markTeamSeen, removeTaskTeammate, taskTeamCandidates, teammateGone } from '../work/teammates.js'
-import { RateLimiter } from '../settings/rate-limit.js'
+import { RateLimiter, UPLOAD_LIMITS } from '../settings/rate-limit.js'
 import { setTaskTextOnly } from '../runners/text-only.js'
 import { sendReviewComments, sendState } from '../work/followups.js'
 import { reviewCommentsOf } from '../work/review-comments.js'
-import { getTaskDraft, saveTaskDraft } from '../work/drafts.js'
+import { getTaskDraft, removeDroppedFiles, removeTaskDraftFile, saveTaskDraft } from '../work/drafts.js'
+import { checkDropBox, storeDropBoxFile } from '../handoffs/draft-files.js'
+import { lockPlace } from '../handoffs/service.js'
 import { askTask, taskBriefing } from '../work/briefing.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
@@ -76,9 +80,12 @@ const PersonParams = z.object({ id: z.string().uuid(), personId: z.string().uuid
 // candidates and "seen" (30 a minute).
 const teamLimit = new RateLimiter([{ max: 20, windowMs: 3_600_000 }])
 const teamReadLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
+const draftFileParams = z.object({ id: z.string().uuid(), attachmentId: z.string().uuid() })
 
 export function workRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
+  // Per person, across draft file uploads: every file may be parsed.
+  const draftUploadLimit = new RateLimiter(UPLOAD_LIMITS)
 
   app.get('/workflow-templates', async (request) => {
     requireStaff(request)
@@ -311,7 +318,7 @@ export function workRoutes(app: FastifyInstance): void {
 
   const none = () => undefined
   taskAction('start', 'requesterTask', none, (ctx, me, id) => startTask(ctx, me, id))
-  taskAction('submit', 'requesterTask', (b) => TaskSubmit.parse(b ?? {}), (ctx, me, id, { lang, kudos, ...result }) => submitTask(ctx, me, id, result, undefined, lang, kudos))
+  taskAction('submit', 'requesterTask', (b) => TaskSubmit.parse(b ?? {}), (ctx, me, id, { lang, kudos, ...result }) => submitTask(ctx, me, id, result, undefined, lang, kudos, true))
 
   /** Task views D12: the caller's unsent work on a task (`{ draft }`, null when none). Requester tasks included. */
   app.get('/tasks/:id/draft', async (request) => {
@@ -324,9 +331,43 @@ export function workRoutes(app: FastifyInstance): void {
   app.put('/tasks/:id/draft', async (request) => {
     requireSignedIn(request)
     const { id } = IdParams.parse(request.params)
-    const input = TaskDraftInput.parse(request.body ?? {})
+    const { basis, ...input } = TaskDraftSave.parse(request.body ?? {})
     await requireTaskVisible(db(), request.me, id, { requesterTask: true })
-    return db().transaction((tx) => saveTaskDraft(tx, request.me, id, input))
+    return db().transaction((tx) => saveTaskDraft(tx, request.me, id, input, { basis }))
+  })
+
+  /**
+   * 1.117.11: a result file into the caller's task draft (the วางผลงาน drop box): the assignee of a current, non-code
+   * task marked ทำนอก Yoda. Private to them, and never project knowledge, until they submit. Returns the Attachment.
+   */
+  app.post('/tasks/:id/draft/files', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await checkDropBox(db(), request.me, id)
+    const { file, fields } = await readUpload(request, reply, draftUploadLimit, request.me.id)
+    const keepFromAi = z.enum(['true', 'false']).optional().parse(fields.noAi || undefined) === 'true'
+    const row = await storeDropBoxFile(app.deps, request.me, id, file, keepFromAi)
+    return reply.status(201).send(await getAttachment(db(), row.id))
+  })
+
+  /**
+   * 1.117.11: remove one of the caller's own files from their draft (its row and bytes), also after the task was given
+   * back to Yoda: whatever is in the draft would otherwise go with the submit.
+   */
+  app.delete('/tasks/:id/draft/files/:attachmentId', async (request, reply) => {
+    requireStaff(request)
+    const { id, attachmentId } = draftFileParams.parse(request.params)
+    const me = request.me
+    await requireTaskVisible(db(), me, id, { requesterTask: false })
+    await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const p = await lockPlace(ctx.tx, id)
+      if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
+      if (p.archived) throw invalidState('project_archived')
+      if (!['open', 'in_progress'].includes(p.task.state) || p.task.assigneeId !== me.id) throw invalidState()
+      if (!(await removeTaskDraftFile(ctx.tx, id, me.id, attachmentId))) throw notFound()
+    })
+    await removeDroppedFiles(app.deps)
+    return reply.code(204).send()
   })
 
   /**

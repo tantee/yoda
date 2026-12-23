@@ -1,5 +1,5 @@
 import { MAX_UPLOAD_BYTES, StoredAttachmentRole, UPLOAD_ALLOWED_TYPES, type Attachment } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, type SQL } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { attachments, people } from '../db/schema.js'
 
@@ -11,6 +11,14 @@ export const ALLOWED_TYPES: ReadonlySet<string> = new Set(UPLOAD_ALLOWED_TYPES)
 
 /** Called after the attachment row is committed; wired per app in buildApp (default: knowledge entry). */
 export type AttachmentStoredHook = (attachment: AttachmentRow, extractedText: string | null) => Promise<void>
+
+/**
+ * A file in a person's unsent task draft (1.117.11: the วางผลงาน drop box, a hand-back link). Only its uploader may see
+ * it until they submit; an agent task's draft files (`agentTaskId`) follow that task's own rules.
+ */
+export const isTaskDraftFile = (a: Pick<AttachmentRow, 'draft' | 'agentTaskId'>) => a.draft && !a.agentTaskId
+export const taskDraftFile = () => and(eq(attachments.draft, true), isNull(attachments.agentTaskId))!
+export const notTaskDraftFile = () => or(eq(attachments.draft, false), isNotNull(attachments.agentTaskId))!
 
 /** Storage-key-safe file name: no path separators or control characters, bounded length; Thai is kept. */
 export function sanitizeFileName(name: string): string {
@@ -97,7 +105,7 @@ export async function listAttachments(
   return rows.map(toAttachment)
 }
 
-/** Attachments linked to each of the given tasks, oldest first. */
+/** Attachments linked to each of the given tasks, oldest first (never a file of someone's unsent draft). */
 export async function attachmentsByTask(db: Db | Tx, taskIds: string[]): Promise<Map<string, Attachment[]>> {
   const out = new Map<string, Attachment[]>()
   const ids = [...new Set(taskIds)]
@@ -106,7 +114,7 @@ export async function attachmentsByTask(db: Db | Tx, taskIds: string[]): Promise
     .select(columns)
     .from(attachments)
     .innerJoin(people, eq(people.id, attachments.uploadedBy))
-    .where(inArray(attachments.taskId, ids))
+    .where(and(inArray(attachments.taskId, ids), eq(attachments.draft, false)))
     .orderBy(asc(attachments.createdAt), asc(attachments.id))
   for (const r of rows) {
     const list = out.get(r.taskId!) ?? []

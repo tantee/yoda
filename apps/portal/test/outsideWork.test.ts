@@ -2,7 +2,7 @@
 import type { OutsideView } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -31,11 +31,18 @@ const view = (o: Partial<OutsideView> = {}): OutsideView => ({
     language: { team: 'th', work: 'en' },
   },
   blocked: null,
+  noAi: false,
   canMark: true,
   canTake: false,
   canIssue: false,
   canBrief: false,
   canPaste: false,
+  canLink: false,
+  canRevokeLink: false,
+  proposal: null,
+  canRestore: false,
+  link: null,
+  draftFiles: [],
   handoff: null,
   ...o,
 })
@@ -49,7 +56,8 @@ function mountWith(responses: Record<string, unknown>) {
   })
   vi.stubGlobal('useApi', () => api)
   vi.stubGlobal('errorKey', () => 'errors.generic')
-  for (const [k, fn] of Object.entries({ ref, computed, watch, onMounted, useI18n })) vi.stubGlobal(k, fn)
+  for (const [k, fn] of Object.entries({ ref, computed, watch, onMounted, onBeforeUnmount, useI18n })) vi.stubGlobal(k, fn)
+  vi.stubGlobal('useUpload', () => ({ uploadDraftFile: vi.fn(), removeDraftFile: vi.fn() }))
   const w = mount(OutsideWork as never, {
     props: { taskId: 't1' },
     global: { plugins: [createVuetify({ components, directives })], components: { TaskOutsideResult: OutsideResult as never } },
@@ -59,6 +67,7 @@ function mountWith(responses: Record<string, unknown>) {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
@@ -152,6 +161,50 @@ describe('OutsideWork', () => {
     expect(w.get('[data-testid="outside-paste-hint"]').text()).toBe('outside.pasteHint')
     await w.get('[data-testid="outside-paste"]').trigger('click')
     expect(w.find('[data-testid="outside-paste-text"]').exists()).toBe(true)
+  })
+
+  it('1.117.11: hands the link and draft files to the result panel and shows an AI-posted result by polling, never taking it by itself', async () => {
+    vi.useFakeTimers()
+    const link = { id: 'l1', state: 'active' as const, createdAt: '2026-12-23T10:00:00Z', expiresAt: '2026-12-24T10:00:00Z', revokedAt: null, revokedReason: null, resultPostedAt: null, fileCount: 0, maxFiles: 20 }
+    const posted = { ...link, resultPostedAt: '2026-12-23T10:30:00Z' }
+    const f = { id: 'f1', projectId: 'p1', conversationId: null, workItemId: null, taskId: 't1', fileName: 'minutes.txt', contentType: 'text/plain', sizeBytes: 10, noAi: false, hasText: true, uploadedById: 'u1', uploadedByName: 'BA', createdAt: '2026-12-23T10:20:00Z', role: null, purgedAt: null, capture: null }
+    const late = { ...f, id: 'f2', fileName: 'late.txt' }
+    const mark = { mode: 'outside' as const, by: 'pm', at: '2026-12-23T09:00:00Z', reason: 'workshop', source: 'person' as const, assigneeId: 'ba1', byName: 'PM', assigneeName: 'BA' }
+    let gets = 0
+    const { w, api } = mountWith({
+      'GET /tasks/t1/outside': () => {
+        gets++
+        return gets === 1
+          ? view({ mark, canPaste: true, canLink: true, link })
+          : view({ mark, canPaste: true, canLink: true, link: gets < 5 ? posted : { ...posted, state: 'revoked' as const, fileCount: 2 }, proposal: { id: 'p1', postedAt: posted.resultPostedAt, data: null, text: 'AI text', files: [], warnings: [], notes: [] }, draftFiles: gets < 3 ? [f] : gets < 4 ? [f, late] : [] })
+      },
+    })
+    await flushPromises()
+    expect(gets).toBe(1)
+    // The link is active: its status and controls are rendered inside the result panel (never a token).
+    expect(w.find('[data-testid="outside-link-regenerate"]').exists()).toBe(true)
+    expect(w.find('[data-testid="outside-link-revoke"]').exists()).toBe(true)
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(gets).toBe(2)
+    expect(w.get('[data-testid="outside-proposal-text"]').text()).toContain('AI text')
+    expect(w.emitted('files')?.at(-1)).toEqual([[f]])
+    // The AI uploads files after its result: polling goes on and the late file shows.
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(gets).toBe(3)
+    expect(w.emitted('files')?.at(-1)).toEqual([[f, late]])
+    // Every file removed in another tab: the page hears that too, or its submit would name files that are gone.
+    await vi.advanceTimersByTimeAsync(15000)
+    await flushPromises()
+    expect(w.emitted('files')?.at(-1)).toEqual([[]])
+    expect(w.emitted('pasted')).toBeUndefined()
+    // Once the link has ended, polling stops.
+    await vi.advanceTimersByTimeAsync(60000)
+    await flushPromises()
+    expect(gets).toBe(5)
+    w.unmount()
+    vi.useRealTimers()
   })
 
   it('says why a no-AI project cannot hand code to an agent, and stays hidden when nothing applies', async () => {

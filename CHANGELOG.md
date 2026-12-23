@@ -4,6 +4,29 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.11 — 2026-12-24
+
+**Better hand-back channels for tasks done outside Yoda: result files in the วางผลงาน panel and a temporary link
+an AI assistant can post the result back to.** Migration 0129 (`outside_links`, `storage_removals`, new `task_drafts`
+columns, `task_handoffs.channel` accepts `link`).
+
+- **Result files in วางผลงาน.** On a non-code task marked ทำนอก Yoda, a drop box / file picker adds files to the
+  person's draft (`POST /tasks/:id/draft/files`, `DELETE /tasks/:id/draft/files/:attachmentId`), with the usual allowed
+  types and 25 MB limit; a no-AI project keeps them from AI. Files the result names show as attached or missing.
+- **Draft files stay private until submit.** Only the uploader can see or download them, and they join the project's
+  knowledge only when the submitted result is accepted. A draft that ends another way (reassignment, give-back,
+  cancel) deletes its files. A submit that would send a file the page has not shown is refused (`draft_changed`) and the page shows it.
+- **Temporary link for an AI assistant.** The assignee of a non-code task marked ทำนอก Yoda (never in a no-AI or
+  archived project) creates a 24-hour link with a copyable instruction, shown once (`POST /tasks/:id/outside/link`). The
+  AI uses `GET`/`POST /outside/handback` and `POST /outside/handback/files` with the token as `Authorization: Bearer`,
+  or `/outside/handback/:token` when it cannot send a header. Only a hash of the token is stored. One live link per task;
+  the assignee, a planner or an admin can revoke it. At most 20 files and 100 MB per link. It cannot submit, approve,
+  decide, read the task or download files.
+- **The AI's result waits for the person.** It is kept beside the draft; the person uses or dismisses it, and can
+  restore the draft it replaced (`POST /tasks/:id/outside/proposal`). Only they can accept its warnings. `PUT
+  /tasks/:id/draft` now takes `basis`, so an open page cannot overwrite a newer draft.
+- **Operators:** if a reverse proxy logs request paths, drop or mask `/api/outside/handback/` (operations guide).
+
 ## 1.117.10 — 2026-12-23
 
 **Pasted JSON results are recognized for the task's form or text, and the brief says the exact JSON format.** No

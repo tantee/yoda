@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Attachment } from './knowledge.js'
 
 /**
  * Task views (docs/design/task-views-proposal.md): a page made for each kind of task. A view is a form whose fields
@@ -648,9 +649,23 @@ export const TaskDraftInput = z.object({
 })
 export type TaskDraftInput = z.infer<typeof TaskDraftInput>
 
+/**
+ * PUT /tasks/:id/draft. `basis` (1.117.11): the `appliedId` of the draft the page started from. When a result from
+ * outside Yoda has replaced the draft since, the save is refused (409 `draft_changed`) instead of overwriting it.
+ */
+export const TaskDraftSave = TaskDraftInput.extend({ basis: z.string().uuid().nullable().default(null) })
+export type TaskDraftSave = z.infer<typeof TaskDraftSave>
+
 /** GET /tasks/:id/draft: the caller's draft of the task, null when there is none. */
 export const TaskDraftResponse = z.object({
-  draft: TaskDraftInput.extend({ updatedAt: z.string() }).nullable(),
+  draft: TaskDraftInput.extend({
+    updatedAt: z.string(),
+    /** 1.117.11: set once a result from outside replaced the draft; sent back as `basis` when saving. */
+    appliedId: z.string().uuid().nullable().optional(),
+    /** 1.117.11: files uploaded for the draft (present when there are any). */
+    attachmentIds: z.array(z.string().uuid()).optional(),
+    attachments: z.array(Attachment).optional(),
+  }).nullable(),
 })
 export type TaskDraftResponse = z.infer<typeof TaskDraftResponse>
 
