@@ -9,7 +9,7 @@ import { departmentSettings, projects, settingsAudit } from '../db/schema.js'
 import { aboveDepartment, coordinatorTidy, departmentCoordinator, getCoordinatorView, markRestart, projectCoordinator, queueProjectTicks, setPaused } from '../coordinator/service.js'
 import { answerQuestion, forwardQuestion, giveBackPhase, myQuestions, setPhaseHold } from '../coordinator/act.js'
 import { reviewOfPhaseItem, skipReviewGate } from '../coordinator/review.js'
-import { canManageProject, lockProject } from '../projects/access.js'
+import { canManageProject, lockProject, requireActiveProject } from '../projects/access.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 import { actorOf } from './admin-settings.js'
@@ -117,7 +117,8 @@ export function coordinatorRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const project = await projectCoordinator(db(), id)
     if (!project || !(await canSeeProject(db(), request.me, id))) throw notFound()
-    return ProjectCoordinatorView.parse({ project, department: await departmentCoordinator(db()), canManage: await canManageProject(db(), request.me, id) })
+    const [row] = await db().select({ status: projects.status }).from(projects).where(eq(projects.id, id))
+    return ProjectCoordinatorView.parse({ project, department: await departmentCoordinator(db()), canManage: row?.status === 'active' && (await canManageProject(db(), request.me, id)) })
   })
 
   /** The project's switch (D4, off by default) and caps (D6): its PM or an admin; caps never above the department's. */
@@ -130,6 +131,7 @@ export function coordinatorRoutes(app: FastifyInstance): void {
     await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
       await lockProject(ctx.tx, id)
       if (!(await canManageProject(ctx.tx, me, id))) throw forbidden()
+      await requireActiveProject(ctx.tx, id)
       if (aboveDepartment(await departmentCoordinator(ctx.tx), body)) throw new HttpError(422, { error: 'bad_request', reason: 'above_department_limit' })
       const before = await projectCoordinator(ctx.tx, id)
       if (!before) throw notFound()

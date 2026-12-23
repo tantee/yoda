@@ -126,7 +126,7 @@ watch(open, (v) => {
   if (!v) return
   reset()
   if (!people.value.length) api<Person[]>('/people').then((l) => { people.value = l }).catch(() => { people.value = [] })
-  if (!projects.value.length) api<ProjectListItem[]>('/projects').then((l) => { projects.value = l }).catch(() => { projects.value = [] })
+  if (!projects.value.length) api<ProjectListItem[]>('/projects').then((l) => { projects.value = l.filter(p => p.status === 'active') }).catch(() => { projects.value = [] })
 }, { immediate: true })
 
 // A new start keeps the length.

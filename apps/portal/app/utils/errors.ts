@@ -170,6 +170,8 @@ const REASONS: Record<string, string> = {
   no_ai_source: 'inbox.errors.noAiSource',
   item_closed: 'inbox.errors.itemClosed',
   thai_id: 'inbox.errors.thaiId',
+  project_archived: 'errors.projectArchived',
+  shared_space_not_archivable: 'errors.sharedSpaceNotArchivable',
   // 1.94.0: the requester's answer page (questions sent from the requirements workspace).
   ask_closed: 'askPage.errors.closed',
   no_answers: 'askPage.errors.noAnswers',

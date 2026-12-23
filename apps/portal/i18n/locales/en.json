@@ -145,6 +145,20 @@
       "members": "{n} members"
     },
     "archivedBanner": "This project is archived and cannot be edited",
+    "archive": {
+      "action": "Archive project",
+      "title": "Archive {name}?",
+      "message": "It is hidden from active project lists and takes no new work. Its members, history and linked repositories stay, and an admin or the project's PM can restore it at any time.",
+      "reason": "Reason (optional)",
+      "confirm": "Archive project"
+    },
+    "restore": {
+      "action": "Restore project",
+      "title": "Restore {name}?",
+      "message": "It returns to active project lists and takes new work again.",
+      "reason": "Reason (optional)",
+      "confirm": "Restore project"
+    },
     "autonomyHelp": {
       "propose": "AI proposes who should do each task; a PM confirms before it is assigned",
       "autoAssign": "The proposed person is assigned straight away, without confirmation"
@@ -440,6 +454,8 @@
     "notFound": "The requested item was not found",
     "generic": "Cannot reach the server. Please try again later.",
     "invalidState": "This task has changed and the action is no longer possible",
+    "projectArchived": "This project is archived, so that cannot be changed. Restore it first.",
+    "sharedSpaceNotArchivable": "Shared work cannot be archived.",
     "notMember": "That person is not a member of this project",
     "decisionRequired": "Choose approve or request changes",
     "commentRequired": "Please add a comment when requesting changes",
@@ -1178,7 +1194,9 @@
       "bot_oa_changed": "Project bot LINE OA credentials changed",
       "bot_group_bound": "LINE group bound to the project bot",
       "bot_group_unbound": "LINE group unbound from the project bot",
-      "owner_unit_changed": "Owning unit changed"
+      "owner_unit_changed": "Owning unit changed",
+      "archived": "Project archived",
+      "restored": "Project restored"
     },
     "infra": {
       "change": {

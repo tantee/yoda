@@ -159,8 +159,9 @@ export async function createDiscussion(
   }
   let noAi = false
   if (projectId) {
-    const [project] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, projectId))
+    const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, projectId))
     if (!project || !(await canSeeProject(tx, me, projectId))) throw notFound()
+    if (project.status !== 'active') throw invalidState('project_archived')
     noAi = project.noAi
   }
   const wantsAi = input.requestBrief && !noAi

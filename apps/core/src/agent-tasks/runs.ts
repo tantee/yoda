@@ -26,7 +26,7 @@ import { aiTitle, sensitiveDefectIds } from '../defects/ai-view.js'
 import { currentEntries, fence, SYSTEM_ME, type RunCode } from '../knowledge/context-pack.js'
 import { SHARED_FROM_NOTE, searchKnowledge } from '../knowledge/search.js'
 import { runPackBuilt, runReadForeign } from './foreign.js'
-import { lockProject } from '../projects/access.js'
+import { lockProject, requireActiveProject } from '../projects/access.js'
 import { asOwner, leaseFrom, nowOf, requireAnyLiveRun, type RunnerCtx, type RunnerDeps } from '../runners/claims.js'
 import { previousAttempts } from '../runners/handover.js'
 import { contactAt, deadAt, heldSecondsAt, heldThrough, holdAt, isHeld, isLive, liveAt } from '../runners/hold.js'
@@ -150,7 +150,7 @@ export async function listAvailableAgentTasks(
     .from(agentTasks)
     .innerJoin(projects, eq(projects.id, agentTasks.projectId))
     .leftJoin(workItems, eq(workItems.id, agentTasks.workItemId))
-    .where(and(eq(agentTasks.state, 'queued'), eq(agentTasks.route, 'runner'), eq(projects.noAi, false), anchor, visible))
+    .where(and(eq(agentTasks.state, 'queued'), eq(agentTasks.route, 'runner'), eq(projects.noAi, false), eq(projects.status, 'active'), anchor, visible))
     .orderBy(priorityRank, asc(agentTasks.createdAt), asc(agentTasks.id))
     .limit(100)
   const repos = await reposOf(deps.db, [...new Set(rows.flatMap((r) => r.a.repoIds))])
@@ -302,6 +302,7 @@ export async function claimAgentTask(
     const [runner] = await tx.select().from(runners).where(eq(runners.id, rc.runner.id)).for('no key update')
     if (!runner || runner.revokedAt) throw invalidState('runner_revoked')
     if (!(await ownerSees(tx, rc, row.projectId))) throw notFound()
+    await requireActiveProject(tx, row.projectId)
     if (!runner.capabilities.includes('agent')) throw invalidState('task_unavailable')
     if (row.state === 'running') throw invalidState('already_claimed')
     if (row.excludedRunnerIds.includes(runner.id)) throw invalidState('runner_wrote_code')

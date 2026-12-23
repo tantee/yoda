@@ -50,7 +50,7 @@ export async function search(db: Conn, me: Me, q: string): Promise<SearchResult[
     db
       .select({ id: projects.id, name: projects.name, status: projects.status })
       .from(projects)
-      .where(and(visibleProject(projects.id), ilike(projects.name, pattern)))
+      .where(and(visibleProject(projects.id), eq(projects.status, 'active'), ilike(projects.name, pattern)))
       .orderBy(prefixFirst(projects.name, q), asc(projects.name), asc(projects.id))
       .limit(3),
     me.isAdmin
@@ -65,7 +65,7 @@ export async function search(db: Conn, me: Me, q: string): Promise<SearchResult[
       .select({ id: workItems.id, title: workItems.title, projectName: projects.name })
       .from(workItems)
       .innerJoin(projects, eq(projects.id, workItems.projectId))
-      .where(and(visibleProject(workItems.projectId), ilike(workItems.title, pattern)))
+      .where(and(visibleProject(workItems.projectId), eq(projects.status, 'active'), ilike(workItems.title, pattern)))
       .orderBy(prefixFirst(workItems.title, q), desc(workItems.updatedAt), asc(workItems.id))
       .limit(SEARCH_LIMIT),
   ])

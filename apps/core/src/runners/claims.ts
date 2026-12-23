@@ -19,7 +19,7 @@ import { and, asc, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { agentRuns, agentTasks, discussions, events, projectMembers, projects, runners, tasks, workflowTemplates, workItems } from '../db/schema.js'
-import { lockProject } from '../projects/access.js'
+import { lockProject, requireActiveProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, failAiTask, isPmOrAdmin, lockItem, type WorkItemRow } from '../work/engine.js'
 import { endRun, type RunnerRow } from './records.js'
@@ -141,6 +141,7 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         eq(workItems.state, 'active'),
         eq(tasks.stepKey, workItems.currentStepKey),
         eq(projects.noAi, false),
+        eq(projects.status, 'active'),
         visible,
         notParked,
         sql`not ${aiGaveUp}`,
@@ -247,6 +248,7 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
     const [runner] = await tx.select().from(runners).where(eq(runners.id, rc.runner.id)).for('no key update')
     if (!runner || runner.revokedAt) throw invalidState('runner_revoked')
     if (!(await ownerSeesProject(tx, rc.owner, task.projectId))) throw notFound()
+    await requireActiveProject(tx, task.projectId)
 
     const def = await definitionOf(tx, item)
     const tt = templateTaskOf(def, task)

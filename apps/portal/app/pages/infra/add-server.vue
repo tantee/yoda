@@ -59,7 +59,7 @@ onMounted(async () => {
   if (!access.value?.canManage) return
   const [s, p] = await Promise.all([api<InfraSite[]>('/infra/sites').catch(() => []), api<Project[]>('/projects').catch(() => [])])
   sites.value = s
-  projects.value = p
+  projects.value = p.filter((x) => x.status === 'active')
   if (s.length === 1) form.siteId = s[0]!.id
 })
 

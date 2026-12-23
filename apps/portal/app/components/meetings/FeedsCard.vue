@@ -35,7 +35,7 @@ async function load() {
 }
 onMounted(() => {
   load()
-  api<ProjectListItem[]>('/projects').then((l) => { projects.value = l }).catch(() => { projects.value = [] })
+  api<ProjectListItem[]>('/projects').then((l) => { projects.value = l.filter(p => p.status === 'active') }).catch(() => { projects.value = [] })
 })
 
 /** Core gives a path when it does not know the portal's address; the browser's own origin completes it. */

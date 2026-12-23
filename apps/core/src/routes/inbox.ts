@@ -31,7 +31,7 @@ import {
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { and, asc, eq, sql } from 'drizzle-orm'
-import { forbidden, HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
+import { HttpError, invalidState, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { departmentSettings, people, projectMembers, projects, requests } from '../db/schema.js'
 import { assignTriager, bulkAction, convertMany, mergeRequests, moveRequest, splitRequest, startTriage, unmergeRequest, unsplitRequest } from '../requests/consolidate.js'
 import { draftMerge, draftSplit } from '../requests/drafts.js'
@@ -102,7 +102,7 @@ export function inboxRoutes(app: FastifyInstance, now: () => number = Date.now):
     const filed = await work(request, async (ctx) => {
       const [project] = await ctx.tx.select({ status: projects.status }).from(projects).where(eq(projects.id, id))
       if (!project || !(await requestAccess(ctx.tx, me, id)).see) throw notFound()
-      if (project.status !== 'active') throw forbidden()
+      if (project.status !== 'active') throw invalidState('project_archived')
       if (body.requesterId) {
         const [p] = await ctx.tx.select({ id: people.id }).from(people).where(eq(people.id, body.requesterId))
         if (!p) throw notFound()

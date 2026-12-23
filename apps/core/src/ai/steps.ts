@@ -634,8 +634,9 @@ function runnerTool<T>(deps: StepDeps, p: StepProfile<T>, state: LoopState<T>, r
       await lockProject(ctx.tx, projectId)
       // Runner minutes spent this month: no runner would start, so the step goes on without one (review #10).
       if (overBudget(await minutesUse(ctx.tx, projectId))) return { minutes: true as const }
-      const [project] = await ctx.tx.select({ noAi: projects.noAi, agentExec: projects.agentExec }).from(projects).where(eq(projects.id, projectId))
+      const [project] = await ctx.tx.select({ noAi: projects.noAi, agentExec: projects.agentExec, status: projects.status }).from(projects).where(eq(projects.id, projectId))
       if (!project || project.noAi) return { refused: 'This project does not send data to the AI.' }
+      if (project.status !== 'active') return { refused: 'This project is archived.' }
       if (presetKey === 'investigate' && !project.agentExec) return { refused: 'This project does not let runners run commands. Ask to "explore" instead, or go on without it.' }
       const repoIds = await taskRepos(ctx.tx, projectId, spec.workItemId)
       if (preset.repos && !repoIds.length && presetKey !== 'ui-mockup') return { refused: 'This project has no linked repository for a runner to read.' }

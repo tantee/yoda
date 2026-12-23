@@ -165,7 +165,7 @@ export async function projectBotView(deps: BotDeps, me: Me, projectId: string): 
   const p = await projectInfo(db, projectId)
   if (!p || !me.isStaff || !(await canSeeProject(db, me, projectId))) throw notFound()
   const row = await botRow(db, projectId)
-  const canManage = await canManageProject(db, me, projectId)
+  const canManage = (await canManageProject(db, me, projectId)) && p.status === 'active'
   const enabled = row?.enabled ?? false
   const secret = row ? openField(deps, projectId, 'secret', row.oaSecretBlob, row.oaSecretKeyId) : null
   const token = row ? openField(deps, projectId, 'token', row.oaTokenBlob, row.oaTokenKeyId) : null

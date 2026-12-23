@@ -25,7 +25,7 @@ let timer: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
   runners.value = await api<typeof runners.value>('/agent-baseline/runners').catch(() => [])
-  projects.value = await api<Project[]>('/projects').catch(() => [])
+  projects.value = (await api<Project[]>('/projects').catch(() => [])).filter(p => p.status === 'active')
   const recent = await api<SetupScan[]>('/agent-baseline/scans').catch(() => [])
   if (recent[0] && recent[0].state !== 'done') follow(recent[0])
 })

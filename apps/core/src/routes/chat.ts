@@ -21,7 +21,7 @@ import {
 } from '../chat/service.js'
 import { and, eq, sql } from 'drizzle-orm'
 import { getAttachment } from '../attachments/service.js'
-import { forbidden, HttpError, notFound } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { attachments, messages, projects } from '../db/schema.js'
 import { stopTurn } from '../secretary/chat.js'
 import { canSeeProject } from '../work/queries.js'
@@ -104,6 +104,11 @@ export function chatRoutes(app: FastifyInstance): void {
     // A bot's group conversation is written from its group only (PR #152 review).
     if (conversation.botGroup) throw new HttpError(409, { error: 'invalid_state', reason: 'group_conversation' })
     if (conversation.botProjectId && !(await activeBot(db(), conversation.botProjectId))?.web) throw new HttpError(409, { error: 'invalid_state', reason: 'bot_off' })
+    // An archived project's threads stay readable; they take no new messages or AI turns.
+    if (conversation.projectId) {
+      const [p] = await db().select({ status: projects.status }).from(projects).where(eq(projects.id, conversation.projectId))
+      if (p?.status === 'archived') throw invalidState('project_archived')
+    }
     await checkMessageAttachments(db(), me, conversation, body.attachmentIds)
     const messageId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) =>
       postMessage(ctx, { conversationId: id, authorKind: 'person', authorId: me.id, text: body.text, attachmentIds: body.attachmentIds, cardAnswer: body.answer ?? null }),

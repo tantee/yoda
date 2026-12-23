@@ -68,7 +68,7 @@ function reset() {
 watch(() => props.modelValue, (open) => {
   if (!open) return
   reset()
-  if (!projects.value.length) api<ProjectListItem[]>('/projects').then((l) => { projects.value = l }).catch(() => { projects.value = [] })
+  if (!projects.value.length) api<ProjectListItem[]>('/projects').then((l) => { projects.value = l.filter(p => p.status === 'active') }).catch(() => { projects.value = [] })
 }, { immediate: true })
 
 let itemsSeq = 0

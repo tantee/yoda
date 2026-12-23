@@ -8,6 +8,7 @@ import { definitionOf, isPmOrAdmin, lockItem, memberRoles, progressWorkItem } fr
 import { floorGaps, requiredTags } from './policy.js'
 import { projectWorkflows, recordChoice } from './select.js'
 import { dropTaskDrafts } from '../work/drafts.js'
+import { requireActiveProject } from '../projects/access.js'
 
 /**
  * Moving a work item to another workflow (workflow library D9). A PM or admin switches it at once; a project member
@@ -29,6 +30,7 @@ export async function switchWorkflow(
 ): Promise<WorkflowSwitchResult> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
+  await requireActiveProject(tx, item.projectId)
   if (item.state !== 'active') throw invalidState()
   // Development phases: a phase item runs its work item's workflow; a work item whose phases started keeps it (their
   // items run it). A plan not started yet goes with the old workflow (below).

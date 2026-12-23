@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { HttpError, notFound, requireStaff } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import { settingsAudit } from '../db/schema.js'
-import { canManageProject } from '../projects/access.js'
+import { canManageProject, requireActiveProject } from '../projects/access.js'
 import {
   activeBot,
   botConversation,
@@ -56,6 +56,7 @@ export function projectBotRoutes(app: FastifyInstance): void {
   const manager = async (request: FastifyRequest, id: string) => {
     if (!(await canSeeProject(db(), request.me, id))) throw notFound()
     if (!(await canManageProject(db(), request.me, id))) throw new HttpError(403, { error: 'forbidden' })
+    await requireActiveProject(db(), id)
   }
 
   app.get('/projects/:id/bot', async (request) => {

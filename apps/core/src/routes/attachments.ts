@@ -16,7 +16,7 @@ import {
 } from '../attachments/service.js'
 import { attachments, defectReports, discussions, tasks, workItems } from '../db/schema.js'
 import { purgeOne } from '../defects/retention.js'
-import { canManageProject } from '../projects/access.js'
+import { canManageProject, requireActiveProject } from '../projects/access.js'
 import { propagateAttachmentNoAi } from '../knowledge/service.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -110,6 +110,7 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const { id: projectId } = IdParams.parse(request.params)
     const me = request.me
     if (!(await canSeeProject(db(), me, projectId))) throw notFound()
+    await requireActiveProject(db(), projectId)
     const { file, fields } = await readUpload(request, reply)
 
     const workItemId = OptionalUuid.parse(fields.workItemId || undefined)

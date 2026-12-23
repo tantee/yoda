@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { PersonLoad, ProjectListItem, ProjectStatusSummary, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import {
+  canArchiveProject,
+  canRestoreProject,
   filterWorkItems,
   formatWeekRange,
   isoWeekRange,
@@ -8,6 +11,7 @@ import {
   knowledgePreview,
   loadBars,
   pageCount,
+  projectArchiveBody,
   projectRows,
   showsCoordinatorNote,
   workItemFilterOptions,
@@ -18,6 +22,7 @@ const project = (over: Partial<ProjectListItem>): ProjectListItem => ({
   name: 'P',
   description: '',
   status: 'active',
+  archivedAt: null,
   noAi: false,
   autonomy: 'propose',
   aiBudgetUsd: null,
@@ -176,5 +181,63 @@ describe('showsCoordinatorNote', () => {
     expect(showsCoordinatorNote(true, ['PM', 'BA'])).toBe(true)
     expect(showsCoordinatorNote(true, ['MEMBER'])).toBe(false)
     expect(showsCoordinatorNote(false, ['PM'])).toBe(false)
+  })
+})
+
+describe('project archive controls', () => {
+  it('an admin or the PM may archive an active project, never the shared space', () => {
+    const active = { status: 'active', kind: 'project' }
+    expect(canArchiveProject(active, true, false)).toBe(true)
+    expect(canArchiveProject(active, false, true)).toBe(true)
+    expect(canArchiveProject(active, false, false)).toBe(false)
+    expect(canArchiveProject({ status: 'archived', kind: 'project' }, true, true)).toBe(false)
+    expect(canArchiveProject({ status: 'active', kind: 'shared' }, true, true)).toBe(false)
+    expect(canArchiveProject(null, true, true)).toBe(false)
+  })
+
+  it('only an admin or the PM sees Restore on an archived project, never the shared space', () => {
+    const archived = { status: 'archived', kind: 'project' }
+    expect(canRestoreProject(archived, true, false)).toBe(true)
+    expect(canRestoreProject(archived, false, true)).toBe(true)
+    expect(canRestoreProject(archived, false, false)).toBe(false)
+    expect(canRestoreProject({ status: 'active', kind: 'project' }, true, true)).toBe(false)
+    expect(canRestoreProject({ status: 'archived', kind: 'shared' }, true, true)).toBe(false)
+  })
+
+  it('sends a trimmed reason when one was typed and nothing otherwise', () => {
+    expect(projectArchiveBody('')).toEqual({})
+    expect(projectArchiveBody('   ')).toEqual({})
+    expect(projectArchiveBody(undefined)).toEqual({})
+    expect(projectArchiveBody('  ปิดงานแล้ว  ')).toEqual({ reason: 'ปิดงานแล้ว' })
+  })
+
+  it('has the archive/restore strings in Thai and English, and the page wires the actions and confirm dialogs', () => {
+    const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
+    for (const f of ['th.json', 'en.json']) {
+      const p = load(f).projects
+      for (const k of ['archive.action', 'archive.title', 'archive.message', 'archive.reason', 'archive.confirm', 'restore.action', 'restore.title', 'restore.message', 'restore.reason', 'restore.confirm']) {
+        const value = k.split('.').reduce<unknown>((o, key) => (o && typeof o === 'object' ? (o as Record<string, unknown>)[key] : undefined), p)
+        expect(typeof value, `${f} ${k}`).toBe('string')
+      }
+      const events = load(f).events.project
+      expect(typeof events.archived).toBe('string')
+      expect(typeof events.restored).toBe('string')
+    }
+    const page = readFileSync(new URL('../app/pages/projects/[id]/index.vue', import.meta.url), 'utf8')
+    expect(page).toContain('data-testid="project-archive"')
+    expect(page).toContain('data-testid="project-archive-dialog"')
+    expect(page).toContain('data-testid="project-archive-confirm"')
+    expect(page).toContain('data-testid="project-restore"')
+    expect(page).toContain('data-testid="project-restore-dialog"')
+    expect(page).toContain('data-testid="project-restore-confirm"')
+    expect(page).toContain('projectArchiveBody(')
+    expect(page).toContain('canManageActive')
+  })
+
+  it('shows the Active / Archived tabs on the projects list even when nothing is archived yet', () => {
+    const page = readFileSync(new URL('../app/pages/projects/index.vue', import.meta.url), 'utf8')
+    expect(page).toContain('<template v-if="loaded" #tabs>')
+    expect(page).toContain('data-testid="projects-tab-archived"')
+    expect(page).not.toContain('rows.archived.length" #tabs')
   })
 })

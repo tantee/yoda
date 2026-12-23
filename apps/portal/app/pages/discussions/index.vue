@@ -59,7 +59,7 @@ watch(tab, (v) => {
 onMounted(async () => {
   void load()
   try {
-    projects.value = await api<Project[]>('/projects')
+    projects.value = (await api<Project[]>('/projects')).filter(p => p.status === 'active')
   } catch {
     projects.value = []
   }

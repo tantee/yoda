@@ -91,6 +91,8 @@ export const Project = z.object({
   /** `shared`: the department's shared space (งานส่วนกลาง); listed first, never archived or deleted. */
   kind: ProjectKind.default('project'),
   status: z.enum(['active', 'archived']),
+  /** When the project was archived (status `archived`); null while active. */
+  archivedAt: z.string().nullable().default(null),
   noAi: z.boolean(),
   autonomy: z.enum(['propose', 'auto-assign']),
   aiBudgetUsd: z.number().nullable(),
