@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { AgentKind, HandoffIssued, OutsideView, TaskViewData } from '@yoda/shared'
+import type { AgentKind, Attachment, HandoffIssued, OutsideLinkView, OutsideView, TaskViewData } from '@yoda/shared'
 
 /**
  * Work outside Yoda (docs/design/code-agent-handoff.md §6, §14): mark a step as done outside, show what it must
@@ -7,7 +7,7 @@ import type { AgentKind, HandoffIssued, OutsideView, TaskViewData } from '@yoda/
  * once; the token it becomes never reaches the portal.
  */
 const props = defineProps<{ taskId: string; seed?: TaskViewData | null }>()
-const emit = defineEmits<{ changed: []; pasted: [] }>()
+const emit = defineEmits<{ changed: []; pasted: []; files: [Attachment[]] }>()
 const { t, te, locale } = useI18n()
 const api = useApi()
 
@@ -31,8 +31,10 @@ function fail(e: unknown) {
 }
 
 async function load() {
+  stopPoll()
   try {
     view.value = await api<OutsideView>(`/tasks/${props.taskId}/outside`)
+    syncPoll()
   } catch (e) {
     fail(e)
   }
@@ -96,7 +98,46 @@ async function onPasted() {
   emit('pasted')
 }
 
+/**
+ * While a hand-back link is active, check the task every 15 s so its result and files appear in the person's draft
+ * and the panel says the result is ready. It goes on after a result: the AI may still add files or post again, and the
+ * person must see everything their submit will send. Nothing here submits the task (D16).
+ */
+let poll: ReturnType<typeof setInterval> | null = null
+function stopPoll() {
+  if (poll) clearInterval(poll)
+  poll = null
+}
+function syncPoll() {
+  stopPoll()
+  const l = view.value?.link
+  if (!l || l.state !== 'active' || !view.value?.canLink) return
+  poll = setInterval(() => void pollLink(), 15000)
+}
+async function pollLink() {
+  const before = view.value?.link
+  try {
+    const next = await api<OutsideView>(`/tasks/${props.taskId}/outside`)
+    if (next.taskId !== props.taskId) return
+    const posted = !!next.link?.resultPostedAt && next.link.resultPostedAt !== before?.resultPostedAt
+    view.value = next
+    if (next.draftFiles?.length) emit('files', next.draftFiles)
+    if (posted) emit('pasted')
+    syncPoll()
+  } catch {
+    // Keep the current view; the next tick tries again.
+  }
+}
+function onLinkChanged(link: OutsideLinkView | null) {
+  if (view.value) view.value.link = link
+  syncPoll()
+}
+function onFiles(files: Attachment[]) {
+  emit('files', files)
+}
+
 onMounted(load)
+onBeforeUnmount(stopPoll)
 watch(() => props.taskId, load)
 </script>
 
@@ -142,8 +183,22 @@ watch(() => props.taskId, load)
         </ul>
       </div>
 
-      <!-- Any other task (§14): the brief, and วางผลงาน. -->
-      <TaskOutsideResult v-if="view.canBrief || view.canPaste" :task-id="taskId" :can-brief="view.canBrief" :can-paste="view.canPaste" :seed="seed" @pasted="onPasted" />
+      <!-- Any other task (§14): the brief, วางผลงาน, draft files and a temporary hand-back link. -->
+      <TaskOutsideResult
+        v-if="view.canBrief || view.canPaste"
+        :task-id="taskId"
+        :can-brief="view.canBrief"
+        :can-paste="view.canPaste"
+        :seed="seed"
+        :expected="view.expected"
+        :draft-files="view.draftFiles ?? []"
+        :link="view.link ?? null"
+        :can-link="!!view.canLink"
+        :no-ai="!!view.noAi"
+        @pasted="onPasted"
+        @files="onFiles"
+        @link-changed="onLinkChanged"
+      />
 
       <!-- Open in the code agent: one-time code and command. -->
       <div v-if="view.canIssue" class="mb-3">

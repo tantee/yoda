@@ -1089,6 +1089,8 @@ export const taskDrafts = pgTable(
     data: jsonb('data').$type<TaskViewData>(),
     text: text('text').notNull().default(''),
     checks: jsonb('checks').$type<number[]>().notNull().default([]),
+    /** 1.117.11: result files uploaded for the draft (outside panel or a hand-back link); linked on submit. */
+    attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [primaryKey({ columns: [t.taskId, t.personId] })],
@@ -2838,13 +2840,58 @@ export const taskHandoffs = pgTable(
   },
   (t) => [
     check('task_handoffs_kind_check', sql`${t.kind} in ('code', 'form', 'files', 'decision', 'text')`),
-    check('task_handoffs_channel_check', sql`${t.channel} in ('cli', 'brief')`),
+    check('task_handoffs_channel_check', sql`${t.channel} in ('cli', 'brief', 'link')`),
     check('task_handoffs_state_check', sql`${t.state} in ('issued', 'open', 'handed_back', 'released', 'revoked', 'expired')`),
     uniqueIndex('task_handoffs_one_live')
       .on(t.taskId)
       .where(sql`${t.state} in ('issued', 'open')`),
     index('task_handoffs_person_idx').on(t.personId, t.state),
     index('task_handoffs_item_idx').on(t.workItemId),
+  ],
+)
+
+/**
+ * Temporary hand-back links for non-code work outside Yoda (1.117.11, docs/design/code-agent-handoff.md §14.3): a
+ * scoped URL + bearer token (`yoda_ob_…`) an AI assistant posts a result bundle and result files back with. Only the
+ * SHA-256 of the token is stored; it can add to the assignee's draft only, never submit or read the task. At most
+ * one live (not revoked) link per task; regenerating revokes the old one.
+ */
+export const outsideLinks = pgTable(
+  'outside_links',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    workItemId: uuid('work_item_id')
+      .notNull()
+      .references(() => workItems.id, { onDelete: 'cascade' }),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    revokedAt: timestamp('revoked_at', { withTimezone: true }),
+    revokedBy: uuid('revoked_by').references(() => people.id, { onDelete: 'set null' }),
+    revokeReason: text('revoke_reason'),
+    lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+    resultPostedAt: timestamp('result_posted_at', { withTimezone: true }),
+    uploadCount: integer('upload_count').notNull().default(0),
+    uploadBytes: bigint('upload_bytes', { mode: 'number' }).notNull().default(0),
+    createdBy: uuid('created_by')
+      .notNull()
+      .references(() => people.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('outside_links_one_live_per_task')
+      .on(t.taskId)
+      .where(sql`${t.revokedAt} is null`),
+    index('outside_links_person_idx').on(t.personId),
   ],
 )
 

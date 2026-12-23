@@ -25,22 +25,25 @@ import {
   type Me,
 } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { workItems } from '../db/schema.js'
+import { getAttachment, type AttachmentStoredHook } from '../attachments/service.js'
+import { readUpload, storeUpload } from '../attachments/upload.js'
+import { attachments, projects, tasks, workItems } from '../db/schema.js'
 import { projectsOfUnit, todoOfProjects } from '../projects/owner-unit.js'
 import { requireActiveProject } from '../projects/access.js'
-import { HttpError, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
+import { HttpError, invalidState, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { requireDirectStart } from '../requests/service.js'
 import { getDiscussion } from '../discussions/queries.js'
 import { raiseFromTask } from '../discussions/service.js'
-import { runWork, type WorkCtx } from '../work/context.js'
+import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { addTaskTeammate, changeTaskTeammate, getTaskTeam, markTeamSeen, removeTaskTeammate, taskTeamCandidates, teammateGone } from '../work/teammates.js'
-import { RateLimiter } from '../settings/rate-limit.js'
+import { RateLimiter, UPLOAD_LIMITS } from '../settings/rate-limit.js'
 import { setTaskTextOnly } from '../runners/text-only.js'
 import { sendReviewComments, sendState } from '../work/followups.js'
 import { reviewCommentsOf } from '../work/review-comments.js'
-import { getTaskDraft, saveTaskDraft } from '../work/drafts.js'
+import { addTaskDraftFile, getTaskDraft, removeTaskDraftFile, saveTaskDraft } from '../work/drafts.js'
+import { lockPlace } from '../handoffs/service.js'
 import { askTask, taskBriefing } from '../work/briefing.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
@@ -76,9 +79,12 @@ const PersonParams = z.object({ id: z.string().uuid(), personId: z.string().uuid
 // candidates and "seen" (30 a minute).
 const teamLimit = new RateLimiter([{ max: 20, windowMs: 3_600_000 }])
 const teamReadLimit = new RateLimiter([{ max: 30, windowMs: 60_000 }])
+const draftFileParams = z.object({ id: z.string().uuid(), attachmentId: z.string().uuid() })
 
-export function workRoutes(app: FastifyInstance): void {
+export function workRoutes(app: FastifyInstance, opts: { onStored: AttachmentStoredHook }): void {
   const db = () => app.deps.db
+  // Per person, across draft file uploads: every file may be parsed.
+  const draftUploadLimit = new RateLimiter(UPLOAD_LIMITS)
 
   app.get('/workflow-templates', async (request) => {
     requireStaff(request)
@@ -327,6 +333,90 @@ export function workRoutes(app: FastifyInstance): void {
     const input = TaskDraftInput.parse(request.body ?? {})
     await requireTaskVisible(db(), request.me, id, { requesterTask: true })
     return db().transaction((tx) => saveTaskDraft(tx, request.me, id, input))
+  })
+
+  /**
+   * 1.117.11: upload a result file into the caller's task draft (the วางผลงาน drop box). Same allowed types, size
+   * limit, active-project and visibility rules as any attachment; only the assignee of an open task may add to its
+   * draft; a no-AI project keeps every file out of AI (noAi forced). Returns the Attachment.
+   */
+  app.post('/tasks/:id/draft/files', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    const [task] = await db().select().from(tasks).where(eq(tasks.id, id))
+    if (!task || !(await canSeeProject(db(), me, task.projectId))) throw notFound()
+    await requireActiveProject(db(), task.projectId)
+    if (!['open', 'in_progress'].includes(task.state) || task.assigneeId !== me.id) throw invalidState()
+    const [project] = await db().select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, task.projectId))
+    const { file, fields } = await readUpload(request, reply, draftUploadLimit, me.id)
+    const keep = z.enum(['true', 'false']).optional().parse(fields.noAi || undefined) === 'true'
+    let noAi = keep || !!project?.noAi
+    const { row, text } = await storeUpload(db(), app.deps.storage, `projects/${task.projectId}`, file, {
+      projectId: task.projectId,
+      workItemId: task.workItemId,
+      taskId: task.id,
+      noAi,
+      uploadedBy: me.id,
+    })
+    try {
+      await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+        const p = await lockPlace(ctx.tx, task.id)
+        if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
+        if (p.archived) throw invalidState('project_archived')
+        if (!['open', 'in_progress'].includes(p.task.state) || p.task.assigneeId !== me.id) throw invalidState()
+        // The project may have become "do not send to AI" since the upload started: keep the file from AI anyway.
+        if (p.noAi && !row.noAi) {
+          await ctx.tx.update(attachments).set({ noAi: true }).where(eq(attachments.id, row.id))
+          noAi = true
+        }
+        await addTaskDraftFile(ctx.tx, task.id, me.id, row.id)
+        await recordEvent(ctx, {
+          type: 'task.outside_upload',
+          projectId: p.task.projectId,
+          workItemId: p.task.workItemId,
+          taskId: p.task.id,
+          payload: { channel: 'upload', attachmentId: row.id, fileName: row.fileName, contentType: row.contentType, sizeBytes: row.sizeBytes, noAi },
+        })
+      })
+    } catch (err) {
+      await app.deps.storage.remove(row.storageKey).catch(() => {})
+      await db().delete(attachments).where(eq(attachments.id, row.id)).catch(() => {})
+      throw err
+    }
+    await opts.onStored(row, text)
+    return reply.status(201).send(await getAttachment(db(), row.id))
+  })
+
+  /** 1.117.11: remove one of the caller's own files from their draft (deletes the unsubmitted attachment row and bytes). */
+  app.delete('/tasks/:id/draft/files/:attachmentId', async (request, reply) => {
+    requireStaff(request)
+    const { id, attachmentId } = draftFileParams.parse(request.params)
+    const me = request.me
+    const [task] = await db().select().from(tasks).where(eq(tasks.id, id))
+    if (!task || !(await canSeeProject(db(), me, task.projectId))) throw notFound()
+    await requireActiveProject(db(), task.projectId)
+    if (!['open', 'in_progress'].includes(task.state) || task.assigneeId !== me.id) throw invalidState()
+    let storageKey: string | null = null
+    await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const p = await lockPlace(ctx.tx, id)
+      if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
+      if (p.archived) throw invalidState('project_archived')
+      if (!['open', 'in_progress'].includes(p.task.state) || p.task.assigneeId !== me.id) throw invalidState()
+      const removed = await removeTaskDraftFile(ctx.tx, id, me.id, attachmentId)
+      if (!removed) throw notFound()
+      const [row] = await ctx.tx
+        .select()
+        .from(attachments)
+        .where(and(eq(attachments.id, attachmentId), eq(attachments.taskId, id), eq(attachments.uploadedBy, me.id)))
+        .for('update')
+      if (row) {
+        storageKey = row.storageKey
+        await ctx.tx.delete(attachments).where(eq(attachments.id, attachmentId))
+      }
+    })
+    if (storageKey) await app.deps.storage.remove(storageKey).catch(() => {})
+    return reply.code(204).send()
   })
 
   /**

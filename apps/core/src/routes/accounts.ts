@@ -13,7 +13,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { HttpError, notFound, requireAdmin } from '../auth/plugin.js'
 import { accountCredentialSets, calendarFeeds, extensionGrants, hrGrants, orgUnits, people, staffProfiles } from '../db/schema.js'
-import { revokePersonHandoffs } from '../handoffs/service.js'
+import { revokePersonHandoffs, revokePersonOutsideLinks } from '../handoffs/service.js'
 import { AccountError, Accounts, withAccountLock } from '../keycloak/accounts.js'
 import { KeycloakError } from '../keycloak/admin.js'
 import { syncSharedSpace } from '../projects/shared-space.js'
@@ -407,6 +407,8 @@ export function accountRoutes(app: FastifyInstance): void {
       ).length
       const feeds = (await tx.delete(calendarFeeds).where(eq(calendarFeeds.personId, p.id)).returning({ id: calendarFeeds.id })).length
       const handoffs = await revokePersonHandoffs(ctx, p.id, 'account_disabled', request.me.id)
+      // 1.117.11: the person's public hand-back links stop working at once too.
+      await revokePersonOutsideLinks(ctx, p.id, 'account_disabled', request.me.id)
       return { grants, feeds, handoffs }
     })
     Object.assign(out, ended)

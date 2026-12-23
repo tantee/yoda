@@ -9,6 +9,7 @@ import {
   type OutsideBriefInput,
   type OutsideResultInput,
   type OutsideResultOutcome,
+  type ResultCheck,
   type TaskViewData,
   type TaskViewKey,
 } from '@yoda/shared'
@@ -18,7 +19,7 @@ import { taskDrafts, taskHandoffs, tasks, workItems } from '../db/schema.js'
 import { aiTitle } from '../defects/ai-view.js'
 import { workItemShortId } from '../gitlab/webhook.js'
 import { buildContextPack, PACK_MAX_CHARS, renderContextPack } from '../knowledge/context-pack.js'
-import { recordEvent, runWork } from '../work/context.js'
+import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
 import { saveTaskDraft } from '../work/drafts.js'
 import { isPmOrLead } from '../work/engine.js'
 import { canSeeProject, tasksWithContext } from '../work/queries.js'
@@ -181,34 +182,54 @@ export async function pasteResult(deps: HandoffDeps, me: Me, taskId: string, inp
     const reason = input.reason?.trim() || null
     const needsReason = check.ok && check.warnings.length > 0 && !reason
     if (!check.ok || needsReason) return { ...check, applied: false, needsReason }
-
-    const [prev] = await ctx.tx
-      .select({ checks: taskDrafts.checks })
-      .from(taskDrafts)
-      .where(and(eq(taskDrafts.taskId, p.task.id), eq(taskDrafts.personId, me.id)))
-    const saved = await saveTaskDraft(ctx.tx, me, p.task.id, { data: check.data, text: check.text, checks: prev?.checks ?? [] })
-    const now = new Date()
-    await ctx.tx.insert(taskHandoffs).values({
-      taskId: p.task.id,
-      workItemId: p.item.id,
-      projectId: p.task.projectId,
-      personId: me.id,
-      kind: expected.kind,
-      channel: 'brief',
-      state: 'handed_back',
-      contract: expected,
-      bundle: { summary: check.text.slice(0, 20000), checks: [] },
-      handedBackAt: now,
-      createdBy: me.id,
-    })
-    await recordEvent(ctx, {
-      type: 'task.outside_result',
-      projectId: p.task.projectId,
-      workItemId: p.item.id,
-      taskId: p.task.id,
-      reason,
-      payload: { channel: 'paste', kind: expected.kind, warnings: check.warnings.map((w) => w.key), notes: check.notes.map((n) => n.key), files: check.files },
-    })
-    return { ...check, data: saved.draft?.data ?? check.data, applied: true, needsReason: false }
+    return applyOutsideResult(ctx, p, expected, check, { me, reason, channel: 'paste' })
   })
+}
+
+/**
+ * Puts a checked result in the assignee's draft and records the hand-off and its event. Shared by the panel's paste
+ * (`channel: 'paste'`) and a hand-back link (`channel: 'link'`): neither submits or decides the task.
+ */
+export async function applyOutsideResult(
+  ctx: WorkCtx,
+  p: Place,
+  expected: ExpectedResult,
+  check: ResultCheck,
+  o: { me: Me; reason: string | null; channel: 'paste' | 'link'; linkId?: string },
+): Promise<OutsideResultOutcome> {
+  const [prev] = await ctx.tx
+    .select({ checks: taskDrafts.checks })
+    .from(taskDrafts)
+    .where(and(eq(taskDrafts.taskId, p.task.id), eq(taskDrafts.personId, o.me.id)))
+  const saved = await saveTaskDraft(ctx.tx, o.me, p.task.id, { data: check.data, text: check.text, checks: prev?.checks ?? [] })
+  const now = new Date()
+  await ctx.tx.insert(taskHandoffs).values({
+    taskId: p.task.id,
+    workItemId: p.item.id,
+    projectId: p.task.projectId,
+    personId: o.me.id,
+    kind: expected.kind,
+    channel: o.channel === 'link' ? 'link' : 'brief',
+    state: 'handed_back',
+    contract: expected,
+    bundle: { summary: check.text.slice(0, 20000), checks: [] },
+    handedBackAt: now,
+    createdBy: o.me.id,
+  })
+  await recordEvent(ctx, {
+    type: 'task.outside_result',
+    projectId: p.task.projectId,
+    workItemId: p.item.id,
+    taskId: p.task.id,
+    reason: o.reason,
+    payload: {
+      channel: o.channel,
+      kind: expected.kind,
+      warnings: check.warnings.map((w) => w.key),
+      notes: check.notes.map((n) => n.key),
+      files: check.files,
+      ...(o.linkId ? { linkId: o.linkId } : {}),
+    },
+  })
+  return { ...check, data: saved.draft?.data ?? check.data, applied: true, needsReason: false }
 }

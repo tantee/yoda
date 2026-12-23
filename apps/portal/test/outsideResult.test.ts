@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import type { OutsideResultOutcome } from '@yoda/shared'
+import type { Attachment, ExpectedResult, OutsideLinkIssued, OutsideLinkView, OutsideResultOutcome } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
@@ -19,21 +19,75 @@ globalThis.ResizeObserver ??= class {
 
 const outcome = (o: Partial<OutsideResultOutcome> = {}): OutsideResultOutcome => ({ ok: true, data: null, text: '', files: [], blocking: [], warnings: [], notes: [], applied: false, needsReason: false, ...o })
 
-function mountWith(responses: Record<string, (body: unknown) => unknown>, props: Record<string, unknown> = {}) {
+const file = (id: string, fileName: string, o: Partial<Attachment> = {}): Attachment => ({
+  id,
+  projectId: 'p1',
+  conversationId: null,
+  workItemId: null,
+  taskId: 't1',
+  fileName,
+  contentType: 'text/plain',
+  sizeBytes: 12,
+  noAi: false,
+  hasText: true,
+  uploadedById: 'ba1',
+  uploadedByName: 'BA',
+  createdAt: '2026-12-23T10:00:00Z',
+  role: null,
+  purgedAt: null,
+  capture: null,
+  ...o,
+})
+
+const linkView = (state: OutsideLinkView['state'], o: Partial<OutsideLinkView> = {}): OutsideLinkView => ({
+  id: 'l1',
+  state,
+  createdAt: '2026-12-23T10:00:00Z',
+  expiresAt: '2026-12-24T10:00:00Z',
+  revokedAt: state === 'revoked' ? '2026-12-23T11:00:00Z' : null,
+  revokedReason: state === 'revoked' ? 'by_person' : null,
+  resultPostedAt: null,
+  fileCount: 0,
+  maxFiles: 20,
+  ...o,
+})
+
+const issuedLink = (token: string, link = linkView('active')): OutsideLinkIssued => ({
+  link,
+  token,
+  url: `http://localhost:3000/api/outside/handback/${token}`,
+  instruction: `1. Post the result as JSON to: POST http://localhost:3000/api/outside/handback/${token}`,
+})
+
+function mountWith(
+  responses: Record<string, (body: unknown) => unknown>,
+  props: Record<string, unknown> = {},
+  uploads: { uploadDraftFile?: (taskId: string, file: File, opts?: { noAi?: boolean }) => Promise<Attachment>; removeDraftFile?: (taskId: string, id: string) => Promise<void> } = {},
+) {
   const api = vi.fn(async (url: string, opts?: { method?: string; body?: unknown }) => {
     const key = `${opts?.method ?? 'GET'} ${url}`
     if (!(key in responses)) throw new Error(`unexpected ${key}`)
     return responses[key]!(opts?.body)
   })
+  const uploadDraftFile = vi.fn(uploads.uploadDraftFile ?? (async () => file('f-new', 'file.txt')))
+  const removeDraftFile = vi.fn(uploads.removeDraftFile ?? (async () => undefined))
   vi.stubGlobal('useApi', () => api)
   vi.stubGlobal('errorKey', () => 'errors.generic')
-  for (const [k, fn] of Object.entries({ ref, computed, watch, onMounted, useI18n })) vi.stubGlobal(k, fn)
+  for (const [k, fn] of Object.entries({ ref, computed, watch, onMounted, onBeforeUnmount, useI18n })) vi.stubGlobal(k, fn)
+  vi.stubGlobal('useUpload', () => ({ uploadDraftFile, removeDraftFile }))
   const w = mount(OutsideResult as never, {
     props: { taskId: 't1', canBrief: true, canPaste: true, seed: null, ...props },
     global: { plugins: [createVuetify({ components, directives })] },
     attachTo: document.body,
   })
-  return { w, api }
+  return { w, api, uploadDraftFile, removeDraftFile }
+}
+
+async function choose(w: ReturnType<typeof mountWith>['w'], files: File[]) {
+  const input = w.get('[data-testid="outside-file-input"]')
+  Object.defineProperty(input.element, 'files', { value: files, configurable: true })
+  await input.trigger('change')
+  await flushPromises()
 }
 
 afterEach(() => {
@@ -111,5 +165,131 @@ describe('OutsideResult', () => {
     expect(w.find('[data-testid="outside-brief"]').exists()).toBe(false)
     expect(w.find('[data-testid="outside-paste"]').exists()).toBe(false)
     expect(w.find('[data-testid="outside-paste-hint"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-files"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-link"]').exists()).toBe(false)
+  })
+
+  it('1.117.11: adds result files from the picker/drop zone to the draft, lists them and removes them', async () => {
+    const made = file('f1', 'minutes.txt')
+    const { w, uploadDraftFile, removeDraftFile } = mountWith({}, { canBrief: false }, { uploadDraftFile: async () => made })
+    expect(w.get('[data-testid="outside-files"]').text()).toContain('outside.filesNote')
+    expect(w.find('[data-testid="outside-file-list"]').exists()).toBe(false)
+    const f = new File(['hello'], 'minutes.txt', { type: 'text/plain' })
+    await choose(w, [f])
+    expect(uploadDraftFile).toHaveBeenCalledWith('t1', f, { noAi: false })
+    expect(w.get('[data-testid="outside-file-list"]').text()).toContain('minutes.txt')
+    expect(w.get('[data-testid="outside-files"]').text()).toContain('outside.filesNeedSubmit')
+    expect(w.emitted('files')?.at(-1)).toEqual([[made]])
+
+    // A no-AI project: every file is kept from AI (the server forces it too).
+    const noAi = mountWith({}, { canBrief: false, noAi: true }, { uploadDraftFile: async () => made })
+    expect(noAi.w.find('[data-testid="outside-files-no-ai"]').exists()).toBe(true)
+    await choose(noAi.w, [f])
+    expect(noAi.uploadDraftFile).toHaveBeenCalledWith('t1', f, { noAi: true })
+    expect(noAi.w.find('[data-testid="outside-files-keep"]').exists()).toBe(false)
+    noAi.w.unmount()
+
+    // Remove: the file goes from the draft.
+    await w.get('[data-testid="outside-file-chip"] .v-chip__close').trigger('click')
+    await flushPromises()
+    expect(removeDraftFile).toHaveBeenCalledWith('t1', 'f1')
+    expect(w.find('[data-testid="outside-file-list"]').exists()).toBe(false)
+    expect(w.emitted('files')?.at(-1)).toEqual([[]])
+  })
+
+  it('1.117.11: files the result names are matched or offered for upload, never silently assumed attached', async () => {
+    const expected = {
+      schema: 'yoda-expected/1',
+      kind: 'text',
+      outputs: [{ kind: 'files', files: [{ name: 'minutes.docx' }] }],
+      checks: [],
+      doneWhen: null,
+      language: { team: 'th', work: 'en' },
+    } as unknown as ExpectedResult
+    const good = new File(['doc'], 'minutes.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' })
+    const made = file('f2', 'minutes.docx')
+    // Already in the draft: matched.
+    const matched = mountWith({}, { canBrief: false, expected, draftFiles: [file('f1', 'minutes.docx')] })
+    expect(matched.w.get('[data-testid="outside-named-files"]').text()).toContain('minutes.docx')
+    expect(matched.w.find('[data-testid="outside-named-matched"]').exists()).toBe(true)
+    expect(matched.w.find('[data-testid="outside-named-upload"]').exists()).toBe(false)
+    matched.w.unmount()
+
+    // Missing: named with a warning and its own upload button; a wrong file name is refused before uploading.
+    const { w, uploadDraftFile } = mountWith({}, { canBrief: false, expected, draftFiles: [] }, { uploadDraftFile: async () => made })
+    expect(w.find('[data-testid="outside-named-missing"]').exists()).toBe(true)
+    await w.get('[data-testid="outside-named-upload"]').trigger('click')
+    await choose(w, [new File(['x'], 'other.txt', { type: 'text/plain' })])
+    expect(w.text()).toContain('outside.fileNameMismatch')
+    expect(uploadDraftFile).not.toHaveBeenCalled()
+    await w.get('[data-testid="outside-named-upload"]').trigger('click')
+    await choose(w, [good])
+    expect(uploadDraftFile).toHaveBeenCalledWith('t1', good, { noAi: false })
+    expect(w.find('[data-testid="outside-named-matched"]').exists()).toBe(true)
+    expect(w.find('[data-testid="outside-named-missing"]').exists()).toBe(false)
+  })
+
+  it('1.117.11: creates, copies, regenerates and revokes a temporary hand-back link (token shown once)', async () => {
+    const writeText = vi.fn(async () => undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    let round = 0
+    const { w, api } = mountWith(
+      {
+        'POST /tasks/t1/outside/link': () => {
+          round++
+          return issuedLink(`yoda_ob_${round}`, linkView('active', round > 1 ? { id: 'l2' } : {}))
+        },
+        'POST /tasks/t1/outside/link/revoke': () => ({ link: linkView('revoked') }),
+      },
+      { canBrief: false, canLink: true, link: null },
+    )
+    expect(w.find('[data-testid="outside-link-issued"]').exists()).toBe(false)
+    await w.get('[data-testid="outside-link-create"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t1/outside/link', { method: 'POST' })
+    expect(w.get('[data-testid="outside-link-url"]').text()).toBe('http://localhost:3000/api/outside/handback/yoda_ob_1')
+    expect(w.get('[data-testid="outside-link-instruction"]').text()).toContain('POST http://localhost:3000/api/outside/handback/yoda_ob_1')
+    await w.get('[data-testid="outside-link-copy"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenCalledWith('http://localhost:3000/api/outside/handback/yoda_ob_1')
+    expect(w.get('[data-testid="outside-link-copy"]').text()).toBe('outside.copied')
+    await w.get('[data-testid="outside-link-copy-instruction"]').trigger('click')
+    await flushPromises()
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('yoda_ob_1'))
+
+    // The link is active: regenerate is offered; a new token replaces the shown one.
+    expect(w.get('[data-testid="outside-link-status"]').attributes('data-state')).toBe('active')
+    expect(w.find('[data-testid="outside-link-create"]').exists()).toBe(false)
+    await w.get('[data-testid="outside-link-regenerate"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(w.get('[data-testid="outside-link-url"]').text()).toContain('yoda_ob_2')
+
+    // Revoke: status says revoked, the token block is gone and create is offered again.
+    await w.get('[data-testid="outside-link-revoke"]').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/tasks/t1/outside/link/revoke', { method: 'POST' })
+    expect(w.get('[data-testid="outside-link-status"]').attributes('data-state')).toBe('revoked')
+    expect(w.find('[data-testid="outside-link-revoke"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-link-issued"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-link-create"]').exists()).toBe(true)
+  })
+
+  it('1.117.11: link status is shown only where hand-back applies, without any token; result posted asks the person to submit', () => {
+    const hidden = mountWith({}, { canPaste: false, canLink: false, link: linkView('active') })
+    expect(hidden.w.find('[data-testid="outside-link"]').exists()).toBe(false)
+    hidden.w.unmount()
+
+    const noLink = mountWith({}, { canPaste: true, canLink: false, link: null })
+    expect(noLink.w.find('[data-testid="outside-link"]').exists()).toBe(false)
+    noLink.w.unmount()
+
+    const status = mountWith({}, { canPaste: true, canLink: false, link: linkView('active', { resultPostedAt: '2026-12-23T10:30:00Z', fileCount: 2 }) })
+    expect(status.w.find('[data-testid="outside-link-create"]').exists()).toBe(false)
+    expect(status.w.find('[data-testid="outside-link-regenerate"]').exists()).toBe(false)
+    expect(status.w.find('[data-testid="outside-link-revoke"]').exists()).toBe(false)
+    expect(status.w.get('[data-testid="outside-link-status"]').text()).toContain('outside.linkFiles')
+    expect(status.w.find('[data-testid="outside-link-issued"]').exists()).toBe(false)
+    expect(status.w.get('[data-testid="outside-link-result"]').text()).toBe('outside.linkPosted')
   })
 })

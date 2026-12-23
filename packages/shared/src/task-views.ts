@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Attachment } from './knowledge.js'
 
 /**
  * Task views (docs/design/task-views-proposal.md): a page made for each kind of task. A view is a form whose fields
@@ -650,7 +651,12 @@ export type TaskDraftInput = z.infer<typeof TaskDraftInput>
 
 /** GET /tasks/:id/draft: the caller's draft of the task, null when there is none. */
 export const TaskDraftResponse = z.object({
-  draft: TaskDraftInput.extend({ updatedAt: z.string() }).nullable(),
+  draft: TaskDraftInput.extend({
+    updatedAt: z.string(),
+    /** 1.117.11: files uploaded for the draft (present when there are any). */
+    attachmentIds: z.array(z.string().uuid()).optional(),
+    attachments: z.array(Attachment).optional(),
+  }).nullable(),
 })
 export type TaskDraftResponse = z.infer<typeof TaskDraftResponse>
 

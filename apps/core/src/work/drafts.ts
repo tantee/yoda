@@ -1,6 +1,7 @@
-import { TaskDraftResponse, cleanViewData, type Me, type TaskDraftInput, type TaskViewData } from '@yoda/shared'
+import { OUTSIDE_LINK_MAX_FILES, TaskDraftResponse, cleanViewData, type Attachment, type Me, type TaskDraftInput, type TaskViewData } from '@yoda/shared'
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm'
 import { invalidState } from '../auth/plugin.js'
+import { attachmentsByIds } from '../attachments/service.js'
 import type { Db, Tx } from '../db/client.js'
 import { attachments, taskDrafts, tasks } from '../db/schema.js'
 import { foundDefects } from '../test-env/defects.js'
@@ -23,6 +24,31 @@ export async function dropTaskDrafts(tx: Tx, taskIds: readonly string[], keepPer
   await tx.delete(taskDrafts).where(keepPersonId ? and(these, ne(taskDrafts.personId, keepPersonId)) : these)
 }
 
+/** Resolves draft attachment ids in order, skipping rows that no longer exist. */
+async function draftFiles(db: Db | Tx, ids: string[]): Promise<Attachment[]> {
+  if (!ids.length) return []
+  const byId = await attachmentsByIds(db, ids)
+  return ids.map((id) => byId.get(id)).filter((a): a is Attachment => !!a && !a.purgedAt)
+}
+
+/** The files attached to the caller's draft of a task (newest last, in upload order). */
+export async function draftFilesOf(db: Db | Tx, taskId: string, personId: string): Promise<Attachment[]> {
+  const [row] = await db
+    .select({ ids: taskDrafts.attachmentIds })
+    .from(taskDrafts)
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+  return row ? draftFiles(db, row.ids) : []
+}
+
+/** The attachment ids of the caller's draft (for submit: files uploaded for the draft join the result). */
+export async function myDraftAttachmentIds(db: Db | Tx, taskId: string, personId: string): Promise<string[]> {
+  const [row] = await db
+    .select({ ids: taskDrafts.attachmentIds })
+    .from(taskDrafts)
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+  return row?.ids ?? []
+}
+
 /** The caller's draft of a task that is still open, else null. */
 export async function getTaskDraft(db: Db | Tx, me: Me, taskId: string): Promise<TaskDraftResponse> {
   const [row] = await db
@@ -31,8 +57,24 @@ export async function getTaskDraft(db: Db | Tx, me: Me, taskId: string): Promise
     .innerJoin(tasks, eq(tasks.id, taskDrafts.taskId))
     .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, me.id)))
   if (!row || !ACTIVE.includes(row.state)) return { draft: null }
+  return draftResponse(db, me.id, taskId, row.d)
+}
+
+async function draftResponse(
+  db: Db | Tx,
+  personId: string,
+  taskId: string,
+  row: typeof taskDrafts.$inferSelect,
+): Promise<TaskDraftResponse> {
+  const attachments = await draftFiles(db, row.attachmentIds)
   return TaskDraftResponse.parse({
-    draft: { data: row.d.data ?? null, text: row.d.text, checks: row.d.checks, updatedAt: row.d.updatedAt.toISOString() },
+    draft: {
+      data: row.data ?? null,
+      text: row.text,
+      checks: row.checks,
+      updatedAt: row.updatedAt.toISOString(),
+      ...(attachments.length ? { attachmentIds: attachments.map((a) => a.id), attachments } : {}),
+    },
   })
 }
 
@@ -50,9 +92,39 @@ export async function saveTaskDraft(tx: Tx, me: Me, taskId: string, input: TaskD
     .values({ taskId, personId: me.id, ...values })
     .onConflictDoUpdate({ target: [taskDrafts.taskId, taskDrafts.personId], set: { ...values, updatedAt: sql`now()` } })
     .returning()
-  return TaskDraftResponse.parse({
-    draft: { data: row!.data ?? null, text: row!.text, checks: row!.checks, updatedAt: row!.updatedAt.toISOString() },
-  })
+  return draftResponse(tx, me.id, taskId, row!)
+}
+
+/** Adds a file to the caller's draft (creating the draft row if needed); at most 20 files. */
+export async function addTaskDraftFile(tx: Tx, taskId: string, personId: string, attachmentId: string): Promise<void> {
+  await tx.insert(taskDrafts).values({ taskId, personId, attachmentIds: [] }).onConflictDoNothing()
+  const [row] = await tx
+    .select({ ids: taskDrafts.attachmentIds })
+    .from(taskDrafts)
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+    .for('update')
+  if (!row) throw invalidState()
+  if (row.ids.includes(attachmentId)) return
+  if (row.ids.length >= OUTSIDE_LINK_MAX_FILES) throw invalidState('too_many_files')
+  await tx
+    .update(taskDrafts)
+    .set({ attachmentIds: [...row.ids, attachmentId], updatedAt: sql`now()` })
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+}
+
+/** Removes a file from the caller's draft; true when it was there. */
+export async function removeTaskDraftFile(tx: Tx, taskId: string, personId: string, attachmentId: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ ids: taskDrafts.attachmentIds })
+    .from(taskDrafts)
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+    .for('update')
+  if (!row || !row.ids.includes(attachmentId)) return false
+  await tx
+    .update(taskDrafts)
+    .set({ attachmentIds: row.ids.filter((id) => id !== attachmentId), updatedAt: sql`now()` })
+    .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
+  return true
 }
 
 /** The caller's saved draft data of a task, else null (the runbook times a submit keeps). */

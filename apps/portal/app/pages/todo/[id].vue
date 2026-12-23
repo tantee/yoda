@@ -258,6 +258,7 @@ async function act(path: string, body?: Record<string, unknown>): Promise<boolea
       // Starting keeps the draft text and uploads; only a submit consumes them.
       text.value = ''
       attached.value = []
+      draftFileIds.value = []
       attachOpen.value = false
     }
     void refreshCounts()
@@ -273,6 +274,15 @@ async function act(path: string, body?: Record<string, unknown>): Promise<boolea
 
 const start = () => act('start')
 const attachmentIds = () => attached.value.map(a => a.id)
+
+/** 1.117.11: draft files from the outside panel / hand-back link join the task page's attachments and submit. */
+const draftFileIds = ref<string[]>([])
+function syncDraftFiles(files: Attachment[]) {
+  const ids = new Set(files.map(f => f.id))
+  for (const old of draftFileIds.value) if (!ids.has(old)) attached.value = attached.value.filter(a => a.id !== old)
+  for (const f of files) if (!attached.value.some(a => a.id === f.id)) attached.value.push(f)
+  draftFileIds.value = [...ids]
+}
 
 /**
  * Task views phase A (docs/design/task-views-proposal.md): the task's form (requirements, questions, test cases), the
@@ -342,6 +352,7 @@ async function setUpWork() {
   if (saved) {
     if (!text.value.trim()) text.value = saved.text
     ticked.value = saved.checks.filter(i => i < tk.checklist.length)
+    syncDraftFiles(saved.attachments ?? [])
   }
   workTab.value = formView.value ? 'form' : 'text'
   await nextTick()
@@ -641,7 +652,7 @@ useLiveEvents((e) => {
             />
           </PanelBoundary>
 
-          <TaskOutsideWork v-if="staff && active" :key="task.id" :task-id="task.id" :seed="isAssignee && workable ? initialViewData(task, false, viewStart()) : null" @changed="load" @pasted="takePasted" />
+          <TaskOutsideWork v-if="staff && active" :key="task.id" :task-id="task.id" :seed="isAssignee && workable ? initialViewData(task, false, viewStart()) : null" @changed="load" @pasted="takePasted" @files="syncDraftFiles" />
           <v-alert v-if="staff && task.gate && active" type="info" variant="tonal" density="compact" class="mb-4" data-testid="task-gate">{{ t('testEnv.gateHint') }}</v-alert>
 
           <TaskProgress

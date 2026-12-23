@@ -27,6 +27,7 @@ import {
   viewMisfit,
   type ViewLang,
 } from '@yoda/shared'
+import { revokeTaskOutsideLinks } from '../handoffs/revoke.js'
 import { reviewGateHolds } from '../coordinator/gate.js'
 import { and, asc, desc, eq, inArray, isNull, like, or, sql } from 'drizzle-orm'
 import {
@@ -81,7 +82,7 @@ import { createTaskAttempt } from './tasks.js'
 import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
 import { sendBackCount } from './send-back.js'
-import { dropTaskDrafts, myDraftData } from './drafts.js'
+import { dropTaskDrafts, myDraftAttachmentIds, myDraftData } from './drafts.js'
 import { recordKudos } from '../motivation/kudos.js'
 import { queueIssueSync } from '../gitlab/sync.js'
 import {
@@ -1262,7 +1263,9 @@ export async function submitTask(
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId }
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
   const { confidence: _confidence, missing: _missing, ...submitted } = result
-  result = { ...submitted, attachmentIds: [...new Set(result.attachmentIds)] }
+  // 1.117.11: files uploaded into this person's draft (outside panel, hand-back link) join the result on submit.
+  const draftFiles = await myDraftAttachmentIds(tx, taskId, me.id)
+  result = { ...submitted, attachmentIds: [...new Set([...result.attachmentIds, ...draftFiles])] }
   // A requester may only attach files they uploaded themselves, never other project files.
   await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
@@ -1636,6 +1639,8 @@ export async function assignTask(ctx: WorkCtx, me: Me, taskId: string, personId:
     .where(eq(tasks.id, taskId))
   // The person it was taken from loses their unsent work on it.
   await dropTaskDrafts(tx, [taskId], personId)
+  // 1.117.11: a hand-back link of the previous assignee stops at once.
+  if (task.assigneeId !== personId) await revokeTaskOutsideLinks(ctx, taskId, 'reassigned', me.id)
   await recordEvent(ctx, {
     type: 'task.assigned',
     projectId: task.projectId,

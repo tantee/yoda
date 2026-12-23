@@ -1,4 +1,4 @@
-import { HANDOFF_CODE_ALPHABET, HANDOFF_TOKEN_PREFIX, normalizeHandoffCode } from '@yoda/shared'
+import { HANDOFF_CODE_ALPHABET, HANDOFF_TOKEN_PREFIX, OUTSIDE_LINK_TOKEN_PREFIX, normalizeHandoffCode } from '@yoda/shared'
 import { createHash, randomBytes, randomInt } from 'node:crypto'
 
 export function sha256(value: string): string {
@@ -20,4 +20,17 @@ export function codeHash(code: string): string {
 export function newHandoffToken(): { token: string; hash: string; prefix: string } {
   const token = HANDOFF_TOKEN_PREFIX + randomBytes(32).toString('base64url')
   return { token, hash: sha256(token), prefix: token.slice(0, 12) }
+}
+
+/**
+ * A hand-back link token (`yoda_ob_…`): 256 bits, shown once when the link is created/regenerated; only its
+ * domain-separated SHA-256 is stored. Never put in events, logs or task views.
+ */
+export function newOutsideLinkToken(): { token: string; hash: string } {
+  const token = OUTSIDE_LINK_TOKEN_PREFIX + randomBytes(32).toString('base64url')
+  return { token, hash: outsideLinkTokenHash(token) }
+}
+
+export function outsideLinkTokenHash(token: string): string {
+  return sha256(`outside-link:${token}`)
 }

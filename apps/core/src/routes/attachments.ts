@@ -1,19 +1,11 @@
-import { randomUUID } from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { sharedFileOf } from '../agent-tasks/shares.js'
-import { forbidden, HttpError, invalidState, notFound, requireSignedIn, requireStaff, tooLarge, unsupportedType } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState, notFound, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { attachmentInConversation, requireConversation } from '../chat/service.js'
-import { extractText } from '../attachments/extract.js'
-import { orBusy } from '../extract/busy.js'
-import {
-  ALLOWED_TYPES,
-  getAttachment,
-  listAttachments,
-  sanitizeFileName,
-  type AttachmentStoredHook,
-} from '../attachments/service.js'
+import { getAttachment, listAttachments, type AttachmentStoredHook } from '../attachments/service.js'
+import { readUpload as readMultipart, storeUpload as storeMultipart } from '../attachments/upload.js'
 import { attachments, defectReports, discussions, tasks, workItems } from '../db/schema.js'
 import { purgeOne } from '../defects/retention.js'
 import { canManageProject, requireActiveProject } from '../projects/access.js'
@@ -29,8 +21,6 @@ const RemoveBody = z.object({ reason: z.string().trim().min(1).max(500) })
 const OptionalUuid = z.string().uuid().optional()
 const ConversationFileParams = z.object({ conversationId: z.string().uuid(), id: z.string().uuid() })
 
-type Upload = { name: string; type: string; buf: Buffer }
-
 export function attachmentRoutes(app: FastifyInstance, opts: { onStored: AttachmentStoredHook }): void {
   const db = () => app.deps.db
   const storage = () => app.deps.storage
@@ -38,60 +28,17 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
   const uploadLimit = new RateLimiter(UPLOAD_LIMITS)
 
   /** Reads the single `file` part (type-checked, size-limited by the multipart plugin) and the text fields. */
-  async function readUpload(request: FastifyRequest, reply: FastifyReply): Promise<{ file: Upload; fields: Record<string, string> }> {
-    if (!request.isMultipart()) throw unsupportedType()
-    const limited = uploadLimit.take(request.me.id)
-    if (!limited.ok) {
-      reply.header('retry-after', String(limited.retryAfter))
-      throw new HttpError(429, { error: 'rate_limited', retryAfter: limited.retryAfter })
-    }
-    let file: Upload | undefined
-    const fields: Record<string, string> = {}
-    try {
-      for await (const part of request.parts()) {
-        if (part.type === 'file') {
-          if (file || part.fieldname !== 'file') {
-            part.file.resume()
-            continue
-          }
-          const type = part.mimetype.split(';')[0].trim().toLowerCase()
-          if (!ALLOWED_TYPES.has(type)) {
-            part.file.resume()
-            throw unsupportedType()
-          }
-          file = { name: part.filename, type, buf: await part.toBuffer() }
-        } else if (typeof part.value === 'string') {
-          fields[part.fieldname] = part.value
-        }
-      }
-    } catch (err) {
-      if ((err as { code?: string }).code === 'FST_REQ_FILE_TOO_LARGE') throw tooLarge()
-      throw err
-    }
-    if (!file) throw z.ZodError.create([{ code: 'custom', path: ['file'], message: 'file is required' }])
-    return { file, fields }
+  async function readUpload(request: FastifyRequest, reply: FastifyReply) {
+    return readMultipart(request, reply, uploadLimit, request.me.id)
   }
 
   /** Extracts text, stores the bytes under `<prefix>/<uuid>/<name>` and inserts the row (removing the bytes on failure). */
   async function storeUpload(
     prefix: string,
-    file: Upload,
-    values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'discussionId' | 'noAi' | 'uploadedBy'>,
-  ): Promise<{ row: typeof attachments.$inferSelect; text: string | null }> {
-    const fileName = sanitizeFileName(file.name)
-    const storageKey = `${prefix}/${randomUUID()}/${fileName}`
-    const text = await orBusy(() => extractText(file.buf, file.type, fileName, values.uploadedBy ?? null, 'throw'))
-    await storage().put(storageKey, file.buf, file.type)
-    try {
-      const [row] = await db()
-        .insert(attachments)
-        .values({ ...values, storageKey, fileName, contentType: file.type, sizeBytes: file.buf.length, extractedText: text })
-        .returning()
-      return { row: row!, text }
-    } catch (err) {
-      await storage().remove(storageKey).catch(() => {})
-      throw err
-    }
+    file: { name: string; type: string; buf: Buffer },
+    values: Parameters<typeof storeMultipart>[4],
+  ) {
+    return storeMultipart(db(), storage(), prefix, file, values)
   }
 
   /** Every download path: a removed or expired defect file is 404 `purged` (the row stays, the bytes are gone). */

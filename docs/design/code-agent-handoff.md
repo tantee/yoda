@@ -644,6 +644,8 @@ The contract is a JSON document (`ExpectedResult`, in `packages/shared`). The ta
 |---|---|---|
 | **The task page** | a person | the task's own form and uploads, as today. Nothing new except the **ผลที่ต้องส่ง** panel and the check before submit. |
 | **Paste or upload a result bundle** | a person who worked in any chat AI (ChatGPT, Claude.ai, Gemini) or offline | **วางผลงาน** (*paste the result*) on the task page. The bundle is the brief's result template, filled in: Markdown with one fenced `yoda-result` JSON block, or that JSON alone. Yoda reads it into the form, shows what is missing, and the person submits. |
+| **Result files in the draft** (1.117.11) | a person with files to hand back | A drop zone and file picker in **วางผลงาน** uploads result files to the person's draft (`POST /tasks/:id/draft/files`, remove with `DELETE /tasks/:id/draft/files/:attachmentId`), with the same allowed types, size limit and `noAi` rules as any upload (a no-AI project always keeps them from AI). The files are listed with remove, files the result names (expected outputs or `files` in the bundle) are shown matched or offered for upload, and the draft's files join the result's `attachmentIds` on submit. The person still presses Submit. |
+| **Temporary hand-back link** (1.117.11) | an AI assistant, when pasting back by hand is awkward | The assignee of a non-code task marked **ทำนอก Yoda** (not a no-AI or archived project) creates a temporary link: a URL + scoped bearer token (`yoda_ob_…`) valid 24 hours. The AI posts the result bundle (`POST /outside/handback/:token`), uploads result files (`POST /outside/handback/:token/files`) and checks status (`GET /outside/handback/:token`). The result goes into the person's draft and files into the draft's files exactly as above; the link can never submit, approve, decide or read the task. The link can be regenerated (the old token stops at once) or revoked, and ends when the task is reassigned, given back, its project becomes no-AI or archived, the person leaves the project or their account is disabled. |
 | **`yoda hand-back` / MCP `submit_handoff`** | an agent with a handoff token | the code case (§4.4), and later any task through the same MCP tool with the bundle's JSON |
 
 The bundle is plain text so that it survives a copy and paste through a chat window. The `yoda-result` block holds
@@ -655,6 +657,13 @@ data or malformed JSON blocks with the reason. For a text task, plain Markdown a
 (a JSON array only there); a valid ResultBundle uses its `text`. The brief states the exact expected JSON for the
 task kind.
 
+The link's token is a 256-bit random value; only its domain-separated SHA-256 is stored (as with code
+handoffs), it is shown once at creation/regeneration, never logged (request URLs are masked) and never in task views,
+events or notifications. The public routes are rate limited per address (60 calls a minute; 20 failed tokens in 15
+minutes blocks the address) and per token for uploads (20 a minute), and answer generic 401 for bad, expired or
+revoked tokens. Each link may add at most 20 files and 100 MB in total (25 MB and the usual allowed types per file),
+and a draft holds at most 20 files.
+
 ### 14.4 Data model (general)
 
 - **The mark:** `work_items.outside_tasks jsonb`: per template task key, `{ mode: 'outside' | 'code_agent', by, at,
@@ -664,10 +673,17 @@ task kind.
 - **`task_handoffs`** (was `code_handoffs` in §8.1): one row each time a person takes a task out.
   - `kind`: `code` | `form` | `files` | `decision` | `text`;
   - `contract jsonb`: the expected result at the time it was taken;
-  - `channel`: `cli` (token) | `brief` (no token);
+  - `channel`: `cli` (token) | `brief` (no token) | `link` (posted through a temporary hand-back link);
   - the token and code columns only for `cli`;
   - `bundle jsonb`: the result bundle handed back, kept for the audit;
   - `check jsonb`: what the check found.
+- **`task_drafts.attachment_ids`** (1.117.11): the result files uploaded for the person's draft (the drop box or a
+  hand-back link). They are listed with the draft and join the result's `attachmentIds` on submit; removing one
+  deletes the unsubmitted attachment row and its bytes.
+- **`outside_links`** (1.117.11, migration 0129): one row per temporary hand-back link: task, item, project, person,
+  `token_hash` (unique SHA-256 of the token), `expires_at` (24 hours), `revoked_at`/`revoked_by`/`revoke_reason`,
+  `last_used_at`, `result_posted_at`, `upload_count` and `upload_bytes`. At most one live (not revoked) link per task;
+  regenerating revokes the previous one. No plaintext token is stored.
 - **The brief** is built on request and never stored: the context pack (as the assignee sees it), the contract, the
   result template and the hand-back instructions.
 
@@ -702,7 +718,9 @@ produced it:
 - the next step.
 
 The task's timeline shows **ทำนอก Yoda** with the channel and, for a bundle, *ผ่านการวางผลงาน* (*through a pasted
-result*).
+result*). A result posted through a temporary hand-back link is recorded with channel `link` (its uploads with
+`task.outside_upload`, channel `upload`); a result kept through the link is still only in the person's draft: the
+person reviews it and submits in Yoda (D16).
 
 ### 14.7 New decisions for the owner
 
@@ -765,3 +783,42 @@ Where the first build differs from the design above, and why:
 - **No `check` column:** a kept paste is a `task_handoffs` row (`channel: brief`, `state: handed_back`, the contract
   and the text in `bundle`) plus the `task.outside_result` event with the warnings and the reason.
 - **Not yet:** MCP `submit_handoff` for any task (§14.8 step 3) and files inside a pasted bundle.
+
+### 15.2 As built in 1.117.11 (§14.3, result files and temporary links)
+
+Owner feedback after PR #243: pasting a result is awkward when the result has more than text. Two additions, both
+keeping the person's submit in Yoda (D16) and every existing guard:
+
+- **Files in the วางผลงาน panel.** A drop zone and file picker upload result files to the person's task draft
+  (`POST /tasks/:id/draft/files`, multipart field `file`), stored as task attachments of the project and recorded on
+  the draft (`task_drafts.attachment_ids`, migration 0129). Allowed types (415 otherwise), the 25 MB per-file limit
+  (413), active-project and staff visibility rules are the same as any upload; a no-AI project forces `noAi`, and
+  the uploader may also choose to keep files from AI. The panel lists the files with remove
+  (`DELETE /tasks/:id/draft/files/:attachmentId`, deleting the unsubmitted row and bytes). Files named by the expected
+  result or by the pasted bundle are shown as matched or missing, with an upload button for that exact name (a
+  renamed pick is refused with `fileNameMismatch`). On submit, the draft's files are added to the result's
+  `attachmentIds` and linked to the task as before, so the person still reviews and presses Submit.
+- **Temporary hand-back link for an AI assistant.** The assignee of a current, non-code task marked `outside`
+  (and only them) creates one from the panel: `POST /tasks/:id/outside/link` returns a URL + `yoda_ob_…` token and a
+  copyable instruction for the AI once; only its domain-separated SHA-256 is stored in `outside_links` (migration
+  0129). It expires after 24 hours; creating again rotates the token (the old one stops at once); the assignee, a
+  planner or an admin may revoke it (`POST /tasks/:id/outside/link/revoke`). It is refused (`not_code`, `no_ai`,
+  `project_archived`, `not_outside`, `not_active`) for code tasks, no-AI projects, archived projects and blocked
+  tasks, and stops if any of those becomes true, if the task is reassigned or given back, if the person leaves the
+  project, or if their account is disabled. The public routes (`/outside/handback/:token`, `/files`, both `POST`,
+  and `GET` status) are authenticated only by that scoped token (no Yoda login), answer generic 401 for a bad,
+  expired or revoked token, are rate limited per address (60 calls a minute; 20 failed tokens in 15 minutes blocks
+  the address) and per token for uploads (20 a minute), and carry `cache-control: no-store`. The result is checked
+  with the same `checkResult` (taskId-bound) and applied to the person's draft exactly like a paste, recorded with
+  channel `link` on `task_handoffs` and `task.outside_result` (with `linkId`, never the token); files go through the
+  same upload pipeline with the same limits plus the link's own (20 files, 100 MB total) and the draft's 20-file cap,
+  recorded as `task.outside_upload` (channel `upload`). The link can never submit, approve, decide, read the task or
+  download files. Request URLs with a token are masked in logs; no token or hash appears in views, events or
+  notifications. The panel shows the link status/expiry, posted-result banner and file count, and while the panel is
+  open polls the task every 15 s so a result the AI posts appears in the draft and the person is told to review and
+  submit. The person still reviews the form/files and submits in Yoda (D16).
+- **Tests:** core (`outside-handbacks.test.ts`) covers creation/auth/expiry/regeneration/revocation/refusal for
+  every blocked state, wrong-task bundles, uploads with type/size/count/total/draft limits, rate limits, no secrets
+  in events/responses, draft upload/remove/no-AI forcing, and draft files joining submit; `outside-results.test.ts`
+  keeps covering existing paste; portal tests cover the drop box, named-file matching, link create/copy/regenerate/
+  revoke visibility and polling the posted result.
