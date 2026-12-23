@@ -73,6 +73,7 @@ describe('OutsideResult', () => {
       },
     })
     await w.get('[data-testid="outside-paste"]').trigger('click')
+    expect(w.get('[data-testid="outside-paste-hint"]').text()).toBe('outside.pasteHint')
     await w.get('[data-testid="outside-paste-text"] textarea').setValue('```yoda-result\n{}\n```')
     await w.get('[data-testid="outside-paste-check"]').trigger('click')
     await flushPromises()
@@ -96,5 +97,6 @@ describe('OutsideResult', () => {
     const { w } = mountWith({}, { canBrief: false, canPaste: false })
     expect(w.find('[data-testid="outside-brief"]').exists()).toBe(false)
     expect(w.find('[data-testid="outside-paste"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-paste-hint"]').exists()).toBe(false)
   })
 })

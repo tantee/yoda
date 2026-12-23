@@ -34,6 +34,12 @@ export const OutsideMarkInput = z.object({
   reason: z.string().trim().max(500).optional(),
   /** Who does it; default: the task's assignee, else the caller when they are a member who may take it. */
   assigneeId: z.string().uuid().optional(),
+  /**
+   * Take the marked task as the caller (the task page's รับงานนี้), for a planner as well as a member whose role is the
+   * task's (canTake): the mark stays as it is and its assignee becomes the caller. Never a decision or OWNER task, and
+   * never a task already assigned to someone else. False or absent marks/re-marks as before.
+   */
+  take: z.boolean().optional(),
 })
 export type OutsideMarkInput = z.infer<typeof OutsideMarkInput>
 

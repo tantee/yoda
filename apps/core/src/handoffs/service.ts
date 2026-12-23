@@ -195,6 +195,10 @@ async function releaseRuns(ctx: WorkCtx, taskId: string): Promise<void> {
  * PUT /tasks/:id/outside: mark the task to be done outside Yoda (D13, D19). A planner on any task; the assignee on
  * their own (a DEV taking a code task to a code agent picks it up here). The task becomes a person's: its runner run
  * is released and runners never take it while the mark stands, including its later attempts.
+ *
+ * `take: true` is the task page's รับงานนี้ on an already marked task: it assigns the task to the caller under the same
+ * rules as `canTake` (`mayPickUp`: unassigned, current, not a decision or OWNER task, the caller holds the task's role),
+ * for a planner too. A planner marking a task outside with no assignee still leaves it waiting for a taker.
  */
 export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, input: OutsideMarkInput): Promise<OutsideView> {
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
@@ -202,7 +206,14 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
     if (!(await canSeeProject(ctx.tx, me, p.task.projectId))) throw notFound()
     const planner = await isPmOrLead(ctx.tx, me, p.item)
     const roles = await memberRoles(ctx.tx, p.task.projectId, me.id)
-    if (!planner) {
+    const existing = markOf(p.item, p.task.templateTaskKey)
+    if (input.take) {
+      // The explicit take (1.117.5): only an unassigned task already marked in this mode, by someone `mayPickUp` allows.
+      if (!existing || existing.mode !== input.mode) throw invalidState(input.mode === 'code_agent' ? 'not_marked' : 'not_outside')
+      if (input.assigneeId && input.assigneeId !== me.id) throw forbidden()
+      if (p.task.assigneeId !== null) throw invalidState('already_assigned')
+      if (!mayPickUp(p, roles)) throw forbidden()
+    } else if (!planner) {
       // D19: the assignee marks their own task; a member may only pick up an unassigned task of their own role, never
       // a review, approval or OWNER task (no self-review), and never name someone else. Only planners (re)assign.
       if (input.assigneeId && input.assigneeId !== me.id) throw forbidden()
@@ -210,13 +221,16 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
     }
     const blocked = blockedFor(p, input.mode)
     if (blocked) throw invalidState(blocked)
-    const assigneeId = input.assigneeId ?? p.task.assigneeId ?? (planner ? null : me.id)
+    const assigneeId = input.take ? me.id : input.assigneeId ?? p.task.assigneeId ?? (planner ? null : me.id)
     if (assigneeId) {
       const theirs = await memberRoles(ctx.tx, p.task.projectId, assigneeId)
       if (!theirs) throw notMember()
       if (p.task.role === 'OWNER') requireOwnerApprover(p.item, theirs, assigneeId)
     }
-    const mark: OutsideMark = { mode: input.mode, by: me.id, at: new Date().toISOString(), reason: input.reason?.trim() || null, source: 'person', assigneeId }
+    const mark: OutsideMark =
+      input.take && existing
+        ? { ...existing, assigneeId }
+        : { mode: input.mode, by: me.id, at: new Date().toISOString(), reason: input.reason?.trim() || null, source: 'person', assigneeId }
     await ctx.tx
       .update(workItems)
       .set({ outsideTasks: sql`${workItems.outsideTasks} || ${JSON.stringify({ [p.task.templateTaskKey]: mark })}::jsonb`, updatedAt: sql`now()` })
@@ -233,14 +247,16 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
       .update(tasks)
       .set({ executor: 'human', assigneeId, proposedAssigneeId: null, homeRunnerId: null, homeUntil: null, ...(p.task.state === 'proposed' ? { state: 'open' } : {}), updatedAt: sql`now()` })
       .where(eq(tasks.id, p.task.id))
-    await recordEvent(ctx, {
-      type: 'task.outside_marked',
-      projectId: p.task.projectId,
-      workItemId: p.item.id,
-      taskId: p.task.id,
-      reason: mark.reason,
-      payload: { mode: mark.mode, assigneeId, templateTaskKey: p.task.templateTaskKey },
-    })
+    if (!input.take) {
+      await recordEvent(ctx, {
+        type: 'task.outside_marked',
+        projectId: p.task.projectId,
+        workItemId: p.item.id,
+        taskId: p.task.id,
+        reason: mark.reason,
+        payload: { mode: mark.mode, assigneeId, templateTaskKey: p.task.templateTaskKey },
+      })
+    }
     if (changed && assigneeId) {
       await recordEvent(ctx, { type: 'task.assigned', projectId: p.task.projectId, workItemId: p.item.id, taskId: p.task.id, payload: { assigneeId, outside: true } })
       if (assigneeId !== me.id) {
