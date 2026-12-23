@@ -170,6 +170,7 @@ import {
   type DefectCaptureInfo,
   type ChatAgentSettings,
   type ChatTrace,
+  type CardAnswer,
   type ProjectChatAgent,
   type ProjectStepAgent,
   type StepAgentSettings,
@@ -1234,6 +1235,8 @@ export const messages = pgTable(
     text: text('text').notNull(),
     attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     actions: jsonb('actions').notNull().default(sql`'[]'::jsonb`),
+    /** A card button the person pressed (answer, offer or live question identity); null for typed text. */
+    cardAnswer: jsonb('card_answer').$type<CardAnswer | null>(),
     /** For secretary replies (`ai` / `system`): the person message being answered. */
     replyToId: uuid('reply_to_id').references((): AnyPgColumn => messages.id, { onDelete: 'set null' }),
     /** `web`, or the chat channel a person message came from / a secretary reply was also delivered to. */
@@ -3833,8 +3836,10 @@ export const intakeSessions = pgTable(
     summary: jsonb('summary').$type<IntakeSummary | null>(),
     /** Order among requests split from the same message (1.116.4). */
     position: integer('position').notNull().default(0),
-    /** Seq of the first message of the intake: files attached from here on belong to the request. */
+    /** Seq of the first message of the intake (history scope). */
     fromSeq: bigint('from_seq', { mode: 'number' }).notNull().default(0),
+    /** Files explicitly attached to this request (never inferred from a shared message range). */
+    attachmentIds: uuid('attachment_ids').array().notNull().default(sql`'{}'::uuid[]`),
     workItemId: uuid('work_item_id').references(() => workItems.id, { onDelete: 'set null' }),
     proposalId: uuid('proposal_id').references(() => proposals.id, { onDelete: 'set null' }),
     /**

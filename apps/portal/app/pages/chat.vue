@@ -82,10 +82,10 @@ async function intakeAction(fn: () => Promise<unknown>) {
   }
 }
 /** An answer button: sent as the person's message, exactly as if typed. */
-const answer = (text: string) =>
+const answer = (text: string, cardAnswer?: import('@yoda/shared').CardAnswer) =>
   intakeAction(async () => {
     const id = selectedId.value!
-    onSent(await api<Message>(`/conversations/${id}/messages`, { method: 'POST', body: { text, attachmentIds: [] } }))
+    onSent(await api<Message>(`/conversations/${id}/messages`, { method: 'POST', body: { text, attachmentIds: [], ...(cardAnswer ? { answer: cardAnswer } : {}) } }))
   })
 const confirmIntake = (intakeId: string, version: number) =>
   intakeAction(() => api(`/conversations/${selectedId.value}/intake/${intakeId}/confirm`, { method: 'POST', body: { version } }))

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { ChatProgress, ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
+import type { CardAnswer, ChatProgress, ConversationKind, IntakeView, Message, Proposal } from '@yoda/shared'
 import { hasTrace } from '~/utils/chatAgent'
 import { chatFailureOf, groupMessages, isNearBottom, liveQuestionId, retryTextFor, scrollPlan, systemMarkerKey } from '~/utils/chat'
 import { relativeDay } from '~/utils/timeline'
@@ -25,7 +25,7 @@ const props = defineProps<{
   /** A clock for the live panel. */
   now?: number
 }>()
-const emit = defineEmits<{ loadOlder: []; decided: []; retryProposals: []; newConversation: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+const emit = defineEmits<{ loadOlder: []; decided: []; retryProposals: []; newConversation: []; answer: [text: string, answer?: CardAnswer]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
 /** The newest message, when it asks an intake question: only its answer buttons are live. */
 const latestQuestionId = computed(() => liveQuestionId(props.messages))
 const { t } = useI18n()
@@ -195,7 +195,7 @@ function onScroll() {
                 :busy="intakeBusy"
                 @decided="emit('decided')"
                 @retry="emit('retryProposals')"
-                @answer="emit('answer', $event)"
+                @answer="(text, answer) => answer ? emit('answer', text, answer) : emit('answer', text)"
                 @confirm-intake="(id, v) => emit('confirmIntake', id, v)"
                 @edit-intake="(id, v) => emit('editIntake', id, v)"
               />

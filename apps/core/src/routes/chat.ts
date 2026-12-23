@@ -106,7 +106,7 @@ export function chatRoutes(app: FastifyInstance): void {
     if (conversation.botProjectId && !(await activeBot(db(), conversation.botProjectId))?.web) throw new HttpError(409, { error: 'invalid_state', reason: 'bot_off' })
     await checkMessageAttachments(db(), me, conversation, body.attachmentIds)
     const messageId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) =>
-      postMessage(ctx, { conversationId: id, authorKind: 'person', authorId: me.id, text: body.text, attachmentIds: body.attachmentIds }),
+      postMessage(ctx, { conversationId: id, authorKind: 'person', authorId: me.id, text: body.text, attachmentIds: body.attachmentIds, cardAnswer: body.answer ?? null }),
     )
     return reply.status(201).send(await getMessage(db(), me, messageId))
   })

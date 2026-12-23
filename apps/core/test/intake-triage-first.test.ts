@@ -1,10 +1,10 @@
-import type { Conversation, IntakeView, Message } from '@yoda/shared'
+import { IntakeSummary, ME_TOO_DECLINE, ME_TOO_JOIN, type Conversation, type IntakeView, type Message } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { intakeSessions, notifications, requests, workItems } from '../src/db/schema.js'
+import { attachments, intakeSessions, notifications, projects, requestRequesters, requests, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
@@ -41,8 +41,8 @@ async function project(patch: Record<string, unknown> = {}): Promise<string> {
   return id
 }
 const personal = async (who: Who): Promise<Conversation> => (await call(who, 'GET', '/conversations/personal')).json()
-async function say(who: Who, conversationId: string, text: string): Promise<void> {
-  expect((await call(who, 'POST', `/conversations/${conversationId}/messages`, { text })).statusCode).toBe(201)
+async function say(who: Who, conversationId: string, text: string, attachmentIds: string[] = []): Promise<void> {
+  expect((await call(who, 'POST', `/conversations/${conversationId}/messages`, { text, attachmentIds })).statusCode).toBe(201)
   await jobs.drain()
 }
 const last = async (who: Who, conversationId: string): Promise<Message> => ((await call(who, 'GET', `/conversations/${conversationId}/messages`)).json() as Message[]).at(-1)!
@@ -50,7 +50,7 @@ const intakes = async (who: Who, conversationId: string): Promise<IntakeView[]> 
 const confirm = async (who: Who, conversationId: string, v: { id?: string; intakeId?: string; version: number }) => {
   const res = await call(who, 'POST', `/conversations/${conversationId}/intake/${v.id ?? v.intakeId}/confirm`, { version: v.version })
   await jobs.drain()
-  return { status: res.statusCode, outcome: res.json().outcome as { kind: string; requestId?: string } }
+  return { status: res.statusCode, outcome: res.json().outcome as { kind: string; requestId?: string; workItemId?: string } }
 }
 /** The latest prompt: the system text, and the whole of it. */
 const system = () => JSON.stringify(model.doStreamCalls.at(-1)!.prompt.find((m) => m.role === 'system'))
@@ -326,5 +326,288 @@ describe('questions', () => {
     const [s] = await (await testDb()).select().from(intakeSessions)
     expect(s!.fields).toMatchObject({ why: { value: 'คัดลอกด้วยมือ' }, urgency: { value: 'normal' } })
     expect((await last(dev, c.id)).actions).toEqual([])
+  })
+})
+
+
+async function uploadPng(who: Who, conversationId: string, name = 'หน้าจอ.png'): Promise<string> {
+  const b = '----yodaIntakeReview'
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64')
+  const payload = Buffer.concat([
+    Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: image/png\r\n\r\n`),
+    png,
+    Buffer.from(`\r\n--${b}--\r\n`),
+  ])
+  const r = await app.inject({ method: 'POST', url: `/conversations/${conversationId}/attachments`, headers: { ...auth(who), 'content-type': `multipart/form-data; boundary=${b}` }, payload })
+  expect(r.statusCode, r.body).toBe(201)
+  return r.json().id
+}
+
+describe('review findings of PR #239: intake isolation, privacy, stale writes and duplicates', () => {
+  it('F1: a file uploaded for one draft belongs only to that draft across split, edit and conversion', async () => {
+    const pA = await project()
+    const pB = await project()
+    const c = await personal(pm)
+    play({ toolCalls: [update(pA)] }, { text: 'เป็นเรื่องเดียวหรือหลายเรื่องครับ' })
+    await say(pm, c.id, 'มี 2 เรื่อง')
+    play(
+      { toolCalls: [{ name: 'split_intake', input: { requests: [
+        { title: 'เรื่อง A', type: 'feature', projectId: pA, answers: FEATURE },
+        { title: 'เรื่อง B', type: 'feature', projectId: pB, answers: FLOW },
+      ] } }] },
+      { toolCalls: [summary('เรื่อง A')] },
+      { toolCalls: [{ name: 'ask_intake_question', input: { field: 'urgency', question: 'เรื่อง B เร่งแค่ไหนครับ' } }] },
+      { text: 'แยกเป็นสองเรื่องแล้วครับ' },
+    )
+    await say(pm, c.id, 'แยกเป็นสองเรื่อง')
+    const upload = await uploadPng(pm, c.id)
+    // The focused draft (B) gets the file; the urgency answer arrives with it.
+    play({ toolCalls: [summary('เรื่อง B')] }, { text: 'สรุป B แล้วครับ' })
+    await say(pm, c.id, 'ปกติ', [upload])
+    const db = await testDb()
+    const rows = await db.select().from(intakeSessions).where(eq(intakeSessions.conversationId, c.id))
+    const a = rows.find((r) => r.title === 'เรื่อง A')!
+    const b = rows.find((r) => r.title === 'เรื่อง B')!
+    expect(a.attachmentIds).toEqual([])
+    expect(b.attachmentIds).toEqual([upload])
+    expect((a.summary!.attachments as { id: string }[])).toEqual([])
+    expect(b.summary!.attachments).toMatchObject([{ id: upload, fileName: 'หน้าจอ.png' }])
+
+    // Confirming B files it with only its file.
+    expect((await call(pm, 'POST', `/conversations/${c.id}/intake/${b.id}/confirm`, { version: b.version })).statusCode).toBe(200)
+    // Editing A and summarising again still attaches no file to A.
+    play(
+      { toolCalls: [{ name: 'intake_update', input: { answers: { users: 'พยาบาล' } } }] },
+      { toolCalls: [summary('เรื่อง A แก้แล้ว')] },
+      { text: 'แก้ A แล้วครับ' },
+    )
+    expect((await call(pm, 'POST', `/conversations/${c.id}/intake/${a.id}/edit`, { version: a.version, text: 'แก้ A' })).statusCode).toBe(200)
+    await jobs.drain()
+    const [a2] = await db.select().from(intakeSessions).where(eq(intakeSessions.id, a.id))
+    expect(a2!.attachmentIds).toEqual([])
+    expect(a2!.summary!.attachments).toEqual([])
+    expect((await call(pm, 'POST', `/conversations/${c.id}/intake/${a2!.id}/confirm`, { version: a2!.version })).statusCode).toBe(200)
+
+    const filed = await db.select().from(requests).where(eq(requests.source, 'chat'))
+    const reqA = filed.find((r) => r.projectId === pA && r.title === 'เรื่อง A แก้แล้ว')!
+    const reqB = filed.find((r) => r.projectId === pB && r.title === 'เรื่อง B')!
+    expect(reqA.attachmentIds).toEqual([])
+    expect(reqB.attachmentIds).toEqual([upload])
+    // Converting A first never links B's file to A's work item.
+    const convA = await call(pm, 'POST', `/requests/${reqA.id}/convert`, { mode: 'new', templateKey: 'new-feature' })
+    expect(convA.statusCode, convA.body).toBe(200)
+    let [file] = await db.select().from(attachments).where(eq(attachments.id, upload))
+    expect(file!.workItemId).toBeNull()
+    const convB = await call(pm, 'POST', `/requests/${reqB.id}/convert`, { mode: 'new', templateKey: 'new-feature' })
+    expect(convB.statusCode, convB.body).toBe(200)
+    ;[file] = await db.select().from(attachments).where(eq(attachments.id, upload))
+    expect(file!.workItemId).toBe(convB.json().workItemId)
+    expect(file!.projectId).toBe(pB)
+  })
+
+  it('F2: a draft whose project turns "do not send to AI" leaves prompts/cards and cannot confirm into the shared inbox', async () => {
+    const pA = await project()
+    const pB = await project()
+    const c = await personal(pm)
+    const db = await testDb()
+    const original = model.doStream.bind(model)
+    let calls = 0
+    model.doStream = (async (...args: Parameters<typeof original>) => {
+      calls++
+      // Turn the second project private before automatic sibling summaries/cards are built.
+      if (calls === 2) await db.update(projects).set({ noAi: true }).where(eq(projects.id, pB))
+      return original(...args)
+    }) as never
+    const SECRET = 'ข้อมูลลับของคำขอ B'
+    play(
+      { toolCalls: [{ name: 'split_intake', input: { requests: [
+        { title: 'เรื่อง A', type: 'feature', projectId: pA, answers: { what: 'A เท่านั้น' } },
+        { title: 'เรื่องลับ B', type: 'feature', projectId: pB, answers: { ...FEATURE, what: SECRET, where: 'หน้าเฉพาะ B' } },
+      ] } }] },
+      { text: 'แยกเป็นสองเรื่องแล้วครับ' },
+    )
+    await say(pm, c.id, 'แยกเป็นสองเรื่อง')
+    const rows = await db.select().from(intakeSessions).where(eq(intakeSessions.conversationId, c.id))
+    const b = rows.find((r) => r.title === 'เรื่องลับ B')!
+    expect(b).toMatchObject({ projectId: pB, state: 'waiting', summary: null })
+    expect((await last(pm, c.id)).actions.some((card) => card.type === 'intake_summary')).toBe(false)
+    expect((await intakes(pm, c.id)).some((v) => v.id === b.id)).toBe(false)
+    // A later turn never sends B's words to the model.
+    play({ text: 'ครับ' })
+    await say(pm, c.id, 'ขอบคุณครับ')
+    const sent = JSON.stringify(model.doStreamCalls.at(-1)!.prompt)
+    expect(sent).not.toContain('เรื่องลับ B')
+    expect(sent).not.toContain(SECRET)
+    // A summary that lost its destination (projectId null while the session keeps B's project) is refused.
+    const base = {
+      title: 'เรื่องลับ B',
+      type: 'feature' as const,
+      typeLabel: { th: 'ความสามารถใหม่', en: 'New feature' },
+      templateKey: 'new-feature',
+      projectName: null,
+      description: '',
+      fields: [],
+      urgency: 'normal' as const,
+      attachments: [],
+      complete: true,
+      confidence: 'high' as const,
+      missing: [],
+      workflow: null,
+    }
+    await db.update(intakeSessions).set({ state: 'summarised', version: 1, summary: IntakeSummary.parse({ ...base, projectId: null }) }).where(eq(intakeSessions.id, b.id))
+    expect((await call(pm, 'POST', `/conversations/${c.id}/intake/${b.id}/confirm`, { version: 1 })).statusCode).toBe(409)
+    // A summary still naming the now-noAi project is refused too: never silently rerouted to the shared inbox.
+    await db.update(intakeSessions).set({ version: 2, summary: IntakeSummary.parse({ ...base, projectId: pB }) }).where(eq(intakeSessions.id, b.id))
+    expect((await call(pm, 'POST', `/conversations/${c.id}/intake/${b.id}/confirm`, { version: 2 })).statusCode).toBe(409)
+    expect(await db.select().from(requests)).toHaveLength(0)
+  })
+
+
+  it('F3: a web answer must carry the live draft/offer token, so an old Join label or token never joins B', async () => {
+    const p = await project()
+    const open = await call(dev, 'POST', `/projects/${p}/requests`, { title: 'AI ช่วยสร้าง template', summary: 'มีคำขอนี้แล้ว' })
+    expect(open.statusCode).toBe(201)
+    const requestId = open.json().requestId as string
+    expect((await call(pm, 'PATCH', `/requests/${requestId}`, { impact: 1 })).statusCode).toBe(200)
+    expect((await call(pm, 'POST', `/projects/${p}/work-items`, { title: 'คำขอเดิม', templateKey: 'new-feature', requesterId: nurse.id })).statusCode).toBe(201)
+    const c = await personal(nurse)
+    play(
+      { toolCalls: [update(p)] },
+      { toolCalls: [summary('AI ช่วยสร้าง template')] },
+      { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' },
+    )
+    await say(nurse, c.id, 'อยากให้ AI ช่วยสร้าง template')
+    // Decline A by its first offer (legacy typed label counts for the conversation's first offer).
+    play({ toolCalls: [summary('AI ช่วยสร้าง template')] }, { text: 'สรุป A แล้วครับ' })
+    await say(nurse, c.id, ME_TOO_DECLINE.th)
+    // Draft B matches too and gets a second offer.
+    play(
+      { toolCalls: [{ name: 'intake_update', input: { another: true, type: 'feature', projectId: p, answers: FEATURE } }] },
+      { toolCalls: [summary('AI ช่วยสร้าง template')] },
+      { text: 'มีคำขอคล้ายกันอีกใบครับ' },
+    )
+    await say(nurse, c.id, 'อีกเรื่อง AI ช่วยสร้าง template')
+    const db = await testDb()
+    const rows = await db.select().from(intakeSessions).where(eq(intakeSessions.conversationId, c.id))
+    const b = rows.find((r) => r.state === 'collecting')!
+    expect(b.triage).toMatchObject({ meToo: 'offered' })
+    const offerId = (b.triage as { meTooOfferId: string }).meTooOfferId
+    // A bare Join label after another offer was shown is not consent for B.
+    play({ text: 'ครับ' })
+    await say(nurse, c.id, ME_TOO_JOIN.th)
+    expect((await db.select().from(intakeSessions).where(eq(intakeSessions.id, b.id)))[0]!.triage).toMatchObject({ meToo: 'offered' })
+    expect((await db.select().from(requestRequesters)).filter((r) => r.requestId === requestId && r.personId === nurse.id && r.role === 'me_too')).toHaveLength(0)
+    // A stale token from another draft is refused too; the live card's token joins once.
+    play({ toolCalls: [{ name: 'join_request', input: {} }] }, { text: 'ร่วมคำขอให้แล้วครับ' })
+    expect((await call(nurse, 'POST', `/conversations/${c.id}/messages`, { text: ME_TOO_JOIN.th, attachmentIds: [], answer: { intakeId: b.id, offerId } })).statusCode).toBe(201)
+    await jobs.drain()
+    expect((await db.select().from(requestRequesters)).filter((r) => r.requestId === requestId && r.personId === nurse.id && r.role === 'me_too')).toHaveLength(1)
+    expect((await db.select().from(intakeSessions).where(eq(intakeSessions.id, b.id)))[0]!.state).toBe('cancelled')
+  })
+
+  it('F4: two replies that both loaded version 1 cannot both write version 2; a stale card never files the wrong summary', async () => {
+    const p = await project()
+    const c = await personal(pm)
+    play({ toolCalls: [update(p)] }, { toolCalls: [summary('old title')] }, { text: 'ตรวจ old' })
+    await say(pm, c.id, 'เรื่องเดิม')
+    const db = await testDb()
+    const [start] = await db.select().from(intakeSessions).where(eq(intakeSessions.conversationId, c.id))
+    expect(start).toMatchObject({ version: 1, state: 'summarised' })
+    let calls = 0
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    model.doStream = (async ({ prompt }: { prompt: unknown[] }) => {
+      const idx = ++calls
+      if (idx <= 2) {
+        if (idx === 2) release()
+        await gate
+        const title = idx === 1 ? 'release 1' : 'release 2'
+        return { stream: turnStream({ toolCalls: [{ name: 'intake_summary', input: summary(title).input }] }) }
+      }
+      const lastAssistant = [...prompt].reverse().find((m) => (m as { role?: string }).role === 'assistant')
+      if (!JSON.stringify(lastAssistant).includes('release 1')) await new Promise((r) => setTimeout(r, 60))
+      return { stream: turnStream({ text: 'ตรวจสรุปแล้วครับ' }) }
+    }) as never
+    await Promise.all([
+      call(pm, 'POST', `/conversations/${c.id}/messages`, { text: 'เปลี่ยนเป็น release 1' }),
+      call(pm, 'POST', `/conversations/${c.id}/messages`, { text: 'เปลี่ยนเป็น release 2' }),
+    ])
+    await jobs.drain()
+    const [stored] = await db.select().from(intakeSessions).where(eq(intakeSessions.id, start!.id))
+    expect(stored).toMatchObject({ version: 2 })
+    expect(stored!.summary!.title).toBe('release 1')
+    const msgs = (await call(pm, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    const cards = msgs.flatMap((m) => m.actions).filter((a): a is Extract<typeof a, { type: 'intake_summary' }> => a.type === 'intake_summary' && a.intakeId === start!.id && a.version === 2)
+    expect(cards.map((card) => card.summary.title)).toEqual(['release 1'])
+    const res = await call(pm, 'POST', `/conversations/${c.id}/intake/${start!.id}/confirm`, { version: 2 })
+    await jobs.drain()
+    expect(res.statusCode).toBe(200)
+    const [req] = await db.select().from(requests)
+    expect(req!.title).toBe('release 1')
+  })
+
+  it('F6: a nonmember admin starts an opted-in feature and an incident under a member owner, and falls back to the inbox without one', async () => {
+    const p = await project({ triage: { autoAccept: true } })
+    const c = await personal(admin)
+    play({ toolCalls: [update(p)] }, { toolCalls: [summary('ฟีเจอร์ของแอดมิน')] }, { text: 'ตรวจครับ' })
+    await say(admin, c.id, 'อยากได้ฟีเจอร์นี้')
+    const first = await confirm(admin, c.id, (await intakes(admin, c.id))[0]!)
+    expect(first.status).toBe(200)
+    expect(first.outcome.kind).toBe('work_item')
+    const db = await testDb()
+    const [feature] = await db.select().from(workItems).where(eq(workItems.id, first.outcome.workItemId!))
+    expect(feature).toMatchObject({ projectId: p, ownerId: pm.id, createdBy: admin.id })
+
+    const c2 = await personal(admin)
+    play({ toolCalls: [update(p, INCIDENT, 'incident')] }, { toolCalls: [summary('ห้องฉุกเฉินล่ม', { workflow: 'incident' })] }, { text: 'ตรวจครับ' })
+    await say(admin, c2.id, 'ห้องฉุกเฉินล่ม')
+    const incidentOut = await confirm(admin, c2.id, (await intakes(admin, c2.id))[0]!)
+    expect(incidentOut.status).toBe(200)
+    expect(incidentOut.outcome.kind).toBe('work_item')
+    const [incident] = await db.select().from(workItems).where(eq(workItems.id, incidentOut.outcome.workItemId!))
+    expect(incident).toMatchObject({ projectId: p, ownerId: pm.id })
+    expect(await db.select().from(notifications).where(and(eq(notifications.dedupeKey, `fast-track:${incident!.id}`), eq(notifications.personId, pm.id)))).toHaveLength(1)
+
+    // No member exists to own the work: the admin's confirmation falls back to the inbox, never 422 not_member.
+    const empty = (await call(admin, 'POST', '/projects', { name: 'ยังไม่มีสมาชิก' })).json() as { id: string }
+    expect((await call(admin, 'PATCH', `/projects/${empty.id}`, { triage: { autoAccept: true } })).statusCode).toBe(200)
+    const c3 = await personal(admin)
+    play({ toolCalls: [update(empty.id)] }, { toolCalls: [summary('ฟีเจอร์ในโครงการว่าง')] }, { text: 'ตรวจครับ' })
+    await say(admin, c3.id, 'อยากได้ฟีเจอร์')
+    const fallback = await confirm(admin, c3.id, (await intakes(admin, c3.id))[0]!)
+    expect(fallback.status).toBe(200)
+    expect(fallback.outcome.kind).toBe('request')
+    const [r] = await db.select().from(requests).where(eq(requests.id, fallback.outcome.requestId!))
+    expect(r).toMatchObject({ projectId: empty.id, state: 'new' })
+  })
+
+  it('F7: an automatic sibling summary with a likely duplicate queues a labelled join offer before filing', async () => {
+    const p = await project()
+    const existing = await call(dev, 'POST', `/projects/${p}/requests`, { title: 'AI ช่วยสร้าง template', summary: 'มีคำขอนี้แล้ว' })
+    expect(existing.statusCode).toBe(201)
+    expect((await call(pm, 'PATCH', `/requests/${existing.json().requestId}`, { impact: 1 })).statusCode).toBe(200)
+    const c = await personal(pm)
+    play(
+      { toolCalls: [{ name: 'split_intake', input: { projectId: p, requests: [
+        { title: 'เรื่องอื่น', type: 'feature', answers: FEATURE },
+        { title: 'AI ช่วยสร้าง template', type: 'feature', answers: FEATURE },
+      ] } }] },
+      { text: 'แยกเป็นสองเรื่องครับ' },
+    )
+    await say(pm, c.id, 'สองเรื่องนี้แยกกัน')
+    const reply = await last(pm, c.id)
+    expect(reply.actions.map((a) => a.type)).toEqual(['intake_summary', 'choice'])
+    expect(reply.actions[0]).toMatchObject({ type: 'intake_summary', summary: { title: 'เรื่องอื่น' } })
+    const offer = reply.actions[1] as Extract<Message['actions'][number], { type: 'choice' }>
+    expect(offer).toMatchObject({ type: 'choice', purpose: 'me_too', choices: ['ใช่ ร่วมคำขอนี้', 'ไม่ใช่ เรื่องของฉันต่างออกไป'] })
+    expect(offer.intakeId).toEqual(expect.any(String))
+    expect(offer.offerId).toEqual(expect.any(String))
+    expect(reply.actions.some((a) => a.type === 'intake_summary' && a.summary.title === 'AI ช่วยสร้าง template')).toBe(false)
+    const db = await testDb()
+    const rows = await db.select().from(intakeSessions).where(eq(intakeSessions.conversationId, c.id))
+    const matched = rows.find((r) => r.title === 'AI ช่วยสร้าง template')!
+    expect(matched.state).not.toBe('summarised')
+    expect(matched.summary).toBeNull()
+    expect(matched.triage).toMatchObject({ meToo: 'offered', meTooOfferId: offer.offerId, similar: { likely: true } })
   })
 })

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, minutesToHours, UPLOAD_ALLOWED_TYPES, type ActionCard, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
+import { CHANNEL_AUDIO_TYPES, INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, MAX_UPLOAD_BYTES, minutesToHours, UPLOAD_ALLOWED_TYPES, type ActionCard, type CardAnswer, type ChatAudience, type ChatProgress, type Me, type MyChannelChat } from '@yoda/shared'
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 import type { AppDeps } from '../app.js'
@@ -16,7 +16,7 @@ import { ChannelError, configuredChannels } from '../notifications/channels/inde
 import { availableChannels } from '../notifications/prefs.js'
 import { decideProposal, pendingForDecider, personAsMe } from '../proposals/service.js'
 import { secretaryChat } from '../secretary/chat.js'
-import { confirmIntake, editIntake, intakeCollecting, intakeOutcomeCard } from '../secretary/intake.js'
+import { confirmIntake, editIntake, intakeOfferLive, intakeOutcomeCard, intakeQuestionLive } from '../secretary/intake.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 import { undoChatMessage } from '../timesheet/service.js'
 import { runWork } from '../work/context.js'
@@ -187,6 +187,8 @@ export type InboundMessage = {
   replyToken?: string | null
   /** A project bot's way in (a bound group, a project's own LINE OA or Telegram bot); absent: the person's own chat with the main account. */
   route?: ChatRoute | null
+  /** The card button this message answers (validated when pressed); absent for typed text. */
+  answer?: CardAnswer
 }
 
 /**
@@ -424,6 +426,7 @@ export async function handleInbound(deps: ChannelChatDeps, msg: InboundMessage):
       attachmentIds: stored,
       source: channel,
       externalId: msg.messageId,
+      cardAnswer: msg.answer ?? null,
       answer: false,
     })
     const [m] = await ctx.tx.select({ seq: messages.seq }).from(messages).where(eq(messages.id, messageId))
@@ -705,18 +708,20 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
   let summaryN = 0
   let answerN = 0
   let personalN = 0
-  for (const c of cards) {
+  const answerGroups = cards.filter((c) => c.type === 'intake_question' || c.type === 'choice').length
+  for (const [ci, c] of cards.entries()) {
     let line: CardLine | null = null
+    // With several answer groups in one reply, the callback names the card so equal indexes never collide.
+    const answerData = (v: string) => answerGroups > 1 ? `yoda:c:${messageId}:${ci}:${v}` : `yoda:c:${messageId}:${v}`
     if (c.type === 'intake_question') {
       const asks = [c.about ? (th ? `เรื่อง: ${c.about}` : `About: ${c.about}`) : '', c.question && !main.includes(c.question) ? c.question : ''].filter(Boolean)
       if (asks.length) parts.push(asks.join('\n'))
-      // Answer buttons: on LINE each sends its label as the person's message; on Telegram a callback does.
-      c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
+      // Answer buttons are postbacks on both channels: the press is bound to this card and live question.
+      c.choices.forEach((choice, i) => quick.push({ label: choice, data: answerData(String(i)) }))
       const skip = th ? INTAKE_SKIP.th : INTAKE_SKIP.en
-      quick.push({ label: skip, data: `yoda:c:${messageId}:s`, text: skip })
+      quick.push({ label: skip, data: answerData('s') })
     } else if (c.type === 'choice') {
-      // Each button sends its label as the person's message (LINE as text; Telegram by callback).
-      c.choices.forEach((choice, i) => quick.push({ label: choice, data: `yoda:c:${messageId}:${i}`, text: choice }))
+      c.choices.forEach((choice, i) => quick.push({ label: choice, data: answerData(String(i)) }))
     } else if (c.type === 'intake_summary') {
       const no = summaries > 1 ? ` ${++summaryN}` : ''
       parts.push(`${no ? `(${summaryN}) ` : ''}${summaryCardText(c.summary, me.isStaff, th)}`)
@@ -922,8 +927,8 @@ export async function answerDecision(
 
 /** "Confirm and send" (`c`) or "Edit" (`e`) under a summary: the intake, the summary version shown. */
 const INTAKE_RE = /^yoda:i:([0-9a-f-]{36}):(\d{1,9}):([ce])$/
-/** An answer button under an intake question (Telegram callbacks; LINE sends the label as a message): message, choice. */
-const CHOICE_RE = /^yoda:c:([0-9a-f-]{36}):(\d|s)$/
+/** An answer button under an intake question or choice card: message, [card index when several], choice. */
+const CHOICE_RE = /^yoda:c:([0-9a-f-]{36}):(?:(\d{1,2}):)?(\d|s)$/
 
 /**
  * An intake button pressed in the chat by the linked person. Confirm creates the request exactly as the web's
@@ -952,21 +957,54 @@ export async function handleIntakeButton(
   if (choice) {
     const [m] = await db.select({ conversationId: messages.conversationId, actions: messages.actions }).from(messages).where(eq(messages.id, choice[1]!))
     const cards = m?.conversationId === conversationId ? (m.actions as ActionCard[]) : []
-    // A project choice (which project the person means) answers like a typed message, as long as it is the newest one.
-    const pick = cards.find((c) => c.type === 'choice')
-    if (pick && pick.type === 'choice' && choice[2] !== 's') {
-      const label = pick.choices[Number(choice[2])]
+    const cardIndex = choice[2] !== undefined ? Number(choice[2]) : null
+    let card: ActionCard | undefined
+    if (cardIndex !== null) card = cards[cardIndex]
+    else {
+      // Older single-card buttons carry only the message and choice index.
+      const answerCards = cards.filter((c) => c.type === 'intake_question' || c.type === 'choice')
+      card = answerCards.length === 1 ? answerCards[0] : undefined
+    }
+    if (!card) return void (await say(d, channel, to, text.intakeGone, replyToken))
+    if (card.type === 'choice') {
+      if (choice[3] === 's') return void (await say(d, channel, to, text.intakeGone, replyToken))
+      const label = card.choices[Number(choice[3])]
       if (!label) return
+      if (card.purpose === 'me_too') {
+        if (!card.intakeId || !card.offerId || !(await intakeOfferLive(db, card.intakeId, me.id, card.offerId, conversationId))) {
+          return void (await say(d, channel, to, text.intakeGone, replyToken))
+        }
+        await handleInbound(deps, {
+          channel,
+          externalId,
+          messageId,
+          text: label,
+          files: [],
+          replyToken,
+          route,
+          answer: { intakeId: card.intakeId, offerId: card.offerId },
+        })
+        return
+      }
+      // A project / timesheet / meeting choice answers like a typed message.
       await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken, route })
       return
     }
-    const card = cards.find((c) => c.type === 'intake_question')
-    if (!card || card.type !== 'intake_question' || !(await intakeCollecting(db, card.intakeId, me.id))) {
+    if (card.type !== 'intake_question' || !(await intakeQuestionLive(db, card.intakeId, me.id, card, conversationId))) {
       return void (await say(d, channel, to, text.intakeGone, replyToken))
     }
-    const label = choice[2] === 's' ? INTAKE_SKIP.th : card.choices[Number(choice[2])]
+    const label = choice[3] === 's' ? INTAKE_SKIP.th : card.choices[Number(choice[3])]
     if (!label) return
-    await handleInbound(deps, { channel, externalId, messageId, text: label, files: [], replyToken, route })
+    await handleInbound(deps, {
+      channel,
+      externalId,
+      messageId,
+      text: label,
+      files: [],
+      replyToken,
+      route,
+      answer: card.questionId ? { intakeId: card.intakeId, questionId: card.questionId } : undefined,
+    })
     return
   }
   const m = INTAKE_RE.exec(data)!

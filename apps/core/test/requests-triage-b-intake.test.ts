@@ -163,7 +163,7 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     play(update(p), summary(), { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' })
     await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
     const last = (await thread(nurse, c.id)).at(-1)!
-    expect(last.actions).toEqual([{ type: 'choice', purpose: 'me_too', choices: [ME_TOO_JOIN.th, ME_TOO_DECLINE.th] }])
+    expect(last.actions).toEqual([{ type: 'choice', purpose: 'me_too', choices: [ME_TOO_JOIN.th, ME_TOO_DECLINE.th], intakeId: expect.any(String), offerId: expect.any(String) }])
     expect((await intake(nurse, c.id))!).toMatchObject({ state: 'collecting', summary: null })
 
     // The button is recorded without the AI; the model then shows the summary.

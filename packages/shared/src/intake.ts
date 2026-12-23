@@ -81,6 +81,8 @@ export type IntakeDecide = z.infer<typeof IntakeDecide>
 export const IntakeQuestionCard = z.object({
   type: z.literal('intake_question'),
   intakeId: uuid,
+  /** Identifies the live question: an old question's buttons do not answer a newer one. */
+  questionId: uuid.optional(),
   field: z.string(),
   choices: z.array(z.string().min(1).max(80)).max(6),
   /** The question itself, shown with its buttons (1.116.4; empty on older cards, whose message asks it). */
@@ -104,8 +106,8 @@ export const IntakeFieldValue = z.object({
 })
 export type IntakeFieldValue = z.infer<typeof IntakeFieldValue>
 
-/** The open question: its field, the buttons offered, and the seq after which the answer comes. */
-export type IntakeLastQuestion = { field: string; choices: string[]; afterSeq: number; question?: string }
+/** The open question: its identity, field, the buttons offered, and the seq after which the answer comes. */
+export type IntakeLastQuestion = { questionId?: string; field: string; choices: string[]; afterSeq: number; question?: string }
 
 /** `work_items.intake`: the summary the requester confirmed and what the AI did with the intake step. */
 export const WorkItemIntake = z.object({

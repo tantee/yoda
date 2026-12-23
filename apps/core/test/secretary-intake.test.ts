@@ -198,7 +198,7 @@ describe('intake: one question at a time', () => {
     expect(out).toContain('Only one question per reply')
     const reply = (await thread(nurse, c.id)).at(-1)!
     const view = (await intake(nurse, c.id))!
-    expect(reply.actions).toEqual([{ type: 'intake_question', intakeId: view.id, field: 'where', choices: ['ระบบห้องยา', 'ระบบแล็บ'], question: 'ขอข้อมูลเพิ่ม: ระบบ / หน้าจอที่พบ', about: null }])
+    expect(reply.actions).toEqual([{ type: 'intake_question', intakeId: view.id, questionId: expect.any(String), field: 'where', choices: ['ระบบห้องยา', 'ระบบแล็บ'], question: 'ขอข้อมูลเพิ่ม: ระบบ / หน้าจอที่พบ', about: null }])
     expect(view).toMatchObject({ state: 'collecting', type: 'bug', questionsAsked: 1, maxQuestions: 6 })
 
     // A known field is refused; urgency buttons are the template's own, whatever the model offers.

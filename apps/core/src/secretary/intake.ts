@@ -163,19 +163,25 @@ export async function intakeViews(db: Conn, conversationId: string): Promise<Int
       desc(intakeSessions.id),
     )
     .limit(INTAKE_VIEWS)
-  return rows.map((s) =>
-    IntakeView.parse({
-      id: s.id,
-      state: s.state,
-      version: s.version,
-      type: s.type,
-      questionsAsked: s.questionsAsked,
-      maxQuestions: MAX_INTAKE_QUESTIONS,
-      summary: s.summary,
-      workItemId: s.workItemId,
-      proposalId: s.proposalId,
-    }),
-  )
+  const views: IntakeView[] = []
+  for (const s of rows) {
+    // An open draft whose project is archived or "do not send to AI" is suspended: its cards/buttons are not live.
+    if ((OPEN_INTAKE_STATES as readonly string[]).includes(s.state) && s.projectId && !(await requestableProject(db, s.projectId))) continue
+    views.push(
+      IntakeView.parse({
+        id: s.id,
+        state: s.state,
+        version: s.version,
+        type: s.type,
+        questionsAsked: s.questionsAsked,
+        maxQuestions: MAX_INTAKE_QUESTIONS,
+        summary: s.summary,
+        workItemId: s.workItemId,
+        proposalId: s.proposalId,
+      }),
+    )
+  }
+  return views
 }
 
 /**
@@ -196,19 +202,36 @@ export function focusDraft(drafts: IntakeDraft[]): IntakeDraft | null {
 /** What a draft looked like when the turn began: only a draft the turn changed is saved. */
 export const snapshot = (d: IntakeDraft): string => JSON.stringify(d)
 
-/** Files the person attached in the conversation since the intake began (not "do not send to AI" ones by name). */
-async function intakeFiles(db: Conn, me: Me, d: Pick<IntakeDraft, 'conversationId' | 'fromSeq'>): Promise<{ id: string; fileName: string; noAi: boolean; image: boolean }[]> {
-  const rows = await db
-    .select({ ids: messages.attachmentIds })
-    .from(messages)
-    .where(and(eq(messages.conversationId, d.conversationId), eq(messages.authorId, me.id), gte(messages.seq, d.fromSeq)))
-  const ids = [...new Set(rows.flatMap((r) => r.ids))]
+/** The files explicitly attached to this request (never inferred from a shared message range). */
+async function intakeFiles(db: Conn, me: Me, d: Pick<IntakeDraft, 'attachmentIds'>): Promise<{ id: string; fileName: string; noAi: boolean; image: boolean }[]> {
+  const ids = [...new Set(d.attachmentIds ?? [])]
   if (!ids.length) return []
   const files = await db
     .select({ id: attachments.id, fileName: attachments.fileName, noAi: attachments.noAi, type: attachments.contentType })
     .from(attachments)
     .where(and(inArray(attachments.id, ids), eq(attachments.uploadedBy, me.id)))
   return files.map((f) => ({ id: f.id, fileName: f.fileName, noAi: f.noAi, image: f.type.startsWith('image/') })).sort((a, b) => a.id.localeCompare(b.id))
+}
+
+/** Whether a draft's project may still receive its request (active and not "do not send to AI"). */
+export async function draftTargetAvailable(db: Conn, d: Pick<IntakeDraft, 'projectId'>): Promise<boolean> {
+  if (!d.projectId) return true
+  return !!(await requestableProject(db, d.projectId))
+}
+
+/** Files attached to the person's messages of this turn (since the last assistant/system reply). */
+export async function turnAttachmentIds(db: Conn, me: Me, conversationId: string, fromSeq: number, lastSeq: number): Promise<string[]> {
+  const rows = await db
+    .select({ ids: messages.attachmentIds })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.authorKind, 'person'), eq(messages.authorId, me.id), gte(messages.seq, fromSeq), lte(messages.seq, lastSeq)))
+  const ids = [...new Set(rows.flatMap((r) => r.ids))]
+  if (!ids.length) return []
+  const files = await db
+    .select({ id: attachments.id })
+    .from(attachments)
+    .where(and(inArray(attachments.id, ids), eq(attachments.uploadedBy, me.id)))
+  return files.map((f) => f.id).sort((a, b) => a.localeCompare(b))
 }
 
 export type IntakeStatus = {
@@ -260,26 +283,38 @@ export function urgencyOf(field: IntakeField, value: string): Priority | null {
 export async function applyButtonAnswer(db: Conn, d: IntakeDraft, catalog: Map<IntakeRequestType, IntakeType>): Promise<boolean> {
   const q = d.lastQuestion
   if (!q || d.state !== 'collecting') return false
-  const [answer] = await db
-    .select({ text: messages.text })
+  const answers = await db
+    .select({ text: messages.text, cardAnswer: messages.cardAnswer })
     .from(messages)
-    .where(and(eq(messages.conversationId, d.conversationId), eq(messages.authorKind, 'person'), gt(messages.seq, q.afterSeq)))
+    .where(and(eq(messages.conversationId, d.conversationId), eq(messages.authorKind, 'person'), eq(messages.authorId, d.personId), gt(messages.seq, q.afterSeq)))
     .orderBy(asc(messages.seq))
-    .limit(1)
-  if (!answer) return false
-  const text = norm(answer.text)
   const field = catalog.get(d.type as IntakeRequestType)?.fields.find((f) => f.key === q.field)
   if (!field) return false
-  if (text === norm(INTAKE_SKIP.th) || text === norm(INTAKE_SKIP.en)) {
-    d.fields = { ...d.fields, [field.key]: { value: '', by: 'skipped' } }
-  } else {
+  for (const answer of answers) {
+    const a = answer.cardAnswer
+    // A pressed button names its own question: an older question's button never answers this one (skip it; a
+    // newer typed answer or live button after it still can).
+    if (a) {
+      if (a.intakeId !== d.id || a.offerId) continue
+      if (a.questionId !== q.questionId || (q.questionId && !a.questionId)) continue
+    }
+    const text = norm(answer.text)
+    if (text === norm(INTAKE_SKIP.th) || text === norm(INTAKE_SKIP.en)) {
+      d.fields = { ...d.fields, [field.key]: { value: '', by: 'skipped' } }
+      d.lastQuestion = null
+      return true
+    }
     // A typed urgency can use either language, even if the buttons were shown in the other one.
     const value = field.kind === 'urgency' ? urgencyOf(field, text) : q.choices.find((c) => norm(c) === text)
-    if (!value) return false
-    d.fields = { ...d.fields, [field.key]: { value, by: 'choice' } }
+    if (value) {
+      d.fields = { ...d.fields, [field.key]: { value, by: 'choice' } }
+      d.lastQuestion = null
+      return true
+    }
+    // Free text is the model's to record; a stale card does not stop a later answer from being considered.
+    if (!a) return false
   }
-  d.lastQuestion = null
-  return true
+  return false
 }
 
 /** Whether a person's message is exactly the me-too "join" button's label (§14.2: join only after the button). */
@@ -292,22 +327,41 @@ export function isMeTooJoin(text: string): boolean {
  * §8.2: the person's answer to the me-too buttons, when their first message after them is one of the labels: "not the
  * same" is recorded without the AI (the intake goes on); "join" is returned for the secretary's `join_request`.
  */
-export async function applyMeTooAnswer(db: Conn, d: IntakeDraft): Promise<{ dirty: boolean; join: boolean }> {
+export async function applyMeTooAnswer(db: Conn, d: IntakeDraft): Promise<{ dirty: boolean; join: boolean; offerId?: string }> {
   const t = d.triage ? IntakeTriage.safeParse(d.triage) : null
   if (!t?.success || t.data.meToo !== 'offered' || t.data.offeredAfterSeq === null) return { dirty: false, join: false }
-  const [answer] = await db
-    .select({ text: messages.text })
+  const answers = await db
+    .select({ text: messages.text, cardAnswer: messages.cardAnswer })
     .from(messages)
-    .where(and(eq(messages.conversationId, d.conversationId), eq(messages.authorKind, 'person'), gt(messages.seq, t.data.offeredAfterSeq)))
+    .where(and(eq(messages.conversationId, d.conversationId), eq(messages.authorKind, 'person'), eq(messages.authorId, d.personId), gt(messages.seq, t.data.offeredAfterSeq)))
     .orderBy(asc(messages.seq))
-    .limit(1)
-  if (!answer) return { dirty: false, join: false }
-  const text = norm(answer.text)
-  if (text === norm(ME_TOO_DECLINE.th) || text === norm(ME_TOO_DECLINE.en)) {
-    d.triage = { ...t.data, meToo: 'declined' }
-    return { dirty: true, join: false }
+  let legacySeen = false
+  for (const answer of answers) {
+    const a = answer.cardAnswer
+    if (a) {
+      // A pressed button must name this exact offer (the draft, owner and match are the ones the offer was made for).
+      // A stale card of another offer/question is skipped, never applied to this one.
+      if (a.intakeId !== d.id || a.questionId || !a.offerId || a.offerId !== t.data.meTooOfferId) continue
+    } else {
+      if (legacySeen) continue
+      legacySeen = true
+      // Legacy text-only buttons (no card identity) count only for the conversation's first offer: once another
+      // offer was shown, a stale label from an earlier offer can never consent to this one.
+      const others = await db.select({ id: intakeSessions.id, triage: intakeSessions.triage }).from(intakeSessions).where(eq(intakeSessions.conversationId, d.conversationId))
+      if (others.some((o) => o.id !== d.id && o.triage && IntakeTriage.safeParse(o.triage).data?.meTooOfferId)) continue
+    }
+    const text = norm(answer.text)
+    if (text === norm(ME_TOO_DECLINE.th) || text === norm(ME_TOO_DECLINE.en)) {
+      d.triage = { ...t.data, meToo: 'declined' }
+      return { dirty: true, join: false }
+    }
+    if (isMeTooJoin(answer.text)) {
+      // Single use: consumed as soon as the person's answer is recorded (a repeated button does nothing).
+      d.triage = { ...t.data, meToo: 'joining' }
+      return { dirty: true, join: true, offerId: t.data.meTooOfferId ?? undefined }
+    }
   }
-  return { dirty: false, join: isMeTooJoin(answer.text) }
+  return { dirty: false, join: false }
 }
 
 /** The session as a draft for this turn (a fresh one when none is open). */
@@ -370,6 +424,7 @@ export function intakeContext(
   }
   if (t?.success && t.data.similar) {
     if (t.data.meToo === 'offered') lines.push(`You offered the person to join "${t.data.similar.title}" (an open ${t.data.similar.kind === 'request' ? 'request' : 'piece of work'} that looks the same). If their message chooses to join it, call join_request; if they say theirs is different, call intake_summary.`)
+    if (t.data.meToo === 'joining') lines.push(`The person pressed the join button for "${t.data.similar.title}" on this request: call join_request now.`)
     if (t.data.meToo === 'declined') lines.push(`The person said their request is different from "${t.data.similar.title}": go on with the intake (intake_summary when ready).`)
   }
   return lines.join('\n')
@@ -384,6 +439,10 @@ export type IntakeTurn = {
   drafts: IntakeDraft[]
   /** `snapshot` of each stored draft when the turn began. */
   loaded: Map<string, string>
+  /** Open drafts whose project is no longer available: kept out of prompts and cards until it is valid again. */
+  suspendedIds?: string[]
+  /** Files uploaded this turn before any draft existed: a new draft takes them. */
+  pendingFiles?: string[]
   /** The turn split, answered or finished one of several requests. Keep the others moving too. */
   advanced?: boolean
   /** Set by `intakeTools`: after the model's last word, asks or summarises what it left open of several requests. */
@@ -409,8 +468,8 @@ export type IntakeTurn = {
   cards: ActionCard[]
   /** Phase B: embeds and checks for the duplicate search (absent: no search, as in tests of the intake alone). */
   ai?: Pick<AiGateway, 'embed' | 'generateObject'>
-  /** §8.2: the person pressed "join" on the me-too buttons (their message is the button's label). */
-  meTooJoin: { intakeId: string; requestId: string } | null
+  /** §8.2: the person pressed "join" on the me-too buttons (their message's offer is bound to the draft and match). */
+  meTooJoin: { intakeId: string; requestId: string; offerId?: string } | null
 }
 
 const NO_INTAKE = 'No intake is open. Start one with intake_update and the request type.'
@@ -501,6 +560,7 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
       summary: null,
       position: turn.drafts.length,
       fromSeq: turn.turnFromSeq,
+      attachmentIds: (turn.pendingFiles ?? []).splice(0),
       workItemId: null,
       proposalId: null,
       triage: null,
@@ -546,10 +606,10 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
    * Offers the me-too buttons once per intake: a likely-same open request (or the request of active work) the person is
    * not already a requester of. Returns the note for the model, or null when nothing is offered.
    */
-  const offerMeToo = async (d: IntakeDraft): Promise<string | null> => {
+  const offerMeToo = async (d: IntakeDraft, opts: { force?: boolean } = {}): Promise<string | null> => {
     const t = triageOf(d)
     const sim = t?.similar
-    if (!t || !sim?.likely || !sim.requestId || t.meToo !== null || turn.asked) return null
+    if (!t || !sim?.likely || !sim.requestId || t.meToo !== null || (!opts.force && turn.asked)) return null
     // L1 (security review of #219): only a person filing for themselves joins; filed for someone else, the match stays
     // a note for the team.
     if (d.requesterId && d.requesterId !== me.id) return null
@@ -559,9 +619,10 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
       .where(and(eq(requestRequesters.requestId, sim.requestId), eq(requestRequesters.personId, me.id)))
     if (already) return null
     turn.asked = true
-    d.triage = { ...t, meToo: 'offered', offeredAfterSeq: turn.lastSeq }
+    const offerId = randomUUID()
+    d.triage = { ...t, meToo: 'offered', meTooOfferId: offerId, offeredAfterSeq: turn.lastSeq }
     const labels = turn.thai ? [ME_TOO_JOIN.th, ME_TOO_DECLINE.th] : [ME_TOO_JOIN.en, ME_TOO_DECLINE.en]
-    turn.cards.push({ type: 'choice', purpose: 'me_too', choices: labels })
+    turn.cards.push({ type: 'choice', purpose: 'me_too', choices: labels, intakeId: d.id, offerId })
     return `An open ${sim.kind === 'request' ? 'request' : 'piece of work'} of the team looks the same: "${sim.title}" (its state for the person: ${sim.plainState}). Buttons ask the person whether to join it instead of filing a new request. Tell them in one or two short sentences, naming that title and state only; show no summary now. If they join, call join_request; if theirs is different, call intake_summary again.`
   }
   /** The me-too buttons were shown (and maybe answered): the offered request is fixed from then on. */
@@ -579,8 +640,9 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
     const text = question?.trim() || (turn.thai ? `ขอข้อมูลเพิ่ม: ${f.label.th}` : `Please tell us: ${f.label.en}`)
     touched(d)
     d.questionsAsked += 1
-    d.lastQuestion = { field: f.key, choices: unique, afterSeq: turn.lastSeq, question: text } satisfies IntakeLastQuestion
-    turn.cards.push({ type: 'intake_question', intakeId: d.id, field: f.key, choices: unique, question: text, about: turn.drafts.filter(isOpen).length > 1 ? d.title : null })
+    const questionId = randomUUID()
+    d.lastQuestion = { questionId, field: f.key, choices: unique, afterSeq: turn.lastSeq, question: text } satisfies IntakeLastQuestion
+    turn.cards.push({ type: 'intake_question', intakeId: d.id, questionId, field: f.key, choices: unique, question: text, about: turn.drafts.filter(isOpen).length > 1 ? d.title : null })
     stage()
   }
 
@@ -608,7 +670,10 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
   const summarise = async (d: IntakeDraft, input: SummaryInput, opts: { auto?: boolean } = {}) => {
     const type = typeOf(d)
     const s = await intakeStatus(db, me, d, turn.catalog)
-    const project = d.projectId ? (turn.projects.find((p) => p.id === d.projectId) ?? (await requestableProject(db, d.projectId)) ?? undefined) : undefined
+    // Revalidate the destination before building a card: an archived or "do not send to AI" project is suspended,
+    // never silently turned into the shared space.
+    let project = d.projectId ? (turn.projects.find((p) => p.id === d.projectId) ?? (await requestableProject(db, d.projectId)) ?? undefined) : undefined
+    if (d.projectId && !project) throw new ToolRefusal('This request\'s project is no longer available (archived or "do not send to AI"): it cannot be summarised here.')
     const urgencyField = type.fields.find((f) => f.kind === 'urgency')
     const urgencyValue = urgencyField ? d.fields[urgencyField.key] : undefined
     const urgency = urgencyField && urgencyValue && urgencyValue.by !== 'skipped' ? urgencyOf(urgencyField, urgencyValue.value) : null
@@ -675,9 +740,9 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
     // Once the buttons were shown, the offered request stays the one named (re-review of #219, NEW-L1): join_request
     // joins what the person pressed, never a later search's result.
     const similar = answeredMeToo(prev) ? prev!.similar : await closest(d, input.title, workingText ?? `${input.title}\n${input.description}`)
-    d.triage = { suggestion, workingText, similar, meToo: prev?.meToo ?? null, offeredAfterSeq: prev?.offeredAfterSeq ?? null }
+    d.triage = { suggestion, workingText, similar, meToo: prev?.meToo ?? null, meTooOfferId: prev?.meTooOfferId ?? null, offeredAfterSeq: prev?.offeredAfterSeq ?? null }
     d.title = input.title
-    const offered = opts.auto ? null : await offerMeToo(d)
+    const offered = await offerMeToo(d, { force: !!opts.auto })
     if (offered) {
       touched(d)
       d.lastQuestion = null
@@ -707,6 +772,8 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
   turn.finish = async () => {
     if (!turn.advanced) return
     const finishDraft = async (d: IntakeDraft) => {
+      // Revalidate before asking or building a card: an unavailable target is suspended, not summarised.
+      if (!(await draftTargetAvailable(db, d))) return
       const s = await intakeStatus(db, me, d, turn.catalog)
       if (s.missing.length && s.questionsLeft > 0) {
         if (d === turn.draft) ask(d, s.missing[0]!, undefined, [])
@@ -888,10 +955,12 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
             ...(Object.keys(parts[i]!.notRecorded).length ? { notRecorded: parts[i]!.notRecorded } : {}),
           })
         }
+        const withFiles = drafts.filter((d) => d.attachmentIds.length).map((d) => ({ intakeId: d.id, title: d.title, files: d.attachmentIds.length }))
         return {
           status: 'split',
           requests: out,
           ...(Object.keys(before).length ? { answersBeforeTheSplit: before } : {}),
+          ...(withFiles.length ? { filesNote: 'Attachments stay with the request they were uploaded for, never shared across split requests automatically. If the person wants a file on another request too, ask them first.', files: withFiles } : {}),
           note: `You are now working on "${turn.draft?.title ?? ''}". Record any answer the person already gave (focus_intake switches to another request), then ask its one question, or call intake_summary when nothing is missing; the next request follows on its own.`,
         }
       },
@@ -989,9 +1058,9 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
       execute: async () => {
         const d = requireDraft()
         const t = triageOf(d)
-        if (t?.meToo !== 'offered' || !t.similar?.requestId) throw new ToolRefusal('No request was offered to join. Go on with the intake.')
+        if (!t || (t.meToo !== 'offered' && t.meToo !== 'joining') || !t.similar?.requestId) throw new ToolRefusal('No request was offered to join. Go on with the intake.')
         // M3 (security review of #219): only the person's press of the join button joins, never text that asks for it.
-        if (turn.meTooJoin?.intakeId !== d.id || turn.meTooJoin.requestId !== t.similar.requestId) {
+        if (turn.meTooJoin?.intakeId !== d.id || turn.meTooJoin.requestId !== t.similar.requestId || (turn.meTooJoin.offerId && t.meTooOfferId && turn.meTooJoin.offerId !== t.meTooOfferId)) {
           throw new ToolRefusal('The person has not pressed the join button for this request. Ask them to choose with the buttons.')
         }
         turn.meTooJoin = null
@@ -1001,7 +1070,8 @@ export function intakeTools(db: Db, me: Me, pending: PendingAction[], turn: Inta
         const personId = me.id
         const card: ActionCard = { type: 'link', label: `${turn.thai ? 'ร่วมคำขอแล้ว' : 'Joined the request'}: ${sim.title}`, to: '/requests' }
         // Joined, and the intake closed, in one savepoint: a request decided meanwhile leaves the intake as it was.
-        pending.push(async (ctx) => {
+        // The link card commits before the next request's question/card (and before the turn's draft save).
+        pending.unshift(async (ctx) => {
           await joinRequest(ctx, personId, requestId, words)
           d.state = 'cancelled'
           d.lastQuestion = null
@@ -1103,7 +1173,7 @@ async function recentDefects(db: Db, me: Me, only: string | null = null) {
 async function saveDrafts(ctx: WorkCtx, turn: IntakeTurn): Promise<void> {
   if (!turn.dirty) return
   const open = new Map((await openSessions(ctx.tx, turn.conversationId)).map((s) => [s.id, s]))
-  const mine = new Set([...turn.loaded.keys(), ...turn.drafts.map((d) => d.id)])
+  const mine = new Set([...turn.loaded.keys(), ...turn.drafts.map((d) => d.id), ...(turn.suspendedIds ?? [])])
   // Another intake opened meanwhile (e.g. a second channel's turn): this turn's new ones give way.
   if (turn.drafts.some((d) => d.isNew) && [...open.keys()].some((id) => !mine.has(id))) throw new ToolRefusal('Another intake is already open.')
   const changed = turn.drafts.filter((d) => d.isNew || snapshot(d) !== turn.loaded.get(d.id))
@@ -1111,10 +1181,21 @@ async function saveDrafts(ctx: WorkCtx, turn: IntakeTurn): Promise<void> {
   const settled = new Set(changed.filter((d) => !d.isNew && !open.has(d.id)).map((d) => d.id))
   for (let i = turn.cards.length - 1; i >= 0; i--) {
     const c = turn.cards[i]!
-    if ('intakeId' in c && settled.has(c.intakeId)) turn.cards.splice(i, 1)
+    if ('intakeId' in c && c.intakeId && settled.has(c.intakeId)) turn.cards.splice(i, 1)
   }
   // The one asked about goes last: only one row may be `collecting`.
   const rows = changed.filter((d) => !settled.has(d.id)).sort((a, b) => Number(a.state === 'collecting') - Number(b.state === 'collecting'))
+  // Under the conversation lock, compare every stored draft with the revision this turn loaded: two replies that
+  // both loaded version 1 must never both write version 2 (the second would overwrite the first summary under the
+  // same confirmation). A stale turn saves nothing and emits no cards.
+  for (const d of rows) {
+    if (d.isNew) continue
+    const current = open.get(d.id)
+    const loaded = turn.loaded.get(d.id)
+    if (!current || !loaded || snapshot(draftOf(current)) !== loaded) {
+      throw new ToolRefusal('This request changed while the assistant was answering: the stale summary was not saved.')
+    }
+  }
   for (const d of rows) {
     const values = {
       state: d.state,
@@ -1129,6 +1210,7 @@ async function saveDrafts(ctx: WorkCtx, turn: IntakeTurn): Promise<void> {
       summary: d.summary,
       triage: d.triage,
       fromSeq: d.fromSeq,
+      attachmentIds: d.attachmentIds,
       updatedAt: new Date(),
     }
     if (d.state === 'collecting') await putOff(ctx.tx, d.conversationId, d.id)
@@ -1227,6 +1309,18 @@ async function firstPm(tx: Tx, projectId: string): Promise<string | null> {
   return row?.id ?? null
 }
 
+/** Any member of the project (an owner for an admin's direct start when no PM is listed). */
+async function firstMember(tx: Tx, projectId: string): Promise<string | null> {
+  const [row] = await tx
+    .select({ id: projectMembers.personId })
+    .from(projectMembers)
+    .innerJoin(people, eq(people.id, projectMembers.personId))
+    .where(eq(projectMembers.projectId, projectId))
+    .orderBy(asc(people.displayName), asc(people.id))
+    .limit(1)
+  return row?.id ?? null
+}
+
 /** Locks the person's own conversation, then their intake (same order as the secretary's reply). */
 async function lockOwnSession(tx: Tx, me: Me, conversationId: string, intakeId: string): Promise<SessionRow> {
   const [c] = await tx.select({ ownerId: conversations.ownerId, kind: conversations.kind }).from(conversations).where(eq(conversations.id, conversationId)).for('update')
@@ -1280,6 +1374,9 @@ export async function confirmIntake(
   const s = await lockOwnSession(tx, me, conversationId, intakeId)
   if (s.state !== 'summarised' || s.version !== version || !s.summary) throw invalidState()
   const summary = IntakeSummary.parse(s.summary)
+  // The summary must still be for the same destination the session holds, and that project must still receive
+  // requests (an archived or "do not send to AI" project is refused, never rerouted to the shared inbox).
+  if ((s.projectId ?? null) !== (summary.projectId ?? null)) throw invalidState()
   // The project must still be one the person may file in (membership, status or "do not send to AI" may change).
   // Any active project may receive a request (a non-member's request goes to its PM as a proposal).
   const project = summary.projectId ? ((await intakeProjects(tx, me)).find((p) => p.id === summary.projectId) ?? (await requestableProject(tx, summary.projectId))) : null
@@ -1349,14 +1446,18 @@ export async function confirmIntake(
   const skipNote = skip ? guardText(skip) : null
   let outcome: IntakeOutcome
   const channel: RequestSource = source === 'web' ? 'chat' : source
-  const staffRoles = project && me.isStaff ? (me.isAdmin ? ['PM'] : await memberRoles(tx, project.id, me.id)) : null
+  const membership = project && me.isStaff ? await memberRoles(tx, project.id, me.id) : null
+  const staffRoles = project && me.isStaff ? (me.isAdmin ? ['PM'] : membership) : null
+  // An admin starting work directly in a project they are not a member of needs a member owner (createWorkItem
+  // requires one); without any member the request falls back to the inbox rather than failing with not_member.
+  const directOwner = staffRoles && project ? (membership ? me.id : (await firstPm(tx, project.id)) ?? (await firstMember(tx, project.id))) : null
   // Request triage: the inbox, whoever confirms it, except an incident (D7). Only with the project's `autoAccept` on
   // does a PM's (or admin's) own start at once (D2), and, in an auto-assign project, one the gates let the AI take on
   // (D13: the AI completes intake and the workflow choice stands).
   const autoSkip = project?.autonomy === 'auto-assign' && held === null && hold === null && skip === null
   const memberToInbox = !!staffRoles && triaged && !fastTrack && !(atOnce && (staffRoles.includes('PM') || autoSkip))
-  if (project && staffRoles && !memberToInbox) {
-    const workItemId = await createWorkItem(ctx, me, project.id, { ...create, requesterId: s.requesterId ?? undefined }, { intake: intake(held === null), floor, requestSource: channel, requestTriage: triage })
+  if (project && staffRoles && !memberToInbox && directOwner) {
+    const workItemId = await createWorkItem(ctx, me, project.id, { ...create, ownerId: directOwner, requesterId: s.requesterId ?? undefined }, { intake: intake(held === null), floor, requestSource: channel, requestTriage: triage })
     await linkIntakeUploads(tx, me.id, files, project.id, workItemId)
     await record({ workItemId, chosenBy: 'person' })
     if (fastTrack) await fastTracked(ctx, project.id, workItemId, summary.title, me.id)
@@ -1450,11 +1551,46 @@ export async function confirmIntake(
 export async function editIntake(ctx: WorkCtx, me: Me, conversationId: string, intakeId: string, version: number, text: string | null): Promise<string | null> {
   const s = await lockOwnSession(ctx.tx, me, conversationId, intakeId)
   if (s.state !== 'summarised' || s.version !== version) throw invalidState()
+  if (!(await draftTargetAvailable(ctx.tx, { projectId: s.projectId }))) throw invalidState()
   // Another request may be asked about now: it waits while the person changes this one.
   await putOff(ctx.tx, conversationId, s.id)
   await ctx.tx.update(intakeSessions).set({ state: 'collecting', version: s.version + 1, updatedAt: new Date() }).where(eq(intakeSessions.id, s.id))
   // LINE / Telegram post the message themselves, through the chat batch (null here).
   return text === null ? null : postMessage(ctx, { conversationId, authorKind: 'person', authorId: me.id, text })
+}
+
+/** Whether a question card's intake is still collecting and its question is the live one. */
+export async function intakeQuestionLive(
+  db: Conn,
+  intakeId: string,
+  personId: string,
+  card: { intakeId: string; questionId?: string | null; field: string; choices: string[]; question: string },
+  conversationId?: string,
+): Promise<boolean> {
+  const [s] = await db
+    .select({ state: intakeSessions.state, personId: intakeSessions.personId, conversationId: intakeSessions.conversationId, lastQuestion: intakeSessions.lastQuestion })
+    .from(intakeSessions)
+    .where(eq(intakeSessions.id, intakeId))
+  if (!s || s.personId !== personId || s.state !== 'collecting' || !s.lastQuestion) return false
+  if (conversationId && s.conversationId !== conversationId) return false
+  if (card.intakeId !== intakeId) return false
+  if (card.questionId || s.lastQuestion.questionId) {
+    if (!card.questionId || card.questionId !== s.lastQuestion.questionId) return false
+  }
+  return s.lastQuestion.field === card.field && s.lastQuestion.question === card.question && s.lastQuestion.choices.join('\n') === card.choices.join('\n')
+}
+
+/** Whether a me-too choice card still names this draft's live, unconsumed offer. */
+export async function intakeOfferLive(db: Conn, intakeId: string, personId: string, offerId: string, conversationId?: string): Promise<boolean> {
+  if (!offerId) return false
+  const [s] = await db
+    .select({ state: intakeSessions.state, personId: intakeSessions.personId, conversationId: intakeSessions.conversationId, triage: intakeSessions.triage })
+    .from(intakeSessions)
+    .where(eq(intakeSessions.id, intakeId))
+  if (!s || s.personId !== personId || !(OPEN_INTAKE_STATES as readonly string[]).includes(s.state)) return false
+  if (conversationId && s.conversationId !== conversationId) return false
+  const t = s.triage ? IntakeTriage.safeParse(s.triage) : null
+  return !!t?.success && t.data.meToo === 'offered' && t.data.meTooOfferId === offerId && !!t.data.similar?.requestId
 }
 
 /** Whether a question card's intake is still collecting (its buttons still count). */
