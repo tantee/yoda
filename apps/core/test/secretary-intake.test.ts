@@ -198,7 +198,7 @@ describe('intake: one question at a time', () => {
     expect(out).toContain('Only one question per reply')
     const reply = (await thread(nurse, c.id)).at(-1)!
     const view = (await intake(nurse, c.id))!
-    expect(reply.actions).toEqual([{ type: 'intake_question', intakeId: view.id, field: 'where', choices: ['ระบบห้องยา', 'ระบบแล็บ'] }])
+    expect(reply.actions).toEqual([{ type: 'intake_question', intakeId: view.id, questionId: expect.any(String), field: 'where', choices: ['ระบบห้องยา', 'ระบบแล็บ'], question: 'ขอข้อมูลเพิ่ม: ระบบ / หน้าจอที่พบ', about: null }])
     expect(view).toMatchObject({ state: 'collecting', type: 'bug', questionsAsked: 1, maxQuestions: 6 })
 
     // A known field is refused; urgency buttons are the template's own, whatever the model offers.
@@ -374,8 +374,9 @@ describe('intake: the AI completes intake in auto-assign projects', () => {
     expect(await (await testDb()).select().from(events).where(eq(events.type, 'work_item.intake_by_ai'))).toHaveLength(0)
   })
 
-  it('triage on (1.90): staff in an auto-assign project whose request passes the gates still start at once (D13), recorded as a converted request', async () => {
+  it('triage on (1.90): staff in an auto-assign project whose request passes the gates start at once only where the project turned that on (D13, 1.117.2), recorded as a converted request', async () => {
     const p = await autoProject({ triage: true })
+    expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { autoAccept: true } })).statusCode).toBe(200)
     const c = await personal(qc)
     play(...completeBug(p))
     await say(qc, c.id, 'พิมพ์ใบสั่งยาไม่ได้')

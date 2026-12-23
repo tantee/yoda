@@ -189,7 +189,7 @@
     "aiIntake": {
       "label": "AI intake",
       "switch": "Allow AI to complete intake",
-      "help": "When a requester confirms a complete summary in the chat, the AI accepts the request and the PM is told (urgent or unclear requests still go to the PM).",
+      "help": "AI can accept complete, clear requests and notify the PM. When triage is on, this also requires “Confirmed requests may start at once” under Triage rules and labels.",
       "proposeOnly": "Only in auto-assign projects: in propose projects the PM always confirms intake.",
       "on": "On",
       "off": "Off"
@@ -1587,7 +1587,9 @@
       "files": "Files",
       "unsure": "The AI is not sure about this summary",
       "incomplete": "Some required information is missing",
-      "editMessage": "Edit"
+      "editMessage": "Edit",
+      "about": "About: {title}",
+      "afterConfirm": "Requests wait in the inbox for triage unless the project allows an immediate start."
     },
     "empty": "No messages yet",
     "select": "Select a conversation",
@@ -12999,7 +13001,7 @@
     "setting": {
       "label": "Request triage",
       "switch": "Requests wait in the inbox until the PM decides",
-      "help": "Requests from chat, channels, discussions and AI follow-ups go to the Requests tab first. Only PMs and admins create work directly. Off: requests become work as before."
+      "help": "Requests from chat, channels, discussions and AI follow-ups go to the Requests tab first, a PM's too. Only PMs and admins can start work without one. Off: requests become work as before."
     },
     "todo": {
       "title": "Requests to triage",
@@ -13040,7 +13042,9 @@
       "blocks": "Work waiting on this request",
       "availableIn": "Already in version (optional)",
       "availableHint": "If it already exists, give the version that has it: the requesting project upgrades and goes on."
-    }
+    },
+    "startNow": "Start work now",
+    "startNowHelp": "Skips triage: a work item is created straight away. Off: this goes to the request inbox."
   },
   "askPage": {
     "title": "Questions from the team",
@@ -13536,7 +13540,7 @@
       "label": "Triage rules and labels",
       "rules": "When the AI may skip triage",
       "rulesHelp": "In this auto-assign project a request the AI could take on itself still waits in the inbox when it may be a duplicate, its category is one you always review, too much work waits to start, or the AI budget is nearly used.",
-      "rulesProposeOnly": "These rules apply when the project is set to auto-assign.",
+      "rulesProposeOnly": "These rules apply when the project is set to auto-assign and confirmed requests may start at once.",
       "alwaysReview": "Categories I always review",
       "maxWaiting": "Most work waiting to start",
       "maxWaitingHint": "Empty: no limit",
@@ -13553,7 +13557,12 @@
       "restore": "Restore",
       "archived": "archived",
       "noLabels": "No labels yet.",
-      "edit": "Edit label"
+      "edit": "Edit label",
+      "direct": "What may start without triage",
+      "autoAccept": "Confirmed requests may start at once",
+      "autoAcceptHelp": "Ordinary requests wait in the inbox by default. Turn this on to start PM and admin requests immediately. Auto-assign projects can also let AI accept eligible requests under the rules below. Incidents have their own setting.",
+      "incidentsAtOnce": "Incidents start at once",
+      "incidentsAtOnceHelp": "A confirmed incident (a system is down) starts work immediately and the PMs are told. Off: it waits in the inbox too."
     },
     "admin": {
       "title": "Request labels and duplicates",

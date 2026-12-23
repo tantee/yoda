@@ -25,7 +25,7 @@ import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { attachments, messages, projects } from '../db/schema.js'
 import { stopTurn } from '../secretary/chat.js'
 import { canSeeProject } from '../work/queries.js'
-import { confirmIntake, editIntake, intakeView } from '../secretary/intake.js'
+import { confirmIntake, editIntake, intakeViews } from '../secretary/intake.js'
 import { runWork } from '../work/context.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
@@ -106,7 +106,7 @@ export function chatRoutes(app: FastifyInstance): void {
     if (conversation.botProjectId && !(await activeBot(db(), conversation.botProjectId))?.web) throw new HttpError(409, { error: 'invalid_state', reason: 'bot_off' })
     await checkMessageAttachments(db(), me, conversation, body.attachmentIds)
     const messageId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) =>
-      postMessage(ctx, { conversationId: id, authorKind: 'person', authorId: me.id, text: body.text, attachmentIds: body.attachmentIds }),
+      postMessage(ctx, { conversationId: id, authorKind: 'person', authorId: me.id, text: body.text, attachmentIds: body.attachmentIds, cardAnswer: body.answer ?? null }),
     )
     return reply.status(201).send(await getMessage(db(), me, messageId))
   })
@@ -115,11 +115,17 @@ export function chatRoutes(app: FastifyInstance): void {
   // confirm (which creates the request) and edit (which reopens it). Other people's conversations → 404.
   const ownConversation = (me: Me, id: string) => requireOwnConversation(db(), me, id)
 
+  /** `intakes`: every request of the conversation, for its cards; `intake`: the current (or last) one, as before 1.117.2. */
+  const views = async (id: string) => {
+    const intakes = await intakeViews(db(), id)
+    return { intake: intakes[0] ?? null, intakes }
+  }
+
   app.get('/conversations/:id/intake', async (request) => {
     requireSignedIn(request)
     const { id } = IdParams.parse(request.params)
     await ownConversation(request.me, id)
-    return { intake: await intakeView(db(), id) }
+    return views(id)
   })
 
   app.post('/conversations/:id/intake/:intakeId/confirm', async (request) => {
@@ -128,7 +134,7 @@ export function chatRoutes(app: FastifyInstance): void {
     await ownConversation(request.me, id)
     const { version } = IntakeDecide.parse(request.body)
     const outcome = await runWork(app.deps, { id: request.me.id, kind: 'person' }, (ctx) => confirmIntake(ctx, request.me, id, intakeId, version))
-    return { outcome, intake: await intakeView(db(), id) }
+    return { outcome, ...(await views(id)) }
   })
 
   app.post('/conversations/:id/intake/:intakeId/edit', async (request) => {
@@ -139,7 +145,7 @@ export function chatRoutes(app: FastifyInstance): void {
     const messageId = await runWork(app.deps, { id: request.me.id, kind: 'person' }, (ctx) =>
       editIntake(ctx, request.me, id, intakeId, body.version, body.text ?? INTAKE_EDIT.th),
     )
-    return { message: await getMessage(db(), request.me, messageId!), intake: await intakeView(db(), id) }
+    return { message: await getMessage(db(), request.me, messageId!), ...(await views(id)) }
   })
 
   // The chat input: the model's image support and the thread's project (a context chip).

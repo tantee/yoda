@@ -40,7 +40,7 @@ const call = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT', url: string, p
 async function autoProject(triage: Record<string, unknown> = {}): Promise<string> {
   const { id } = (await call(admin, 'POST', '/projects', { name: 'ระบบห้องยา' })).json() as { id: string }
   for (const [who, roles] of [[pm, ['PM']], [dev, ['DEV']]] as [Who, string[]][]) expect((await call(admin, 'PUT', `/projects/${id}/members/${who.id}`, { roles })).statusCode).toBe(200)
-  expect((await call(admin, 'PATCH', `/projects/${id}`, { autonomy: 'auto-assign', triage: { enabled: true, ...triage } })).statusCode).toBe(200)
+  expect((await call(admin, 'PATCH', `/projects/${id}`, { autonomy: 'auto-assign', triage: { enabled: true, autoAccept: true, ...triage } })).statusCode).toBe(200)
   // An earlier request of the nurse: the project is one her requests may go to.
   expect((await call(pm, 'POST', `/projects/${id}/work-items`, { title: 'คำขอเดิม', templateKey: 'bug-fix', requesterId: nurse.id })).statusCode).toBe(201)
   return id
@@ -142,7 +142,7 @@ describe('phase B: the intake carries the AI\'s triage (§14.5)', () => {
     expect((await call(dev, 'PATCH', `/projects/${p}`, { triage: { maxWaiting: 1 } })).statusCode).toBe(403)
     expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { enabled: true } })).statusCode).toBe(200)
     const got = (await call(pm, 'GET', `/projects/${p}`)).json() as { triage: unknown }
-    expect(got.triage).toEqual({ enabled: true, alwaysReview: ['bug'], maxWaiting: 3 })
+    expect(got.triage).toEqual({ enabled: true, alwaysReview: ['bug'], maxWaiting: 3, autoAccept: true, incidentsAtOnce: true })
   })
 })
 
@@ -163,7 +163,7 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     play(update(p), summary(), { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' })
     await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้')
     const last = (await thread(nurse, c.id)).at(-1)!
-    expect(last.actions).toEqual([{ type: 'choice', purpose: 'me_too', choices: [ME_TOO_JOIN.th, ME_TOO_DECLINE.th] }])
+    expect(last.actions).toEqual([{ type: 'choice', purpose: 'me_too', choices: [ME_TOO_JOIN.th, ME_TOO_DECLINE.th], intakeId: expect.any(String), offerId: expect.any(String) }])
     expect((await intake(nurse, c.id))!).toMatchObject({ state: 'collecting', summary: null })
 
     // The button is recorded without the AI; the model then shows the summary.
@@ -228,6 +228,44 @@ describe('phase B: me-too in the chat (§8.2)', () => {
     expect(await db.select().from(requestRequesters).where(and(eq(requestRequesters.requestId, requestId), eq(requestRequesters.personId, nurse.id)))).toHaveLength(0)
     expect(JSON.stringify(model.doStreamCalls.at(-1)!.prompt.filter((m) => m.role === 'tool'))).toContain('has not pressed the join button')
     expect((await intake(nurse, c.id))!.state).toBe('collecting')
+  })
+
+  async function splitWithMatch() {
+    const { p, requestId } = await withOpenRequest()
+    const c = await personal(nurse)
+    play({ toolCalls: [{ name: 'split_intake', input: { projectId: p, requests: [
+      { type: 'bug', title: 'พิมพ์ใบสั่งยาไม่ได้', answers: ANSWERS },
+      { type: 'bug', title: 'นัดหมายไม่ได้', answers: { problem: 'บันทึกนัดไม่ได้' } },
+    ] } }] }, summary(), { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' })
+    await say(nurse, c.id, 'พิมพ์ใบสั่งยาไม่ได้กับบันทึกนัดไม่ได้ แยกกันนะ')
+    expect((await thread(nurse, c.id)).at(-1)!.actions).toMatchObject([{ type: 'choice', purpose: 'me_too' }])
+    return { p, c, requestId }
+  }
+
+  it('joining a match on one draft continues the next in the same reply', async () => {
+    const { c, requestId } = await splitWithMatch()
+    play({ toolCalls: [{ name: 'join_request', input: {} }] }, { text: 'ร่วมคำขอแล้วครับ' })
+    await say(nurse, c.id, ME_TOO_JOIN.th)
+    const joined = await (await testDb()).select().from(requestRequesters).where(eq(requestRequesters.role, 'me_too'))
+    expect(joined).toMatchObject([{ requestId, personId: nurse.id }])
+    expect((await thread(nurse, c.id)).at(-1)!.actions).toMatchObject([
+      { type: 'link' }, { type: 'intake_question', field: 'where', question: expect.any(String) },
+    ])
+  })
+
+  it('changing focus cannot apply a join button to a different draft', async () => {
+    const { c } = await splitWithMatch()
+    const db = await testDb()
+    const [second] = await db.select().from(intakeSessions).where(eq(intakeSessions.state, 'waiting'))
+    play(
+      { toolCalls: [{ name: 'focus_intake', input: { intakeId: second!.id } }] },
+      summary(), // The model proposes the same match for another draft after the person already pressed join.
+      { toolCalls: [{ name: 'join_request', input: {} }] },
+      { text: 'ตรวจอีกครั้งครับ' },
+    )
+    await say(nurse, c.id, ME_TOO_JOIN.th)
+    expect(await db.select().from(requestRequesters).where(eq(requestRequesters.role, 'me_too'))).toHaveLength(0)
+    expect(JSON.stringify(model.doStreamCalls.at(-1)!.prompt)).toContain('has not pressed the join button for this request')
   })
 
   it('NEW-L1: the offered request stays the one joined, even when a later summary would find another', async () => {

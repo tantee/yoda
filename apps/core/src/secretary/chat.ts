@@ -1,4 +1,4 @@
-import type { ActionCard, ChatFailureReason, ChatProgress, Me } from '@yoda/shared'
+import { IntakeTriage, type ActionCard, type ChatFailureReason, type ChatProgress, type Me } from '@yoda/shared'
 import type { ModelMessage } from 'ai'
 import { and, asc, desc, eq, gt, inArray, lte, sql } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
@@ -17,6 +17,7 @@ import { canSeeProject, getMyRequests, getWorkItemDetail, listTemplates, listWor
 import {
   applyButtonAnswer,
   applyMeTooAnswer,
+  draftTargetAvailable,
   isMeTooJoin,
   draftOf,
   intakeCatalog,
@@ -25,9 +26,13 @@ import {
   intakeProjects,
   intakeStatus,
   intakeTools,
-  openSession,
+  focusDraft,
+  openSessions,
+  snapshot,
+  turnAttachmentIds,
   turnSeqs,
   writesThai,
+  type IntakeDraft,
   type IntakeStatus,
   type IntakeTurn,
 } from './intake.js'
@@ -257,7 +262,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
         projectContext: focus?.text ?? null,
         visibleToRequester: audience.hideStaffNames,
         today: new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' }),
-        intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog, turn.turn.workflows) : null,
+        intake: turn ? intakeContext(turn.status, turn.turn.draft, turn.turn.projects, turn.turn.catalog, turn.turn.workflows, turn.turn.drafts.filter((d) => d !== turn.turn.draft)) : null,
         web: withWeb,
         repos: withRepos,
         projectResolution: !team && !bot,
@@ -270,7 +275,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
       })
       const withRunner = me!.isStaff && !audience.requesterVisible && !audience.hideStaffNames
       const agentSystem = `${system}\n\n${agentRules(limits, { runner: withRunner }).join('\n')}`
-      const { messages: history, lastPersonId, sentImages, history: historyStats } = await loadHistory(deps, me!, conversation!, audience, trigger, { images })
+      const { messages: history, lastPersonId, sentImages, history: historyStats } = await loadHistory(deps, me!, conversation!, audience, trigger, { images, intakeFromSeq: turn?.turn.drafts.length ? Math.min(...turn.turn.drafts.map((d) => d.fromSeq)) : null })
       if (!team && lastPersonId) replyToId = lastPersonId
       const pending: PendingAction[] = []
       const repos = withRepos
@@ -332,6 +337,8 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
         onEvent: (e) => progress.onEvent(e),
         history: historyStats,
       })
+      // Several requests at once: none may end the reply without its question or its card. A failure here keeps the reply.
+      if (turn?.turn.finish && !out.failure) await turn.turn.finish().catch((err) => console.warn(`secretary-chat ${run.id}: finishing the intakes failed: ${logLine(err)}`))
       return { out, pending, sentImages, newTopic: historyStats.newTopic }
     }
     modelDone = true
@@ -441,12 +448,50 @@ export function stopRunning(conversationId: string, personId: string): number {
  */
 async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: number, text: string, botProjectId: string | null = null): Promise<{ turn: IntakeTurn; status: IntakeStatus | null }> {
   const catalog = await intakeCatalog(db)
-  const open = await openSession(db, conversationId)
-  const draft = open ? draftOf(open) : null
+  const all = (await openSessions(db, conversationId)).map(draftOf)
+  const loaded = new Map(all.map((d) => [d.id, snapshot(d)]))
+  // Revalidate every open draft before building the prompt or any card: a project that was archived or turned
+  // "do not send to AI" suspends its draft (kept out of the prompt until the target is valid again).
+  const drafts: IntakeDraft[] = []
+  const suspendedIds: string[] = []
+  for (const d of all) {
+    if (await draftTargetAvailable(db, d)) drafts.push(d)
+    else suspendedIds.push(d.id)
+  }
+  const [triggerMsg] = await db
+    .select({ cardAnswer: messages.cardAnswer })
+    .from(messages)
+    .where(and(eq(messages.conversationId, conversationId), eq(messages.seq, triggerSeq)))
+    .limit(1)
+  const answer = triggerMsg?.cardAnswer ?? null
+  const isOffered = (d: IntakeDraft) => {
+    const t = d.triage ? IntakeTriage.safeParse(d.triage) : null
+    return !!t?.success && t.data.meToo === 'offered'
+  }
+  const answerTarget = answer?.intakeId ? drafts.find((d) => d.id === answer.intakeId) : null
+  let draft = focusDraft(drafts)
+  // An offer on a waiting sibling names its draft: answer that draft, not whichever one happened to be focused.
+  let meTooDraft = draft
+  if (answerTarget && answerTarget !== draft && isOffered(answerTarget)) {
+    meTooDraft = answerTarget
+  }
   const button = draft ? await applyButtonAnswer(db, draft, catalog) : false
   // Request triage phase B (§8.2): "not the same" on the me-too buttons is recorded without the AI.
-  const meToo = draft ? await applyMeTooAnswer(db, draft) : { dirty: false, join: false }
-  const dirty = button || meToo.dirty
+  let meToo = meTooDraft ? await applyMeTooAnswer(db, meTooDraft) : { dirty: false, join: false }
+  if (meToo.dirty || meToo.join) {
+    if (meTooDraft !== draft) {
+      // The person answered an offer on another open request: that request becomes the one worked on.
+      for (const o of drafts) {
+        if (o !== meTooDraft && o.state === 'collecting') {
+          o.state = 'waiting'
+          o.lastQuestion = null
+        }
+      }
+      if (meTooDraft!.state === 'waiting') meTooDraft!.state = 'collecting'
+      draft = meTooDraft
+    }
+  }
+  let dirty = button || meToo.dirty
   const seqs = await turnSeqs(db, conversationId, triggerSeq)
   // A project bot files requests into its own project only.
   const projectsList = botProjectId
@@ -458,8 +503,24 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     const p = await requestableProject(db, draft.projectId)
     if (p) projectsList.push(p)
   }
+  // Files uploaded this turn belong to the request being worked on, never to every open draft.
+  const attached = new Set(all.flatMap((d) => d.attachmentIds ?? []))
+  const fresh = (await turnAttachmentIds(db, me, conversationId, seqs.from, seqs.last)).filter((id) => !attached.has(id))
+  const pendingFiles: string[] = []
+  if (fresh.length) {
+    if (draft) {
+      draft.attachmentIds = [...new Set([...(draft.attachmentIds ?? []), ...fresh])]
+      dirty = true
+    } else pendingFiles.push(...fresh)
+  }
   const turn: IntakeTurn = {
     draft,
+    drafts,
+    loaded,
+    suspendedIds,
+    pendingFiles,
+    // A labelled draft from a split should still get its next question or card after a button answer.
+    advanced: (button || meToo.dirty) && !!draft?.title,
     catalog,
     workflows: await intakeWorkflows(db),
     projects: projectsList,
@@ -471,8 +532,10 @@ async function intakeTurn(db: Db, me: Me, conversationId: string, triggerSeq: nu
     dirty,
     asked: false,
     cards: [],
-    // M3: this turn's own message is the join button's label (an earlier press does not carry over).
-    meTooJoin: meToo.join && isMeTooJoin(text),
+    // A button belongs to the draft and match shown before this turn, even if a tool changes focus.
+    meTooJoin: meToo.join && isMeTooJoin(text) && draft?.triage?.similar?.requestId
+      ? { intakeId: draft.id, requestId: draft.triage.similar.requestId, offerId: meToo.offerId }
+      : null,
   }
   return { turn, status: draft ? await intakeStatus(db, me, draft, catalog) : null }
 }
@@ -644,7 +707,7 @@ async function loadHistory(
   c: ConversationRow,
   a: ThreadAudience,
   trigger: Trigger,
-  opts: { images: boolean },
+  opts: { images: boolean; intakeFromSeq?: number | null },
 ): Promise<{ messages: ModelMessage[]; lastPersonId: string | null; sentImages: boolean; history: HistoryStats }> {
   const { db } = deps
   const scanned = (
@@ -667,6 +730,7 @@ async function loadHistory(
   // By relevance and freshness, not just the last N (1.47.1): the open turn and the last few messages always go.
   const lastScannedReply = scanned.findLastIndex((r) => r.m.authorKind === 'ai')
   const triggerAt = scanned.findIndex((r) => r.m.id === trigger.id)
+  const intakeAt = opts.intakeFromSeq == null ? -1 : scanned.findIndex((r) => Number(r.m.seq) >= opts.intakeFromSeq!)
   const selected = selectHistory(
     scanned.map((r) => ({ id: r.m.id, authorKind: r.m.authorKind, text: r.m.text, createdAt: r.m.createdAt, actions: r.m.actions })),
     {
@@ -674,6 +738,7 @@ async function loadHistory(
       triggerId: trigger.id,
       question: scanned.filter((r, i) => r.m.authorKind === 'person' && (trigger.team ? r.m.id === trigger.id : i > lastScannedReply)).map((r) => r.m.text).join('\n'),
       team: trigger.team,
+      ...(intakeAt >= 0 ? { keepFrom: intakeAt } : {}),
     },
   )
   const keptIds = new Set(selected.rows.map((r) => r.id))
@@ -713,6 +778,8 @@ async function loadHistory(
   const items: { id: string; role: 'user' | 'assistant'; content: string; extra: Part[] }[] = []
   for (const [i, { m, name }] of rows.entries()) {
     let content = clipText(m.text, HISTORY_MESSAGE_CHARS)
+    // The question on an intake card is part of what the assistant said: the person's next message answers it.
+    for (const c of m.authorKind === 'ai' ? (m.actions as ActionCard[]) : []) if (c.type === 'intake_question' && c.question && !content.includes(c.question)) content += `\n${c.question}`
     if (m.authorKind === 'person' && trigger.team) content = `${label(m.authorId, name)}: ${content}`
     const lines: string[] = []
     const extra: Part[] = []

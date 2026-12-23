@@ -74,18 +74,21 @@ function hasPromptCard(actions: unknown): boolean {
 
 /**
  * Picks the rows (oldest first) to send. `turnStart`: the index of the open turn's first row (the person messages
- * after the last reply; in team threads the trigger's own index), always kept with everything after it.
+ * after the last reply; in team threads the trigger's own index), always kept with everything after it. `keepFrom`: the
+ * first message of an open chat intake: everything since is one request being told, so all of it goes (1.117.2; before,
+ * a long answer looked like a new topic and the assistant asked again what the person had already said).
  */
 export function selectHistory(
   rows: HistoryRow[],
-  opts: { turnStart: number; triggerId: string; question: string; now?: Date; team?: boolean },
+  opts: { turnStart: number; triggerId: string; question: string; now?: Date; team?: boolean; keepFrom?: number },
 ): { rows: HistoryRow[]; stats: HistoryStats } {
   const now = (opts.now ?? new Date()).getTime()
   const stats: HistoryStats = { candidates: rows.length, sent: 0, dropped: 0, retries: 0, stale: 0, unrelated: 0, cards: 0, newTopic: false, chars: 0 }
   const q = trigrams(opts.question)
   const keep = new Array<boolean>(rows.length).fill(false)
   const turnStart = Math.max(0, Math.min(opts.turnStart, rows.length))
-  for (let i = turnStart; i < rows.length; i++) keep[i] = true
+  const always = Math.max(0, Math.min(opts.keepFrom ?? turnStart, turnStart))
+  for (let i = always; i < rows.length; i++) keep[i] = true
 
   // A person message sent again later (a retry after a failure, a double send) goes once, at its last place.
   const seen = new Set<string>()
@@ -103,11 +106,11 @@ export function selectHistory(
   const scores = rows.map((r) => overlap(q, trigrams(r.text)))
   // A long question unlike everything before it: a new topic (own conversations only; a team thread is one topic).
   const before = rows.slice(0, turnStart)
-  if (!opts.team && before.length && [...normalize(opts.question)].length >= NEW_TOPIC_MIN_CHARS && before.every((_, i) => scores[i]! < NEW_TOPIC_OVERLAP)) {
+  if (!opts.team && always === turnStart && before.length && [...normalize(opts.question)].length >= NEW_TOPIC_MIN_CHARS && before.every((_, i) => scores[i]! < NEW_TOPIC_OVERLAP)) {
     stats.newTopic = true
   }
   const reason = new Array<'retries' | 'stale' | 'unrelated' | 'cards' | null>(rows.length).fill(null)
-  for (let i = 0; i < turnStart; i++) {
+  for (let i = 0; i < always; i++) {
     const r = rows[i]!
     if (stats.newTopic) reason[i] = 'unrelated'
     else if (retry[i]) reason[i] = 'retries'

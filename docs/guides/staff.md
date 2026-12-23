@@ -270,9 +270,9 @@ development, testing, close), and each step holds tasks for people and AI.
   cannot approve as owner); the AI proposes assignees by role and current load.
 - **Autonomy**: *Propose* (the AI proposes who should do each task and a PM confirms) or *Auto-assign* (the
   proposed person is assigned straight away).
-- **AI intake** (*Allow AI to complete intake*, auto-assign projects only, on unless a PM turns it off): when a
-  requester confirms a complete, clear summary in the chat, the AI accepts the request itself and the PM is told,
-  not asked. Urgent or unclear requests still go to the PM; in *Propose* projects the PM always confirms intake.
+- **AI intake** (*Allow AI to complete intake*) lets the AI accept eligible requests and notify the PM in
+  *Auto-assign* projects. When triage is on, the PM must also enable **Confirmed requests may start at once**
+  under **Triage rules and labels**. Otherwise ordinary requests wait in the inbox.
 
 ![The AI intake setting under the autonomy setting](../images/staff-project-ai-intake.webp)
 - **Knowledge** holds the project's facts, decisions and documents, shared by people and AI. Facts the AI saves
@@ -374,10 +374,11 @@ Each work item runs one **workflow**: the steps it goes through and who does wha
   needs the system owner, production changes need QC and PM, and in a **clinical** project every workflow that
   changes code needs QC. Yoda reads this from the request itself, not from the AI. A workflow that lacks one is
   refused ("This workflow lacks an approval this request needs") and the AI's choice is replaced.
-- **When the AI may decide.** In auto-assign projects a requester's request starts on its own only when the AI is
+- **When the AI may decide.** In auto-assign projects that let confirmed requests start at once (off by default since
+  1.117.2), a request starts on its own only when the AI is
   highly confident, the workflow keeps every floor, and it is not lighter than the project's default for that
   request type. Otherwise it waits for a PM, with the reason ("The workflow the AI chose needs a PM to confirm it").
-- **Incidents** reported as such start at once in every project; the PMs are told, the first step moves on without a
+- **Incidents** reported as such start at once (unless the PM turned *Incidents start at once* off); the PMs are told, the first step moves on without a
   proposal, and a PM reviews the incident in the next step.
   Tasks with a service level (acknowledge in 15 minutes, restore in 4 hours) tell the assignee and the PMs once
   when they run late.
@@ -1345,8 +1346,8 @@ number such as **R-1042** that you and the requester can quote.
 ![The Requests tab: the list with the selected request beside it](../images/inbox-desktop.webp)
 
 **What lands in the inbox.** A request confirmed in the chat, LINE or Telegram, a work item proposed by the AI
-secretary for someone who is not the PM, a work-item action confirmed in a discussion or meeting by someone who is
-not the PM, and the AI's follow-up from a runner. Pending *create work item* proposals from before 1.90 were moved
+secretary, a work-item action confirmed in a discussion or meeting, and the AI's follow-up from a runner. Since
+1.117.2 this holds for the PM's and admins' own requests too. Pending *create work item* proposals from before 1.90 were moved
 into the inbox when you upgraded; they show **Earlier proposal** as their source. Defects from Yoda Tester still
 become work items at once, as before, and are listed as converted requests.
 
@@ -1356,8 +1357,8 @@ become work items at once, as before, and are listed as converted requests.
   **Reject** (*ไม่รับ*) and **Reopen** (*เปิดใหม่*).
 - The **BA** (and the **QC** for bug and defect requests) triage: **Edit** the title, details, priority and workflow,
   **Ask the requester** (*ถามผู้ขอ*), and mark it **Ready to decide** (*พร้อมตัดสิน*).
-- Other members see the inbox, without the notes for the team. With triage on, only the PM and admins create work
-  items directly; **New work item** files a request for everyone else, and importing a GitLab issue or a branch is
+- Other members see the inbox, without the notes for the team. With triage on, **New work item** files a request;
+  only the PM and admins can switch on **Start work now** (*เริ่มงานเลย*) there to skip triage, and importing a GitLab issue or a branch is
   for the PM too. In the shared space (*งานส่วนกลาง*) every staff member still creates items directly.
 - A request you filed for someone else shows **Withdraw** for you, in the inbox and on **My requests**; the person you
   named cannot withdraw it.
@@ -1443,7 +1444,13 @@ The person joins only by pressing the button. **Yes, join this request** adds th
 request instead of filing a new one, and they follow it on **My requests**; the team sees *… has the same request* in
 the request's history. **No, mine is different** files theirs as usual.
 
-**When the AI may skip triage.** In a project set to auto-assign, the AI takes some requests on itself. A request still
+**What may start without triage (1.117.2).** **Members & settings** → **Triage rules and labels** has two switches that
+every member can see and the PM can change. **Confirmed requests may start at once** is off by default; on, a PM's or
+admin's own confirmed request becomes a work item straight away, and so do the requests the AI may take on itself in an
+auto-assign project. **Incidents start at once** is on by default and alerts the PMs. Turn it off to hold incidents
+for triage even if the first switch is on.
+
+**When the AI may skip triage.** In an auto-assign project with that first switch on, the AI takes some requests on itself. A request still
 waits in the inbox when it may be a duplicate, when its category is one the PM chose under **Categories I always
 review**, when more work waits to start than **Most work waiting to start**, or when the AI budget is nearly used. The
 request shows why it waited. These rules decide what the team sees first; they are not an access control, since the
@@ -1808,14 +1815,16 @@ for what that kind of request needs, **one question per reply**. Most questions 
 buttons, plus **Skip / I don't know**; you can always type instead. It never asks again for what you already
 said, what your files show or what your Yoda Tester report contains, and it asks at most six questions.
 
+**Several requests at once.** Tell the assistant which needs belong together and which are separate. Each request gets
+its own questions and its own summary card, and you confirm or edit each card on its own.
+
 ![The secretary asks one question with answer buttons](../images/chat-intake-question.webp)
 
 Then it shows a **request summary**: title, type, project, a short description, your answers quoted word for
 word, urgency and files. Press **ยืนยันส่ง** (*Confirm and send*) to create it, or **แก้ไข** (*Edit*) to change
-something; nothing is created before you confirm. A PM's own request becomes a work item in the project straight
-away (its summary is the description). Since 1.90, in a project with request triage on, other members' requests
-and requesters' requests go to the project's **Requests** tab first (see *The request inbox* above);
-with triage off, a requester's goes to the team or, in an auto-assign project where the AI may complete intake,
+something. Nothing is created before you confirm. With triage on, ordinary requests including the PM's wait in
+the project's **Requests** tab by default. See *The request inbox* above for exceptions.
+With triage off, a staff member's becomes a work item straight away, and a requester's goes to the team or, in an auto-assign project where the AI may complete intake,
 starts past the intake step. The secretary never sets priority or assigns anyone itself:
 the urgency in the summary is the one you confirmed.
 

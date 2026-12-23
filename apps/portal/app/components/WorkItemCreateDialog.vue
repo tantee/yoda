@@ -13,6 +13,8 @@ const props = defineProps<{
   ownerRequired?: boolean
   /** Request triage (1.90.0, D2): a member who is not the PM files a request into the project's inbox instead. */
   asRequest?: boolean
+  /** A PM or admin of a project with triage on: a request too, unless they choose to start the work now (1.117.2). */
+  mayStart?: boolean
 }>()
 const emit = defineEmits<{ 'update:modelValue': [boolean]; created: [string]; filed: [RequestFiled] }>()
 
@@ -28,6 +30,9 @@ const ownerId = ref<string | null>(null)
 const requesterId = ref<string | null>(null)
 const people = ref<Person[]>([])
 const offered = ref<WorkflowTemplateSummary[] | null>(null)
+/** "Start work now": the PM skips triage on purpose. */
+const startNow = ref(false)
+const request = computed(() => props.asRequest || (!!props.mayStart && !startNow.value))
 const error = ref('')
 const busy = ref(false)
 const tried = ref(false)
@@ -52,7 +57,7 @@ const templateItems = computed(() => workflows.value.map(x => ({
 })))
 const selected = computed(() => workflows.value.find(w => w.key === templateKey.value) ?? null)
 const peopleItems = computed(() => people.value.map(p => ({ title: p.displayName, subtitle: p.username, value: p.id })))
-const canSubmit = computed(() => !!title.value.trim() && !!templateKey.value && (props.asRequest || !props.ownerRequired || !!ownerId.value))
+const canSubmit = computed(() => !!title.value.trim() && !!templateKey.value && (request.value || !props.ownerRequired || !!ownerId.value))
 const confidenceColor = (c: string) => (c === 'high' ? 'success' : c === 'medium' ? 'warning' : 'default')
 
 watch(() => props.modelValue, (open) => {
@@ -61,6 +66,7 @@ watch(() => props.modelValue, (open) => {
     return
   }
   title.value = ''
+  startNow.value = false
   description.value = ''
   templateKey.value = props.templates[0]?.key ?? null
   priority.value = 'normal'
@@ -123,7 +129,7 @@ async function submit() {
       templateKey: templateKey.value,
       priority: priority.value,
     }
-    if (props.asRequest) {
+    if (request.value) {
       const filed = await api<RequestFiled>(`/projects/${props.projectId}/requests`, {
         method: 'POST',
         body: { title: body.title, summary: body.description, templateKey: body.templateKey, priority: body.priority, ...(requesterId.value ? { requesterId: requesterId.value } : {}) },
@@ -149,7 +155,7 @@ async function submit() {
 <template>
   <AppDialog
     :model-value="modelValue"
-    :title="asRequest ? t('inbox.newRequest') : t('workItems.new')"
+    :title="request ? t('inbox.newRequest') : t('workItems.new')"
     :busy="busy"
     :dirty="dirty"
     scrollable
@@ -158,7 +164,8 @@ async function submit() {
   >
     <div class="wi-form">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" data-testid="create-error">{{ error }}</v-alert>
-      <v-alert v-if="asRequest" type="info" variant="tonal" density="compact" icon="mdi-inbox-arrow-down-outline" data-testid="create-as-request">{{ t('inbox.createAsRequest') }}</v-alert>
+      <v-alert v-if="request" type="info" variant="tonal" density="compact" icon="mdi-inbox-arrow-down-outline" data-testid="create-as-request">{{ t('inbox.createAsRequest') }}</v-alert>
+      <v-switch v-if="mayStart" v-model="startNow" :label="t('inbox.startNow')" :hint="t('inbox.startNowHelp')" persistent-hint color="primary" density="compact" inset data-testid="wi-start-now" />
       <v-text-field
         v-model="title"
         :label="t('workItems.titleRequired')"
@@ -205,7 +212,7 @@ async function submit() {
         </v-sheet>
         <div v-else-if="selected" class="text-caption text-medium-emphasis">{{ selected.steps.map(st => localized(st.name, locale)).join(' · ') }}</div>
       </div>
-      <div class="wi-pair" :class="{ 'wi-pair--one': asRequest }">
+      <div class="wi-pair" :class="{ 'wi-pair--one': request }">
         <v-select
           v-model="priority"
           :items="PRIORITIES.map(p => ({ title: t(`priority.${p}`), value: p }))"
@@ -213,7 +220,7 @@ async function submit() {
           data-testid="wi-priority"
         />
         <v-select
-          v-if="!asRequest"
+          v-if="!request"
           v-model="ownerId"
           :items="members"
           item-title="displayName"
@@ -236,7 +243,7 @@ async function submit() {
     </div>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
-      <v-btn color="primary" variant="flat" :loading="busy" data-testid="wi-submit" @click="submit">{{ asRequest ? t('inbox.file') : t('workItems.create') }}</v-btn>
+      <v-btn color="primary" variant="flat" :loading="busy" data-testid="wi-submit" @click="submit">{{ request ? t('inbox.file') : t('workItems.create') }}</v-btn>
     </template>
   </AppDialog>
 </template>

@@ -130,7 +130,8 @@ describe('secretary chat: staff', () => {
     expect(JSON.stringify(system)).toContain('ระบบแล็บ')
   })
 
-  it('propose_work_item for a member (triage on, 1.90) files a request with a request_filed card: no proposal, no work item', async () => {
+  it.each(['member', 'PM', 'admin'])('propose_work_item for a %s files a request with a request_filed card: no proposal, no work item', async (role) => {
+    const who = role === 'admin' ? admin : role === 'PM' ? pm : dev
     const p = await project('ระบบแล็บ', [[pm, ['PM']], [dev, ['DEV']]])
     play(
       {
@@ -143,15 +144,15 @@ describe('secretary chat: staff', () => {
       },
       { text: 'ส่งคำขอให้ทีมแล้ว' },
     )
-    const c = await projectThread(dev, p)
-    await say(dev, c.id, '@ai ช่วยเปิดงานแก้รายงานช้าให้หน่อย')
+    const c = await projectThread(who, p)
+    await say(who, c.id, '@ai ช่วยเปิดงานแก้รายงานช้าให้หน่อย')
     const db = await testDb()
     expect(await db.select().from(proposals)).toHaveLength(0)
     expect(await db.select().from(workItems)).toHaveLength(0)
     const [r] = await db.select().from(requests)
     expect(r).toMatchObject({ projectId: p, title: 'แก้รายงานช้า', templateKey: 'bug-fix', priority: 'high', state: 'new', filedBy: null })
-    expect(await db.select().from(requestRequesters)).toMatchObject([{ requestId: r!.id, personId: dev.id, role: 'original' }])
-    const msgs = await thread(dev, c.id)
+    expect(await db.select().from(requestRequesters)).toMatchObject([{ requestId: r!.id, personId: who.id, role: 'original' }])
+    const msgs = await thread(who, c.id)
     expect(msgs.at(-1)!.actions).toEqual([{ type: 'request_filed', requestId: r!.id, number: r!.number, title: 'แก้รายงานช้า' }])
   })
 
@@ -764,7 +765,7 @@ describe('secretary chat: requesters', () => {
     const c = await personal(nurse)
     await say(nurse, c.id, 'คำขอของฉันถึงไหนแล้ว')
     const tools = model.doStreamCalls[0]!.tools?.map((t) => t.name).sort()
-    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'find_similar_requests', 'intake_summary', 'intake_update', 'join_request', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project', 'update_plan'])
+    expect(tools).toEqual(['ask_intake_question', 'ask_project_choice', 'cancel_intake', 'find_project', 'find_similar_requests', 'focus_intake', 'intake_summary', 'intake_update', 'join_request', 'my_requests', 'propose_new_project', 'request_status', 'set_focus_project', 'split_intake', 'update_plan'])
     const out = lastToolOutputs()
     expect(out).toContain('คำขอของพยาบาลหนึ่ง')
     expect(out).not.toContain('คำขอของคนอื่น')

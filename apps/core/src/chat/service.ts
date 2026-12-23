@@ -5,6 +5,7 @@ import {
   type Attachment,
   type AuthorKind,
   type ChatTrace,
+  type CardAnswer,
   type Conversation,
   type ConversationCreate,
   type ConversationPatch,
@@ -398,6 +399,8 @@ export async function postMessage(
     text: string
     attachmentIds?: string[]
     actions?: ActionCard[]
+    /** The card button a person message answers (bound to its offer/question); null for typed text. */
+    cardAnswer?: CardAnswer | null
     /** Secretary replies: the person message answered. */
     replyToId?: string | null
     /** Where the message was written (`web` unless it came from LINE / Telegram). */
@@ -428,6 +431,7 @@ export async function postMessage(
       text: input.text,
       attachmentIds: [...new Set(input.attachmentIds ?? [])],
       actions: input.actions ?? [],
+      cardAnswer: input.cardAnswer ?? null,
       replyToId: input.replyToId ?? null,
       source: input.source ?? 'web',
       externalId: input.externalId ?? null,

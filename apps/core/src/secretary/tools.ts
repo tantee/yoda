@@ -14,8 +14,8 @@ import { createEntry, notGitLabDraft } from '../knowledge/service.js'
 import { SHARED_FROM_NOTE, searchKnowledge } from '../knowledge/search.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import type { WorkCtx } from '../work/context.js'
-import { isPmOrAdmin, lockItem, memberRoles } from '../work/engine.js'
-import { fileRequest, triageOn } from '../requests/service.js'
+import { lockItem, memberRoles } from '../work/engine.js'
+import { fileRequest, startsAtOnce } from '../requests/service.js'
 import { canSeeProject, getMyAnswers, getMyRequests, getTodo, getWorkItemDetail, listTemplates, listWorkItems } from '../work/queries.js'
 import { latestTemplate } from '../workflow/seed.js'
 import { projectContextBlock } from '../ai/project-context.js'
@@ -362,10 +362,10 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
         }
         if (input.requesterId) await requirePerson(db, input.requesterId)
         const payload = WorkItemCreate.parse({ ...input, projectId: undefined })
-        // Request triage (1.90.0, D2): a member who is not the project's PM files a request into its inbox instead.
-        if ((await triageOn(db, input.projectId)) && !(await isPmOrAdmin(db, me, input.projectId))) {
+        // Request triage (1.90.0): a request into the project's inbox instead, a PM's too (1.117.2).
+        if (!(await startsAtOnce(db, me, input.projectId))) {
           pending.push(async (ctx) => {
-            if (!(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()
+            if (!me.isAdmin && !(await memberRoles(ctx.tx, input.projectId, me.id))) throw notFound()
             const filed = await fileRequest(ctx, {
               projectId: input.projectId,
               title: payload.title,

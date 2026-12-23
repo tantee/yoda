@@ -103,6 +103,9 @@ export const ActionCard = z.discriminatedUnion('type', [
     /** `me_too` (request triage phase B, §8.2): join an open request that looks the same, or go on. */
     purpose: z.enum(['project', 'timesheet', 'meeting', 'me_too']),
     choices: z.array(z.string().min(1).max(80)).min(1).max(7),
+    /** `me_too`: the draft and single-use offer this button answers (bound when pressed). */
+    intakeId: uuid.optional(),
+    offerId: uuid.optional(),
   }),
   IntakeQuestionCard,
   IntakeSummaryCard,
@@ -195,9 +198,19 @@ export const Message = z.object({
 })
 export type Message = z.infer<typeof Message>
 
+/** The card button a person message answers (a stale card carries its own old identity and is refused). */
+export const CardAnswer = z.object({
+  intakeId: uuid,
+  offerId: uuid.optional(),
+  questionId: uuid.optional(),
+})
+export type CardAnswer = z.infer<typeof CardAnswer>
+
 export const MessageCreate = z.object({
   text: z.string().trim().min(1).max(20000),
   attachmentIds: z.array(uuid).max(10).default([]),
+  /** The action card button this message answers, when it was not typed. */
+  answer: CardAnswer.optional(),
 })
 export type MessageCreate = z.infer<typeof MessageCreate>
 

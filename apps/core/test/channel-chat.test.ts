@@ -1,4 +1,4 @@
-import type { Conversation, Message } from '@yoda/shared'
+import { ME_TOO_DECLINE, ME_TOO_JOIN, type Conversation, type Message } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -588,7 +588,7 @@ describe('chat from LINE / Telegram: intake buttons', () => {
 
   const askWho: Turn[] = [
     { toolCalls: [{ name: 'intake_update', input: { type: 'access', answers: { system: 'ระบบห้องยา' } } }] },
-    { toolCalls: [{ name: 'ask_intake_question', input: { field: 'who', choices: ['ตัวฉันเอง', 'คนในหน่วยงาน'] } }] },
+    { toolCalls: [{ name: 'ask_intake_question', input: { field: 'who', question: 'สิทธิ์นี้สำหรับใครครับ', choices: ['ตัวฉันเอง', 'คนในหน่วยงาน'] } }] },
     { text: 'สิทธิ์นี้สำหรับใครครับ' },
   ]
   const summarise: Turn[] = [
@@ -597,24 +597,62 @@ describe('chat from LINE / Telegram: intake buttons', () => {
     { text: 'ตรวจสรุปนะครับ' },
   ]
 
-  it('LINE: an intake question gets answer buttons that send their text; a pressed one is recorded', async () => {
+  it('LINE: an intake question gets postback answer buttons bound to the card; a pressed one is recorded', async () => {
     await link(nurse, 'line', LINE_USER)
     play(...askWho)
     await lineWebhook([lineText('ขอสิทธิ์เข้าระบบห้องยา')])
     await settle()
+    const reply = (await history(nurse)).at(-1)!
     const last = line.sent.at(-1)!
     expect(last.text).toBe('สิทธิ์นี้สำหรับใครครับ')
     expect(last.quickReplies).toEqual([
-      { label: 'ตัวฉันเอง', data: '', text: 'ตัวฉันเอง' },
-      { label: 'คนในหน่วยงาน', data: '', text: 'คนในหน่วยงาน' },
-      { label: 'ข้าม / ไม่ทราบ', data: '', text: 'ข้าม / ไม่ทราบ' },
+      { label: 'ตัวฉันเอง', data: `yoda:c:${reply.id}:0` },
+      { label: 'คนในหน่วยงาน', data: `yoda:c:${reply.id}:1` },
+      { label: 'ข้าม / ไม่ทราบ', data: `yoda:c:${reply.id}:s` },
     ])
-    // LINE sends the pressed button's text as the person's message: the next turn records it without the AI.
+    // Pressing a button is a postback; the answer is recorded as the person's message without the AI.
     play({ text: 'ต้องการสิทธิ์ระดับไหนครับ' })
-    await lineWebhook([lineText('ตัวฉันเอง')])
+    const postback = (data: string, id: string) => ({ type: 'postback', webhookEventId: id, timestamp: Date.now(), replyToken: `reply-${++seq}`, source: { type: 'user', userId: LINE_USER }, postback: { data } })
+    await lineWebhook([postback(`yoda:c:${reply.id}:0`, 'ev-answer-who')])
     await settle()
     const [s] = await db().select().from(intakeSessions)
     expect(s!.fields.who).toEqual({ value: 'ตัวฉันเอง', by: 'choice' })
+    expect((await history(nurse)).filter((m) => m.authorKind === 'person').map((m) => [m.text, m.source])).toContainEqual(['ตัวฉันเอง', 'line'])
+  })
+
+  it('a question the reply leaves out is still shown above its buttons', async () => {
+    await link(nurse, 'line', LINE_USER)
+    play(...askWho.slice(0, 2), { text: 'รับทราบครับ' })
+    await lineWebhook([lineText('ขอสิทธิ์เข้าระบบห้องยา')])
+    await settle()
+    expect(line.sent.at(-1)!.text).toContain('รับทราบครับ')
+    expect(line.sent.at(-1)!.text).toContain('สิทธิ์นี้สำหรับใครครับ')
+  })
+
+  it('several requests: one summary and one numbered pair of buttons each', async () => {
+    await link(nurse, 'line', LINE_USER)
+    const access = (title: string, system: string) => ({ title, type: 'access', answers: { system, who: 'ตัวฉันเอง', level: 'ดูอย่างเดียว', reason: 'ดูผล', urgency: 'ปกติ' } })
+    play({ toolCalls: [{ name: 'split_intake', input: { requests: [access('ขอสิทธิ์ห้องยา', 'ห้องยา'), access('ขอสิทธิ์ห้องแล็บ', 'ห้องแล็บ')] } }] }, { text: 'แยกเป็นสองคำขอครับ' })
+    await lineWebhook([lineText('ขอสิทธิ์ห้องยา และขอสิทธิ์ห้องแล็บ แยกกันนะ')])
+    await settle()
+    const last = line.sent.at(-1)!
+    expect(last.text).toContain('(1) สรุปคำขอ: ขอสิทธิ์ห้องยา')
+    expect(last.text).toContain('(2) สรุปคำขอ: ขอสิทธิ์ห้องแล็บ')
+    expect(last.quickReplies!.map((q) => q.label)).toEqual(['ยืนยันส่ง 1', 'แก้ไข 1', 'ยืนยันส่ง 2', 'แก้ไข 2'])
+    expect(new Set(last.quickReplies!.map((q) => q.data)).size).toBe(4)
+  })
+
+  it('Telegram keeps the confirm and edit buttons even for the last of six requests', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    const requests = Array.from({ length: 6 }, (_, i) => ({
+      title: `ขอสิทธิ์ระบบ ${i + 1}`, type: 'access', answers: { system: `ระบบ ${i + 1}`, who: 'ตัวฉันเอง', level: 'ดูอย่างเดียว', reason: 'ดูผล', urgency: 'ปกติ' },
+    }))
+    play({ toolCalls: [{ name: 'split_intake', input: { requests } }] }, { text: 'แยกเป็นหกคำขอครับ' })
+    await tgWebhook(tgMsg({ text: 'ขอสิทธิ์แยกกันหกระบบ' }))
+    await settle()
+    const buttons = tg.buttons.at(-1)!
+    expect(buttons.map(b => b.text)).toEqual(requests.flatMap((_, i) => [`ยืนยันส่ง ${i + 1}`, `แก้ไข ${i + 1}`]))
+    expect(new Set(buttons.map(b => b.data)).size).toBe(12)
   })
 
   it('Telegram: answer buttons are inline keyboard callbacks; pressing one answers like typing it', async () => {
@@ -781,5 +819,185 @@ describe('chat from LINE / Telegram: several conversations', () => {
     await tgWebhook({ update_id: ++seq, callback_query: { id: 'cb-c', from: { id: TG_CHAT }, data: buttons[1]!.data, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } } })
     await settle()
     expect((await history(nurse)).map((m) => m.text)).toEqual(expect.arrayContaining(['Lab web', 'รับทราบ Lab web']))
+  })
+})
+
+
+describe('chat from LINE / Telegram: review findings of PR #239', () => {
+  beforeEach(() => start())
+
+  /** A project with dev as PM and one open, triaged request of the nurse's exact duplicate title. */
+  async function duplicateProject(): Promise<{ p: string; requestId: string }> {
+    const p = (await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name: 'ระบบห้องยา' } })).json().id as string
+    expect((await app.inject({ method: 'PUT', url: `/projects/${p}/members/${dev.id}`, headers: auth(admin), payload: { roles: ['PM'] } })).statusCode).toBe(200)
+    expect((await app.inject({ method: 'POST', url: `/projects/${p}/work-items`, headers: auth(dev), payload: { title: 'คำขอเดิม', templateKey: 'bug-fix', requesterId: nurse.id } })).statusCode).toBe(201)
+    const req = await app.inject({ method: 'POST', url: `/projects/${p}/requests`, headers: auth(dev), payload: { title: 'พิมพ์ใบสั่งยาไม่ได้', summary: 'หน้าพิมพ์ใบสั่งยาขาว' } })
+    expect(req.statusCode, req.body).toBe(201)
+    const requestId = req.json().requestId as string
+    expect((await app.inject({ method: 'PATCH', url: `/requests/${requestId}`, headers: auth(dev), payload: { impact: 1 } })).statusCode).toBe(200)
+    return { p, requestId }
+  }
+  const ANSWERS = { problem: 'กดพิมพ์ใบสั่งยาแล้วขึ้นหน้าขาว', where: 'ระบบห้องยา หน้าพิมพ์ใบสั่งยา', steps: 'เปิดใบสั่งยา แล้วกดพิมพ์', expected: 'พิมพ์ใบสั่งยาออกมา', affected: 'ทั้งหน่วยงาน', since: 'วันนี้', urgency: 'ปกติ' }
+  const summaryInput = (title: string) => ({ title, description: 'กดพิมพ์ใบสั่งยาแล้วหน้าจอขาว', confidence: 'high', workflow: 'bug-fix', workflowConfidence: 'high', workflowReasonTh: 'ระบบผิดพลาด', workflowReasonEn: 'Broken' })
+  const tgCallback = (data: string, id: string) => ({
+    update_id: ++seq,
+    callback_query: { id, from: { id: TG_CHAT }, data, message: { message_id: 1, chat: { id: TG_CHAT, type: 'private' } } },
+  })
+  const requesters = async (requestId: string) =>
+    (await db().select().from(requestRequesters)).filter((r) => r.requestId === requestId)
+
+  it('F3: an old Telegram Join on draft A never joins draft B; B\'s own live offer joins once', async () => {
+    const { p, requestId } = await duplicateProject()
+    await link(nurse, 'telegram', String(TG_CHAT))
+    // Draft A matches the open request: the join / decline offer appears instead of a summary.
+    play(
+      { toolCalls: [
+        { name: 'intake_update', input: { type: 'bug', projectId: p, answers: ANSWERS } },
+        { name: 'intake_summary', input: summaryInput('พิมพ์ใบสั่งยาไม่ได้') },
+      ] },
+      { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' },
+    )
+    await tgWebhook(tgMsg({ text: 'พิมพ์ใบสั่งยาไม่ได้' })); await settle()
+    const replyA = (await history(nurse)).at(-1)!
+    const buttonsA = tg.buttons.at(-1)!
+    expect(buttonsA?.map((b) => b.text)).toEqual([ME_TOO_JOIN.th, `${ME_TOO_DECLINE.th.slice(0, 19)}…`])
+    const joinA = buttonsA![0]!.data
+    const declineA = buttonsA![1]!.data
+    expect(joinA).toBe(`yoda:c:${replyA.id}:0`)
+
+    // Decline A; it becomes a summary card.
+    play({ toolCalls: [{ name: 'intake_summary', input: summaryInput('พิมพ์ใบสั่งยาไม่ได้') }] }, { text: 'สรุป A แล้วครับ' })
+    await tgWebhook(tgCallback(declineA, 'cb-decline-a')); await settle()
+    const [aAfter] = await db().select().from(intakeSessions).where(eq(intakeSessions.conversationId, (await personal(nurse)).id))
+    expect(aAfter!.triage).toMatchObject({ meToo: 'declined' })
+    expect(aAfter!.state).toBe('summarised')
+
+    // Draft B matches too: a second offer. Capture its buttons for the positive path.
+    play(
+      { toolCalls: [{ name: 'intake_update', input: { another: true, type: 'bug', projectId: p, answers: ANSWERS } }] },
+      { toolCalls: [{ name: 'intake_summary', input: summaryInput('พิมพ์ใบสั่งยาไม่ได้') }] },
+      { text: 'มีคำขอคล้ายกันอีกใบครับ' },
+    )
+    await tgWebhook(tgMsg({ text: 'อีกเรื่อง พิมพ์ใบสั่งยาไม่ได้' })); await settle()
+    const buttonsB = tg.buttons.at(-1)!
+    expect(buttonsB?.map((b) => b.text)).toEqual([ME_TOO_JOIN.th, `${ME_TOO_DECLINE.th.slice(0, 19)}…`])
+    const joinB = buttonsB![0]!.data
+    const msgsBefore = (await history(nurse)).length
+
+    // Press A's stale Join button: it must not post an answer or join B.
+    await tgWebhook(tgCallback(joinA, 'cb-stale-join')); await settle()
+    expect(await requesters(requestId)).toEqual([expect.objectContaining({ personId: dev.id, role: 'original' })])
+    expect((await history(nurse)).length).toBe(msgsBefore)
+    const sessions = await db().select().from(intakeSessions).where(eq(intakeSessions.conversationId, (await personal(nurse)).id))
+    const b = sessions.find((s) => s.id !== aAfter!.id)!
+    expect(b.state).toBe('collecting')
+    expect(b.triage).toMatchObject({ meToo: 'offered' })
+
+    // B's own live button joins B (single use: pressing it again does nothing more).
+    play({ toolCalls: [{ name: 'join_request', input: {} }] }, { text: 'ร่วมคำขอให้แล้วครับ' })
+    await tgWebhook(tgCallback(joinB, 'cb-join-b')); await settle()
+    expect(await requesters(requestId)).toEqual(expect.arrayContaining([expect.objectContaining({ personId: nurse.id, role: 'me_too' })]))
+    const joined = (await db().select().from(requestRequesters)).filter((r) => r.requestId === requestId)
+    await tgWebhook(tgCallback(joinB, 'cb-join-b-again')); await settle()
+    expect((await db().select().from(requestRequesters)).filter((r) => r.requestId === requestId)).toHaveLength(joined.length)
+  })
+
+  it('F3 (LINE): a stale LINE Join postback on A never reaches B either', async () => {
+    const { p, requestId } = await duplicateProject()
+    await link(nurse, 'line', LINE_USER)
+    play(
+      { toolCalls: [
+        { name: 'intake_update', input: { type: 'bug', projectId: p, answers: ANSWERS } },
+        { name: 'intake_summary', input: summaryInput('พิมพ์ใบสั่งยาไม่ได้') },
+      ] },
+      { text: 'มีคำขอคล้ายกันอยู่แล้วครับ' },
+    )
+    await lineWebhook([lineText('พิมพ์ใบสั่งยาไม่ได้')]); await settle()
+    const buttonsA = line.sent.findLast((m) => m.quickReplies.length)!.quickReplies
+    expect(buttonsA.map((b) => b.label)).toEqual([ME_TOO_JOIN.th, `${ME_TOO_DECLINE.th.slice(0, 19)}…`])
+    const joinA = buttonsA[0]!.data
+    const postback = (data: string, id: string) => ({ type: 'postback', webhookEventId: id, timestamp: Date.now(), replyToken: `reply-${++seq}`, source: { type: 'user', userId: LINE_USER }, postback: { data } })
+    play({ toolCalls: [{ name: 'intake_summary', input: summaryInput('พิมพ์ใบสั่งยาไม่ได้') }] }, { text: 'สรุป A แล้วครับ' })
+    await lineWebhook([postback(buttonsA[1]!.data, 'ev-line-decline')]); await settle()
+    const [a] = await db().select().from(intakeSessions)
+    expect(a!.triage).toMatchObject({ meToo: 'declined' })
+    expect(a!.state).toBe('summarised')
+    // Draft B.
+    play(
+      { toolCalls: [{ name: 'intake_update', input: { another: true, type: 'bug', projectId: p, answers: ANSWERS } }] },
+      { toolCalls: [{ name: 'intake_summary', input: summaryInput('พิมพ์ใบสั่งยาไม่ได้') }] },
+      { text: 'มีคำขอคล้ายกันอีกใบครับ' },
+    )
+    await lineWebhook([lineText('อีกเรื่อง พิมพ์ใบสั่งยาไม่ได้')]); await settle()
+    const before = (await history(nurse)).length
+    await lineWebhook([postback(joinA, 'ev-line-stale-join')]); await settle()
+    expect((await db().select().from(requestRequesters)).filter((r) => r.requestId === requestId && r.personId === nurse.id && r.role === 'me_too')).toHaveLength(0)
+    expect((await history(nurse)).length).toBe(before)
+    const sessions = await db().select().from(intakeSessions)
+    expect(sessions.some((s) => s.state === 'collecting' && (s.triage as { meToo?: string } | null)?.meToo === 'offered')).toBe(true)
+  })
+
+  it('F5: an old Telegram Skip for "who" does not skip the newer "level" question', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    play(
+      { toolCalls: [
+        { name: 'intake_update', input: { type: 'access', answers: { system: 'ระบบห้องยา' } } },
+        { name: 'ask_intake_question', input: { field: 'who', question: 'สิทธิ์นี้สำหรับใครครับ', choices: ['ตัวฉันเอง', 'คนในหน่วยงาน'] } },
+      ] },
+      { text: 'สิทธิ์นี้สำหรับใครครับ' },
+    )
+    await tgWebhook(tgMsg({ text: 'ขอสิทธิ์เข้าระบบห้องยา' })); await settle()
+    const replyWho = (await history(nurse)).at(-1)!
+    const oldSkip = `yoda:c:${replyWho.id}:s`
+    const whoChoice = tg.buttons.at(-1)![0]!.data
+
+    play({ toolCalls: [{ name: 'ask_intake_question', input: { field: 'level', question: 'ระดับไหนครับ', choices: ['ดูอย่างเดียว', 'แก้ไข'] } }] }, { text: 'ระดับไหนครับ' })
+    await tgWebhook(tgCallback(whoChoice, 'cb-who')); await settle()
+    let [s] = await db().select().from(intakeSessions)
+    expect(s!.fields.who).toEqual({ value: 'ตัวฉันเอง', by: 'choice' })
+    expect(s!.lastQuestion).toMatchObject({ field: 'level' })
+
+    await tgWebhook(tgCallback(oldSkip, 'cb-old-skip')); await settle()
+    ;[s] = await db().select().from(intakeSessions)
+    expect(s!.fields.level).toBeUndefined()
+    expect(s!.lastQuestion).toMatchObject({ field: 'level' })
+    expect((await history(nurse)).filter((m) => m.authorKind === 'person').map((m) => m.text)).toEqual(['ขอสิทธิ์เข้าระบบห้องยา', 'ตัวฉันเอง'])
+  })
+
+  it('F5: a picker and an automatic question in one reply get distinct callbacks and the right button answers the question', async () => {
+    await link(nurse, 'telegram', String(TG_CHAT))
+    const names = ['Lab report', 'Lab web']
+    const ids: string[] = []
+    for (const name of names) ids.push((await app.inject({ method: 'POST', url: '/projects', headers: auth(admin), payload: { name } })).json().id)
+    const NO_URGENCY = { what: 'ย้าย template จาก test ขึ้น production และคุมเวอร์ชัน', why: 'ต้องคัดลอกด้วยมือ', where: 'Lab report', users: 'ทั้งองค์กร' }
+    play(
+      { toolCalls: [{ name: 'ask_project_choice', input: { projectIds: ids } }] },
+      { toolCalls: [{ name: 'split_intake', input: { requests: [
+        { title: 'เรื่องแรก', type: 'feature', answers: NO_URGENCY },
+        { title: 'เรื่องที่สอง', type: 'feature', answers: NO_URGENCY },
+      ] } }] },
+      { text: 'เลือกโครงการและตอบความเร่งด่วนครับ' },
+    )
+    await tgWebhook(tgMsg({ text: 'สองเรื่องนี้ขอแยกกันนะ' })); await settle()
+    const buttons = tg.buttons.at(-1)!
+    // 3 picker choices + 5 urgency choices (4 + skip) = 8 buttons; every callback names its card.
+    expect(buttons).toHaveLength(8)
+    expect(new Set(buttons.map((b) => b.data)).size).toBe(8)
+    const normal = buttons.find((b) => b.text === 'ปกติ')!
+    expect(normal).toBeDefined()
+    expect(normal.data).toMatch(/^yoda:c:[0-9a-f-]{36}:1:\d+$/)
+
+    // Pressing "ปกติ" answers the urgency question, not the project picker.
+    play({ text: 'บันทึกความเร่งด่วนแล้วครับ' })
+    await tgWebhook(tgCallback(normal.data, 'cb-question-normal')); await settle()
+    let s = (await db().select().from(intakeSessions)).find((x) => x.title === 'เรื่องแรก')!
+    expect(s.fields.urgency).toEqual({ value: 'normal', by: 'choice' })
+    expect((await history(nurse)).filter((m) => m.authorKind === 'person').at(-1)!.text).toBe('ปกติ')
+
+    // Pressing a project choice still sends the project's name as the person's message.
+    const lab = buttons.find((b) => b.text === 'Lab report')!
+    play({ text: 'รับทราบโครงการครับ' })
+    await tgWebhook(tgCallback(lab.data, 'cb-project-lab')); await settle()
+    expect((await history(nurse)).filter((m) => m.authorKind === 'person').at(-1)!.text).toBe('Lab report')
   })
 })

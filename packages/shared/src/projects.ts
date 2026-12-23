@@ -63,6 +63,13 @@ export const ProjectTriage = z.object({
    * (`triage_capacity`); null: no limit.
    */
   maxWaiting: z.number().int().min(0).max(1000).nullable().default(null),
+  /**
+   * 1.117.2: a confirmed request may become work without a triager accepting it: a PM's or admin's own, and, in an
+   * auto-assign project, one that passes every skip rule. Off by default: everything waits in the inbox.
+   */
+  autoAccept: z.boolean().default(false),
+  /** D7: an incident the person confirmed starts at once (its PMs are told). Off: it waits in the inbox too. */
+  incidentsAtOnce: z.boolean().default(true),
 })
 export type ProjectTriage = z.infer<typeof ProjectTriage>
 /** A change to `projects.triage`: only the fields sent change (MembersTab sends `enabled` alone). */
@@ -71,6 +78,8 @@ export const ProjectTriagePatch = z
     enabled: z.boolean(),
     alwaysReview: z.array(z.string().regex(/^[a-z][a-z0-9-]{1,39}$/)).max(30),
     maxWaiting: z.number().int().min(0).max(1000).nullable(),
+    autoAccept: z.boolean(),
+    incidentsAtOnce: z.boolean(),
   })
   .partial()
 export type ProjectTriagePatch = z.infer<typeof ProjectTriagePatch>
@@ -96,7 +105,7 @@ export const Project = z.object({
    */
   aiIntake: z.boolean().nullable().default(null),
   /** Request triage (1.90.0): requests wait in the project's inbox until triaged. */
-  triage: ProjectTriage.default({ enabled: true }),
+  triage: ProjectTriage.default({}),
   /** May the project's AI (secretary, agent tasks) search the web and read pages (D6)? On by default. */
   webEnabled: z.boolean().default(true),
   /** 1.84.0: the project's working, team and commit language; each null or missing = the department's. */

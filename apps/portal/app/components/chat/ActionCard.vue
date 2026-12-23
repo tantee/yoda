@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, type ActionCard, type ConversationKind, type IntakeView, type Proposal } from '@yoda/shared'
+import { INTAKE_CONFIRM, INTAKE_EDIT, INTAKE_SKIP, type ActionCard, type CardAnswer, type ConversationKind, type IntakeView, type Proposal } from '@yoda/shared'
 import { proposalFallbackKey } from '~/utils/requests'
 import { guardOf } from '~/utils/guards'
 import { DECISION_KINDS } from '~/utils/todo'
@@ -16,7 +16,7 @@ const props = defineProps<{
   proposal?: Proposal
   canDecide?: boolean
   conversationKind?: ConversationKind
-  /** The conversation's current intake (own conversations): whether question / summary buttons still apply. */
+  /** The intake this card is about (own conversations): whether question / summary buttons still apply. */
   intake?: IntakeView | null
   /** This message holds the newest question: only its answer buttons are live. */
   latestQuestion?: boolean
@@ -26,7 +26,12 @@ const props = defineProps<{
   /** A proposal card whose proposal could not load: its error (shown to staff, with a retry). */
   loadFailure?: unknown
 }>()
-const emit = defineEmits<{ decided: []; retry: []; answer: [text: string]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+const emit = defineEmits<{ decided: []; retry: []; answer: [text: string, answer?: CardAnswer]; confirmIntake: [intakeId: string, version: number]; editIntake: [intakeId: string, version: number] }>()
+/** An answer button: sends the card's identity when it has one, so a stale card can never answer a newer step. */
+function answer(text: string, payload?: CardAnswer) {
+  if (payload) emit('answer', text, payload)
+  else emit('answer', text)
+}
 const { t, locale } = useI18n()
 const { me } = useMe()
 
@@ -103,6 +108,8 @@ const stateLabel = computed(() => {
       </div>
     </template>
     <template v-else-if="card.type === 'intake_question'">
+      <div v-if="card.about" class="text-caption text-medium-emphasis" data-testid="intake-question-about">{{ t('chat.intake.about', { title: card.about }) }}</div>
+      <div v-if="card.question" class="text-body-2 font-weight-medium mb-2" data-testid="intake-question">{{ card.question }}</div>
       <div class="action-card__choices" role="group" :aria-label="t('chat.intake.answers')" data-testid="intake-choices">
         <v-btn
           v-for="c in card.choices"
@@ -113,7 +120,7 @@ const stateLabel = computed(() => {
           rounded="pill"
           :disabled="!questionIsLive || busy"
           data-testid="intake-choice"
-          @click="emit('answer', c)"
+          @click="answer(c, card.questionId ? { intakeId: card.intakeId, questionId: card.questionId } : undefined)"
         >{{ c }}</v-btn>
         <v-btn
           size="small"
@@ -121,7 +128,7 @@ const stateLabel = computed(() => {
           rounded="pill"
           :disabled="!questionIsLive || busy"
           data-testid="intake-skip"
-          @click="emit('answer', th ? INTAKE_SKIP.th : INTAKE_SKIP.en)"
+          @click="answer(th ? INTAKE_SKIP.th : INTAKE_SKIP.en, card.questionId ? { intakeId: card.intakeId, questionId: card.questionId } : undefined)"
         >{{ th ? INTAKE_SKIP.th : INTAKE_SKIP.en }}</v-btn>
       </div>
       <div v-if="questionIsLive" class="text-caption text-medium-emphasis mt-1">{{ t('chat.intake.orType') }}</div>
@@ -138,7 +145,7 @@ const stateLabel = computed(() => {
           :prepend-icon="c === card.choices[card.choices.length - 1] ? undefined : card.purpose === 'timesheet' ? 'mdi-clock-outline' : card.purpose === 'meeting' ? 'mdi-calendar-outline' : card.purpose === 'me_too' ? 'mdi-account-multiple-plus-outline' : 'mdi-folder-outline'"
           :disabled="!latestQuestion || busy"
           data-testid="choice-button"
-          @click="emit('answer', c)"
+          @click="answer(c, card.purpose === 'me_too' && card.intakeId && card.offerId ? { intakeId: card.intakeId, offerId: card.offerId } : undefined)"
         >{{ c }}</v-btn>
       </div>
       <div v-if="latestQuestion" class="text-caption text-medium-emphasis mt-1">{{ t('chat.intake.orType') }}</div>
@@ -187,6 +194,7 @@ const stateLabel = computed(() => {
           <v-btn color="primary" variant="flat" size="small" prepend-icon="mdi-send" :loading="busy" data-testid="intake-confirm" @click="emit('confirmIntake', card.intakeId, card.version)">{{ th ? INTAKE_CONFIRM.th : INTAKE_CONFIRM.en }}</v-btn>
           <v-btn variant="outlined" size="small" prepend-icon="mdi-pencil-outline" :disabled="busy" data-testid="intake-edit" @click="emit('editIntake', card.intakeId, card.version)">{{ th ? INTAKE_EDIT.th : INTAKE_EDIT.en }}</v-btn>
         </div>
+        <div v-if="summary === 'live'" class="text-caption text-medium-emphasis" data-testid="intake-next">{{ t('chat.intake.afterConfirm') }}</div>
       </div>
     </template>
     <template v-else-if="card.type === 'agent_task'">

@@ -424,7 +424,9 @@ export const IntakeTriage = z.object({
   workingText: z.string().nullable().default(null),
   similar: IntakeSimilar.nullable().default(null),
   /** §8.2: the secretary offered to join `similar`; the person joined it or said theirs is different. */
-  meToo: z.enum(['offered', 'joined', 'declined']).nullable().default(null),
+  meToo: z.enum(['offered', 'joining', 'joined', 'declined']).nullable().default(null),
+  /** A single-use offer: the answer must name this offer and its draft/match to count. */
+  meTooOfferId: uuid.nullable().default(null),
   /** The newest message when the me-too buttons were shown: the person's answer comes after it. */
   offeredAfterSeq: z.number().int().nullable().default(null),
 })

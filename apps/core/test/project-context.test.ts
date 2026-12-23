@@ -102,6 +102,20 @@ afterEach(async () => {
 })
 
 describe('project context block', () => {
+  it('explains the effective intake rules even when the project auto-assigns work', async () => {
+    const p = await ownersProject()
+    expect((await call(pm, 'PATCH', `/projects/${p}`, { autonomy: 'auto-assign' })).statusCode).toBe(200)
+    const defaults = await projectContextBlock(db, p, { withPeople: true })
+    expect(defaults).toContain('AI intake off')
+    expect(defaults).toContain('Ordinary requests wait')
+    expect(defaults).toContain('Confirmed incidents can start immediately')
+    expect((await call(pm, 'PATCH', `/projects/${p}`, { triage: { autoAccept: true, incidentsAtOnce: false } })).statusCode).toBe(200)
+    const changed = await projectContextBlock(db, p, { withPeople: true })
+    expect(changed).toContain('AI intake on')
+    expect(changed).toContain('PM and admin confirmations can start work immediately')
+    expect(changed).toContain('Incidents also wait')
+  })
+
   it('lists the linked repos, the team, who approves, the knowledge model and the runners', async () => {
     const p = await ownersProject()
     const block = (await projectContextBlock(db, p, { withPeople: true }))!

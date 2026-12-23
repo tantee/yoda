@@ -1,3 +1,4 @@
+import { MAX_OPEN_INTAKES } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
@@ -29,6 +30,9 @@ export type OutgoingReply = { texts: string[]; quickReplies?: QuickReply[] }
 export const LINE_REPLY_TOKEN_MS = 50_000
 /** LINE: at most 5 messages per reply or push call. */
 export const LINE_MAX_MESSAGES = 5
+export const LINE_MAX_BUTTONS = 13
+// A pair of buttons per summary, or five pairs and one question with six answers and skip.
+const TELEGRAM_INTAKE_BUTTONS = (MAX_OPEN_INTAKES - 1) * 2 + 7
 /** LINE quick-reply labels are at most 20 characters; Telegram button text is kept as short. */
 const LABEL_MAX = 20
 
@@ -88,7 +92,7 @@ function lineMessages(reply: OutgoingReply): LineMessage[] {
   const last = msgs.at(-1)
   if (last && reply.quickReplies?.length) {
     last.quickReply = {
-      items: reply.quickReplies.slice(0, 13).map((q) => ({
+      items: reply.quickReplies.slice(0, LINE_MAX_BUTTONS).map((q) => ({
         type: 'action',
         action: q.text
           ? { type: 'message', label: label(q.label), text: q.text.slice(0, 300) }
@@ -178,6 +182,7 @@ async function telegramCall(deps: PlatformDeps, method: string, body: unknown): 
  */
 export async function telegramReply(deps: PlatformDeps, chatId: string, reply: OutgoingReply): Promise<void> {
   try {
+    const limit = reply.quickReplies?.some(q => q.data.startsWith('yoda:i:')) ? TELEGRAM_INTAKE_BUTTONS : 8
     for (const [i, text] of reply.texts.entries()) {
       const last = i === reply.texts.length - 1
       await telegramCall(deps, 'sendMessage', {
@@ -185,7 +190,7 @@ export async function telegramReply(deps: PlatformDeps, chatId: string, reply: O
         text,
         link_preview_options: { is_disabled: true },
         ...(last && reply.quickReplies?.length
-          ? { reply_markup: { inline_keyboard: keyboard(reply.quickReplies.slice(0, 8).map((q) => ({ text: label(q.label), callback_data: q.data }))) } }
+          ? { reply_markup: { inline_keyboard: keyboard(reply.quickReplies.slice(0, limit).map((q) => ({ text: label(q.label), callback_data: q.data }))) } }
           : {}),
       })
     }

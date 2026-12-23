@@ -48,7 +48,15 @@ export const IntakeSummary = z.object({
 })
 export type IntakeSummary = z.infer<typeof IntakeSummary>
 
-export const IntakeState = z.enum(['collecting', 'summarised', 'confirmed', 'cancelled'])
+/**
+ * `waiting` (1.117.2): one of several requests in the same conversation, kept until its turn; at most one is
+ * `collecting` (asked about now), any number may be `summarised` (each its own card to confirm).
+ */
+export const IntakeState = z.enum(['collecting', 'waiting', 'summarised', 'confirmed', 'cancelled'])
+/** The states of a request the person has neither sent nor dropped. */
+export const OPEN_INTAKE_STATES = ['collecting', 'waiting', 'summarised'] as const satisfies readonly z.infer<typeof IntakeState>[]
+/** At most this many requests may be open in one conversation. */
+export const MAX_OPEN_INTAKES = 6
 export type IntakeState = z.infer<typeof IntakeState>
 
 /** `GET /conversations/:id/intake`: the conversation's current (or last) intake, for the cards' buttons. */
@@ -73,8 +81,14 @@ export type IntakeDecide = z.infer<typeof IntakeDecide>
 export const IntakeQuestionCard = z.object({
   type: z.literal('intake_question'),
   intakeId: uuid,
+  /** Identifies the live question: an old question's buttons do not answer a newer one. */
+  questionId: uuid.optional(),
   field: z.string(),
   choices: z.array(z.string().min(1).max(80)).max(6),
+  /** The question itself, shown with its buttons (1.117.2; empty on older cards, whose message asks it). */
+  question: z.string().max(500).default(''),
+  /** Which request it is about, when several are open. */
+  about: z.string().max(200).nullable().default(null),
 })
 
 /** Card data of a summary awaiting the person's confirm / edit. */
@@ -92,8 +106,8 @@ export const IntakeFieldValue = z.object({
 })
 export type IntakeFieldValue = z.infer<typeof IntakeFieldValue>
 
-/** The open question: its field, the buttons offered, and the seq after which the answer comes. */
-export type IntakeLastQuestion = { field: string; choices: string[]; afterSeq: number }
+/** The open question: its identity, field, the buttons offered, and the seq after which the answer comes. */
+export type IntakeLastQuestion = { questionId?: string; field: string; choices: string[]; afterSeq: number; question?: string }
 
 /** `work_items.intake`: the summary the requester confirmed and what the AI did with the intake step. */
 export const WorkItemIntake = z.object({

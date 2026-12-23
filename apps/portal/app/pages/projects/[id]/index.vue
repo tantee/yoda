@@ -40,10 +40,12 @@ const unitOpen = ref(false)
 const { load: loadOrgUnits } = useOrgUnits()
 onMounted(() => loadOrgUnits())
 const unitHint = computed(() => canManage.value && !project.value?.ownerUnit && project.value?.status !== 'archived')
-/** Request triage (D2): with it on, only PMs and admins create work directly; other members file a request. */
+/** Request triage (D2): with it on, only PMs and admins may create work directly; other members file a request. */
 const triageOn = computed(() => project.value?.triage?.enabled !== false)
 // The shared space stays open: every staff member creates its items directly.
 const asRequest = computed(() => triageOn.value && !canManage.value && project.value?.kind !== 'shared')
+/** A PM or admin files a request as well, unless they switch on "start work now" (1.117.2). */
+const mayStart = computed(() => triageOn.value && canManage.value && project.value?.kind !== 'shared')
 const inboxOpen = ref<number | null>(null)
 // The shared space's inbox is for admins and PMs (security review of 1.90.0, B1): its tab shows only when it loads.
 const inboxShown = ref(true)
@@ -361,6 +363,7 @@ useLiveEvents((e) => {
         :default-owner-id="isMember ? me?.id : (project.members.find(m => m.roles.includes('PM')) ?? project.members[0])?.personId"
         :owner-required="!isMember"
         :as-request="asRequest"
+        :may-start="mayStart"
         @created="onCreated"
         @filed="onFiled"
       />

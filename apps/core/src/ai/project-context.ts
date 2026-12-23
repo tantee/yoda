@@ -32,7 +32,7 @@ export type ProjectContext = {
   autonomy: string
   aiIntake: boolean
   /** Request triage (1.90.0): requests wait in the project's request inbox until triaged. */
-  triage: boolean
+  triage: ProjectTriage
   repos: {
     path: string
     webUrl: string
@@ -190,7 +190,7 @@ export async function loadProjectContext(
     name: p.name,
     autonomy: p.autonomy,
     aiIntake: aiIntakeOn(p),
-    triage: ProjectTriage.parse(p.triage ?? {}).enabled,
+    triage: ProjectTriage.parse(p.triage ?? {}),
     repos,
     members: opts.withPeople ? memberRows.map((m) => ({ name: m.name, roles: m.roles })) : null,
     approvals,
@@ -219,10 +219,15 @@ export const KNOWLEDGE_MODEL = [
 
 /** The compact block for a prompt. Stored names and titles are flattened to one line each. */
 export function renderProjectContext(c: ProjectContext): string {
+  const autoIntake = c.aiIntake && (!c.triage.enabled || c.triage.autoAccept)
   const lines = [
-    `Project "${oneLine(c.name)}": mode ${MODE[c.autonomy] ?? c.autonomy}; AI intake ${c.aiIntake ? 'on (the AI may accept a complete, confident request itself)' : 'off (a PM accepts each request)'}.`,
-    ...(c.triage ? ['Request triage is on: new requests wait in the project\'s request inbox (คำขอ) until its PM triages them; only the PM starts work directly.'] : []),
+    `Project "${oneLine(c.name)}" uses mode ${MODE[c.autonomy] ?? c.autonomy}. AI intake ${autoIntake ? 'on (eligible requests may start automatically)' : 'off'}.`,
   ]
+  if (c.triage.enabled) {
+    lines.push('Request triage is on. Ordinary requests wait in the request inbox (คำขอ) for the PM to accept them.')
+    if (c.triage.autoAccept) lines.push('PM and admin confirmations can start work immediately.')
+    lines.push(c.triage.incidentsAtOnce ? 'Confirmed incidents can start immediately and notify PMs.' : 'Incidents also wait in the inbox.')
+  }
   if (c.repos.length) {
     lines.push(`Linked repositories (${c.repos.length}):`)
     for (const r of c.repos) {

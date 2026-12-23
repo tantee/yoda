@@ -1,4 +1,4 @@
-import { myRequestState, OPEN_REQUEST_STATES, RequestLink, type RequestState, RequestSimilarity, type IntakeSimilar, type Me, type RequestLinkKind, type RequestLinkMethod } from '@yoda/shared'
+import { myRequestState, OPEN_INTAKE_STATES, OPEN_REQUEST_STATES, RequestLink, type RequestState, RequestSimilarity, type IntakeSimilar, type Me, type RequestLinkKind, type RequestLinkMethod } from '@yoda/shared'
 import { and, eq, inArray, isNull, notInArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
@@ -435,5 +435,5 @@ export async function forgetProjectAi(db: Conn, projectId: string): Promise<void
   await db
     .update(intakeSessions)
     .set({ triage: null })
-    .where(and(eq(intakeSessions.projectId, projectId), inArray(intakeSessions.state, ['collecting', 'summarised'])))
+    .where(and(eq(intakeSessions.projectId, projectId), inArray(intakeSessions.state, [...OPEN_INTAKE_STATES])))
 }

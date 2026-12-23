@@ -35,7 +35,7 @@ import { projectWorkflows, suggestWorkflow } from '../workflow/select.js'
 import { topicWithheld } from './decks.js'
 import { requireDiscussionVisible, visibleTo, type DiscussionRow } from './queries.js'
 import { createDiscussion } from './service.js'
-import { fileRequest, triageOn } from '../requests/service.js'
+import { fileRequest, startsAtOnce } from '../requests/service.js'
 
 /**
  * Actions from decisions (1.58): see `@yoda/shared` topic-actions. The AI proposes them after a decision or once an
@@ -366,9 +366,9 @@ async function applyAction(ctx: WorkCtx, me: Me | null, row: ActionRow, d: Discu
   switch (row.kind as ActionKind) {
     case 'work_item': {
       if (!row.projectId) throw actionError('project_required', 422)
-      // Request triage (1.90.0, D6): confirmed by someone other than the project's PM, the action files a request into
-      // the project's inbox; the PM's confirmation starts the work at once, as before.
-      if ((await triageOn(tx, row.projectId)) && !(await isPmOrAdmin(tx, actor, row.projectId))) {
+      // Request triage (1.90.0, D6): the action files a request into the project's inbox, whoever confirms it (1.117.2),
+      // unless the project lets its PMs start work at once.
+      if (!(await startsAtOnce(tx, actor, row.projectId))) {
         const filed = await fileRequest(ctx, {
           projectId: row.projectId,
           title: oneLine(row.title, 200),
