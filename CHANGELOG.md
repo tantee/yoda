@@ -4,6 +4,31 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.10 — 2026-12-23
+
+**Pasted JSON results are recognized for the task's form or text, and the brief says the exact JSON format.** No
+migration. Fixes the owner's report on 1.117.5 วางผลงาน: the brief asks for a JSON result, but pasting a JSON block
+was treated as plain text (or failed as a bundle).
+
+- **What วางผลงาน accepts.** Raw JSON, fenced `json` / `yoda-result` / plain ``` blocks (also several blocks in one
+  answer), with or without the `yoda-result` wrapper. A valid `yoda-result/1` bundle is still checked (schema,
+  `taskId` / wrong task); a missing `taskId` is allowed as before. Bare form data for a form or decision task
+  (`{ "view": "requirements", "stories": … }`, the view's fields with or without `view`/`version`, or
+  `{ "data": { … } }`) is wrapped and validated as that task's form, with the view mismatch and the decision's
+  attestations-cleared rules unchanged. Malformed JSON, a wrong view, a wrong task or missing form data now block
+  with an explicit reason instead of being treated as text. Text results keep plain Markdown; a ResultBundle's
+  `text` is used; bare JSON in a text task stays text content (and a JSON array is accepted only for a text result).
+- **The brief says the format per task kind.** The hand-back instructions and result template state the expected
+  `yoda-result` JSON (`schema`, `taskId`, `kind`): a form task shows its required `data` fields and asks for `data`,
+  a text task says plain Markdown is a complete result and no form `data` is required, and a decision says the
+  decision is made in Yoda. A "do not send to AI" brief still has no AI instructions.
+- **The task page says what was recognized.** After a successful check, the notice distinguishes a recognized form
+  from recognized text; warnings stay readable after a result is kept with a reason, and named files in a pasted
+  bundle keep their attach note.
+- **Tests and docs.** Shared and core coverage for raw/fenced bundles, form JSON with and without the schema marker,
+  wrong view/task/malformed JSON, text Markdown/JSON, cleared decision attestations, and the brief wording for form,
+  text and person-only tasks; portal coverage for the applied notices. Version 1.117.10, changelog, release docs.
+
 ## 1.117.9 — 2026-12-23
 
 **A review or approval that asks for changes now sends the work item back to the earlier step the workflow allows, instead of opening another attempt of itself in the same step.** No migration.

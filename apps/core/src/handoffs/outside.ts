@@ -90,6 +90,26 @@ export async function outsideBrief(deps: HandoffDeps, me: Me, taskId: string, in
   }
 
   const lang = expected.language.team
+  const id = p.task.id
+  const url = deps.config.portalUrl.replace(/\/+$/, '') + `/todo/${id}`
+  const kind = expected.kind
+  const isTextKind = kind === 'text' || kind === 'files'
+  const formView = kind === 'form' ? view : kind === 'decision' && view && view !== 'text' ? view : null
+  const handBackFormat = isTextKind
+    ? 'This task expects a **text** result. Write the result in Markdown and paste it directly, or put it in the `text` field of the `yoda-result` JSON block below (with its ```yoda-result fence or as plain JSON). No form fields (`data`) are required; plain Markdown is a complete result.'
+    : kind === 'form'
+      ? `This task expects a **form** result (view \`${view ?? '?'}\`). Paste the filled \`yoda-result\` JSON block below with its \`\`\`yoda-result fence, or the same JSON object alone, or the form fields as JSON with \`view\` or wrapped in \`{ "data": { ... } }\`. Keep \`"schema": "${YODA_RESULT_SCHEMA}"\`, \`"taskId": "${id}"\` and \`"kind": "form"\`, and put the fields inside \`data\`.`
+      : `This task expects a **decision** result (kind \`decision\`). Paste the filled \`yoda-result\` JSON block below with its \`\`\`yoda-result fence, or the same JSON object alone${formView ? `, with your explanation in \`text\` and the form fields (view \`${formView}\`) in \`data\`` : ', with your explanation in `text`'}. Keep \`"schema": "${YODA_RESULT_SCHEMA}"\`, \`"taskId": "${id}"\` and \`"kind": "decision"\`. The decision itself (approve or request changes) is always made in Yoda by the person.`
+  const templateFormat = isTextKind
+    ? `Format: \`kind: "${kind}"\`, with the Markdown result in \`text\`${kind === 'files' ? ' and any file names in `files`' : ''}. Plain Markdown is also accepted, so no form JSON is required; the \`yoda-result\` block below is the copy-paste template.`
+    : kind === 'form'
+      ? `Format: \`kind: "form"\`, with the form fields inside \`data\` (view \`${view ?? '?'}\`). Fill every required field listed below; keep \`schema\`, \`taskId\` and \`kind\` as shown.`
+      : `Format: \`kind: "decision"\`, with your explanation in \`text\`${formView ? ` and the form fields inside \`data\` (view \`${formView}\`)` : ''}. Keep \`schema\`, \`taskId\` and \`kind\` as shown; the decision itself is made in Yoda.`
+  const aiFormat = isTextKind
+    ? `Reply with one \`\`\`yoda-result fenced JSON block in this exact shape: \`{ "schema": "${YODA_RESULT_SCHEMA}", "taskId": "${id}", "kind": "${kind}", "text": "<the result in Markdown>", "files": [] }\`. A plain Markdown answer is also accepted; put the Markdown in \`text\` when you use the JSON block. No form \`data\` is required.`
+    : kind === 'form'
+      ? `Reply with one \`\`\`yoda-result fenced JSON block in this exact shape: \`{ "schema": "${YODA_RESULT_SCHEMA}", "taskId": "${id}", "kind": "form", "data": { "view": "${view ?? '?'}", ... }, "text": "<optional notes>", "files": [] }\`. Put the form fields (view \`${view ?? '?'}\`) in \`data\` and include every required field listed above; keep \`schema\`, \`taskId\` and \`kind\` as shown. Return only the block; do not replace the form with plain prose.`
+      : `Reply with one \`\`\`yoda-result fenced JSON block in this exact shape: \`{ "schema": "${YODA_RESULT_SCHEMA}", "taskId": "${id}", "kind": "decision"${formView ? `, "data": { "view": "${formView}", ... }` : ''}, "text": "<what you found>", "files": [] }\`. ${formView ? `Put this task's form fields in \`data\` (view \`${formView}\`, as listed above) and ` : ''}put what you found in \`text\`. Do not approve or decide: the person makes the decision in Yoda.`
   const md = [
     `# ${key}: ${title}`,
     '',
@@ -113,14 +133,20 @@ export async function outsideBrief(deps: HandoffDeps, me: Me, taskId: string, in
     '',
     '## วิธีส่งคืน / How to hand it back',
     '',
-    `In Yoda, open the task (${deps.config.portalUrl.replace(/\/+$/, '')}/todo/${p.task.id}), press **วางผลงาน** and paste the filled template below (the whole answer is fine). Attach files on the task page. Then check the form and submit.`,
+    `In Yoda, open the task (${url}), press **วางผลงาน** and paste the result. Attach files on the task page. Then check the draft and submit the task.`,
+    '',
+    handBackFormat,
     '',
     '## แม่แบบผลงาน / Result template',
     '',
+    templateFormat,
+    '',
     view ? VIEW_FIELD_GUIDE[view] : VIEW_FIELD_GUIDE.text,
     '',
+    'Fill this JSON in the `yoda-result` block (the same JSON without the fence is accepted too):',
+    '',
     '```yoda-result',
-    resultTemplate(p.task.id, expected, view, input.seed),
+    resultTemplate(id, expected, view, input.seed),
     '```',
     ...(personOnly
       ? []
@@ -128,7 +154,9 @@ export async function outsideBrief(deps: HandoffDeps, me: Me, taskId: string, in
           '',
           '## For an AI assistant',
           '',
-          `Answer only by filling the yoda-result block above and keep it valid JSON. Write people's text in \`${lang}\`; keep code and identifiers as they are. Do not invent facts: leave a field empty and say in \`text\` what you could not do or still need.`,
+          aiFormat,
+          '',
+          `Write people's text in \`${lang}\`; keep code and identifiers as they are. Do not invent facts: leave a field empty and say in \`text\` what you could not do or still need.`,
         ]),
     '',
   ].join('\n')

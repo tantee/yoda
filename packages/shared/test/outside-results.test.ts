@@ -12,10 +12,12 @@ const form = (view: Parameters<typeof expectedResultFor>[0]['view']) => expected
 const story = (ac: number) => ({ id: 'US-1', role: 'ward nurse', want: 'to see the bed list', so: 'I can plan rounds', ac: Array.from({ length: ac }, (_, i) => ({ id: `AC-1.${i + 1}`, text: `criterion ${i + 1}` })) })
 
 describe('extractResultJson', () => {
-  it('reads the fenced yoda-result block, a json block that names the schema, or bare JSON', () => {
+  it('reads a fenced yoda-result block, a fenced json block, a plain JSON fence, or bare JSON', () => {
     expect(extractResultJson(fence({ a: 1 }))).toBe('{\n  "a": 1\n}')
     expect(extractResultJson('text\n```json\n{"schema": "yoda-result/1"}\n```')).toBe('{"schema": "yoda-result/1"}')
-    expect(extractResultJson('```json\n{"other": 1}\n```')).toBeNull()
+    expect(extractResultJson('```json\n{"other": 1}\n```')).toBe('{"other": 1}')
+    expect(extractResultJson('```\n{"a": 2}\n```')).toBe('{"a": 2}')
+    expect(extractResultJson('```\nnot json\n```')).toBeNull()
     expect(extractResultJson('  {"schema":"yoda-result/1"}  ')).toBe('{"schema":"yoda-result/1"}')
     expect(extractResultJson('just words')).toBeNull()
     // A chat window's CRLF line ends.
@@ -91,6 +93,99 @@ describe('checkResult per task kind', () => {
     expect(checkResult(text, fence({ schema: 'yoda-result/1', taskId: 'another', text: 'x' }), { taskId: TASK, view: 'text' }).blocking.map((b) => b.key)).toEqual(['wrong_task'])
     expect(checkResult(text, fence({ schema: 'yoda-result/2', text: 'x' }), { taskId: TASK, view: 'text' }).blocking.map((b) => b.key)).toEqual(['bundle'])
     expect(checkResult(text, '```yoda-result\n{ not json }\n```', { taskId: TASK, view: 'text' }).blocking.map((b) => b.key)).toEqual(['bad_json'])
+  })
+})
+
+describe('pasted JSON shapes (1.117.10)', () => {
+  it('raw ResultBundle works for form and text; missing taskId is allowed', () => {
+    const req = form('requirements')
+    const rawBundle = JSON.stringify(bundle({ data: { view: 'requirements', version: 1, stories: [story(2)] }, text: 'raw bundle' }))
+    const r = checkResult(req, rawBundle, { taskId: TASK, view: 'requirements' })
+    expect(r).toMatchObject({ ok: true, text: 'raw bundle' })
+    expect(r.data).toMatchObject({ view: 'requirements', stories: [{ id: 'US-1' }] })
+    const noTask = JSON.stringify({ schema: 'yoda-result/1', data: { view: 'requirements', version: 1, stories: [story(2)] }, text: 'no id' })
+    expect(checkResult(req, noTask, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true, text: 'no id' })
+    const text = expectedResultFor({ type: 'human', view: 'text' })
+    expect(checkResult(text, JSON.stringify(bundle({ text: 'Text from raw bundle' })), { taskId: TASK, view: 'text' })).toMatchObject({ ok: true, text: 'Text from raw bundle' })
+  })
+
+  it('fenced json bundle: schema marker required for a ResultBundle; bare data/{data} accepted without it', () => {
+    const req = form('requirements')
+    const jsonFence = `Answer:\n\`\`\`json\n${JSON.stringify(bundle({ data: { view: 'requirements', version: 1, stories: [story(2)] }, text: 'fenced bundle' }))}\n\`\`\``
+    expect(checkResult(req, jsonFence, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true, text: 'fenced bundle' })
+    const wrap = { data: { view: 'requirements', version: 1, stories: [story(2)] }, text: 'wrap notes' }
+    expect(checkResult(req, `\`\`\`json\n${JSON.stringify(wrap)}\n\`\`\``, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true, text: 'wrap notes' })
+    const bad = checkResult(req, `\`\`\`json\n${JSON.stringify({ schema: 'yoda-result/2', data: { view: 'requirements', version: 1 } })}\n\`\`\``, { taskId: TASK, view: 'requirements' })
+    expect(bad.blocking.map((b) => b.key)).toEqual(['bundle'])
+    // Without the schema marker a text task keeps the JSON as its text, not a bundle's text field.
+    const text = expectedResultFor({ type: 'human', view: 'text' })
+    const t = checkResult(text, '```json\n{"text":"inner","other":1}\n```', { taskId: TASK, view: 'text' })
+    expect(t).toMatchObject({ ok: true, text: '{"text":"inner","other":1}' })
+  })
+
+  it('raw and fenced bare form data, with or without view/version', () => {
+    const req = form('requirements')
+    expect(checkResult(req, JSON.stringify({ view: 'requirements', version: 1, stories: [story(2)] }), { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true })
+    expect(checkResult(req, JSON.stringify({ view: 'requirements', stories: [story(2)] }), { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true })
+    expect(checkResult(req, JSON.stringify({ stories: [story(2)], outOfScope: [], openQuestions: [] }), { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true })
+    expect(checkResult(req, `\`\`\`json\n${JSON.stringify({ stories: [story(2)] })}\n\`\`\``, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true })
+    expect(checkResult(req, `\n\n\`\`\`\n${JSON.stringify({ view: 'requirements', stories: [story(2)] })}\n\`\`\``, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true })
+  })
+
+  it('multiple fences: yoda-result wins; json/plain candidates are scanned', () => {
+    const req = form('requirements')
+    const md = `Example:\n\`\`\`bash\nls\n\`\`\`\n\`\`\`json\n{"note":"not a form"}\n\`\`\`\n\`\`\`yoda-result\n${JSON.stringify(bundle({ data: { view: 'requirements', version: 1, stories: [story(2)] }, text: 'from yoda' }))}\n\`\`\``
+    expect(checkResult(req, md, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true, text: 'from yoda' })
+    const multi = `\`\`\`json\n{"not":"form"}\n\`\`\`\n\`\`\`json\n${JSON.stringify({ view: 'requirements', version: 1, stories: [story(2)] })}\n\`\`\``
+    expect(checkResult(req, multi, { taskId: TASK, view: 'requirements' })).toMatchObject({ ok: true })
+  })
+
+  it('malformed or wrong shape blocks with a clear reason', () => {
+    const req = form('requirements')
+    const malformed = checkResult(req, '```json\n{ broken }\n```', { taskId: TASK, view: 'requirements' })
+    expect(malformed.ok).toBe(false)
+    expect(malformed.blocking[0]).toMatchObject({ key: 'bad_json' })
+    expect(malformed.blocking[0]!.en).toContain('not valid JSON')
+    const rawMalformed = checkResult(req, '{"stories": [', { taskId: TASK, view: 'requirements' })
+    expect(rawMalformed.blocking[0]).toMatchObject({ key: 'bad_json' })
+    const wrongView = checkResult(req, JSON.stringify({ view: 'test-cases', version: 1, cases: [] }), { taskId: TASK, view: 'requirements' })
+    expect(wrongView.blocking[0]).toMatchObject({ key: 'wrong_view' })
+    expect(wrongView.blocking[0]!.en).toContain('requirements')
+    const fieldsWrongView = checkResult(req, JSON.stringify({ cases: [] }), { taskId: TASK, view: 'requirements' })
+    expect(fieldsWrongView.blocking[0]).toMatchObject({ key: 'wrong_view' })
+    expect(checkResult(req, JSON.stringify({ text: 'only notes' }), { taskId: TASK, view: 'requirements' }).blocking.map((b) => b.key)).toEqual(['no_data'])
+    expect(checkResult(req, '{}', { taskId: TASK, view: 'requirements' }).blocking.map((b) => b.key)).toEqual(['no_data'])
+    const array = checkResult(req, '[1,2]', { taskId: TASK, view: 'requirements' })
+    expect(array.ok).toBe(false)
+    expect(array.blocking[0]).toMatchObject({ key: 'shape' })
+    const wrongTask = checkResult(req, JSON.stringify(bundle({ taskId: 'other-task', data: { view: 'requirements', version: 1, stories: [story(2)] } })), { taskId: TASK, view: 'requirements' })
+    expect(wrongTask.blocking.map((b) => b.key)).toEqual(['wrong_task'])
+  })
+
+  it('text task: plain Markdown and bare JSON stay text', () => {
+    const text = expectedResultFor({ type: 'human', view: 'text' })
+    expect(checkResult(text, '## Notes\n\n- plain markdown', { taskId: TASK, view: 'text' })).toMatchObject({ ok: true, text: '## Notes\n\n- plain markdown' })
+    const bare = '{"summary":"Done","items":[1,2]}'
+    expect(checkResult(text, bare, { taskId: TASK, view: 'text' })).toMatchObject({ ok: true, text: bare })
+    const arr = '["a","b"]'
+    expect(checkResult(text, arr, { taskId: TASK, view: 'text' })).toMatchObject({ ok: true, text: arr })
+    expect(checkResult(text, '```json\n{"summary":"Done"}\n```', { taskId: TASK, view: 'text' })).toMatchObject({ ok: true, text: '{"summary":"Done"}' })
+    const prose = 'Report:\n\n```json\n{"example":1}\n```\n\nDone.'
+    expect(checkResult(text, prose, { taskId: TASK, view: 'text' })).toMatchObject({ ok: true, text: prose.trim() })
+  })
+
+  it('decision: bare form data is wrapped and attestations are cleared', () => {
+    const review = expectedResultFor({ type: 'review', view: 'code-review' })
+    const r = checkResult(review, JSON.stringify({ view: 'code-review', version: 1, checks: ['design', 'tests'], comments: [{ file: 'a.ts', line: 2, text: 'fix' }] }), { taskId: TASK, view: 'code-review' })
+    expect(r.ok).toBe(true)
+    expect(r.data).toMatchObject({ view: 'code-review', checks: [], comments: [{ text: 'fix' }] })
+    expect(r.notes.map((n) => n.key)).toEqual(['attestations_cleared', 'decide_in_yoda'])
+    const design = expectedResultFor({ type: 'approval', view: 'design' })
+    const d = checkResult(design, JSON.stringify({ data: { view: 'design', version: 1, sections: [{ key: 'overview', verdict: 'ok', comment: 'fine' }] } }), { taskId: TASK, view: 'design' })
+    expect(d.ok).toBe(true)
+    expect(d.data).toMatchObject({ sections: [{ key: 'overview', verdict: null, comment: 'fine' }] })
+    expect(d.notes.map((n) => n.key)).toContain('attestations_cleared')
+    expect(d.notes.map((n) => n.key)).toContain('decide_in_yoda')
   })
 })
 
