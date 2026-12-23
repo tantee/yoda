@@ -273,6 +273,13 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   Node.js, replaces it and restarts the service. It asks nothing, and it uses the mirror the runner was installed from
   (`--base-url`, remembered in `~/.local/lib/yoda-runner/release-base-url`). The runner sends its version to core
   (`x-yoda-runner-version`), and the portal marks a runner older than core.
+- `yoda-runner auto-update [status|on|off]` (1.117.16): the installed background service upgrades itself
+  (`auto-update.ts`): first check 3 to 15 minutes after the start, then every `autoUpdateHours` give or take 10%, both
+  fixed per runner by a hash of its host and instances. A newer release waits until no slot is taken, holds every slot, and runs
+  `install-runner.sh --upgrade --unattended`, which replaces the runner and restarts nothing: `systemctl restart` or
+  `launchctl kickstart -k` from inside the service would kill the installer too. The service then exits with 75, and
+  systemd (`Restart=on-failure`) or launchd (`KeepAlive`) starts the new version. It is off, with one log line, unless the
+  process is the service itself (its control group, or launchd's `XPC_SERVICE_NAME`) and would be started again.
 - `yoda-runner config show` (tokens masked), `mcp-config`, `version`.
 
 **The config** lives in `~/.config/yoda-runner/config.json` (0600, or the path in `YODA_RUNNER_CONFIG`). Setup
@@ -286,6 +293,8 @@ writes it; by hand it looks like this (placeholders only):
   "maxTurnsMinutes": 60,
   "permissionMode": "acceptEdits",
   "extraArgs": ["--model", "sonnet"],
+  "autoUpdate": true,
+  "autoUpdateHours": 6,
   "instances": [
     {
       "name": "yoda",
@@ -313,7 +322,7 @@ every instance: an instance whose core is down is retried every `pollSeconds`, o
 leaves the others working, and a machine that cannot work at all (exit 3) stops them all. `repos` maps
 `<host>/<path>` (`gitlab.example.org/group/app`; a bare `group/app` from older configs still works) to an existing local clone (`clonePath`) or a URL cloned once (`cloneUrl`; keep credentials out of the URL
 and use a git credential helper). `YODA_CORE_URL` and `YODA_RUNNER_TOKEN` override the URL and token of the only
-instance (or of `YODA_RUNNER_INSTANCE`). **A version 1 config** (one instance at the top level: `coreUrl`, `token`,
+instance (or of `YODA_RUNNER_INSTANCE`), and `YODA_RUNNER_AUTO_UPDATE` (1 or 0) overrides `autoUpdate`. **A version 1 config** (one instance at the top level: `coreUrl`, `token`,
 …) is moved to this format automatically, as instance `default` keeping its `workRoot` and limits, with the old
 file kept as `config.json.v1.bak`; a file that cannot be written (a read-only mount) is read as version 2 each
 time. `yoda-runner config show` prints the config with the tokens masked, and warns about `bypassPermissions` or a

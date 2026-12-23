@@ -13,6 +13,7 @@ import {
 } from './agent.js'
 import { ConfigError, configPath, readConfigFile, resolveConfig, type RunnerConfig } from './config.js'
 import { defaultRun, formatChecks, runDoctor, type AgentCheckConfig, type Check, type DoctorDeps } from './doctor.js'
+import { autoUpdateStatus } from './auto-update.js'
 import { runService, serviceState, type ServiceState, type ServiceStateDeps } from './service.js'
 import { RUNNER_VERSION } from './version.js'
 
@@ -37,6 +38,8 @@ export type TuiStatus = {
   agents: AgentStatus[]
   codexHome: string
   service: ServiceState
+  /** Auto-update: on or off, and its last check; null without a configured instance. */
+  autoUpdate: string | null
   doctor: Check[]
   doctorError: string | null
 }
@@ -169,6 +172,7 @@ export function formatTuiStatus(status: TuiStatus): string[] {
   lines.push(`Coding agent: ${status.executor}`)
   for (const s of status.agents) lines.push(`  ${s.agent === status.executor ? '>' : ' '} ${agentStatusLine(s)}`)
   lines.push(`Service: ${status.service.detail}`)
+  if (status.autoUpdate) lines.push(`Auto-update: ${status.autoUpdate}`)
   if (status.doctorError) lines.push(`Doctor: ${status.doctorError}`)
   else lines.push(...doctorSummaryLines(status.doctor))
   return lines
@@ -244,6 +248,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
   let executor = 'claude'
   let cfg: AgentCheckConfig = {}
   let codexHome = resolvedCodexHome({})
+  let autoUpdate: string | null = null
   try {
     const loaded = readConfigFile(env)
     const resolved = resolveConfig(env, loaded)
@@ -252,6 +257,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
     if (first) {
       executor = first.executor
       cfg = first
+      autoUpdate = autoUpdateStatus({ env, platform, home }, first)
       codexHome = resolvedCodexHome(first)
     } else if (typeof loaded.file.executor === 'string') {
       executor = loaded.file.executor
@@ -283,6 +289,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
     agents,
     codexHome,
     service,
+    autoUpdate,
     doctor,
     doctorError,
   }
