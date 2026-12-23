@@ -859,7 +859,8 @@ runner's checks run: in the sandbox container for most runners, and on the machi
 `"verifySandbox": "none"` already allow it. `"codeBuildTools": "off"` turns `yoda-check` off. See
 [repository order and merge request watch](../design/repo-order-and-mr-watch.md).
 Since 1.117 a runner's coding agent is Claude Code, Codex or OpenCode (the runner's owner picks it in
-`yoda-runner setup`); all three work every kind of runner task under the same rules, approvals and agent baseline,
+`yoda-runner setup`, and can switch it later with `yoda-runner agent` or the `yoda-runner tui` menu); all three
+work every kind of runner task under the same rules, approvals and agent baseline,
 with the few differences listed in [coding agents parity](../design/coding-agents-parity.md) (no cost figure for
 Codex, Claude Code's auto mode only for Claude Code).
 Since 1.80 a runner's coding agent runs with Yoda's settings, not its owner's Claude Code settings or hooks, and asks

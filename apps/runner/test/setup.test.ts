@@ -163,6 +163,112 @@ describe('runSetup', () => {
     expect(said.join('\n')).toMatch(/moved .* multi-instance/)
   })
 
+  it('rerunning setup on a configured runner offers to change the coding agent and keeps everything else', async () => {
+    const { f } = fakeCore()
+    const first = {
+      version: 2,
+      executor: 'claude',
+      maxTurnsMinutes: 45,
+      codexHome: '/home/runner/.config/yoda-runner/codex-home',
+      agentTools: { python: ['sandbox'] },
+      instances: [
+        {
+          name: 'yoda',
+          coreUrl: 'https://yoda.example.invalid/api',
+          token: TOKEN,
+          repos: { 'gitlab.example.invalid/group/app': { clonePath: '/existing/app' } },
+          maxConcurrent: 1,
+        },
+      ],
+    }
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    mkdirSync(join(tmp.dir, 'cfg'), { recursive: true })
+    writeFileSync(path, JSON.stringify(first, null, 2))
+    // Change instance (Enter), URL (default), code, change agent y, codex, repo choice none, max (default)
+    const p = answers(['', '', 'ABCD-2345', 'y', 'codex', 'none', ''])
+    expect(await runSetup(deps(p, f), {})).toBe(0)
+    const saved = JSON.parse(readFileSync(path, 'utf8'))
+    expect(saved).toEqual({
+      ...first,
+      executor: 'codex',
+      instances: [
+        {
+          ...first.instances[0]!,
+          name: 'yoda',
+          coreUrl: 'https://yoda.example.invalid/api',
+          token: TOKEN,
+          repos: first.instances[0]!.repos,
+          maxConcurrent: 1,
+        },
+      ],
+    })
+    const text = said.join('\n')
+    expect(text).toContain('coding agent')
+    expect(text).toContain('@openai/codex@0.179.0')
+    expect(text).toContain('CODEX_HOME=/home/runner/.config/yoda-runner/codex-home codex login')
+  })
+
+  it('rerunning pair on a configured runner updates that instance and offers to change the coding agent', async () => {
+    const { f } = fakeCore()
+    const original = {
+      version: 2,
+      executor: 'claude',
+      extraArgs: ['--model', 'sonnet'],
+      instances: [
+        {
+          name: 'yoda',
+          coreUrl: 'https://yoda.example.invalid/api',
+          token: TOKEN,
+          repos: {
+            'gitlab.example.invalid/group/app': { clonePath: '/existing/app' },
+            'gitlab.example.invalid/group/lib': { clonePath: '/existing/lib' },
+          },
+          maxConcurrent: 1,
+        },
+      ],
+    }
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    mkdirSync(join(tmp.dir, 'cfg'), { recursive: true })
+    writeFileSync(path, JSON.stringify(original, null, 2))
+    // Change agent y, choose codex, max default
+    const p = answers(['y', 'codex', ''])
+    expect(await runSetup(deps(p, f), { url: 'https://yoda.example.invalid', code: 'ABCD-2345' })).toBe(0)
+    const saved = JSON.parse(readFileSync(path, 'utf8'))
+    expect(saved.executor).toBe('codex')
+    expect(saved.extraArgs).toEqual(['--model', 'sonnet'])
+    expect(saved.instances).toHaveLength(1)
+    expect(saved.instances[0]).toEqual(original.instances[0])
+    expect(said.join('\n')).toContain('sign Codex in')
+  })
+
+  it('without a terminal or with --yes a rerun keeps the current coding agent', async () => {
+    const { f } = fakeCore()
+    const original = {
+      version: 2,
+      executor: 'claude',
+      maxTurnsMinutes: 45,
+      instances: [
+        {
+          name: 'yoda',
+          coreUrl: 'https://yoda.example.invalid/api',
+          token: TOKEN,
+          repos: {
+            'gitlab.example.invalid/group/app': { clonePath: '/existing/app' },
+            'gitlab.example.invalid/group/lib': { clonePath: '/existing/lib' },
+          },
+          maxConcurrent: 1,
+        },
+      ],
+    }
+    const { mkdirSync, writeFileSync } = await import('node:fs')
+    mkdirSync(join(tmp.dir, 'cfg'), { recursive: true })
+    writeFileSync(path, JSON.stringify(original, null, 2))
+    const { defaultsPrompter } = await import('../src/prompt-io.js')
+    expect(await runSetup(deps(defaultsPrompter(), f), { url: 'https://yoda.example.invalid', code: 'ABCD-2345' })).toBe(0)
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(original)
+    expect(said.join('\n')).not.toContain('Change the coding agent')
+  })
+
   it('accepts a token typed instead of a code, and reports a rejected one', async () => {
     const { f } = fakeCore()
     const p = answers(['https://yoda.example.invalid', TOKEN, '', '', '', ''])

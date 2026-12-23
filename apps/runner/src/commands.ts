@@ -47,6 +47,8 @@ import {
 
 import { RUNNER_VERSION } from './version.js'
 import { runInfraPair, runPairInfo, type InfraPairDeps } from './infra-pair.js'
+import { handleAgent, type AgentDeps } from './agent.js'
+import { runTui, TUI_USAGE, type TuiDeps } from './tui.js'
 
 export { RUNNER_VERSION }
 
@@ -89,6 +91,11 @@ Other:
   mcp-config [--with-token]      Print the Claude Code MCP config for core (the token only with --with-token)
   baseline scan                  List this host's Claude Code setup an admin could import (names only, nothing sent)
   config show                    Print the runner config (tokens masked)
+  agent [claude|codex|opencode]  Show the coding agent (Claude Code, Codex or OpenCode) and each CLI and sign-in,
+                                 then switch it (without a name, on a terminal, asks). The current agent is kept in the
+                                 runner config; Codex signs in to codexHome. Restarts an installed service, runs doctor
+  tui                            Terminal menu: status, switch agent, sign-in/install guidance, run doctor, restart
+                                 service (also bare yoda-runner on a terminal; scripts and non-terminals keep the usage)
   version                        Print the runner's version
 
 Options: --instance NAME (work, mcp-config, setup), --yes (setup, pair: take every default, ask nothing),
@@ -114,6 +121,12 @@ export type CommandIo = {
   /** Core and the collectors' reach (tests replace them). */
   connect?: (cfg: RunnerConfig) => Promise<CoreClient>
   collectors?: (cfg: RunnerConfig) => CollectorDeps
+  /** Whether stdin and stdout are a terminal (tests replace it; default: both areTTY). */
+  tty?: boolean
+  /** `yoda-runner agent` and TUI dependencies (tests replace the CLI runner, doctor and service). */
+  agent?: Partial<Pick<AgentDeps, 'run' | 'doctor' | 'serviceInstalled' | 'restartService' | 'install' | 'home' | 'platform'>>
+  /** TUI dependencies beyond `agent` (tests replace status gathering and switching). */
+  tui?: Partial<Pick<TuiDeps, 'gather' | 'switch' | 'serviceState'>>
 }
 
 /** The invite for `ssh join`: one line typed or pasted on a terminal (asked on stderr), or all of stdin when piped. */
@@ -136,6 +149,7 @@ const defaultIo: CommandIo = {
   env: process.env,
   stdout: (s) => void process.stdout.write(s),
   stderr: (s) => void process.stderr.write(s),
+  tty: Boolean(process.stdin.isTTY && process.stdout.isTTY),
 }
 
 /** `--name value` from args (removing both), or undefined. */
@@ -207,6 +221,38 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     for (const cfg of resolveConfig(io.env, loaded).instances) warnConfigOnce(cfg, io.stderr)
     io.stdout(`${JSON.stringify(maskedFile(loaded.file), null, 2)}\n`)
     return 0
+  }
+
+  if (cmd === 'agent') {
+    const p = prompterFor(io, yes)
+    try {
+      return await handleAgent(rest, {
+        env: io.env,
+        out: (l) => io.stdout(`${l}\n`),
+        say: log,
+        fetch: io.fetch,
+        prompter: p,
+        ...io.agent,
+      })
+    } finally {
+      p.close()
+    }
+  }
+
+  if (cmd === 'tui') {
+    if (!io.tty) {
+      io.stderr(`${TUI_USAGE}\n`)
+      return 1
+    }
+    return runTui({
+      env: io.env,
+      input: process.stdin,
+      output: process.stdout,
+      fetch: io.fetch,
+      ...(io.platform ? { platform: io.platform } : {}),
+      ...io.agent,
+      ...io.tui,
+    })
   }
 
   if (cmd === 'pair-info') {
@@ -403,6 +449,17 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     }
   }
 
+  if (cmd === undefined && io.tty) {
+    return runTui({
+      env: io.env,
+      input: process.stdin,
+      output: process.stdout,
+      fetch: io.fetch,
+      ...(io.platform ? { platform: io.platform } : {}),
+      ...io.agent,
+      ...io.tui,
+    })
+  }
   io.stderr(USAGE)
   return cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 1
 }
