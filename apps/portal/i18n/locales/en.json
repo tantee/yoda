@@ -12257,12 +12257,16 @@
       "title": "SRS · version {n}",
       "aiIntro": "The AI wrote the introduction; the rest is made from the requirement.",
       "download": "Download (.md)",
+      "pictureFailed": "Could not load {screen}. The download will omit this picture.",
+      "actual": "View at full size",
+      "retry": "Try again",
       "handoff": "Hand in as the result",
       "agreeFirst": "Agree the version first to hand it in",
       "check": {
         "agreed": "This version is agreed",
         "criteria": "Stories with criteria {count}/{total}",
         "drawn": "Stories in a diagram or rule {count}/{total}",
+        "screens": "Screens with mockups {count}/{total}",
         "questions": "{count} open questions",
         "design": {
           "traced": "Stories the design carries {count}/{total}",

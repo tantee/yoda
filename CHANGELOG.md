@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.1 — 2026-12-23
+
+**The SRS and the next step of work carry the agreed workspace mockups.** No migration.
+
+- The SRS preview and handed-in document show each mockup next to its first story, with its name, a short caption
+  and the round shown. Other stories point to it. The Screens section lists every screen, including any still
+  waiting for a picture. A screen without a story appears there.
+- The preview fits a desktop screenshot at full width. On smaller displays, use **View at full size** to read the
+  detail. Downloading Markdown embeds the same PNGs in the file. Flow diagrams still use Mermaid.
+- Yoda selects the round ready at agreement, including hand edits and adopted alternatives. When there was no
+  picture then, it uses the latest ready round. Handing in the document fixes its round references so later edits
+  leave that result intact.
+- Handing in the SRS also attaches the selected screens for the next step: each screen's HTML page (or runner
+  screenshots) and a `screens.json` manifest with its key, name, caption, stories, states and round. The design
+  workspace, its document and its AI see those screens, and the design hand-off keeps the references for review
+  and implementation.
+- Requester acceptance and UAT tasks can read the SRS screens pinned by the hand-off, including an adopted
+  alternative's hand edit. Requester sign-off's plain view shows the same selected rounds.
+
 ## 1.117.0 — 2026-12-22
 
 **Codex and OpenCode as runner agents, at parity with Claude Code** ([parity matrix](docs/design/coding-agents-parity.md)).

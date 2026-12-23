@@ -11,6 +11,7 @@ import {
   flowMermaid,
   mermaidLabel,
   openQuestions,
+  partMarkdown,
   seedModel,
   shown,
   srsChecks,
@@ -348,7 +349,7 @@ describe('Mermaid and the SRS', () => {
     expect(parts.filter((p) => p.kind === 'mermaid').map((p) => (p.kind === 'mermaid' ? p.code.split('\n')[0] : ''))).toEqual(['flowchart LR', 'flowchart TD'])
     expect(parts.filter((p) => p.kind === 'mermaid').every((p) => p.kind === 'mermaid' && !p.code.includes('evil.example'))).toBe(true)
     // The Markdown joined from the parts is the download.
-    expect(parts.map((p) => (p.kind === 'md' ? p.text : `\`\`\`mermaid\n${p.code}\n\`\`\``)).join('\n').trimEnd() + '\n').toBe(md)
+    expect(parts.map(partMarkdown).join('\n').trimEnd() + '\n').toBe(md)
   })
 
   it('masks secrets and identifiers in the texts people and the AI write (security review L5)', () => {

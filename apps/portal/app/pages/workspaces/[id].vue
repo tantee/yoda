@@ -475,9 +475,9 @@ async function handoff() {
     doc.busy = false
   }
 }
-function download() {
+function download(markdown: string) {
   if (!doc.value || !view.value) return
-  const blob = new Blob([doc.value.markdown], { type: 'text/markdown;charset=utf-8' })
+  const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
   const a = document.createElement('a')
   a.href = URL.createObjectURL(blob)
   a.download = `${isDesign.value ? 'Design' : 'SRS'}-${view.value.workItemTitle.replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 60)}-v${doc.value.n}.md`

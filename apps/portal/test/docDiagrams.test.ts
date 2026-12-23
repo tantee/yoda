@@ -15,6 +15,16 @@ import { MARKDOWN_DIAGRAMS_MAX, markdownSegments } from '../app/utils/markdown'
 // 1.95.1: a requirements or design document handed in from a workspace shows its flows as diagrams, not as Mermaid.
 
 describe('markdownSegments', () => {
+  it('draws only the hand-off’s own top-level screen markers once, leaving code, unknown screens and remote images alone', () => {
+    const picture = '![S-1 Name \\[edited\\]](yoda-screen:S-1)'
+    const source = ['# Requirements', '> ' + picture, '```\n' + picture + '\n```', picture, picture, '![S-2](yoda-screen:S-2)', '![x](https://example.org/image.png)', '```mermaid\nflowchart TD\n```'].join('\n\n')
+    const segments = markdownSegments(source, { links: false, screens: [{ key: 'S-1', roundId: 'agreed' }] })
+    expect(segments.map((s) => s.kind)).toEqual(['html', 'screen', 'html', 'mermaid'])
+    expect(segments[1]).toEqual({ kind: 'screen', roundId: 'agreed', alt: 'S-1 Name [edited]' })
+    expect(JSON.stringify(segments)).not.toContain('<img')
+    expect(markdownSegments(source).some((s) => s.kind === 'screen')).toBe(false)
+  })
+
   it('cuts a document at its top-level mermaid blocks and keeps the rest as rendered Markdown', () => {
     const s = markdownSegments('## 5. ลำดับงาน (flow)\n\n### FL-1 Flow\n\n```mermaid\nflowchart TD\n  a["x"] --> b\n```\n\nafter **bold**\n')
     expect(s.map((x) => x.kind)).toEqual(['html', 'mermaid', 'html'])
@@ -71,7 +81,17 @@ describe('readableMermaid', () => {
 describe('MarkdownView with diagrams', () => {
   const Stub = defineComponent({ props: { code: String, label: String }, setup: (p) => () => h('figure', { 'data-stub': 'mermaid' }, p.code) })
   const render = (props: Record<string, unknown>) =>
-    renderToString(MarkdownView, { props, global: { plugins: [createVuetify({ components })], components: { WorkspaceMermaid: Stub } } })
+    renderToString(MarkdownView, { props, global: { plugins: [createVuetify({ components })], components: { WorkspaceMermaid: Stub, WorkspaceDocumentScreen: Screen } } })
+
+  const Screen = defineComponent({ props: { taskId: String, roundId: String, alt: String }, setup: (p) => () => h('figure', { 'data-round': p.roundId, 'data-task': p.taskId }, p.alt) })
+  it('resolves a handed-in mockup through the reading task and never through a URL in the text', async () => {
+    const props = { source: '![S-1 Clinic](yoda-screen:S-1)', diagrams: true, links: false, taskId: 'signoff' }
+    expect(await render(props)).not.toContain('data-round')
+    const html = await render({ ...props, screens: [{ key: 'S-1', roundId: 'hand' }] })
+    expect(html).toContain('data-round="hand" data-task="signoff"')
+    expect(html).toContain('>S-1 Clinic</figure>')
+    expect(html).not.toContain('yoda-screen:')
+  })
 
   it('draws a mermaid block as a diagram only when asked', async () => {
     const src = '## Flow\n\n```mermaid\nflowchart TD\n  a --> b\n```\n'

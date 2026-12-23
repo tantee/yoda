@@ -707,9 +707,9 @@ useLiveEvents((e) => {
                   :missing="input.result.missing"
                   data-testid="ai-draft-chip"
                 >
-                  <MarkdownView :source="input.result.text" :diagrams="!!input.result.workspace" :links="!input.result.workspace" />
+                  <MarkdownView :source="input.result.text" :diagrams="!!input.result.workspace" :screens="input.result.workspace?.screens" :task-id="task.id" :links="!input.result.workspace" />
                 </AiDraft>
-                <MarkdownView v-else-if="input.result.text" :source="input.result.text" :diagrams="!!input.result.workspace" :links="!input.result.workspace" />
+                <MarkdownView v-else-if="input.result.text" :source="input.result.text" :diagrams="!!input.result.workspace" :screens="input.result.workspace?.screens" :task-id="task.id" :links="!input.result.workspace" />
                 <p v-else class="text-medium-emphasis">{{ t('task.noPreviousText') }}</p>
                 <AttachmentList :attachments="input.attachments" class="mt-2" />
                 <TestsResult v-if="staff && input.result.tests" :tests="input.result.tests" class="mt-2" />
@@ -738,7 +738,7 @@ useLiveEvents((e) => {
               </v-chip>
             </div>
             <div class="task-card-body">
-              <TaskResultBody :result="task.result" :executor="task.executor" :staff="staff" />
+              <TaskResultBody :result="task.result" :task-id="task.id" :executor="task.executor" :staff="staff" />
               <AttachmentList :attachments="task.attachments" class="mt-2" />
             </div>
           </v-card>

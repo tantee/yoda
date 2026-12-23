@@ -13,7 +13,9 @@ import {
   WorkspaceModel,
   WS_KIND_INFO,
   WS_KINDS,
+  partMarkdown,
   type SrsPart,
+  type SrsScreenPage,
   type WsChange,
   type WsKind,
   type WsListKey,
@@ -101,7 +103,7 @@ export function impactOps(report: string, m: WorkspaceModel): WsOp[] {
 // ---------------------------------------------------------------------------------------------------------------
 // Traceability (§5.2) and the self-check
 
-type Carrier = { id: string; title: WsText; stories?: string[] }
+type Carrier = { id: string; title: WsText; stories?: string[]; detail?: WsText | null; states?: { id: string; label: WsText }[] }
 
 /** The requirement's screens (phase 2 adds them; none before). */
 export function screensOf(m: WorkspaceModel): Carrier[] {
@@ -284,6 +286,8 @@ export type DesignDocOptions = {
   agreedAt: string | null
   /** The AI's short introduction (context), when it wrote one. */
   intro?: string | null
+  /** 1.117.1: the agreed mock screens of the requirement SRS this design is based on (core picks the rounds). */
+  pages?: SrsScreenPage[]
 }
 
 const D = {
@@ -336,6 +340,8 @@ const D = {
     no: 'ไม่ได้',
     stories: 'Story',
     open: 'คำถามที่ยังเปิดอยู่',
+    states: 'สถานะที่แสดง',
+    round: (n: number) => `ภาพรอบที่ ${n}`,
   },
   en: {
     title: 'System design document',
@@ -386,6 +392,8 @@ const D = {
     no: 'no',
     stories: 'Stories',
     open: 'Open questions',
+    states: 'State shown',
+    round: (n: number) => `Picture round ${n}`,
   },
 }
 
@@ -447,7 +455,7 @@ function apiDetail(a: WsApi, h: (typeof D)['th'] | (typeof D)['en'], m: Workspac
 export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
   const h = D[o.lang]
   const sh = (t: WsText | null | undefined, id?: string) => (t ? srsInline(id ? withoutId(id, shown(t)) : shown(t)) : '')
-  const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt, m.basedOn?.n || null)}_`, '']
+  const out: (string | { mermaid: string } | Extract<SrsPart, { kind: 'screen' }>)[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt, m.basedOn?.n || null)}_`, '']
   const list = (ids: string[]) => (ids.length ? ids.join(', ') : '—')
 
   out.push(`## ${h.context}`, '')
@@ -499,8 +507,22 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
 
   out.push(`## ${h.screens}`, '')
   const screens = screensOf(m)
+  const pageOf = new Map((o.pages ?? []).map((p) => [p.key, p]))
   if (!screens.length) out.push(h.none, '')
-  for (const s of screens) out.push(`- **${s.id}** ${sh(s.title, s.id)}${s.stories?.length ? ` (${s.stories.join(', ')})` : ''}`)
+  for (const s of screens) {
+    const p = pageOf.get(s.id)
+    const name = `${s.id} ${sh(s.title, s.id)}`.trim()
+    if (!p) {
+      out.push(`- **${s.id}** ${sh(s.title, s.id)}${s.stories?.length ? ` (${s.stories.join(', ')})` : ''}`)
+      continue
+    }
+    out.push(`### ${name}`, '', { kind: 'screen', key: s.id, roundId: p.roundId, alt: name }, '')
+    const detail = s.detail ? shown(s.detail).replace(/\s+/g, ' ').trim() : ''
+    const summary = detail ? srsInline(detail.length > 160 ? `${detail.slice(0, 159)}…` : detail) : s.stories?.length ? `${h.stories}: ${s.stories.join(', ')}` : ''
+    const states = s.states?.length ? `${h.states}: ${s.states.map((x) => sh(x.label)).join(' · ')}` : ''
+    const caption = [summary, states, p.state ? `${h.states}: ${srsInline(p.state)}` : '', h.round(p.round)].filter(Boolean)
+    if (caption.length) out.push(caption.join(' · '), '')
+  }
   if (screens.length) out.push('')
 
   out.push(`## ${h.decisions}`, '')
@@ -552,7 +574,7 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
     if (typeof x === 'string') md.push(x)
     else {
       flush()
-      parts.push({ kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') })
+      parts.push('mermaid' in x ? { kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') } : { ...x, alt: noNoteMarks(x.alt) })
     }
   }
   flush()
@@ -563,7 +585,7 @@ export function designParts(m: WorkspaceModel, o: DesignDocOptions): SrsPart[] {
 export function designMarkdown(m: WorkspaceModel, o: DesignDocOptions): string {
   return (
     designParts(m, o)
-      .map((p) => (p.kind === 'md' ? p.text : ['```mermaid', p.code, '```'].join('\n')))
+      .map(partMarkdown)
       .join('\n')
       .trimEnd() + '\n'
   )

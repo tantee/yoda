@@ -12257,12 +12257,16 @@
       "title": "เอกสาร SRS · ฉบับ {n}",
       "aiIntro": "บทนำเขียนโดย AI ส่วนที่เหลือสร้างจากข้อกำหนดทั้งหมด",
       "download": "ดาวน์โหลด (.md)",
+      "pictureFailed": "โหลดภาพ {screen} ไม่สำเร็จ ไฟล์ที่ดาวน์โหลดจะไม่มีภาพนี้",
+      "actual": "ดูภาพขนาดจริง",
+      "retry": "ลองอีกครั้ง",
       "handoff": "ส่งเป็นผลงาน",
       "agreeFirst": "ยืนยันฉบับก่อน จึงส่งเป็นผลงานได้",
       "check": {
         "agreed": "ฉบับนี้ยืนยันแล้ว",
         "criteria": "Story มีเกณฑ์ตรวจรับ {count}/{total}",
         "drawn": "Story ผูกกับแผนภาพหรือกฎ {count}/{total}",
+        "screens": "หน้าจอที่มีภาพจำลอง {count}/{total}",
         "questions": "คำถามค้าง {count} ข้อ",
         "design": {
           "traced": "Story ที่การออกแบบรองรับ {count}/{total}",

@@ -5,7 +5,7 @@ import { dialogLayout, dialogPersistent, dialogWidth, type DialogSize } from '~/
 import DialogCard from './DialogCard.vue'
 
 /**
- * Every dialog (proposal §4.2, §6.6): one of three widths (confirm 480, form 560, editor 800); below 600 px a
+ * Every dialog (proposal §4.2, §6.6): confirm 480, form 560, editor 800 or illustrated document 1380; below 600 px a
  * confirm is a bottom sheet and a form or editor is full screen (`dialogLayout`); labelled by its title, and Escape / backdrop close only while nothing is saving or typed (`busy`,
  * `dirty`). Attributes such as `data-testid` land on the card. Slots: `title`, default body, `start`, `actions`.
  */

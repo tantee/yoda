@@ -119,6 +119,96 @@ describe('requirements workspace: the hand editor of the mock screens', { timeou
     await app.close()
   })
 
+  it('keeps the agreed hand edit in the preview, the task and its sign-off input, even after a newer sketch', async () => {
+    const { ws, round } = await sketched()
+    const edit = await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: EVIL_EDIT })
+    const saved = edit.json() as { round: WorkspaceScreenRound; n: number }
+    const n = saved.n
+    const base = `/workspaces/${ws.id}`
+    expect((await call(ba, 'POST', `${base}/agree`, { n })).statusCode).toBe(200)
+    // The sketch button adds a round without changing the version number.
+    sketchAnswer(SKETCH)
+    expect((await call(ba, 'POST', `${base}/screens/sketch`, { screen: 'S-1', request: '' })).statusCode).toBe(200)
+    vi.restoreAllMocks()
+    const doc = await call(ba, 'POST', `${base}/document`, { n, intro: false })
+    expect(doc.statusCode, doc.body).toBe(200)
+    const ref = { key: 'S-1', roundId: saved.round.id }
+    expect(doc.json().parts).toContainEqual(expect.objectContaining({ kind: 'screen', ...ref }))
+    expect(doc.json().checks).toContainEqual({ key: 'screens', ok: true, count: 1, total: 1 })
+    expect(doc.json().markdown).toContain('![S-1 นัดของฉัน](yoda-screen:S-1)')
+    expect(doc.body).not.toMatch(/แก้มือ|x\.example|data:image/)
+    const path = `/document-screens/${saved.round.id}`
+    const preview = await call(ba, 'GET', base + path)
+    expect(preview.json().doc).toContain('นัดของฉัน (แก้มือ)')
+    expect(preview.json().doc).not.toContain('x.example')
+    expect(preview.headers['cache-control']).toBe('no-store')
+    expect((await call(outsider, 'GET', base + path)).statusCode).toBe(404)
+    expect((await call(nurse, 'GET', base + path)).statusCode).toBe(403)
+
+    const result = await call(ba, 'POST', `${base}/handoff`, { n })
+    expect(result.statusCode, result.body).toBe(200)
+    const task = `/tasks/${ws.taskId}`
+    const submitted = (await call(ba, 'GET', task)).json().result
+    expect(submitted.text).toBe(doc.json().markdown)
+    expect(submitted.workspace.screens).toEqual([ref])
+    expect((await call(dev, 'GET', task + path)).json()).toEqual(preview.json())
+    expect((await call(dev, 'GET', task + '/document-screens/' + round.id)).statusCode).toBe(404)
+    expect((await call(outsider, 'GET', task + path)).statusCode).toBe(404)
+    const signoff = (await latest(ws.workItemId, 'signoff-scope'))!
+    expect((await call(nurse, 'GET', `/tasks/${signoff.id}${path}`)).json()).toEqual(preview.json())
+    expect((await call(other, 'GET', `/tasks/${signoff.id}${path}`)).statusCode).toBe(404)
+  })
+
+  it('requester sign-off reads an adopted alternative\'s hand edit pinned by the hand-off (1.117.1)', async () => {
+    const { ws, round } = await sketched()
+    const made = await call(ba, 'POST', `/workspaces/${ws.id}/alternatives`, { name: 'ใช้แบบนี้', fromN: ws.headN })
+    expect(made.statusCode, made.body).toBe(200)
+    const line = (made.json() as WorkspaceFullView).line!
+    const saved = (await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: EVIL_EDIT, alternativeId: line })).json() as { round: WorkspaceScreenRound; n: number }
+    const adopted = await call(ba, 'POST', `/workspaces/${ws.id}/alternatives/${line}`, { action: 'adopt' })
+    expect(adopted.statusCode, adopted.body).toBe(200)
+    const n = (adopted.json() as WorkspaceFullView).headN
+    expect((await call(ba, 'POST', `/workspaces/${ws.id}/agree`, { n })).statusCode).toBe(200)
+    const off = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n })
+    expect(off.statusCode, off.body).toBe(200)
+    const submitted = (await call(ba, 'GET', `/tasks/${ws.taskId}`)).json().result
+    expect(submitted.workspace.screens).toEqual([{ key: 'S-1', roundId: saved.round.id }])
+    const doc = (await call(ba, 'POST', `/workspaces/${ws.id}/document`, { n, intro: false })).json()
+    expect(doc.parts).toContainEqual(expect.objectContaining({ kind: 'screen', key: 'S-1', roundId: saved.round.id }))
+
+    const signoff = (await latest(ws.workItemId, 'signoff-scope'))!
+    const path = `/tasks/${signoff.id}/document-screens/${saved.round.id}`
+    const res = await call(nurse, 'GET', path)
+    expect(res.statusCode, res.body).toBe(200)
+    expect((res.json() as { doc: string }).doc).toContain('นัดของฉัน (แก้มือ)')
+    expect((res.json() as { doc: string }).doc).not.toContain('x.example')
+    expect((await call(other, 'GET', path)).statusCode).toBe(404)
+    // The plain view stays consistent with the SRS: the adopted hand edit is the screen's selected round.
+    const plain = (await call(nurse, 'GET', `/tasks/${signoff.id}/workspace-plain`)).json()
+    expect(plain.screens.map((r: { id: string }) => r.id)).toEqual([saved.round.id])
+    const frame = await call(nurse, 'GET', `/tasks/${signoff.id}/workspace-plain/screens/${saved.round.id}`)
+    expect(frame.statusCode, frame.body).toBe(200)
+    expect((frame.json() as { doc: string }).doc).toContain('นัดของฉัน (แก้มือ)')
+  })
+
+  it('retains the agreed hand edit when old unpinned rounds are pruned', async () => {
+    const { ws, round } = await sketched()
+    const saved = (await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: SKETCH })).json()
+    const base = `/workspaces/${ws.id}`
+    expect((await call(ba, 'POST', base + '/agree', { n: saved.n })).statusCode).toBe(200)
+    const db = await testDb()
+    const rows = await db.insert(workspaceScreens).values(Array.from({ length: WORKSPACE_HAND_ROUNDS_KEPT + 1 }, (_, i) => ({
+      workspaceId: ws.id, screenKey: 'S-1', source: 'hand', round: i + 3, status: 'ready', html: SKETCH, personId: ba.id,
+    }))).returning({ id: workspaceScreens.id, round: workspaceScreens.round })
+    const newer = await hand(ba, ws, { screen: 'S-1', baseRoundId: rows.at(-1)!.id, base: saved.n, html: EVIL_EDIT })
+    expect(newer.statusCode, newer.body).toBe(200)
+    const left = await db.select({ id: workspaceScreens.id }).from(workspaceScreens).where(eq(workspaceScreens.workspaceId, ws.id))
+    expect(left).toContainEqual({ id: saved.round.id })
+    expect(left).not.toContainEqual({ id: rows[0]!.id })
+    const preview = (await call(ba, 'POST', base + '/document', { n: saved.n, intro: false })).json()
+    expect(preview.parts).toContainEqual(expect.objectContaining({ kind: 'screen', roundId: saved.round.id }))
+  })
+
   it('keeps a hand edit as the next round, sanitized, and as a version that shows in the history', async () => {
     const { ws, round } = await sketched()
     expect(ws.headN).toBe(2)

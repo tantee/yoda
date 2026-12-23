@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, useI18n } from '#imports'
-import type { WorkspaceDocument } from '@yoda/shared'
+import { computed, reactive, useI18n, watch } from '#imports'
+import { withScreenImages, type WorkspaceDocument } from '@yoda/shared'
 
 /**
  * The SRS (§9): made by code from the agreed version (the AI writes only a short introduction), checked before it is
@@ -9,6 +9,7 @@ import type { WorkspaceDocument } from '@yoda/shared'
 const props = defineProps<{
   modelValue: boolean
   doc: WorkspaceDocument | null
+  workspaceId?: string
   loading: boolean
   /** The version is agreed and the viewer holds the task: the hand-off is offered. */
   canHandOff: boolean
@@ -18,17 +19,26 @@ const props = defineProps<{
   /** The design document (1.92.0) has its own title and checks. */
   kind?: 'requirements' | 'design'
 }>()
-const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: []; download: [] }>()
+const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: []; download: [markdown: string] }>()
 const { t } = useI18n()
 /**
  * The SRS as the server cut it: Markdown, and the diagrams it made by code from the model. Nothing in the Markdown is
  * ever drawn as a diagram (model text that looks like a Mermaid fence stays text).
  */
 const parts = computed(() => props.doc?.parts ?? [])
+const screens = computed(() => parts.value.filter((p) => p.kind === 'screen'))
+const images = reactive(new Map<string, string>())
+const pending = computed(() => screens.value.some((p) => !images.has(p.key)))
+watch(() => props.doc, () => images.clear())
+
+function download() {
+  if (!props.doc || pending.value) return
+  emit('download', screens.value.length ? withScreenImages(props.doc.markdown, images) : props.doc.markdown)
+}
 </script>
 
 <template>
-  <AppDialog :model-value="modelValue" :title="t(kind === 'design' ? 'workspace.design.docTitle' : 'workspace.doc.title', { n: doc?.n ?? '' })" size="editor" :busy="busy" scrollable data-testid="ws-document" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
+  <AppDialog :model-value="modelValue" :title="t(kind === 'design' ? 'workspace.design.docTitle' : 'workspace.doc.title', { n: doc?.n ?? '' })" :size="screens.length ? 'document' : 'editor'" :busy="busy" scrollable data-testid="ws-document" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
     <v-skeleton-loader v-if="loading" type="article, paragraph@3" />
     <template v-else-if="doc">
       <ul class="ws-checks" data-testid="ws-doc-checks">
@@ -41,13 +51,21 @@ const parts = computed(() => props.doc?.parts ?? [])
       <article class="ws-doc">
         <template v-for="(p, i) in parts" :key="i">
           <MarkdownView v-if="p.kind === 'md'" :source="p.text" :links="false" />
+          <WorkspaceDocumentScreen
+            v-else-if="p.kind === 'screen'"
+            :workspace-id="workspaceId"
+            :round-id="p.roundId"
+            :alt="p.alt"
+            @loading="images.delete(p.key)"
+            @loaded="images.set(p.key, $event ?? '')"
+          />
           <WorkspaceMermaid v-else :code="p.code" :label="t('workspace.diagram.title')" class="my-3" />
         </template>
       </article>
     </template>
     <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="ws-doc-error">{{ error }}</v-alert>
     <template #start>
-      <v-btn v-if="doc" variant="text" prepend-icon="mdi-download" @click="emit('download')">{{ t('workspace.doc.download') }}</v-btn>
+      <v-btn v-if="doc" variant="text" prepend-icon="mdi-download" :loading="pending" @click="download">{{ t('workspace.doc.download') }}</v-btn>
     </template>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.close') }}</v-btn>

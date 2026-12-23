@@ -1,16 +1,18 @@
+import { randomUUID } from 'node:crypto'
 import { srsChecks, srsMarkdown, srsParts, toRequirementsData, unknownIdsIn, WorkspaceModel, type Me, type WorkspaceDocument } from '@yoda/shared'
 import { and, eq, isNull } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError, invalidState } from '../auth/plugin.js'
-import { workItems, workspaceVersions } from '../db/schema.js'
+import { attachments, workItems, workspaceVersions } from '../db/schema.js'
 import { errorSummary } from '../ai/gateway.js'
 import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import { modelForPrompt, type TurnDeps } from './turn.js'
 import { recordEvent, runWork } from '../work/context.js'
-import { submitTask } from '../work/engine.js'
+import { requireCanSubmit, submitTask } from '../work/engine.js'
 import { designDocument, designHandOff, type HandOffDeps } from './design-document.js'
 import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenWorkspace, takeIntroTurn, versionOf, visibleWorkspace } from './service.js'
 import { closeOpenAsks } from './asks.js'
+import { documentPages, handoffScreenFiles } from './screens.js'
 
 /**
  * The SRS from a workspace version (1.89.0, §9): the sections, tables and diagrams by template from the model (no AI
@@ -73,12 +75,14 @@ export async function workspaceDocument(deps: TurnDeps, me: Me, id: string, inpu
   const [item] = await deps.db.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, ws.workItemId))
   const langs = await projectLanguages(deps.db, deps.config, ws.projectId)
   const intro = await introFor(deps, me, ws, v, item?.title ?? '', model, input.intro)
-  const o = { lang: langs.team, title: item?.title ?? '', versionN: input.n, agreedAt: v.agreedAt?.toISOString() ?? null, intro }
+  // 1.116.4: the mock pages are kept outside the model, so the document is told which round each screen shows.
+  const pages = await documentPages(deps.db, ws, input.n, model)
+  const o = { lang: langs.team, title: item?.title ?? '', versionN: input.n, agreedAt: v.agreedAt?.toISOString() ?? null, intro, pages }
   return {
     n: input.n,
     markdown: srsMarkdown(model, o),
     parts: srsParts(model, o),
-    checks: srsChecks(model, !!v.agreedAt),
+    checks: srsChecks(model, !!v.agreedAt, pages),
     aiIntro: !!intro,
   }
 }
@@ -102,17 +106,59 @@ export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.in
   const [item] = await deps.db.select({ title: workItems.title }).from(workItems).where(eq(workItems.id, ws.workItemId))
   const langs = await projectLanguages(deps.db, deps.config, ws.projectId)
   const intro = v.intro && !unknownIdsIn(v.intro, model).length ? v.intro : null
-  const text = srsMarkdown(model, { lang: langs.team, title: item?.title ?? '', versionN: input.n, agreedAt: v.agreedAt.toISOString(), intro })
+  const agreedAt = v.agreedAt.toISOString()
   const taskId = ws.taskId
-  await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
-    const locked = await lockWorkspace(ctx.tx, ws.id)
-    await requireOpenWorkspace(ctx.tx, ws)
-    if (locked.taskId !== taskId) throw new HttpError(409, { error: 'invalid_state', reason: 'task_changed' })
-    if (locked.agreedN !== input.n) throw invalidState('not_newest_agreed')
-    await submitTask(ctx, me, taskId, { text, attachmentIds: [], data: toRequirementsData(model), workspace: { workspaceId: ws.id, versionN: input.n } }, undefined, langs.team)
-    await recordEvent(ctx, { type: 'workspace.handed_off', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: input.n } })
-    // 1.94.0: questions still waiting on the requester are no longer needed (their page says so).
-    await closeOpenAsks(ctx, ws.id)
-  })
+  // 1.117.1: the agreed mock screens travel with the SRS as files of its result (the next runner steps copy them
+  // into `in/`): each selected page's HTML, runner screenshots and a `screens.json` manifest. Checked before any
+  // storage write, as the design hand-off is (security review of #179, M1).
+  await requireCanSubmit(deps.db, me, taskId)
+  await requireOpenWorkspace(deps.db, ws)
+  const pages = await documentPages(deps.db, ws, input.n, model)
+  const files = pages.length ? await handoffScreenFiles(deps.db, deps.storage, ws, input.n, model, pages) : []
+  const stored: { key: string; f: (typeof files)[number] }[] = []
+  try {
+    for (const f of files) {
+      const key = `projects/${ws.projectId}/workspaces/${ws.id}/${randomUUID()}/${f.fileName}`
+      await deps.storage.put(key, f.body, f.contentType)
+      stored.push({ key, f })
+    }
+    await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
+      const locked = await lockWorkspace(ctx.tx, ws.id)
+      await requireOpenWorkspace(ctx.tx, ws)
+      if (locked.taskId !== taskId) throw new HttpError(409, { error: 'invalid_state', reason: 'task_changed' })
+      if (locked.agreedN !== input.n) throw invalidState('not_newest_agreed')
+      const lockedPages = await documentPages(ctx.tx, ws, input.n, model)
+      if (lockedPages.length !== pages.length || lockedPages.some((p, i) => p.key !== pages[i]?.key || p.roundId !== pages[i]?.roundId)) throw invalidState('screens_changed')
+      const ids: string[] = []
+      for (const { key, f } of stored) {
+        const [row] = await ctx.tx
+          .insert(attachments)
+          .values({
+            projectId: ws.projectId,
+            workItemId: ws.workItemId,
+            taskId,
+            storageKey: key,
+            fileName: f.fileName,
+            contentType: f.contentType,
+            sizeBytes: f.body.length,
+            uploadedBy: me.id,
+            title: f.title,
+            ...(f.format ? { format: f.format } : {}),
+            extractedText: f.extractedText,
+          })
+          .returning({ id: attachments.id })
+        ids.push(row!.id)
+      }
+      const text = srsMarkdown(model, { lang: langs.team, title: item?.title ?? '', versionN: input.n, agreedAt, intro, pages })
+      const screens = pages.map((p) => ({ key: p.key, roundId: p.roundId }))
+      await submitTask(ctx, me, taskId, { text, attachmentIds: ids, data: toRequirementsData(model), workspace: { workspaceId: ws.id, versionN: input.n, ...(screens.length ? { screens } : {}) } }, undefined, langs.team)
+      await recordEvent(ctx, { type: 'workspace.handed_off', projectId: ws.projectId, workItemId: ws.workItemId, taskId, payload: { workspaceId: ws.id, n: input.n } })
+      // 1.94.0: questions still waiting on the requester are no longer needed (their page says so).
+      await closeOpenAsks(ctx, ws.id)
+    })
+  } catch (err) {
+    for (const { key } of stored) await deps.storage.remove(key).catch(() => undefined)
+    throw err
+  }
   return { taskId }
 }

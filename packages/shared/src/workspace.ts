@@ -1250,7 +1250,12 @@ export type SrsOptions = {
   /** The AI's short introduction (purpose and background), when it wrote one. */
   intro?: string | null
   systemName?: string
+  /** 1.116.4: the mock page of each screen of this version (core picks the rounds); a screen not listed has none. */
+  pages?: SrsScreenPage[]
 }
+
+/** The round of a screen's mock page a document shows, and the state it is shown in (the page's first). */
+export type SrsScreenPage = { key: string; roundId: string; round: number; state: string | null }
 
 const H = {
   th: {
@@ -1283,6 +1288,14 @@ const H = {
     owner: 'ผู้ดูแลข้อมูล',
     shows: 'แสดง',
     states: 'สถานะของหน้าจอ',
+    screen: 'หน้าจอ',
+    name: 'ชื่อ',
+    mock: 'ภาพหน้าจอจำลอง',
+    mockAt: (id: string) => `อยู่กับ ${id}`,
+    mockHere: 'อยู่ในหัวข้อนี้',
+    mockNone: 'ยังไม่มีภาพ',
+    mockState: 'สถานะที่แสดง',
+    round: (n: number) => `ภาพรอบที่ ${n}`,
   },
   en: {
     title: 'Software requirements specification',
@@ -1314,6 +1327,14 @@ const H = {
     owner: 'Owner',
     shows: 'Shows',
     states: 'Screen states',
+    screen: 'Screen',
+    name: 'Name',
+    mock: 'Mock screen',
+    mockAt: (id: string) => `with ${id}`,
+    mockHere: 'in this section',
+    mockNone: 'no picture yet',
+    mockState: 'State shown',
+    round: (n: number) => `Picture round ${n}`,
   },
 }
 
@@ -1384,8 +1405,43 @@ export function withNoteMarks(s: string): string {
 /** Whether a text holds a mark `noNoteMarks` breaks (the document then says so under the example). */
 export const hasNoteMarks = (s: string): boolean => /<!--|--!?>/.test(s)
 
-/** The SRS cut at its diagrams: Markdown, and Mermaid made by code from the model (the only diagrams drawn). */
-export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: string }
+/**
+ * The SRS cut at its pictures: Markdown, Mermaid made by code from the model (the only diagrams drawn), and the mock
+ * page of a screen (1.116.4: the round to show; `alt` is its id and name as Markdown).
+ */
+export type SrsPart = { kind: 'md'; text: string } | { kind: 'mermaid'; code: string } | { kind: 'screen'; key: string; roundId: string; alt: string }
+
+/**
+ * A mock screen's place in a document's Markdown (1.116.4): an image whose address is `yoda-screen:S-1`, alone on its
+ * line. The page itself never goes into the text (it is kept, read by runners and the AI, and has a length limit): the
+ * portal draws the picture there, and the download puts the picture in. Model text cannot make one (`srsEscape`
+ * escapes the brackets), and one that names a screen the document does not list stays text.
+ */
+export const SCREEN_MARK = /^!\[((?:\\.|[^\]\\])*)\]\(yoda-screen:(S-\d{1,4})\)$/
+const screenMark = (key: string, alt: string) => `![${alt}](yoda-screen:${key})`
+
+/** A part as Markdown (the whole document is its parts joined by line breaks). */
+export function partMarkdown(p: SrsPart): string {
+  if (p.kind === 'md') return p.text
+  return p.kind === 'screen' ? screenMark(p.key, p.alt) : ['```mermaid', p.code, '```'].join('\n')
+}
+
+/**
+ * The document's Markdown with its mock screens as pictures (the download): `images` by screen id, as `data:` addresses
+ * written once at the end, so the text stays readable. A screen without a picture keeps its name as text.
+ */
+export function withScreenImages(markdown: string, images: ReadonlyMap<string, string>): string {
+  const used = new Set<string>()
+  const lines = markdown.split('\n').map((line) => {
+    const m = SCREEN_MARK.exec(line)
+    if (!m) return line
+    if (!images.get(m[2]!)) return m[1]!
+    used.add(m[2]!)
+    return `![${m[1]}][${m[2]}]`
+  })
+  if (!used.size) return lines.join('\n')
+  return `${lines.join('\n').trimEnd()}\n\n${[...used].map((k) => `[${k}]: ${images.get(k)}`).join('\n')}\n`
+}
 
 /** The SRS as parts (the preview draws only these diagrams; nothing in the Markdown is taken as one). */
 export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
@@ -1394,7 +1450,7 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
   // Sections are numbered as they come: data, lifecycles and screens (1.93.0) only when the model has them.
   let section = 0
   const sec = (title: string) => `## ${++section}. ${title}`
-  const out: (string | { mermaid: string })[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', sec(h.intro), '']
+  const out: (string | { mermaid: string } | Extract<SrsPart, { kind: 'screen' }>)[] = [`# ${h.title}: ${srsInline(o.title)}`, '', `_${h.meta(o.versionN, o.agreedAt)}_`, '', sec(h.intro), '']
   if (o.intro?.trim()) out.push(srsBlock(o.intro), '')
   for (const g of m.goals) out.push(`- **${g.id}** ${sh(g.title, g.id)}${g.detail ? ` — ${sh(g.detail)}` : ''}`)
   if (m.goals.length) out.push('')
@@ -1410,6 +1466,18 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
     ...m.slices.map((sl) => ({ title: sh(sl.title), stories: m.stories.filter((s) => s.slice === sl.id) })),
     { title: m.slices.length ? h.unsliced : '', stories: m.stories.filter((s) => !s.slice || !m.slices.some((x) => x.id === s.slice)) },
   ].filter((g) => g.stories.length)
+  // 1.116.4: a screen's picture goes with the first story it shows (in the document's order); the other stories name it.
+  const pageOf = new Map((o.pages ?? []).map((p) => [p.key, p]))
+  const order = groups.flatMap((g) => g.stories.map((s) => s.id))
+  const home = new Map(m.screens.map((sc) => [sc.id, pageOf.has(sc.id) ? (order.find((id) => sc.stories.includes(id)) ?? null) : null]))
+  const picture = (sc: WsScreen) => {
+    const p = pageOf.get(sc.id)!
+    const name = `${sc.id} ${sh(sc.title, sc.id)}`.trim()
+    const detail = sc.detail ? shown(sc.detail).replace(/\s+/g, ' ').trim() : ''
+    const summary = detail ? srsInline(detail.length > 160 ? `${detail.slice(0, 159)}…` : detail) : sc.stories.length ? `${h.shows}: ${sc.stories.join(', ')}` : h.mock
+    const caption = [summary, p.state && `${h.mockState}: ${srsInline(p.state)}`, h.round(p.round)].filter(Boolean)
+    out.push(home.get(sc.id) ? `**${h.screen} ${name}**` : `### ${name}`, '', { kind: 'screen', key: sc.id, roundId: p.roundId, alt: name }, '', caption.join(' · '), '')
+  }
   for (const g of groups) {
     if (g.title) out.push(`### ${g.title}`, '')
     for (const s of g.stories) {
@@ -1418,6 +1486,10 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
       if (sentence) out.push(sentence, '')
       for (const c of s.ac) out.push(`- ${c.id} ${sh(c.text, c.id)}`)
       out.push('')
+      const mine = m.screens.filter((sc) => pageOf.has(sc.id) && sc.stories.includes(s.id))
+      for (const sc of mine) if (home.get(sc.id) === s.id) picture(sc)
+      const elsewhere = mine.filter((sc) => home.get(sc.id) !== s.id)
+      if (elsewhere.length) out.push(`${h.screens}: ${elsewhere.map((sc) => `${sc.id} ${sh(sc.title, sc.id)} (${h.mockAt(home.get(sc.id)!)})`).join(', ')}`, '')
     }
   }
   out.push(sec(h.rules), '')
@@ -1458,9 +1530,24 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
   }
   if (m.screens.length) {
     out.push(sec(h.screens), '')
+    if (o.pages) {
+      const cell = (text: string) => text.replace(/\|/g, '\\|')
+      out.push(`| ${h.screen} | ${h.name} | ${h.shows} | ${h.mock} | ${h.states} |`, '| --- | --- | --- | --- | --- |')
+      for (const sc of m.screens) {
+        const at = home.get(sc.id)
+        const where = !pageOf.has(sc.id) ? h.mockNone : at ? h.mockAt(at) : h.mockHere
+        out.push(`| ${sc.id} | ${cell(sh(sc.title, sc.id))} | ${sc.stories.join(', ')} | ${where} | ${sc.states.map((x) => cell(sh(x.label))).join(' · ')} |`)
+      }
+      out.push('')
+    }
     for (const sc of m.screens) {
-      out.push(`### ${sc.id} ${sh(sc.title, sc.id)}`, '')
+      const here = pageOf.has(sc.id) && !home.get(sc.id)
+      if (here) picture(sc)
+      // The table and caption already carry the short description. Keep longer, multi-line and text-only details.
+      if (o.pages && (!sc.detail || (pageOf.has(sc.id) && shown(sc.detail).length <= 160 && !shown(sc.detail).includes('\n')))) continue
+      if (!here) out.push(`### ${sc.id} ${sh(sc.title, sc.id)}`, '')
       if (sc.detail) out.push(srsBlock(shown(sc.detail)), '')
+      if (o.pages) continue
       if (sc.stories.length) out.push(`${h.shows}: ${sc.stories.join(', ')}`, '')
       if (sc.states.length) out.push(`${h.states}: ${sc.states.map((x) => sh(x.label)).join(' · ')}`, '')
     }
@@ -1499,7 +1586,7 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
     if (typeof x === 'string') md.push(x)
     else {
       flush()
-      parts.push({ kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') })
+      parts.push('mermaid' in x ? { kind: 'mermaid', code: noNoteMarks(x.mermaid, 'mermaid') } : { ...x, alt: noNoteMarks(x.alt) })
     }
   }
   flush()
@@ -1510,16 +1597,18 @@ export function srsParts(m: WorkspaceModel, o: SrsOptions): SrsPart[] {
 export function srsMarkdown(m: WorkspaceModel, o: SrsOptions): string {
   return (
     srsParts(m, o)
-      .map((p) => (p.kind === 'md' ? p.text : ['```mermaid', p.code, '```'].join('\n')))
+      .map(partMarkdown)
       .join('\n')
       .trimEnd() + '\n'
   )
 }
 
 /** The checks before generating (§4.5). */
-export type SrsCheck = { key: 'agreed' | 'criteria' | 'drawn' | 'questions'; ok: boolean; count: number; total: number }
+export type SrsCheck = { key: 'agreed' | 'criteria' | 'drawn' | 'screens' | 'questions'; ok: boolean; count: number; total: number }
 
-export function srsChecks(m: WorkspaceModel, agreed: boolean): SrsCheck[] {
+/** `pages` (1.116.4): the mock pages the document shows; with them, the screens that have one are counted. */
+export function srsChecks(m: WorkspaceModel, agreed: boolean, pages?: SrsScreenPage[]): SrsCheck[] {
+  const drawnScreens = m.screens.filter((s) => pages?.some((p) => p.key === s.id)).length
   const c = completeness(m)
   const get = (k: WsCompleteness[number]['key']) => c.find((x) => x.key === k)!
   const open = openQuestions(m).length
@@ -1527,6 +1616,7 @@ export function srsChecks(m: WorkspaceModel, agreed: boolean): SrsCheck[] {
     { key: 'agreed', ok: agreed, count: agreed ? 1 : 0, total: 1 },
     { key: 'criteria', ok: get('criteria').done === get('criteria').total, count: get('criteria').done, total: get('criteria').total },
     { key: 'drawn', ok: get('drawn').done === get('drawn').total, count: get('drawn').done, total: get('drawn').total },
+    ...(pages && m.screens.length ? [{ key: 'screens' as const, ok: drawnScreens === m.screens.length, count: drawnScreens, total: m.screens.length }] : []),
     { key: 'questions', ok: open === 0, count: open, total: m.questions.length },
   ]
 }
@@ -1684,8 +1774,14 @@ export const WorkspaceDocument = z.object({
   n: z.number().int(),
   /** The SRS as Markdown with its Mermaid fences (the download). */
   markdown: z.string(),
-  /** The same SRS cut at its diagrams (the preview draws only these, made by code from the model). */
-  parts: z.array(z.discriminatedUnion('kind', [z.object({ kind: z.literal('md'), text: z.string() }), z.object({ kind: z.literal('mermaid'), code: z.string() })])),
+  /** The same SRS cut at its diagrams and mock screens (the preview draws only these, named by core). */
+  parts: z.array(
+    z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('md'), text: z.string() }),
+      z.object({ kind: z.literal('mermaid'), code: z.string() }),
+      z.object({ kind: z.literal('screen'), key: z.string(), roundId: z.string().uuid(), alt: z.string() }),
+    ]),
+  ),
   checks: z.array(z.object({ key: z.string(), ok: z.boolean(), count: z.number().int(), total: z.number().int() })),
   /** The AI wrote the introduction (false: template only). */
   aiIntro: z.boolean(),
@@ -1693,5 +1789,10 @@ export const WorkspaceDocument = z.object({
 export type WorkspaceDocument = z.infer<typeof WorkspaceDocument>
 
 /** What the hand-off records on the task's result (`TaskResult.workspace`). */
-export const WorkspaceRef = z.object({ workspaceId: z.string().uuid(), versionN: z.number().int().min(1) })
+export const WorkspaceRef = z.object({
+  workspaceId: z.string().uuid(),
+  versionN: z.number().int().min(1),
+  /** 1.116.4: the mock page of each screen the document shows, fixed when it was handed in (those rounds are kept). */
+  screens: z.array(z.object({ key: z.string(), roundId: z.string().uuid() })).optional(),
+})
 export type WorkspaceRef = z.infer<typeof WorkspaceRef>
