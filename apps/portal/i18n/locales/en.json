@@ -1052,6 +1052,8 @@
       "coordinator_move": "The AI coordinator moved the work to another runner",
       "coordinator_take_over": "A person took the phase over from the AI",
       "ai_stopped": "someone stopped the AI draft",
+      "turn_running": "Another turn was running in the workspace",
+      "user_active": "Someone was already working in the workspace",
       "repo_untouched": "The AI changed nothing in a repository the work needs and gave no reason: a person decides to send it back to the AI or mark it as needing no change",
       "runner_upgrade_needed": "An older runner works only the first repository: upgrade the runner to 1.67.0 or later",
       "own_edits": "Agreed by the person who also made this version"
@@ -1291,8 +1293,8 @@
       "pin_resolved": "Design comment resolved",
       "sent_back": "Requirement sent back from the design",
       "rebased": "Design moved onto newer requirements",
-      "drafted": "Yoda's AI drafted the first version of the requirement",
-      "draft_started": "Yoda's AI started the first draft of the requirement",
+      "drafted": "Yoda's AI drafted the first version in a workspace",
+      "draft_started": "Yoda's AI started the first draft in a workspace",
       "asked": "The questions were sent to the requester",
       "ask_answered": "The requester answered the questions",
       "ask_closed": "The questions to the requester were closed",
@@ -12509,6 +12511,7 @@
       "pinFailed": "Your comment could not be sent. Try again."
     },
     "design": {
+      "drafting": "Yoda's AI is drafting the first version of the design from the agreed requirements and the exploration report. It shows here when it is ready; you can read along or start working on it.",
       "crumb": "System design",
       "title": "Design: {title}",
       "pane": "Design",

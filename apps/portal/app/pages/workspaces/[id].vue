@@ -543,7 +543,7 @@ function download(markdown: string) {
 
 <template>
   <div>
-    <v-alert v-if="view?.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline" data-testid="ws-drafting">{{ t('workspace.drafting') }}</v-alert>
+    <v-alert v-if="view?.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline" data-testid="ws-drafting">{{ t(view?.kind === 'design' ? 'workspace.design.drafting' : 'workspace.drafting') }}</v-alert>
     <ErrorState v-if="loadFailure && !view" :error="loadFailure" data-testid="load-error" @retry="load" />
     <template v-if="view && teamPart">
       <WorkspaceTeamBar

@@ -4,6 +4,32 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.8 — 2026-12-23
+
+**A design workspace drafts its first version automatically when it is first opened.** No migration.
+
+- **What changed.** Opening a design task that has a design workspace (including one on a custom workflow, an item
+  started before 1.92.0 with the design turned on, or a seeded workspace no one has drafted yet) seeds it as before and
+  starts one AI turn to fill the design: components, sequences, tables, APIs, decisions, risks and impacts, from the
+  agreed requirement and the exploration report (with the agreed mock screens where there are any). The SA no longer
+  has to type the first prompt or rely on a separate AI draft task. The workflow's `draft-design` AI task still works;
+  when both paths see the same workspace they make one draft, never two.
+- **Default and safe.** The workspace opens immediately with the seeded requirement visible and the drafting notice
+  (`workspace.design.drafting`) while the AI works; when it finishes, version 2 (`source: draft`, by the AI) shows the
+  full design model, the chat reply and the normal history. No draft is started for a no-AI project, a sensitive or
+  restricted item, an archived project, a finished or cancelled item, an unavailable model or over-budget AI (the chat
+  says why and the seed stays editable), or when the workspace already has a person's edit, chat message or a completed
+  draft. A second open, refresh, another viewer or a rerun of the job never starts a second draft; a workspace with only
+  the seed and a rebase still gets its first draft. Re-logged failures (including a turn already running) are recorded
+  as `workspace.drafted` with a null version and reason, and no second attempt is made on reopen.
+- **Limits and audit.** The automatic draft takes the workspace's one turn slot and is tracked as a system turn, so
+  **หยุด** stops it; it respects the project's AI budget and model availability through the gateway and is not counted
+  against anyone's daily turns. `workspace.draft_started` and `workspace.drafted` events record the run, the new
+  `design-draft` job is exclusive per workspace, and timeline labels now say "in a workspace" for both requirements and
+  design drafts. Portal adds the design drafting notice; core and portal tests cover first open, seeded, rebased,
+  already drafted/edited/chat, no-AI, archived, unavailable, over-budget, turn-busy, idempotency and the existing
+  `draft-design` task dedupe; docs updated.
+
 ## 1.117.7 — 2026-12-23
 
 **Stop and undo the latest AI prompt in the assistant chat and the workspace chat.** No migration.

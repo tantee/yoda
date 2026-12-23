@@ -116,10 +116,12 @@ flowchart LR
 ### 3.2 System designer (การออกแบบระบบ)
 
 1. `explore-existing` (runner) reports how the parts the stories touch work today, as now.
-2. `draft-design` seeds the **design workspace version 1** from the agreed requirement version and the report:
-   components, a sequence per main flow, the tables (changed columns marked against the existing schema the runner
-   found), the API, screens carried over from the BA workspace, decisions with the options not taken, risks and
-   impact.
+2. The **design workspace version 1** is seeded from the agreed requirement version and the report: the requirement's
+   stories, story map, flows and screens (read-only here) plus the impact list of the files the report names. The AI
+   then drafts the design in one automatic turn: components, a sequence per main flow, the tables (changed columns
+   marked against the existing schema the runner found), the API, decisions with the options not taken, risks and
+   impact, as version 2 (`source: draft`). The workflow's `draft-design` AI task does this too; the workspace's first
+   open does it by default when the step has no separate draft task (1.117.8, §13).
 3. The SA chats ("SMS ต้องผ่าน queue เดิมของ notification-service") and edits. The **traceability** card shows every
    story and whether an API, a table and a screen carry it; a story that nothing carries is flagged.
 4. A requirement gap is **sent back** from the chat ("ส่งกลับ BA: US-11") through the step's existing `sendBackTo`,
@@ -673,6 +675,33 @@ Each phase has its own PR with tests, and the mockup pages for its screens are d
 - *The requester's plain view* shows the newest agreed version (else the latest), only the plain lists (goals, actors,
   stories, activities, slices, flows, screens, out of scope), the open questions to the requester, and the screens.
   It is on a requester task of the step that has the workspace; pins and comments are taken while that task is open.
+
+### The design workspace's automatic first draft (1.117.8)
+
+The owner asked that design tasks with a workspace pre-generate the design data the AI would draft, since people almost
+always ask the AI for the first version and then edit it. As built:
+
+- *Trigger.* Opening a design task's workspace (`POST /tasks/:id/workspace`) or turning it on for an item started before
+  1.92.0 creates the seeded workspace as before, and when it is still only the seed (no design elements; a rebase-only
+  version counts as seed) and AI may work, queues one `design-draft` job (`workspace.draft_started`, exclusive per
+  workspace) and returns at once. The page opens with the seeded requirement and the design drafting notice.
+- *The draft.* One system turn on the workspace's turn slot with the same request as `draft-design` (`runDesignTurn`),
+  from the agreed requirement, the exploration report and the agreed mock screens. Its version has source `draft`
+  (authorKind `ai`, no person), and its reply is in the chat; a full run is not counted against anyone's daily turns.
+  The job is tracked as a system turn, so stop aborts it and its slot is released by the same path.
+- *Guards and idempotency.* No draft when a no-AI project, sensitive or restricted item, archived project, finished or
+  cancelled item, unavailable model or over-budget AI (the chat says why and the seed stays editable), or when the
+  workspace already has a person's edit, chat message or a completed pre-generation. Once `workspace.draft_started`
+  exists for a workspace (or a version that is not seed/rebase), reopening, refreshing, another viewer or another open
+  queues nothing. `runDesignDraft` (the workflow's `draft-design` task) records the same events and takes the same turn
+  slot; whichever runs first makes the one draft, and the other then finds the draft already there (or the task result
+  points at it). A failed or busy run records `workspace.drafted` with `n: null` and its reason, so it is not retried
+  on reopen; a busy turn is retried by the queue until the final attempt. `workspace.draft_started` / `workspace.drafted`
+  audit both paths; requirements and design drafts share the event labels (generic "in a workspace").
+- *Docs and tests.* `docs/guides/staff.md` design workspace section; core `design-auto-draft.test.ts` covers first open
+  with a drafting gate, editable workspace, seeded, rebased-only, user edit/chat, no-AI, unavailable, archived,
+  over-budget, turn-busy, idempotent reopen/other viewer and one draft when the AI draft task also runs; portal covers
+  the design drafting notice and editable seed screen.
 
 ### The BA step as one workspace (1.94.0)
 

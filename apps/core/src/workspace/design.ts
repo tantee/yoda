@@ -22,11 +22,11 @@ import {
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { people, tasks, workItems, workspacePins, workspaces, workspaceVersions } from '../db/schema.js'
+import { events, people, tasks, workItems, workspaceMessages, workspacePins, workspaces, workspaceVersions } from '../db/schema.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { definitionOf, isPmOrLead, lockItem, sendBackWorkItem, taskDefinition } from '../work/engine.js'
 import { projectLanguages } from '../ai/language.js'
-import { canAgreeWorkspace, canEditWorkspace, lockWorkspace, putVersion, requireOpenWorkspace, versionOf, visibleWorkspace, workspaceClosed, type WorkspaceRow } from './service.js'
+import { aiBlocked, canAgreeWorkspace, canEditWorkspace, lockWorkspace, putVersion, requireOpenWorkspace, TURN_STALE_MS, turnBusy, versionOf, visibleWorkspace, workspaceClosed, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 import { boundWorkspaces, workspaceKindOf } from './enabled.js'
 
 /**
@@ -147,6 +147,73 @@ export async function rebaseWorkspace(deps: WorkDeps, me: Me, id: string): Promi
     if (n === null) throw invalidState('nothing_newer')
     return { n }
   })
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The automatic first AI draft (1.117.8)
+
+/** Has anyone designed in this model? The impact list the exploration report seeds (version 1) does not count. */
+export function hasDesignElements(m: WorkspaceModel): boolean {
+  return m.components.length + m.sequences.length + m.tables.length + m.apis.length + m.decisions.length + m.risks.length > 0
+}
+
+/** A design's versions that are only the seed (or its rebase onto a newer agreed requirement): no one has designed yet. */
+const seedLikeDesignVersions = (versions: readonly { source: string }[]): boolean =>
+  versions.length > 0 && versions.every((v) => v.source === 'seed' || v.source === 'rebase')
+
+const draftEventFor = (tx: Conn, workspaceId: string) =>
+  tx
+    .select({ id: events.id, type: events.type, createdAt: events.createdAt })
+    .from(events)
+    .where(and(inArray(events.type, ['workspace.draft_started', 'workspace.drafted']), sql`${events.payload}->>'workspaceId' = ${workspaceId}`))
+
+/**
+ * Queues the first AI draft of a newly opened design workspace when the workspace is still only its seed and no one has
+ * worked it yet (1.117.8, docs/design/requirements-workspace.md §3.2): one per workspace, whether it was just created
+ * or seeded earlier, with the AI allowed on the project and item (a no-AI, restricted or archived item or one without
+ * an AI model queues nothing). Records `workspace.draft_started` so the page shows drafting at once; the job
+ * (`design-draft`) does the same checks under the workspace's turn slot. Returns whether it queued the job.
+ */
+export async function queueDesignDraft(ctx: WorkCtx, deps: Pick<WorkspaceDeps, 'ai'>, ws: WorkspaceRow, taskId: string | null): Promise<boolean> {
+  if (ws.kind !== 'design' || turnBusy(ws)) return false
+  const { tx } = ctx
+  if (await workspaceClosed(tx, ws)) return false
+  if (await aiBlocked(tx, ws, deps.ai)) return false
+  const versions = await tx.select({ n: workspaceVersions.n, source: workspaceVersions.source, model: workspaceVersions.model }).from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))
+  if (!seedLikeDesignVersions(versions)) return false
+  const head = versions.find((v) => v.n === ws.headN)
+  if (!head || hasDesignElements(WorkspaceModel.parse(head.model))) return false
+  // A person already talking in the workspace is working it: the automatic draft does not step in.
+  const [talked] = await tx
+    .select({ id: workspaceMessages.id })
+    .from(workspaceMessages)
+    .where(and(eq(workspaceMessages.workspaceId, ws.id), eq(workspaceMessages.authorKind, 'person'), eq(workspaceMessages.purpose, 'chat')))
+    .limit(1)
+  if (talked) return false
+  // Once scheduled (or drafted), opening it again never starts another.
+  const [already] = await draftEventFor(tx, ws.id).limit(1)
+  if (already) return false
+  await recordEvent(ctx, { type: 'workspace.draft_started', projectId: ws.projectId, workItemId: ws.workItemId, taskId: taskId ?? ws.taskId, payload: { workspaceId: ws.id, kind: 'design' } })
+  ctx.jobs.push({ name: 'design-draft', id: ws.id })
+  return true
+}
+
+/**
+ * Is the design's automatic first draft queued or running (the page shows it drafting, and a seeded or rebased-only
+ * workspace with AI allowed is what it drafts)? A marker left by a job that never ran does not keep saying drafting.
+ */
+export async function designDrafting(db: Conn, ws: WorkspaceRow, head: WorkspaceModel, versions: readonly { source: string }[], busy: boolean): Promise<boolean> {
+  if (hasDesignElements(head) || !seedLikeDesignVersions(versions)) return false
+  if (await workspaceClosed(db, ws)) return false
+  if (busy) return true
+  const [last] = await draftEventFor(db, ws.id).orderBy(desc(events.seq)).limit(1)
+  if (last?.type !== 'workspace.draft_started' || Date.now() - last.createdAt.getTime() >= TURN_STALE_MS) return false
+  const [talked] = await db
+    .select({ id: workspaceMessages.id })
+    .from(workspaceMessages)
+    .where(and(eq(workspaceMessages.workspaceId, ws.id), eq(workspaceMessages.authorKind, 'person'), eq(workspaceMessages.purpose, 'chat')))
+    .limit(1)
+  return !talked
 }
 
 // ---------------------------------------------------------------------------------------------------------------

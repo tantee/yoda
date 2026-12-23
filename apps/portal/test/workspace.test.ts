@@ -14,7 +14,7 @@ import DesignScreen from '../app/components/workspace/design/Screen.vue'
 import History from '../app/components/workspace/History.vue'
 import Questions from '../app/components/workspace/Questions.vue'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
-import { d3, designView, dGraphql, diffD3, diffGraphql, longChatMessages, longWorking } from '../app/mockups/workspace/design-sample'
+import { d1, d3, designView, dGraphql, diffD3, diffGraphql, longChatMessages, longWorking } from '../app/mockups/workspace/design-sample'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
 import { renderMarkdown } from '../app/utils/markdown'
 import { frameLoadGuard, MOCK_FRAME_SANDBOX } from '../app/utils/mockFrame'
@@ -272,6 +272,24 @@ describe('the design workspace (1.92.0)', () => {
     expect(html).not.toContain('wd-add-component')
     expect(html).not.toContain('data-testid="ws-agree"')
     expect(await render(DesignScreen, props(designView({ newer: true })))).toContain('data-testid="wd-rebase"')
+  })
+
+  it('1.117.8: a design workspace opened while the AI drafts its seed is still an editable workspace', async () => {
+    const v = designView()
+    v.headN = 1
+    v.model = d1
+    v.versions = [v.versions[0]!]
+    v.canEdit = true
+    v.canAgree = true
+    v.drafting = true
+    const html = await render(DesignScreen, props(v))
+    expect(html).toContain('workspace.design.empty.components')
+    expect(html).toContain('data-testid="wd-add-component"')
+    // The seeded requirement is there to read; the design is empty and editable.
+    expect(html).toContain('US-1')
+    const api = await render(DesignScreen, props(v, 'api'))
+    expect(api).toContain('data-testid="wd-add-api"')
+    expect(api).toContain('workspace.design.empty.apis')
   })
 
   it('the requirement is read-only and offers the send-back only when the step may send back', async () => {
