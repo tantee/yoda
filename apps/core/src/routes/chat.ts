@@ -1,5 +1,5 @@
 import { activeBot } from '../project-bots/service.js'
-import { ChatAttachmentPatch, ComposerInfo, ConversationCreate, ConversationPatch, ConversationQuery, ConversationSummary, INTAKE_EDIT, IntakeDecide, MessageCreate, OwnConversationCreate } from '@yoda/shared'
+import { ChatAttachmentPatch, ChatUndoInput, ComposerInfo, ConversationCreate, ConversationPatch, ConversationQuery, ConversationSummary, INTAKE_EDIT, IntakeDecide, MessageCreate, OwnConversationCreate } from '@yoda/shared'
 import type { Me } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -24,6 +24,7 @@ import { getAttachment } from '../attachments/service.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { attachments, messages, projects } from '../db/schema.js'
 import { stopTurn } from '../secretary/chat.js'
+import { undoExchange } from '../secretary/undo.js'
 import { canSeeProject } from '../work/queries.js'
 import { confirmIntake, editIntake, intakeViews } from '../secretary/intake.js'
 import { runWork } from '../work/context.js'
@@ -175,6 +176,15 @@ export function chatRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await requireConversation(db(), request.me, id)
     return { stopped: await stopTurn(app.deps, request.me, id) }
+  })
+
+  // 1.117.7: take back the caller's latest prompt (stop it if running) and return its text/files for the composer.
+  app.post('/conversations/:id/undo', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    const body = ChatUndoInput.parse(request.body ?? {})
+    await requireConversation(db(), request.me, id)
+    return undoExchange(app.deps, request.me, id, body)
   })
 
   // A chat file the caller uploaded and has not sent yet: "do not send to AI" on or off.

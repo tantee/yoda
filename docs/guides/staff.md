@@ -1053,7 +1053,13 @@ A requirements or design workspace can have co-editors besides its owner (the pe
   live connection drops, the page says it is offline and looks again every 20 seconds.
 - **One chat.** Everyone shares the AI chat; each message shows who wrote it. The AI takes one turn at a time: while
   it works for someone, everyone sees whose turn it is and waits. The person who asked, the owner or a PM can stop it.
-  Type **@** to mention someone on the team; they get a notification.
+  Type **@** to mention someone on the team; they get a notification. While the AI works, the composer has a **stop**
+  button even when you are typing a queued prompt; when it is idle and your newest prompt is the last message, it
+  offers **undo** (arrow back): that stops your running turn if needed, removes your prompt and the AI's reply, rolls
+  back a version only that turn made as a new restore version (history kept), and puts the prompt back in the box to
+  edit and resend. It is refused if the version was agreed, the head moved since, another person's message followed,
+  or the turn sketched a screen or touched other state. Stop and undo hold your queued prompts until you press **Send
+  the queue** or send something else. Undo waits while the box holds unsent text, and the turn still counts for the day.
 - **History by person.** History shows each version's author and filters by person; beside **ยืนยันฉบับนี้** the
   workspace says who edited since the last agreed version.
 - **Mock screens one at a time.** Opening the hand editor holds that screen for you; others see a lock and wait. The
@@ -1757,6 +1763,16 @@ answer, without a plan.
   repository, running code or tests, building a document), it offers a runner task instead of spending its steps.
 - **Stop** still stops it at any point. Moving to another conversation or leaving the chat page while it works stops
   it too, and so does closing the portal for a minute: nobody would see the answer, and the work costs AI budget.
+- **Undo and edit the last prompt** (since 1.117.7). When your newest prompt is the last message in the thread, the
+  composer offers an undo button (an arrow going back, next to send). It stops the answer if it is still running,
+  removes your prompt and the assistant's reply (or its failure / stopped line) and puts the exact prompt back in the
+  box, with its file chips, focused, to change and send again. Only your own newest prompt in that chat can be taken
+  back, and the server refuses safely when someone else's message came after it, another person's turn is running, or
+  the completed exchange changed something outside the chat (a card, request, task, note, timesheet or calendar
+  entry, intake draft, or the chat's focus project). A failed answer or a stopped one can be undone. The same button
+  is in the workspace chat: an undone AI turn's own version is rolled back as a new restore version, the version
+  history stays, and it is refused if the version was agreed, someone changed the head after it, or the turn
+  sketched a screen or marked pins that are kept.
 
 ![The thinking panel with the plan and the steps while the secretary works](../images/chat-thinking.webp)
 

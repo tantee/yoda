@@ -206,6 +206,17 @@ export const CardAnswer = z.object({
 })
 export type CardAnswer = z.infer<typeof CardAnswer>
 
+export const ChatUndoInput = z.object({ messageId: uuid.optional() })
+export type ChatUndoInput = z.infer<typeof ChatUndoInput>
+
+/** `POST /conversations/:id/undo`: the removed prompt (with its files, for the composer's chips) to edit again. */
+export const ChatUndoResult = z.object({
+  messageId: uuid,
+  text: z.string(),
+  attachments: z.array(Attachment),
+})
+export type ChatUndoResult = z.infer<typeof ChatUndoResult>
+
 export const MessageCreate = z.object({
   text: z.string().trim().min(1).max(20000),
   attachmentIds: z.array(uuid).max(10).default([]),

@@ -326,7 +326,8 @@ export async function pruneScreenLocks(db: Db): Promise<number> {
 /** A slot younger than this with no turn here is a turn about to register, not a lost one (re-review N4). */
 export const TURN_STARTING_MS = 10_000
 
-const turns = new Map<string, Set<{ personId: string | null; ctl: AbortController }>>()
+type TrackedTurn = { personId: string | null; ctl: AbortController; settled: Promise<void>; finish: () => void }
+const turns = new Map<string, Set<TrackedTurn>>()
 
 /**
  * A turn about to run (registered before it starts; the workspace's turn slot still decides whether it may). The signal
@@ -335,7 +336,9 @@ const turns = new Map<string, Set<{ personId: string | null; ctl: AbortControlle
  */
 export function trackTurn(workspaceId: string, personId: string | null, outer?: AbortSignal): { signal: AbortSignal; done: () => void } {
   const ctl = new AbortController()
-  const entry = { personId, ctl }
+  let settled!: () => void
+  const donePromise = new Promise<void>((r) => (settled = r))
+  const entry: TrackedTurn = { personId, ctl, settled: donePromise, finish: settled }
   let set = turns.get(workspaceId)
   if (!set) turns.set(workspaceId, (set = new Set()))
   set.add(entry)
@@ -346,8 +349,8 @@ export function trackTurn(workspaceId: string, personId: string | null, outer?: 
     done: () => {
       outer?.removeEventListener('abort', onOuter)
       const s = turns.get(workspaceId)
-      s?.delete(entry)
-      if (s && !s.size) turns.delete(workspaceId)
+      if (s?.delete(entry) && !s.size) turns.delete(workspaceId)
+      entry.finish()
     },
   }
 }
@@ -361,6 +364,17 @@ export function stopTurns(workspaceId: string, personId?: string): number {
     n++
   }
   return n
+}
+
+/**
+ * Aborts the matching running turns and waits until their routes have ended their turn (the slot freed, no reply or
+ * version kept). Undo uses it before removing the prompt: after this no commit of the stopped turn can land on top.
+ */
+export async function stopTurnsAndWait(workspaceId: string, personId?: string): Promise<number> {
+  const entries = [...(turns.get(workspaceId) ?? [])].filter((e) => !personId || e.personId === personId)
+  for (const e of entries) e.ctl.abort()
+  await Promise.all(entries.map((e) => e.settled))
+  return entries.length
 }
 
 /** Live-only: a turn started or ended, and who asked (the pages show "the AI is working on X's request"). */

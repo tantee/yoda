@@ -789,7 +789,7 @@ export async function refoldedSince(db: Conn, workspaceId: string, baseV: Versio
   return diffModels(before ? WorkspaceModel.parse(before.model) : emptyModel(), baseModel)
 }
 
-async function lineVersionBefore(db: Conn, workspaceId: string, n: number, line: AlternativeRow | null): Promise<VersionRow> {
+export async function lineVersionBefore(db: Conn, workspaceId: string, n: number, line: AlternativeRow | null): Promise<VersionRow> {
   const [v] = await db
     .select()
     .from(workspaceVersions)

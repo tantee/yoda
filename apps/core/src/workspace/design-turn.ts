@@ -30,7 +30,7 @@ import { createDesignWorkspace, explorationReport, openPins, rebaseLocked } from
 import { designScreensBrief } from './screens.js'
 import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, canEditWorkspace, rebaseTurn, endTurn, lockWorkspace, projectArchived, putVersion, recentChat, requireEdit, startTurn, TURN_STALE_MS, versionOf, visibleWorkspace, workspaceClosed, workspaceView, type WorkspaceRow } from './service.js'
-import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, replyLanguageRule, translateTexts, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
+import { MODEL_PROMPT_CHARS, modelForAi, modelForPrompt, replyLanguageRule, translateTexts, turnAborted, TURN_MAX_OUTPUT_TOKENS, TURN_SECONDS_MAX, type TurnDeps } from './turn.js'
 
 /**
  * A chat turn in the design workspace (1.92.0, §3.2, §6.2): the same agentic step as the requirements chat (kind
@@ -146,10 +146,13 @@ export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text
   publishTurn(deps, ws, 'started', me.id)
   await mentioned(deps, me, ws, messageId, opts.mentions)
   try {
-    await runDesignTurn(deps, ws, { personId: me.id, me, message: clean, signal: opts.signal, author: "The SA's message" })
+    await runDesignTurn(deps, ws, { personId: me.id, me, message: clean, signal: opts.signal, author: "The SA's message", messageId })
   } catch (err) {
-    await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me.id, text: failText(reasonOf(err)) })
-    throw turnError(reasonOf(err))
+    // Stopped by the SA (or their page closed): no failure line, no version; the page just sees the turn end.
+    if (!turnAborted(err, opts.signal)) {
+      await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me.id, text: failText(reasonOf(err)) })
+      throw turnError(reasonOf(err))
+    }
   } finally {
     await endTurn(db, ws.id)
     publishTurn(deps, ws, 'ended', me.id)
@@ -157,11 +160,12 @@ export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text
   return workspaceView(deps, me, id)
 }
 
-type TurnInput = { personId: string | null; me?: Me; message: string; signal?: AbortSignal; author: string }
+type TurnInput = { personId: string | null; me?: Me; message: string; signal?: AbortSignal; author: string; messageId?: string | null }
 
 /** One design turn on the head version; what it changed becomes one version (source `chat`, by the AI). */
 async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput): Promise<number | null> {
   const { db } = deps
+  if (input.signal?.aborted) throw new AiFailed('aborted', 'the turn was stopped')
   const head = await versionOf(db, ws.id, ws.headN)
   const start = WorkspaceModel.parse(head.model)
   const before = new Set(checkDesign(start))
@@ -282,14 +286,22 @@ async function runDesignTurn(deps: TurnDeps, ws: WorkspaceRow, input: TurnInput)
     out = { reply: object.reply, summary: object.summary }
   }
 
+  if (input.signal?.aborted) throw new AiFailed('aborted', 'the turn was stopped')
   const changed = diffModels(start, working).length > 0
   const actor = input.personId ? `person:${input.personId}` : null
   await translateTexts(deps, ws.projectId, texts, actor, runId)
+  if (input.signal?.aborted) throw new AiFailed('aborted', 'the turn was stopped')
   const team = async (s: string, max: number) => (s.trim() ? (await toTeamLanguage(deps, { projectId: ws.projectId, feature: 'workspace', keepOriginal: false, actor, runId, languages: langs, text: s, max })).slice(0, max) : s)
   const reply = redactSecretsInProse(await team(out.reply, 4000))
   const summary = changed ? await team(out.summary, 300) : ''
   return runWork(deps, { id: input.personId, kind: 'ai' }, async (ctx) => {
     const locked = await lockWorkspace(ctx.tx, ws.id)
+    // Stopped or undone while the model worked: keep neither version nor reply.
+    if (input.signal?.aborted) return null
+    if (input.messageId) {
+      const [mine] = await ctx.tx.select({ id: workspaceMessages.id }).from(workspaceMessages).where(eq(workspaceMessages.id, input.messageId))
+      if (!mine) return null
+    }
     let n: number | null = null
     // As in the requirements chat (1.90.3, re-review N3): the project archived, or the person's edit right gone, while
     // the AI worked: no version lands. The draft (no person) checks the project only.

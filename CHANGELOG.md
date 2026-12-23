@@ -4,6 +4,42 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.7 — 2026-12-23
+
+**Stop and undo the latest AI prompt in the assistant chat and the workspace chat.** No migration.
+
+- **Stop while it answers.** The assistant chat keeps its stop button in the composer. The requirements and design
+  workspace chat now has its own stop button in the composer too (next to send, while the AI works), even when the
+  input already holds a queued prompt: pressing send still queues, and stop cancels the running turn and holds the
+  queue until the person sends it or sends something else. `POST /workspaces/:id/turn/stop` already guarded the asker, owner, PM or admin; the composer uses
+  it, and the turn aborts cleanly with no reply, version or failure line, clears the turn slot and ends the busy
+  state. `POST /conversations/:id/stop` keeps its own-turn rule.
+- **Undo and edit the last prompt.** When the caller's own prompt is the latest message in the chat, the composer
+  offers an undo button (arrow back) that stops a running turn if needed, removes the prompt and the AI's reply (or
+  failure/stopped line) and puts the exact prompt back in the box, focused, with its file chips in the assistant chat
+  and its `@mentions` in the workspace chat. New routes: `POST /conversations/:id/undo` (`{ messageId? }`) and
+  `POST /workspaces/:id/turn/undo` (`{ messageId? }`), returning the prompt plus, for the workspace, the full view.
+  A repeated or concurrent double click with the same message id removes the exchange once (it never borrows the
+  earlier exchange); an in-flight undo for the same person and chat returns the same result.
+- **Nothing typed is lost, no turn is refunded.** Undo waits while the box holds unsent text or files. An undone
+  workspace turn still counts against the day's AI turns. Other open pages of the thread drop the exchange too.
+- **Workspace rollback keeps history.** An undone workspace turn is stopped and awaited first (so it cannot commit
+  later); the prompt and its AI reply/failure lines are deleted, pins the turn marked sent return to open, and a
+  version only that turn made is rolled back as a new restore version equal to the previous version on its line. The
+  AI version stays in the history; `workspace.turn_undone` (and `workspace.turn_stopped` when a turn was stopped) is
+  recorded.
+- **Conservative refusals.** Undo refuses with a clear reason instead of losing work: someone else's message came
+  after the caller's, the latest prompt belongs to someone else, another person's turn is running, the workspace head
+  moved, the version was agreed, the project is archived, or the completed exchange left irreversible side effects.
+  In the assistant chat side effects are cards/actions, intake tool steps, intake rows changed by the turn, card
+  answers or a changed focus project; in the workspace they are sketched screens/rounds (the turn's partial sketches
+  are dropped when it is stopped). Refusals are 409/422 with reasons; auth and project scoping stay as before (staff
+  who see the workspace, requesters refused).
+- **Changelog and docs.** Staff guides (Thai and English) explain the buttons and the refusal rules; the core tests
+  cover stop, undo while running and after completion, workspace head rollback, refusal cases, auth/cross-project and
+  double clicks, and the portal tests cover the composer stop/undo buttons and restored text, mentions and chips.
+  Version references and the README badge are 1.117.7.
+
 ## 1.117.6 — 2026-12-23
 
 **Archiving and restoring projects.** A project's PM or an admin can archive it and restore it later.

@@ -340,6 +340,11 @@ export function handErrorKey(reason: string | undefined, status?: number): strin
 }
 
 export function workspaceErrorKey(reason: string | undefined, status?: number): string {
+  if (reason === 'nothing_to_undo') return 'workspace.error.nothingToUndo'
+  if (reason === 'not_latest') return 'workspace.error.notLatest'
+  if (reason === 'not_your_turn') return 'workspace.error.notYourTurn'
+  if (reason === 'has_side_effects') return 'workspace.error.hasSideEffects'
+  if (reason === 'version_agreed') return 'workspace.error.versionAgreed'
   if (reason === 'turn_running') return 'workspace.error.turnRunning'
   // 1.116.2: a finished or cancelled item's workspace, or an archived project's, is read only (core refuses changes).
   if (reason === 'item_done' || reason === 'item_cancelled' || reason === 'project_archived') return `workspace.readOnly.${reason}`

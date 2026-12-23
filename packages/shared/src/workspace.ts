@@ -1764,6 +1764,9 @@ export const WorkspaceOpsInput = z.object({
 })
 export type WorkspaceOpsInput = z.infer<typeof WorkspaceOpsInput>
 export const WorkspaceVersionInput = z.object({ n: z.number().int().min(1), alternativeId: z.string().uuid().nullable().optional() })
+/** `POST /workspaces/:id/turn/undo`: the latest prompt of the caller (optional id, so a double click removes it once). */
+export const WorkspaceUndoInput = z.object({ messageId: z.string().uuid().optional() })
+export type WorkspaceUndoInput = z.infer<typeof WorkspaceUndoInput>
 /** 1.98.0: `mentions`, the people the message mentions with @ (the owner or a teammate): each is notified (D11). */
 export const WorkspaceMessageInput = z.object({ text: z.string().trim().min(1).max(4000), alternativeId: z.string().uuid().nullable().optional(), mentions: z.array(z.string().uuid()).max(8).default([]) })
 export type WorkspaceMessageInput = z.infer<typeof WorkspaceMessageInput>

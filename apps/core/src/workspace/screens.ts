@@ -673,13 +673,14 @@ export async function sketchScreen(
   deps: ScreensDeps,
   me: Me,
   ws: WorkspaceRow,
-  input: { model: WorkspaceModel; screenKey: string; request: string; versionN: number | null; lineId: string | null; signal?: AbortSignal },
+  input: { model: WorkspaceModel; screenKey: string; request: string; versionN: number | null; lineId: string | null; signal?: AbortSignal; onRound?: (roundId: string) => void },
 ): Promise<SketchResult> {
   const { db } = deps
   const screen = input.model.screens.find((s) => s.id === input.screenKey)
   if (!screen) throw unprocessable('unknown_screen')
   if (!deps.ai.generateObject) throw new HttpError(409, { error: 'invalid_state', reason: 'ai_unavailable' })
   const roundId = await takeSketch(db, me, ws, screen.id, input.lineId)
+  input.onRound?.(roundId)
   try {
     const langs = await projectLanguages(db, deps.config, ws.projectId)
     const pins = await db

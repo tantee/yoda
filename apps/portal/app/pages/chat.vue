@@ -49,6 +49,19 @@ watch(selectedId, (_, old) => {
 })
 const typing = computed(() => !!progress.value || (selected.value ? isSecretaryTyping(selected.value.kind, messages.value, now.value) : false))
 const own = computed(() => !!selected.value && isOwnKind(selected.value.kind))
+/** 1.117.7: the caller's newest prompt, when taking it back is offered in the composer. */
+const undoMessageId = computed(() => {
+  const meId = me.value?.id
+  if (!meId) return null
+  const last = [...messages.value].reverse().find((m) => m.authorKind === 'person')
+  return last?.authorId === meId ? last.id : null
+})
+function afterUndo() {
+  void loadLatest()
+  void loadConversations()
+  intakeSoon()
+  summarySoon()
+}
 
 // The secretary's intake in the person's own conversation: answer buttons, confirm and edit of the summary.
 const intakes = ref<IntakeView[]>([])
@@ -257,10 +270,11 @@ async function loadLatest() {
   const id = selectedId.value
   if (!id) return
   const mine = ++latestSeq
+  const known = new Set(messages.value.map(m => m.id))
   try {
     const page = await api<Message[]>(`/conversations/${id}/messages`, { query: { limit: PAGE } })
     if (mine !== latestSeq || id !== selectedId.value) return
-    const merged = mergeLatest(messages.value, hasMore.value, page, PAGE)
+    const merged = mergeLatest(messages.value, hasMore.value, page, PAGE, known)
     messages.value = merged.messages
     hasMore.value = merged.hasMore
     void markRead()
@@ -329,7 +343,7 @@ useLiveEvents((e) => {
     if (p.phase === 'done') latestSoon()
     return
   }
-  if (e.type === 'message.created') {
+  if (e.type === 'message.created' || (e.type === 'chat.exchange_undone' && e.conversationId)) {
     if (e.conversationId && e.conversationId === selectedId.value) {
       latestSoon()
       intakeSoon()
@@ -538,10 +552,12 @@ onBeforeUnmount(() => {
             :key="selected.id"
             :conversation-id="selected.id"
             :answering="typing"
+            :undo-message-id="undoMessageId"
             :info="composerInfo"
             :context-label="selected.title"
             @sent="onSent"
             @stop="loadLatest"
+            @undone="afterUndo"
           />
         </template>
         <div v-else-if="loading" class="pa-4" data-testid="chat-loading"><SkeletonList :rows="4" /></div>

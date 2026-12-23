@@ -120,6 +120,9 @@ async function answered(conn: Db | Tx, t: Trigger): Promise<boolean> {
  */
 async function lockAndCheck(tx: Tx, t: Trigger): Promise<boolean> {
   await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, t.conversationId)).for('update')
+  // The prompt was taken back (undo) while its turn waited or ran: nothing is applied or posted for it.
+  const [trigger] = await tx.select({ id: messages.id }).from(messages).where(eq(messages.id, t.id))
+  if (!trigger) return true
   return answered(tx, t)
 }
 
@@ -445,6 +448,12 @@ export function stopRunning(conversationId: string, personId: string): number {
     }
   }
   return n
+}
+
+/** Is someone else's secretary turn running in the conversation right now? (Undo refuses while it is.) */
+export function otherRunning(conversationId: string, personId: string): boolean {
+  for (const r of running.values()) if (r.conversationId === conversationId && r.personId !== personId) return true
+  return false
 }
 
 /**

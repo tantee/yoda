@@ -16,10 +16,11 @@ import {
   type LanguageSettings,
 } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError } from '../auth/plugin.js'
-import { events, tasks, workItems, workspaceMessages, workspaces, workspaceVersions } from '../db/schema.js'
+import type { Db, Tx } from '../db/client.js'
+import { events, tasks, workItems, workspaceMessages, workspaceScreens, workspaces, workspaceVersions } from '../db/schema.js'
 import { buildContextPack, renderContextPack, SYSTEM_ME } from '../knowledge/context-pack.js'
 import { projectOk } from '../ai/step-tools.js'
 import { searchKnowledge } from '../knowledge/search.js'
@@ -175,6 +176,11 @@ export async function translateTexts(deps: TurnDeps, projectId: string, texts: W
 // ---------------------------------------------------------------------------------------------------------------
 // The turn
 
+/** A turn stopped by a person (or its request gone): nothing is kept and no failure message is added. */
+export function turnAborted(err: unknown, signal?: AbortSignal): boolean {
+  return !!signal?.aborted || (err instanceof AiFailed && err.reason === 'aborted')
+}
+
 const turnError = (reason: string) => new HttpError(409, { error: 'invalid_state', reason })
 
 function reasonOf(err: unknown): string {
@@ -204,6 +210,9 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
   await mentioned(deps, me, ws, messageId, opts.mentions)
   try {
     await runTurn(deps, me, ws, clean, { signal: opts.signal, line, messageId })
+  } catch (err) {
+    // Stopped by the person (or their page closed): the turn keeps nothing and is not an error.
+    if (!turnAborted(err, opts.signal)) throw err
   } finally {
     await endTurn(db, ws.id)
     publishTurn(deps, ws, 'ended', me.id)
@@ -219,6 +228,7 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
 async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message: string, opts: { signal?: AbortSignal; line: AlternativeRow | null; messageId: string | null }): Promise<void> {
   const { db } = deps
   const line = opts.line
+  if (opts.signal?.aborted) throw new AiFailed('aborted', 'the turn was stopped')
   const head = await versionOf(db, ws.id, headOf(ws, line))
   const start = WorkspaceModel.parse(head.model)
   const before = new Set(checkModel(start))
@@ -238,6 +248,12 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
   /** Rounds sketched in this turn (tied to its version when it is kept) and the screens already sketched. */
   const sketched: string[] = []
   const sketchedKeys = new Set<string>()
+  /** Every round row this turn started (a partial/failed sketch included) for dropping when it stops. */
+  const turnRounds = new Set<string>()
+  /** Stopped before its version was kept: the rounds it sketched go too (no version references them). */
+  const dropSketched = async (conn: Db | Tx) => {
+    if (turnRounds.size) await conn.delete(workspaceScreens).where(and(eq(workspaceScreens.workspaceId, ws.id), inArray(workspaceScreens.id, [...turnRounds, ...sketched])))
+  }
   const tools: ToolSet = {
     read_model: tool({
       description: 'Read the requirement as it is now, after the changes you made in this turn: the elements with these ids, or without ids all of it (its index of ids and titles when it is large).',
@@ -300,7 +316,7 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
         if (!working.screens.some((s) => s.id === screen)) return { sketched: false, note: `${screen} is not a screen of the requirement: add it with apply_ops first.` }
         sketchedKeys.add(screen)
         try {
-          const r = await sketchScreen(deps, me, ws, { model: working, screenKey: screen, request, versionN: null, lineId: line?.id ?? null, signal: opts.signal })
+          const r = await sketchScreen(deps, me, ws, { model: working, screenKey: screen, request, versionN: null, lineId: line?.id ?? null, signal: opts.signal, onRound: (id) => turnRounds.add(id) })
           sketched.push(r.round.id)
           return { sketched: true, round: r.round.round, states: r.round.states.map((x) => x.id), note: r.note, removed: r.removed, maskedValues: r.masked }
         } catch (err) {
@@ -379,19 +395,45 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
       out = { reply: object.reply, summary: object.summary }
     }
   } catch (err) {
+    // Stopped: no failure line either (the person chose to stop, or undo removed the prompt). Rounds sketched in this
+    // stopped turn are dropped too (no version references them; the audit event of the sketch stays).
+    if (turnAborted(err, opts.signal)) {
+      await dropSketched(db)
+      throw err instanceof AiFailed ? err : new AiFailed('aborted', 'the turn was stopped')
+    }
     console.warn(`workspace ${ws.id}: the turn failed: ${errorSummary(err)}`)
     await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me?.id ?? null, text: me ? failText(reasonOf(err)) : draftFailText(reasonOf(err)), aiRunId: runId, alternativeId: line?.id ?? null })
     throw turnError(reasonOf(err))
   }
 
+  if (opts.signal?.aborted) {
+    await dropSketched(db)
+    throw new AiFailed('aborted', 'the turn was stopped')
+  }
   const changed = diffModels(start, working).length > 0
   const actor = me ? `person:${me.id}` : 'system'
   await translateTexts(deps, ws.projectId, texts, actor, runId)
+  if (opts.signal?.aborted) {
+    await dropSketched(db)
+    throw new AiFailed('aborted', 'the turn was stopped')
+  }
   const team = async (s: string, max: number) => (s.trim() ? (await toTeamLanguage(deps, { projectId: ws.projectId, feature: 'workspace', keepOriginal: false, actor, runId, languages: langs, text: s, max })).slice(0, max) : s)
   const reply = redactSecretsInProse(await team(out.reply, 4000))
   const summary = changed ? await team(out.summary, 300) : ''
   await runWork(deps, { id: me?.id ?? null, kind: 'ai' }, async (ctx) => {
     const locked = await lockWorkspace(ctx.tx, ws.id)
+    // Stopped or the prompt was taken back while the model worked: keep neither version nor reply.
+    if (opts.signal?.aborted) {
+      await dropSketched(ctx.tx)
+      return
+    }
+    if (opts.messageId) {
+      const [mine] = await ctx.tx.select({ id: workspaceMessages.id }).from(workspaceMessages).where(eq(workspaceMessages.id, opts.messageId))
+      if (!mine) {
+        await dropSketched(ctx.tx)
+        return
+      }
+    }
     // The alternative may have been parked or adopted meanwhile: then the turn's change is not kept (its rounds stay).
     const lockedLine = line ? await lockAlternative(ctx.tx, locked, line.id).catch(() => null) : null
     let n: number | null = null

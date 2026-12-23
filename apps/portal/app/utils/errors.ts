@@ -175,6 +175,11 @@ const REASONS: Record<string, string> = {
   // 1.94.0: the requester's answer page (questions sent from the requirements workspace).
   ask_closed: 'askPage.errors.closed',
   no_answers: 'askPage.errors.noAnswers',
+  // 1.117.7: taking back the latest prompt in the assistant chat.
+  nothing_to_undo: 'chat.undo.error.nothingToUndo',
+  not_latest: 'chat.undo.error.notLatest',
+  not_your_turn: 'chat.undo.error.notYours',
+  has_side_effects: 'chat.undo.error.sideEffects',
 }
 
 export function errorKey(e: unknown): string {

@@ -14,14 +14,16 @@ const props = defineProps<{
   conversationId: string
   /** The secretary is answering this person: the send button becomes stop. */
   answering?: boolean
+  /** 1.117.7: the caller's latest prompt id, when it can be taken back and edited again. */
+  undoMessageId?: string | null
   info?: ComposerInfo | null
   /** The thread's name for the context chip when it has no project (e.g. "My assistant"). */
   contextLabel?: string
 }>()
-const emit = defineEmits<{ sent: [message: Message]; stop: [] }>()
+const emit = defineEmits<{ sent: [message: Message]; stop: []; undone: [] }>()
 const { t, locale } = useI18n()
 const api = useApi()
-const { uploadToConversation } = useUpload()
+const { uploadToConversation, fetchBlob } = useUpload()
 
 type Item = { key: number; attachment: Attachment | null; name: string; type: string; preview: string | null; failed: boolean }
 
@@ -31,6 +33,7 @@ const items = ref<Item[]>([])
 const keepFromAi = ref(false)
 const busy = ref(false)
 const stopping = ref(false)
+const undoing = ref(false)
 const error = ref('')
 const dragging = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
@@ -55,7 +58,9 @@ const uploading = computed(() => items.value.some(i => !i.attachment && !i.faile
 const ready = computed(() => items.value.filter(i => i.attachment))
 const pieces = computed(() => segments(text.value))
 const imagesUnread = computed(() => props.info?.images === false && items.value.some(i => isImageType(i.type)) && !keepFromAi.value)
-const canSend = computed(() => !busy.value && !uploading.value && text.value.trim().length > 0)
+const canSend = computed(() => !busy.value && !undoing.value && !uploading.value && text.value.trim().length > 0)
+/** Text or files not sent yet: undo would replace them, so it waits until they are sent or cleared. */
+const hasDraft = computed(() => text.value.trim().length > 0 || items.value.length > 0)
 const contextName = computed(() => props.info?.project?.name ?? props.contextLabel ?? '')
 
 async function addFiles(files: File[]) {
@@ -174,6 +179,55 @@ async function stop() {
   }
 }
 
+/** Puts a taken-back prompt (its text and already uploaded files) back in the box, chips and all, and focuses it. */
+async function restore(value: string, attachments: Attachment[] = []) {
+  const cid = props.conversationId
+  for (const i of items.value) if (i.preview) URL.revokeObjectURL(i.preview)
+  error.value = ''
+  keepFromAi.value = attachments.some((a) => a.noAi)
+  items.value = attachments.map((a) => {
+    const item: Item = reactive({ key: nextKey++, attachment: a, name: a.fileName, type: a.contentType, preview: null, failed: false })
+    if (isImageType(a.contentType)) {
+      void fetchBlob(a.id)
+        .then((blob) => {
+          if (cid !== props.conversationId || !items.value.includes(item)) return
+          item.preview = URL.createObjectURL(blob)
+        })
+        .catch(() => {})
+    }
+    return item
+  })
+  text.value = value
+  await nextTick()
+  grow()
+  const el = area.value
+  if (el) {
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+  }
+}
+
+async function undo() {
+  const messageId = props.undoMessageId
+  if (!messageId || undoing.value || hasDraft.value) return
+  const cid = props.conversationId
+  undoing.value = true
+  error.value = ''
+  try {
+    const r = await api<{ messageId: string; text: string; attachments?: Attachment[] }>(`/conversations/${cid}/undo`, { method: 'POST', body: { messageId } })
+    if (cid === props.conversationId) {
+      await restore(r.text, r.attachments ?? [])
+      emit('undone')
+    }
+  } catch (e) {
+    error.value = t(errorKey(e))
+  } finally {
+    undoing.value = false
+  }
+}
+
+defineExpose({ restore })
+
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
     e.preventDefault()
@@ -221,6 +275,7 @@ function onKeydown(e: KeyboardEvent) {
           v-model="text"
           class="field__input"
           rows="1"
+          :readonly="undoing"
           :placeholder="t('chat.placeholder')"
           :aria-label="t('chat.placeholder')"
           data-testid="composer-text"
@@ -253,6 +308,22 @@ function onKeydown(e: KeyboardEvent) {
         </span>
         <v-spacer />
         <span class="hint text-caption">{{ t('chat.enterHint') }}</span>
+        <v-btn
+          v-if="!answering && undoMessageId"
+          icon
+          color="primary"
+          variant="tonal"
+          size="small"
+          class="round"
+          :loading="undoing"
+          :disabled="hasDraft"
+          :aria-label="t('chat.composer.undo')"
+          :title="t('chat.composer.undoHint')"
+          data-testid="composer-undo"
+          @click="undo"
+        >
+          <v-icon icon="mdi-undo-variant" />
+        </v-btn>
         <v-btn
           v-if="answering"
           icon

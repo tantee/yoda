@@ -19,7 +19,9 @@ const props = defineProps<{
   model: WorkspaceModel
   /** What changed in the version looked at against the one before (null: still loading, or version 1). */
   diff: WsDiffEntry[] | null
-  chat: { busy: boolean; working: ChatStep[]; error: string }
+  chat: { busy: boolean; working: ChatStep[]; error: string; stopping?: boolean; undoing?: boolean }
+  /** 1.117.7: a taken-back prompt for the chat composer. */
+  restored?: { text: string; nonce: number } | null
   saving: boolean
   editError: string
   doc: { open: boolean; loading: boolean; value: WorkspaceDocument | null; busy: boolean; error: string }
@@ -40,6 +42,9 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   send: [text: string, mentions: string[]]
+  /** 1.117.7: stop the running turn / take back the latest prompt. */
+  stop: []
+  undo: []
   view: [n: number]
   restore: [n: number]
   agree: [n: number]
@@ -117,6 +122,13 @@ function save(ops: WsOp[]) {
 const teamCtx = inject(WORKSPACE_TEAM, null)
 const canAgree = computed(() => props.view.canAgree ?? props.view.canEdit)
 const people = computed(() => mentionable(teamCtx?.part.value, teamCtx?.meId.value ?? null))
+const meId = computed(() => teamCtx?.meId.value ?? null)
+const canStop = computed(() => props.chat.busy || !!props.view.turn?.canStop)
+const canUndo = computed(() => {
+  if (!props.view.canEdit || !meId.value) return false
+  const last = [...props.view.messages].reverse().find((m) => m.authorKind === 'person')
+  return !!last && last.authorId === meId.value
+})
 const editedSince = computed(() => {
   const e = props.view.editedSinceAgreed
   if (!e) return ''
@@ -226,7 +238,14 @@ const tabs = computed(() => [
         :people="people"
         :error="chat.error"
         :alt-names="altNames"
+        :can-stop="canStop"
+        :can-undo="canUndo"
+        :stopping="chat.stopping ?? false"
+        :undoing="chat.undoing ?? false"
+        :restored="restored ?? null"
         @send="(s: string, m: string[]) => emit('send', s, m)"
+        @stop="emit('stop')"
+        @undo="emit('undo')"
         @version="pickVersion"
       />
       <div v-show="noChat || !phone || pane === 'visual'" class="ws-body__main">

@@ -54,14 +54,20 @@ export function applySent(openId: string | null, list: Message[], sent: Message)
 /**
  * Merges the newest page into the list. When the list was still empty (the initial load was superseded or
  * not back yet) this page is the first one, so it also decides whether older messages exist.
+ * 1.117.7: `known` are the ids listed when the page was asked for. Those the page should hold but does not were taken
+ * back (undo) and leave the list; a message sent while the page was loading stays.
  */
 export function mergeLatest(
   list: Message[],
   hasMore: boolean,
   page: Message[],
   limit: number,
+  known: ReadonlySet<string> = new Set(),
 ): { messages: Message[]; hasMore: boolean } {
-  return { messages: mergeMessages(list, page), hasMore: list.length === 0 ? page.length === limit : hasMore }
+  const from = page.length < limit ? 0 : page[0]!.seq
+  const inPage = new Set(page.map((m) => m.id))
+  const kept = list.filter((m) => !known.has(m.id) || m.seq < from || inPage.has(m.id))
+  return { messages: mergeMessages(kept, page), hasMore: list.length === 0 ? page.length === limit : hasMore }
 }
 
 /** Stable markers the core stores as system message text, mapped to i18n keys. */
