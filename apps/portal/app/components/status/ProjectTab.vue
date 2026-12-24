@@ -29,8 +29,8 @@ defineExpose({ onLive, reloadBulletins })
 </script>
 
 <template>
-  <div data-testid="status-tab">
-    <ProjectBulletinPanel ref="bulletins" :project-id="projectId" class="mb-4" @counts="c => emit('bulletins', c)" />
+  <div class="card-stack" data-testid="status-tab">
+    <ProjectBulletinPanel ref="bulletins" :project-id="projectId" @counts="c => emit('bulletins', c)" />
     <div v-if="!status" data-testid="status-loading">
       <div class="status-kpis mb-4"><v-skeleton-loader v-for="i in 4" :key="i" type="article" class="status-skeleton" /></div>
       <v-skeleton-loader type="table-row@4" class="status-skeleton" />
@@ -43,13 +43,12 @@ defineExpose({ onLive, reloadBulletins })
         :spend="status.aiSpendUsd"
         :budget="status.aiBudgetUsd"
         overdue-link
-        class="mb-4"
         @show-overdue="emit('showOverdue')"
       />
-      <StatusReasons :reasons="status.reasons" :health="status.health" callout class="mb-6" />
+      <StatusReasons :reasons="status.reasons" :health="status.health" callout />
 
       <div class="status-grid">
-        <div class="status-grid__main">
+        <div class="status-grid__main card-stack">
           <StatusWeeklySummary
             ref="weekly"
             :project-id="projectId"
@@ -59,10 +58,9 @@ defineExpose({ onLive, reloadBulletins })
             :no-ai="noAi"
             :ai-configured="status.aiConfigured"
             :can-manage="canManage"
-            class="mb-4"
             @refresh="emit('refresh')"
           />
-          <v-card class="mb-4" data-testid="status-events">
+          <v-card data-testid="status-events">
             <div class="card-head">
               <h2>{{ t('status.recentEvents') }}</h2>
               <v-btn
@@ -80,12 +78,12 @@ defineExpose({ onLive, reloadBulletins })
             </div>
           </v-card>
         </div>
-        <div class="status-grid__side">
-          <v-card class="mb-4">
+        <div class="status-grid__side card-stack">
+          <v-card>
             <div class="card-head"><h2>{{ t('status.people') }}</h2></div>
             <StatusPeopleLoad :people="status.people" />
           </v-card>
-          <v-card class="mb-4">
+          <v-card>
             <div class="card-head"><h2>{{ t('status.discussions') }}</h2><span class="count-pill">{{ status.discussions.length }}</span></div>
             <p v-if="!status.discussions.length" class="card-body text-medium-emphasis mb-0">{{ t('status.discussionsEmpty') }}</p>
             <ul v-else class="status-discussions" data-testid="status-discussions">
@@ -100,7 +98,7 @@ defineExpose({ onLive, reloadBulletins })
               </li>
             </ul>
           </v-card>
-          <v-card class="mb-4">
+          <v-card>
             <div class="card-head"><h2>{{ t('status.repos') }}</h2><span class="count-pill">{{ status.repos.length }}</span></div>
             <p v-if="!status.repos.length" class="card-body text-medium-emphasis mb-0">{{ t('status.reposEmpty') }}</p>
             <v-list v-else density="compact" data-testid="status-repos">
@@ -119,7 +117,7 @@ defineExpose({ onLive, reloadBulletins })
 .status-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 959px) { .status-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .status-skeleton { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; }
-.status-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 0 16px; }
+.status-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: var(--card-gap); }
 @media (max-width: 1279px) { .status-grid { grid-template-columns: minmax(0, 1fr); } }
 .status-discussions { list-style: none; margin: 0; padding: 0; }
 .status-discussions li { padding: 12px 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
