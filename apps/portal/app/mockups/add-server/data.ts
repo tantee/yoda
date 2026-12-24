@@ -11,7 +11,7 @@ const SITE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGo9b8Xn2xH1n5vR7wqk0yZbQ4
 const RUNNER_PUB = 'm3Zp0Qk7yT1bXq9W2eR5uI8oP4aS6dF3gH1jK0lZxCv'
 const HOST_FP = 'SHA256:q8Vn0sL3kZ1mY7tW2bR5xC9dF4gH6jK0pA3eS8uI1oE'
 
-export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'patient'] as const
+export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'patient', 'refused'] as const
 export type View = (typeof VIEWS)[number]
 
 const sites: InfraSite[] = [{ id: SITE, name: 'ศูนย์ข้อมูลรามา (DC-A)', note: '', fromAddresses: ['10.20.0.15'], runners: [{ runnerId: uuid(3), name: 'infra-dc-a', fingerprint: 'yr1:…', online: true }], hostCount: 12, createdAt: '2026-12-01T02:00:00.000Z' }]
@@ -60,6 +60,8 @@ export function stateFor(view: View): AddServerState {
       return { ...base, stage: 'done', bootstrap: boot('done'), sealedTo, factsJobId: uuid(21), checks: checks({ hostKey: 'ok', account: 'ok', sudo: 'ok', restricted: 'ok', newLogin: 'ok', facts: 'ok', passwordDiscarded: 'ok' }) }
     case 'failed':
       return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 2, lockWarning: true, checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
+    case 'refused':
+      return { ...base, stage: 'failed', failure: { reason: 'address_refused', step: 'scan', prompt: null }, checks: checks({}) }
     case 'locked':
       return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 5, lockWarning: true, retryAt: new Date(Date.now() + 41 * 60_000).toISOString(), checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
     case 'keyonly':
