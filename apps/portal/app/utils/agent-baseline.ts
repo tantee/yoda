@@ -55,3 +55,16 @@ export const pickable = (i: ScanItem) => i.advice !== 'credential' && (i.uploada
 
 /** The advised picks of a scan (what the design proposes), to start the admin's selection from. */
 export const advisedPicks = (items: ScanItem[]) => items.filter((i) => i.advice === 'include' && pickable(i)).map((i) => i.key)
+
+/**
+ * How a runner's owner lets an admin list that machine's Claude Code setup (`allowSetupScan`, off by default): the
+ * command, the terminal menu, or by hand on a runner older than the command.
+ */
+export const SCAN_ALLOW = {
+  command: 'yoda-runner baseline allow on',
+  menu: 'yoda-runner tui',
+  since: '1.117.33',
+  setting: '"allowSetupScan": true',
+  configFile: '~/.config/yoda-runner/config.json',
+  restart: 'yoda-runner service restart',
+} as const

@@ -4,6 +4,17 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.33 — 2026-12-24
+
+**A runner's owner can allow setup scans with one command, and the import page says how.** *นำเข้าจากเครื่อง runner* only said
+that `allowSetupScan` was off, and turning it on meant editing the runner's config file by hand. No migration.
+
+- **`yoda-runner baseline`** shows whether a Yoda admin may list the machine's Claude Code setup and what a scan sends. `baseline allow on` / `off` (or `enable` / `disable`) changes the setting, keeps the rest of the config and restarts an installed service. It is still off by default.
+- **`yoda-runner baseline scan`** ends with a summary and the next step. It sends nothing.
+- **`yoda-runner tui`** shows the setting and has two new entries: turn the setup scan on or off, and scan this machine. *Refresh status* and *Exit* are now 7 and 8.
+- **`yoda-runner doctor`** has its own `allowSetupScan` line that says how to turn it on, and `yoda-runner setup` mentions the command.
+- **The import page** shows the steps before a scan, with commands to copy. When a runner refuses, it names the runner, shows the same steps and offers to scan it again.
+
 ## 1.117.32 — 2026-12-24
 
 **The project page has seven tabs instead of sixteen.** Daily work comes first, setup last; nothing was removed. No migration.

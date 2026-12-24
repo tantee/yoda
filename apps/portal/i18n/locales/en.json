@@ -11931,11 +11931,22 @@
       "body": "Text"
     },
     "import": {
-      "intro": "Ask a runner to list the Claude Code setup on its host (names, sources and sizes; never a secret). The runner must have allowSetupScan on. Pick what you want: Yoda fetches what has a public source itself, and the runner sends only the picked text, after the filter.",
+      "intro": "Ask a runner to list the Claude Code setup on its host (names, sources and sizes; never a secret). Pick what you want: Yoda fetches what has a public source itself, and the runner sends only the picked text, after the filter.",
       "runner": "Runner",
       "scan": "Scan",
       "waiting": "Waiting for {name} (within one poll)",
-      "refused": "{name} does not allow scans (allowSetupScan is off)",
+      "refused": "{name} does not allow scans yet",
+      "refusedWhy": "The setup scan is off on that machine (allowSetupScan, off by default). Whoever looks after the runner turns it on there; then scan again.",
+      "retry": "Scan {name} again",
+      "allow": {
+        "title": "The runner must allow scans first",
+        "run": "On the runner's machine, run this once. It changes the setting and restarts the runner's background service:",
+        "other": "Other ways",
+        "menu": "Open the runner's terminal menu and choose Setup scan:",
+        "config": "On a runner older than {since}, add this setting to {file}:",
+        "restart": "then restart the service:",
+        "sent": "A scan sends only a list (names, descriptions, sources and sizes). Text is sent only for the items you pick, after the filter."
+      },
       "fetching": "Waiting for {name} to send the picked text",
       "done": "Imported: {items} items (not published yet), {memory} memory notes to review",
       "landOff": "Imported items are switched off: read each one, then switch it on.",

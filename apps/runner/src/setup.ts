@@ -284,6 +284,7 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
   }
   writeConfigFile(configPath(deps.env), file)
   say(`yoda-runner: saved instance "${name}" (${coreUrl}, token ${maskToken(token)}, ${Object.keys(repos).length} repos) in ${configPath(deps.env)}`)
+  if (file.allowSetupScan !== true) say('yoda-runner: setup scan is off: to let a Yoda admin list this machine’s Claude Code setup for the agent baseline, run yoda-runner baseline allow on (yoda-runner baseline says what is sent)')
   say('Next: yoda-runner doctor (checks everything), then yoda-runner service install (works tasks in the background)')
   return 0
 }

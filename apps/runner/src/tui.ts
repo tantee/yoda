@@ -15,19 +15,26 @@ import { ConfigError, configPath, readConfigFile, resolveConfig, type RunnerConf
 import { defaultRun, formatChecks, runDoctor, type AgentCheckConfig, type Check, type DoctorDeps } from './doctor.js'
 import { autoUpdateStatus } from './auto-update.js'
 import { runService, serviceState, type ServiceState, type ServiceStateDeps } from './service.js'
+import { scanReport, setSetupScan } from './setup-scan-cli.js'
 import { RUNNER_VERSION } from './version.js'
 
 export const TUI_USAGE = 'usage: yoda-runner tui (interactive menu; needs a terminal)'
 
-export type TuiMenuId = 'switch' | 'guidance' | 'doctor' | 'restart' | 'refresh' | 'exit'
+export type TuiMenuId = 'switch' | 'guidance' | 'doctor' | 'restart' | 'setup-scan-toggle' | 'setup-scan-run' | 'refresh' | 'exit'
 export const TUI_MENU: readonly { id: TuiMenuId; label: string }[] = [
   { id: 'switch', label: 'Switch coding agent' },
   { id: 'guidance', label: 'Show sign-in / install guidance' },
   { id: 'doctor', label: 'Run doctor' },
   { id: 'restart', label: 'Restart background service' },
+  { id: 'setup-scan-toggle', label: 'Setup scan' },
+  { id: 'setup-scan-run', label: 'Scan Claude Code setup (shown here, nothing sent)' },
   { id: 'refresh', label: 'Refresh status' },
   { id: 'exit', label: 'Exit' },
 ]
+
+/** A menu entry as shown: the setup scan's says whether it is on, and what choosing it does. */
+const menuLabel = (item: (typeof TUI_MENU)[number], status: TuiStatus): string =>
+  item.id !== 'setup-scan-toggle' ? item.label : status.setupScan === null ? `${item.label}: not configured` : `${item.label}: ${status.setupScan ? 'on (turn off)' : 'off (turn on)'}`
 
 export type TuiStatus = {
   version: string
@@ -40,6 +47,8 @@ export type TuiStatus = {
   service: ServiceState
   /** Auto-update: on or off, and its last check; null without a configured instance. */
   autoUpdate: string | null
+  /** Whether an admin may list this host's Claude Code setup (allowSetupScan); null without a configured instance. */
+  setupScan: boolean | null
   doctor: Check[]
   doctorError: string | null
 }
@@ -73,6 +82,8 @@ export type TuiEffect =
   | { type: 'switch'; agent: AgentChoice }
   | { type: 'doctor' }
   | { type: 'restart' }
+  | { type: 'setup-scan-toggle' }
+  | { type: 'setup-scan-run' }
   | { type: 'refresh' }
   | { type: 'quit' }
 
@@ -101,6 +112,10 @@ function activateMenu(index: number, state: TuiState): { state: TuiState; effect
       return { state: { ...state, screen: 'doctor', menuIndex: index, busy: true, lines: ['Running yoda-runner doctor…'] }, effect: { type: 'doctor' } }
     case 'restart':
       return { state: { ...state, screen: 'message', menuIndex: index, busy: true, lines: ['Restarting the background service…'] }, effect: { type: 'restart' } }
+    case 'setup-scan-toggle':
+      return { state: { ...state, screen: 'message', menuIndex: index, busy: true, lines: ['Changing the setup scan setting…'] }, effect: { type: 'setup-scan-toggle' } }
+    case 'setup-scan-run':
+      return { state: { ...state, screen: 'message', menuIndex: index, busy: true, lines: ['Scanning this host’s Claude Code setup…'] }, effect: { type: 'setup-scan-run' } }
     case 'refresh':
       return { state: { ...state, screen: 'menu', menuIndex: index, busy: true }, effect: { type: 'refresh' } }
     case 'exit':
@@ -173,6 +188,7 @@ export function formatTuiStatus(status: TuiStatus): string[] {
   for (const s of status.agents) lines.push(`  ${s.agent === status.executor ? '>' : ' '} ${agentStatusLine(s)}`)
   lines.push(`Service: ${status.service.detail}`)
   if (status.autoUpdate) lines.push(`Auto-update: ${status.autoUpdate}`)
+  if (status.setupScan !== null) lines.push(`Setup scan: ${status.setupScan ? 'on (a Yoda admin may list this host’s Claude Code setup)' : 'off (a scan a Yoda admin asks for is refused)'}`)
   if (status.doctorError) lines.push(`Doctor: ${status.doctorError}`)
   else lines.push(...doctorSummaryLines(status.doctor))
   return lines
@@ -194,11 +210,11 @@ export function tuiGuidanceLines(status: TuiStatus): string[] {
 /** Full-screen text for the current state (ANSI clear home, no alternate screen). Pure, so tests can read it. */
 export function renderTui(state: TuiState, status: TuiStatus): string {
   const lines: string[] = []
-  let footer = '↑/↓ move · Enter select · 1-6 choose · q/Esc quit'
+  let footer = `↑/↓ move · Enter select · 1-${TUI_MENU.length} choose · q/Esc quit`
   if (state.screen === 'menu') {
     lines.push(...formatTuiStatus(status))
     lines.push('-'.repeat(64))
-    TUI_MENU.forEach((m, i) => lines.push(`${i === state.menuIndex ? '>' : ' '} ${i + 1}. ${m.label}`))
+    TUI_MENU.forEach((m, i) => lines.push(`${i === state.menuIndex ? '>' : ' '} ${i + 1}. ${menuLabel(m, status)}`))
     lines.push('-'.repeat(64))
     if (state.busy) footer = 'working… (Ctrl+C exits)'
   } else if (state.screen === 'agents') {
@@ -249,6 +265,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
   let cfg: AgentCheckConfig = {}
   let codexHome = resolvedCodexHome({})
   let autoUpdate: string | null = null
+  let setupScan: boolean | null = null
   try {
     const loaded = readConfigFile(env)
     const resolved = resolveConfig(env, loaded)
@@ -258,6 +275,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
       executor = first.executor
       cfg = first
       autoUpdate = autoUpdateStatus({ env, platform, home }, first)
+      setupScan = first.allowSetupScan
       codexHome = resolvedCodexHome(first)
     } else if (typeof loaded.file.executor === 'string') {
       executor = loaded.file.executor
@@ -290,6 +308,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
     codexHome,
     service,
     autoUpdate,
+    setupScan,
     doctor,
     doctorError,
   }
@@ -421,6 +440,23 @@ export async function runTui(deps: TuiDeps): Promise<number> {
           lines.push('', failed ? `${failed} problem(s) to fix` : 'All checks passed')
         }
         state = { ...state, screen: 'doctor', busy: false, lines }
+        render()
+        return
+      }
+      if (effect.type === 'setup-scan-run') {
+        state = { ...state, screen: 'message', busy: false, lines: scanReport(env, status.setupScan) }
+        render()
+        return
+      }
+      if (effect.type === 'setup-scan-toggle') {
+        const lines: string[] = []
+        const say = (l: string) => void lines.push(l)
+        // Unknown (no instance, or a config that does not read) never turns it on.
+        if (status.setupScan === null) say(`yoda-runner: ${status.configError ?? 'no Yoda instance configured: run yoda-runner setup first'}`)
+        else setSetupScan(!status.setupScan, { env, out: say, say, platform, home, serviceInstalled: () => status.service.installed, restartService: deps.restartService })
+        status = await refresh()
+        if (closed) return
+        state = { ...state, screen: 'message', busy: false, lines }
         render()
         return
       }

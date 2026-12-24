@@ -1,4 +1,4 @@
-import { scanHost } from './setup-scan.js'
+import { runBaselineCommand } from './setup-scan-cli.js'
 import { runSshCommand } from './ssh-peers-cli.js'
 import { pairingInfo, type Fetch } from './api.js'
 import {
@@ -93,13 +93,17 @@ Work:
 
 Other:
   mcp-config [--with-token]      Print the Claude Code MCP config for core (the token only with --with-token)
-  baseline scan                  List this host's Claude Code setup an admin could import (names only, nothing sent)
+  baseline [status]              Whether a Yoda admin may list this host's Claude Code setup (off by default), and
+                                 what a scan sends
+  baseline allow [on|off]        Allow it, or stop allowing it (also: baseline enable | disable); keeps the rest of
+                                 the config and restarts an installed service
+  baseline scan                  List here what an admin could import (names, sources and sizes; nothing is sent)
   config show                    Print the runner config (tokens masked)
   agent [claude|codex|opencode]  Show the coding agent (Claude Code, Codex or OpenCode) and each CLI and sign-in,
                                  then switch it (without a name, on a terminal, asks). The current agent is kept in the
                                  runner config; Codex signs in to codexHome. Restarts an installed service, runs doctor
   tui                            Terminal menu: status, switch agent, sign-in/install guidance, run doctor, restart
-                                 service (also bare yoda-runner on a terminal; scripts and non-terminals keep the usage)
+                                 service, allow and run the setup scan (also bare yoda-runner on a terminal; scripts and non-terminals keep the usage)
   version                        Print the runner's version
 
 Options: --instance NAME (work, mcp-config, setup), --yes (setup, pair: take every default, ask nothing),
@@ -361,12 +365,16 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     return runService(rest[0], rest.slice(1), { platform: io.platform ?? process.platform, env: io.env, say: log })
   }
 
-  if (cmd === 'baseline' && rest[0] === 'scan') {
-    // 1.83.0: what an admin's import would list from this host (names, sources, sizes; never a secret). Nothing is sent.
-    const items = scanHost(io.env as NodeJS.ProcessEnv)
-    for (const i of items) io.stdout(`${i.advice.padEnd(10)} ${i.kind.padEnd(12)} ${i.name}${i.source ? `  [${i.source}]` : ''}${i.why ? `  — ${i.why}` : ''}\n`)
-    log(`yoda-runner: ${items.length} item(s). An admin imports them from the portal (ชุดตั้งค่าเอเจนต์ → นำเข้าจากเครื่อง runner) when allowSetupScan is on.`)
-    return 0
+  if (cmd === 'baseline') {
+    return runBaselineCommand(rest, {
+      env: io.env,
+      out: (l) => io.stdout(`${l}\n`),
+      say: log,
+      platform: io.agent?.platform ?? io.platform,
+      home: io.agent?.home,
+      serviceInstalled: io.agent?.serviceInstalled,
+      restartService: io.agent?.restartService,
+    })
   }
 
   if (cmd === 'mcp-config') {

@@ -258,8 +258,14 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   the pinned version prints an `ok opencode version` line with the pinned install command, any other major a `fail`.
 - `yoda-runner tui`: a dependency-free terminal menu (also bare `yoda-runner` on a terminal; scripts and
   non-terminals keep the usage) showing version, configured instances, current agent with each CLI/sign-in,
-  service state and doctor summary, with actions to switch agent, show sign-in/install guidance, run doctor,
-  restart the service, refresh and exit. Arrows/number keys/Enter/Esc/q and Ctrl+C; restores the terminal.
+  service state, setup scan setting and doctor summary, with actions to switch agent, show sign-in/install
+  guidance, run doctor, restart the service, turn the setup scan on or off, scan this machine's Claude Code setup
+  (a summary shown there, nothing sent), refresh and exit. Arrows/number keys/Enter/Esc/q and Ctrl+C; restores the terminal.
+- `yoda-runner baseline [status]`: whether a Yoda admin may list this machine's Claude Code setup (`allowSetupScan`,
+  off by default) and what a scan sends. `baseline allow [on|off]` (or `baseline enable` / `baseline disable`)
+  changes it in the runner config (atomic, validated, everything else kept) and restarts an installed service; it
+  exits 1 when the service did not restart, because it then still uses the old setting. `baseline scan` prints the
+  list here and sends nothing.
 - `yoda-runner instance add | list | remove <name>`: the Yoda instances this runner works for.
 - `yoda-runner doctor`: the config, each instance's token, mode, limits and clock (a skew over 30 s warns, over 2 min
   fails: leases need it), the agent CLI and its login, git, and `git ls-remote` access to every repository. A
@@ -487,7 +493,7 @@ org's skills and agents are one `yoda-baseline` plugin); the agent may not write
 auto-memory is off (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`). An agent shares what it learnt with
 `write_knowledge({ type: 'memory', scope: 'project' | 'org' })`: a draft a person confirms, refused when it holds a
 secret or personal data. The baseline's token-saver switch turns 1.81's hook off for every runner. MCP servers are
-not part of the baseline yet. `"allowSetupScan": true` (default off) lets an admin list this machine's Claude Code
+not part of the baseline yet. `yoda-runner baseline allow on` (`"allowSetupScan": true`, default off) lets an admin list this machine's Claude Code
 setup from the portal (without `claude mcp list`, which would start every stdio MCP server; the local
 `yoda-runner baseline scan` does run it and prints the same list). Neither reads
 `.credentials.json`, `~/.claude.json` or any hook command, header or env value. Design:
