@@ -53,6 +53,8 @@ const emit = defineEmits<{
   importAnswers: []
   ask: [body: { questionIds: string[]; baseN: number; note?: string }]
   document: []
+  /** 1.121.0: slides of the version looked at. */
+  present: []
   closeDocument: []
   handoff: [dropDraft?: string[]]
   download: [markdown: string]
@@ -211,6 +213,7 @@ const tabs = computed(() => [
             </template>
           </v-list>
         </v-menu>
+        <v-btn variant="text" prepend-icon="mdi-presentation" data-testid="ws-present" @click="emit('present')">{{ t('presentation.open') }}</v-btn>
         <span v-if="canAgree && atHead && !viewingAgreed && editedSince" class="text-caption text-medium-emphasis ws-edited-since" data-testid="ws-edited-since">{{ t('workspace.team.editedSince', { names: editedSince }) }}</span>
         <v-btn v-if="canAgree && atHead && !viewingAgreed && !line" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.agree') }}</v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-file-document-outline" data-testid="ws-make-doc" @click="emit('document')">{{ t('workspace.makeDoc') }}</v-btn>
@@ -396,7 +399,11 @@ const tabs = computed(() => [
 .ws--phone .ws-body, .ws-body--solo { grid-template-columns: minmax(0, 1fr); }
 .ws--phone .ws-body__chat { position: static; height: calc(100vh - 300px); min-height: 420px; }
 .ws--phone .ws-top__actions { width: 100%; }
-.ws--phone .ws-top__actions .v-btn { flex: 1; }
+/* Each button is at least as wide as its words: one that has no room goes to the next row. */
+.ws--phone .ws-top__actions .v-btn { flex: 1 1 auto; }
+/* The slides are optional: below the main action. */
+.ws--phone .ws-top__actions [data-testid='ws-present'] { order: 1; }
+.ws--phone .ws-top__actions .ws-edited-since { flex-basis: 100%; max-width: none; }
 .ws--phone .ws-top__actions [data-testid='ws-alt-menu'] { flex-basis: 100%; justify-content: flex-start; }
 .ws-sent-back { display: flex; align-items: baseline; gap: 8px; margin-top: 4px; }
 .ws-sent-back__id { font-family: ui-monospace, monospace; font-size: 12px; background: rgba(176, 120, 0, 0.14); border: 0; border-radius: 6px; padding: 1px 6px; cursor: pointer; flex: none; }

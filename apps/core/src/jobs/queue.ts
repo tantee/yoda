@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft' | 'design-review'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft' | 'design-review' | 'presentation-export' | 'presentation-sweep'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -80,6 +80,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'xp-questions-daily',
   'request-split-files',
   'knowledge-onboarding',
+  'presentation-export',
+  'presentation-sweep',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -133,6 +135,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'relations-weekly': '30 5 * * 0',
   // 1.110.0: cancelled work whose code host could not be reached is cleaned up again (merge requests, Yoda's branches).
   'work-cleanup-sweep': '40 * * * *',
+  // 1.121.0: presentations made more than a day ago, with their pictures.
+  'presentation-sweep': '25 * * * *',
 }
 
 /** `attempt` starts at 1; with RETRY_LIMIT 2 the 3rd attempt is final (`retryLimit(name)` per queue). */
@@ -248,8 +252,11 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'xp-questions-daily': 'exclusive',
   // 1.117.13: one onboarding look per project running (= project id), one queued behind it (links in a burst).
   'knowledge-onboarding': 'stately',
+  // 1.121.0: one run per presentation (= person and export id).
+  'presentation-export': 'exclusive',
+  'presentation-sweep': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'workspace-sketches', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'design-review', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup', 'knowledge-onboarding']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'workspace-sketches', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'design-review', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup', 'knowledge-onboarding', 'presentation-export']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -286,6 +293,8 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   'task-briefing': { retryLimit: 0 },
   // A deck is never retried either: the failure is shown with its reason and a person asks again.
   'agenda-deck': { retryLimit: 0, expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  // 1.121.0: the failure is shown with its reason and a person makes the presentation again.
+  'presentation-export': { retryLimit: 0 },
   'topic-actions': { retryLimit: 0 },
   'topic-knowledge': { retryLimit: 0 },
   // A look reads for at most 90 s a repository and parses in a worker with a time limit (PR #211 review, B1): it is

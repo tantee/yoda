@@ -49,9 +49,13 @@ export function useDateFormat() {
   return { dateTime: same, dateTimeLong: same, date: same, dateShort: same, relative: same }
 }
 
-/** Files: nothing is fetched in a server render (a gallery shows its file names). */
+/** Files: nothing is fetched in a server render (a gallery shows its file names); saved files are recorded. */
+export const savedFiles: { path: string; name: string }[] = []
 export function useUpload() {
-  return { fetchBlob: async (_id: string): Promise<Blob> => { throw new Error('no files in tests') } }
+  return {
+    fetchBlob: async (_id: string): Promise<Blob> => { throw new Error('no files in tests') },
+    downloadPath: async (path: string, name: string) => void savedFiles.push({ path, name }),
+  }
 }
 
 /** Live events (the server-sent stream): nothing arrives in a string render. */

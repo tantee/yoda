@@ -15,6 +15,7 @@ import { InlineJobQueue, type JobName } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { textStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb, testDeps } from './helpers.js'
+import { expectOfficeFile } from './office-file.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
 let app: FastifyInstance
@@ -463,6 +464,29 @@ describe('pptx helpers', () => {
     )
     const files = unzipSync(new Uint8Array(buf))
     expect(Object.keys(files).some((f) => f.startsWith('ppt/media/'))).toBe(true)
+  })
+
+  it('follows the Office Open XML rules PowerPoint checks when it opens the file', async () => {
+    const base = { subtitle: 'รอง', bullets: [], options: [], table: null, diagram: null, image: null, notes: 'บันทึก', aiSuggested: false }
+    const bullets = [{ text: 'ข้อ 1', source: 'K1' }, { text: 'ข้อ 2', source: null }]
+    const option = { title: 'ทาง ก', pros: 'เร็ว', cons: 'แพง', cost: '10', risk: 'ต่ำ' }
+    const buf = await deckToPptx(
+      {
+        title: 'วาระ',
+        subtitle: '',
+        sources: [{ id: 'K1', title: 'ที่มา', kind: 'knowledge', department: false, entryId: null, attachmentId: null, image: false }],
+        slides: [
+          { ...base, key: 's1', layout: 'title', title: 'วาระ', bullets },
+          { ...base, key: 's2', layout: 'bullets', title: 'ข้อ', bullets, aiSuggested: true },
+          { ...base, key: 's3', layout: 'options', title: 'ทางเลือก', options: [option, option] },
+          { ...base, key: 's4', layout: 'table', title: 'ตาราง', table: { columns: ['ก', 'ข'], rows: [['1', '2']] } },
+          { ...base, key: 's5', layout: 'diagram', title: 'ภาพ', diagram: { nodes: [{ id: 'a', label: 'ก' }, { id: 'b', label: 'ข' }], edges: [{ from: 'a', to: 'b', label: 'ไป' }] } },
+          { ...base, key: 's6', layout: 'decision', title: 'ตัดสินใจ', bullets },
+        ],
+      },
+      new Map(),
+    )
+    expectOfficeFile(buf)
   })
 })
 

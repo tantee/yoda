@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.121.0 — 2026-12-24
+
+**Slides for a meeting, from the work itself.** *สไลด์ประชุม* (*Meeting slides*) on the requirements and design workspaces and on
+review and approval tasks makes a PowerPoint file of the version on screen. It is optional: Yoda never makes one by itself, and
+handing in or approving never waits for one. No migration. Design: [the presentation export](docs/design/presentation-export.md).
+
+- **Up to 15 slides:** what it is and which version, background, proposal, diagrams, mock screens, data and API, options and
+  risks, what is settled, open questions, and last the decisions needed. Choose the parts first; a part with no content is left out.
+- **Text you can edit,** in the team's language and in Tahoma, which Windows and Mac both have. Longer lists are in the slide notes.
+- **Only what is saved.** AI is off unless you ask it to shorten long texts, and it may only shorten. A project or document kept
+  from the AI is never sent to it. Without AI the slides hold the saved text.
+- **The same people, the same content.** Whoever can read the work can make its slides; a requester gets what their own page shows.
+  Attached files, and so pictures of real systems, are never put in. The file belongs to the person who made it and is deleted after a day.
+- **Flows people can follow.** A flow stays whole on one slide when its text is readable. A longer one is cut between steps, and
+  each part says its number and where it continues.
+- **Slides of a meeting topic** no longer break the PowerPoint format, which could make PowerPoint ask to repair the file.
+- **On a phone** the buttons at the top of a workspace no longer overlap. On a computer they all have the same height.
+
 ## 1.120.0 — 2026-12-24
 
 **Add server is one short form, and Yoda checks its own work.** Before, adding a server took four steps, an `ssh-keygen`

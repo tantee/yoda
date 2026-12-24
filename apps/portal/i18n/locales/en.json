@@ -14455,5 +14455,53 @@
     "less": "Show less",
     "unfold": "Read all",
     "fold": "Show less"
+  },
+  "presentation": {
+    "open": "Meeting slides",
+    "title": "Make slides for a meeting (PowerPoint)",
+    "from": "From {version}",
+    "hint": "Optional. It does not affect handing in or approving. You can edit the text in the file.",
+    "parts": "Parts to include",
+    "part": {
+      "background": "Background and goal",
+      "proposal": "What is proposed",
+      "flows": "Flows and diagrams",
+      "screens": "Mock screens",
+      "data": "Data and API",
+      "impact": "Options, impact and risks",
+      "settled": "Already settled",
+      "open": "Open questions",
+      "decisions": "Decisions needed"
+    },
+    "empty": "There is little here yet. The file will have only a title slide.",
+    "shorten": "Let AI shorten long texts",
+    "shortenHint": "AI only shortens and adds nothing. The saved text stays in the slide notes.",
+    "noAi": {
+      "no_ai": "This project does not send data to AI. The slides use the saved text.",
+      "sensitive": "This work holds sensitive data, so it is not sent to AI. The slides use the saved text.",
+      "restricted": "This work is restricted, so it is not sent to AI. The slides use the saved text.",
+      "ai_unavailable": "AI is not available now. The slides use the saved text."
+    },
+    "make": "Make slides",
+    "drawing": "Drawing picture {done} of {total}",
+    "queued": "Waiting to make the file",
+    "shortening": "AI is shortening texts",
+    "making": "Making the PowerPoint file",
+    "keepOpen": "Keep this page open until the file is ready.",
+    "ready": "The file is ready: {n} slides",
+    "missing": "{n} pictures could not be drawn. Their names are on the slides instead.",
+    "shortened": "AI shortened some texts. The saved text is in the notes.",
+    "notShortened": "AI could not shorten the texts, so the slides use the saved text.",
+    "kept": "You can download it again until you close this window.",
+    "download": "Download",
+    "loadFailed": "Could not load this",
+    "again": "Try again",
+    "error": {
+      "timeout": "Making the file took too long. Try again, or choose fewer parts.",
+      "no_access": "You can no longer open this work",
+      "failed": "The slides could not be made. Try again.",
+      "busy": "Too many presentations in a short time. Wait a moment and try again.",
+      "download": "The download failed. Press download again."
+    }
   }
 }

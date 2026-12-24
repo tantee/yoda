@@ -20,6 +20,7 @@ import { runTaskAiDraft } from '../work/ai-draft.js'
 import { runDesignReview } from '../work/design-review.js'
 import { runBrief } from '../discussions/brief.js'
 import { runDeck } from '../discussions/decks.js'
+import { runPresentation, sweepPresentations } from '../presentations/service.js'
 import { notifyOverdueActions, runActionProposals } from '../discussions/actions.js'
 import { returnDueDeferred } from '../requests/service.js'
 import { draftDecisionRecord } from '../discussions/decision-records.js'
@@ -129,6 +130,11 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   })
   await deps.jobs.work('discussion-brief', (run) => runBrief(deps, run.id, run))
   await deps.jobs.work('agenda-deck', (run) => runDeck(deps, run.id, run))
+  await deps.jobs.work('presentation-export', (run) => runPresentation(deps, run))
+  await deps.jobs.work('presentation-sweep', async () => {
+    const n = await sweepPresentations(deps.storage)
+    if (n) console.info(`presentation-sweep: removed ${n} file(s)`)
+  })
   await deps.jobs.work('topic-actions', (run) => runActionProposals(deps, run.id, run))
   await deps.jobs.work('topic-knowledge', (run) => draftDecisionRecord(deps, run))
   await deps.jobs.work('timesheet-reminders', async () => {

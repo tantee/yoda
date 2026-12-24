@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, useI18n, watch } from '#imports'
 import { cleanDiagramSvg, mermaidCodeSafe, readableMermaid } from '~/utils/diagramSafety'
-import { MERMAID_LIMITS, oneDiagramAtATime } from '~/utils/mermaidQueue'
+import { mermaid } from '~/utils/mermaidApi'
+import { oneDiagramAtATime } from '~/utils/mermaidQueue'
 
 /**
  * A Mermaid diagram (requirements workspace D3): the text is made by code from the model (labels escaped there), and
@@ -47,42 +48,6 @@ onBeforeUnmount(() => {
   alive = false
   watcher?.disconnect()
 })
-
-type MermaidApi = { initialize: (c: object) => void; render: (id: string, code: string) => Promise<{ svg: string }> }
-let loading: Promise<MermaidApi> | null = null
-function mermaid(): Promise<MermaidApi> {
-  loading ??= import('mermaid').then((m) => {
-    const api = m.default as unknown as MermaidApi
-    api.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      ...MERMAID_LIMITS,
-      // Mermaid 12 reads htmlLabels at the root (the flowchart's own setting is ignored): SVG text, no foreignObject.
-      htmlLabels: false,
-      theme: 'base',
-      fontFamily: '"IBM Plex Sans Thai", "IBM Plex Sans", sans-serif',
-      flowchart: { htmlLabels: false, curve: 'basis' },
-      // Blue / gray tokens only (1.94.1): the base theme derives the secondary and tertiary colours (edge labels,
-      // ER relation labels) by turning the hue, which gave pale green; they are named here instead, dark text on each.
-      themeVariables: {
-        primaryColor: '#E8F0FB',
-        primaryBorderColor: '#1F5FBF',
-        primaryTextColor: '#1A2433',
-        secondaryColor: '#EEF1F5',
-        secondaryBorderColor: '#5B6B82',
-        secondaryTextColor: '#1A2433',
-        tertiaryColor: '#F4F6F9',
-        tertiaryBorderColor: '#8A95A5',
-        tertiaryTextColor: '#1A2433',
-        edgeLabelBackground: '#FFFFFF',
-        lineColor: '#5B6B82',
-        fontSize: '14px',
-      },
-    })
-    return api
-  })
-  return loading
-}
 
 watch(
   [source, shown],

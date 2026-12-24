@@ -1197,6 +1197,29 @@ requester any more.
   steps and the test cases read). Questions still waiting on the requester are closed (their page says they are no
   longer needed). The requester's sign-off (*Sign off the scope*, *Approve requirements*) stays its own task after it.
 
+### Slides for a meeting (1.121)
+
+**Meeting slides** makes a PowerPoint file you can take to a meeting. It is on the requirements and design workspaces, and on
+review and approval tasks. Use it when it helps: nothing waits for it, and it changes nothing in the work.
+
+1. Press **Meeting slides**. The window says which version the slides come from: the one on your screen.
+2. Untick the parts you do not need. Each part shows how much it holds; a part with no content is not listed.
+3. To make long texts shorter, turn on **Let AI shorten long texts**. The AI adds nothing, and the full text stays in the
+   slide notes. When AI is not available, the window says why, and you can still make the slides.
+4. Press **Make slides** and keep the window open while Yoda draws the pictures. The file is saved when it is ready.
+
+- **What is in it.** At most 15 slides: the title with the version and status, background, proposal, diagrams, mock screens, data
+  and API, options and risks, what is settled, open questions, and last the decisions needed. When there is more than fits, the slide
+  says how much, and the notes hold the list.
+- **Long flows** are cut into numbered parts. **Continues at A** leads to the part that says **Continued from A**.
+- **Edit it freely.** All text can be edited in PowerPoint. Diagrams and mock screens are pictures.
+- **Not in it.** Attached files and pictures of real systems. If you need one, add it to the file yourself.
+- **Who can make it.** Anyone who can read the work. Requesters get only what their own page shows.
+- **A picture could not be drawn?** The slide names it, so you can open it in Yoda. If the file itself fails, the window says why;
+  press **Make slides** again.
+
+![Choosing the parts](../design/screenshots/presentation-export/dialog-en.png)
+
 ### Teammates in a workspace (1.98)
 
 A requirements or design workspace can have co-editors besides its owner (the person the step's task is assigned to).

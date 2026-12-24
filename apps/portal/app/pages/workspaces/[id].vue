@@ -26,6 +26,7 @@ const line = ref<string | null>(null)
 const screens = reactive({ busy: false, error: '' })
 const loadFailure = ref<unknown>(null)
 const viewing = ref(0)
+const presentOpen = ref(false)
 const oldModel = ref<WorkspaceModel | null>(null)
 const diff = ref<WsDiffEntry[] | null>(null)
 const chat = reactive({ busy: false, working: [] as ChatStep[], error: '', stopping: false, undoing: false })
@@ -622,6 +623,7 @@ function download(markdown: string) {
       @agree="(n: number) => act('agree', { n })"
       @edit="edit"
       @document="makeDocument"
+      @present="presentOpen = true"
       @close-document="doc.open = false"
       @handoff="handoff"
       @download="download"
@@ -654,6 +656,7 @@ function download(markdown: string) {
       :load-ask-preview="loadAskPreview"
       @ask="(b: { questionIds: string[]; baseN: number; note?: string }) => act('asks', b)"
       @document="makeDocument"
+      @present="presentOpen = true"
       @close-document="doc.open = false"
       @handoff="handoff"
       @download="download"
@@ -669,5 +672,6 @@ function download(markdown: string) {
       @alternative-action="(altId: string, action: string) => act(`alternatives/${altId}`, { action })"
       @resolve="(pinId: string) => act(`pins/${pinId}/resolve`)"
     />
+    <PresentationDialog v-if="viewing" v-model="presentOpen" :path="`/workspaces/${id}`" :n="viewing" />
   </div>
 </template>

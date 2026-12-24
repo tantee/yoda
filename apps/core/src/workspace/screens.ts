@@ -1305,7 +1305,7 @@ export async function polishScreens(deps: ScreensDeps & { storage: Storage }, me
 const FAILED_TASK_STATES = ['failed', 'expired', 'cancelled', 'discarded']
 const PROTOTYPE_MAX_BYTES = 20 * 1024 * 1024
 
-async function readAll(stream: NodeJS.ReadableStream, max: number, signal?: AbortSignal): Promise<Buffer> {
+export async function readAll(stream: NodeJS.ReadableStream, max: number, signal?: AbortSignal): Promise<Buffer> {
   // Aborted (a stalled read, re-review 2 of PR #199, N2): the stream is destroyed, so the loop below ends.
   const stop = () => (stream as NodeJS.ReadableStream & { destroy?: (e?: Error) => void }).destroy?.(new Error('storage_timeout'))
   if (signal?.aborted) stop()

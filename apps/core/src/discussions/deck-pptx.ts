@@ -1,5 +1,7 @@
-import { DECK_LABELS, deckLang, diagramGrid, type Deck, type Slide } from '@yoda/shared'
+import { DECK_LABELS, deckLang, diagramGrid, PICTURE_BOX, PICTURE_MARK_H, PRESENTATION_WORDS, type Deck, type PicturesSlide, type PresentationDeck, type PresentationItem, type PresentationSlide, type Slide } from '@yoda/shared'
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import pptxgenjs from 'pptxgenjs'
+import { fitSize, textHeight, type FitRun } from './text-fit.js'
 
 // pptxgenjs ships CommonJS-style types (`export as namespace`), which NodeNext reads as a namespace: the class is
 // taken at runtime and typed loosely here.
@@ -124,12 +126,12 @@ function bullets(s: PSlide, deck: Deck, slide: Slide, box: { x: number; y: numbe
   )
 }
 
-function footer(s: PSlide, deck: Deck) {
+function footer(s: PSlide, deck: Pick<Deck, 'title'>) {
   s.addText(deck.title, { x: M, y: H - 0.45, w: W - 2 * M - 1, h: 0.3, fontFace: PPTX_FONT, fontSize: 9, color: C.gray })
   s.slideNumber = { x: W - M - 0.6, y: H - 0.45, w: 0.6, h: 0.3, fontFace: PPTX_FONT, fontSize: 9, color: C.gray, align: 'right' }
 }
 
-function drawDiagram(pptx: Pptx, s: PSlide, slide: Slide, box: { x: number; y: number; w: number; h: number }) {
+function drawDiagram(pptx: Pptx, s: PSlide, slide: Pick<Slide, 'diagram'>, box: { x: number; y: number; w: number; h: number }) {
   const d = slide.diagram!
   const g = diagramGrid(d)
   const gapX = 0.5
@@ -189,7 +191,7 @@ function drawSlide(pptx: Pptx, deck: Deck, slide: Slide, images: Map<string, Dec
         const rows: TextProps[] = [{ text: o.title, options: { bold: true, fontSize: 15, color: C.navy, breakLine: true, paraSpaceAfter: 8 } }]
         for (const [label, text] of [[L.pros, o.pros], [L.cons, o.cons], [L.cost, o.cost], [L.risk, o.risk]] as const) {
           if (!text) continue
-          rows.push({ text: `${label}: `, options: { bold: true, color: C.blue } }, { text, options: { color: C.gray, breakLine: true, paraSpaceAfter: 6 } })
+          rows.push({ text: `${label}: `, options: { bold: true, color: C.blue, paraSpaceAfter: 6 } }, { text, options: { color: C.gray, breakLine: true, paraSpaceAfter: 6 } })
         }
         s.addText(rows, { x: x + 0.12, y: box.y + 0.18, w: cw - 0.24, h: box.h - 0.3, fontFace: PPTX_FONT, fontSize: 11, valign: 'top', fit: 'shrink' })
       })
@@ -228,18 +230,218 @@ function drawSlide(pptx: Pptx, deck: Deck, slide: Slide, images: Map<string, Dec
   if (notes) s.addNotes(notes)
 }
 
-/** The deck as a .pptx file. `images`: the topic's image files the slides show, by attachment id. */
-export async function deckToPptx(raw: Deck, all: Map<string, DeckImage>): Promise<Buffer> {
-  const deck = cleanStrings(raw)
-  const images = withinImageBudget(deck, all)
+function newFile(deck: Pick<Deck, 'title' | 'subtitle'>): Pptx {
   const pptx = new PptxCtor()
   pptx.layout = 'LAYOUT_WIDE'
   pptx.title = deck.title
   pptx.subject = deck.subtitle
   pptx.company = 'Yoda'
   pptx.theme = { headFontFace: PPTX_FONT, bodyFontFace: PPTX_FONT }
+  return pptx
+}
+
+/** The deck as a .pptx file. `images`: the topic's image files the slides show, by attachment id. */
+export async function deckToPptx(raw: Deck, all: Map<string, DeckImage>): Promise<Buffer> {
+  const deck = cleanStrings(raw)
+  const images = withinImageBudget(deck, all)
+  const pptx = newFile(deck)
   const lang = deckLang(deck)
   for (const slide of deck.slides) drawSlide(pptx, deck, slide, images, lang)
-  const out = await pptx.write({ outputType: 'nodebuffer' })
-  return out as Buffer
+  return toOfficeRules((await pptx.write({ outputType: 'nodebuffer' })) as Buffer)
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The presentation of a workspace version or a task (docs/design/presentation-export.md)
+
+type Box = { x: number; y: number; w: number; h: number }
+/** Inside margins PowerPoint adds to a text box. */
+const INSET = { w: 0.2, h: 0.1 }
+const BULLET = 0.28
+const inside = (b: Box, indent = 0) => ({ w: b.w - INSET.w - indent, h: b.h - INSET.h })
+
+const runsOf = (i: PresentationItem): FitRun[] => [...(i.lead ? [{ text: i.text ? `${i.lead}  ` : i.lead, bold: true }] : []), ...(i.text ? [{ text: i.text }] : [])]
+
+/** Few items stand further apart. */
+const gapOf = (items: readonly unknown[]) => (items.length <= 5 ? 12 : 7)
+/** The height a card needs for its items at the largest size, at least `min` and at most what there is. */
+const cardHeight = (items: readonly PresentationItem[], w: number, size: number, extra: number, min: number, max: number) =>
+  Math.min(max, Math.max(min, textHeight(items.map(runsOf), w - INSET.w - BULLET, size, gapOf(items)) + INSET.h + extra))
+
+/** Items as bullets at the largest size that fits; the last ones give way to "and N more" when even the smallest does not. */
+function itemList(s: PSlide, items: readonly PresentationItem[], more: number, box: Box, o: { sizes: readonly number[]; moreText: (n: number) => string; lang: string }) {
+  let kept = [...items]
+  let hidden = more
+  const gap = gapOf(items)
+  const paras = () => [...kept.map(runsOf), ...(hidden ? [[{ text: o.moreText(hidden) }]] : [])]
+  let size = fitSize(paras(), inside(box, BULLET), o.sizes, gap)
+  while (!size && kept.length > 1) {
+    kept = kept.slice(0, -1)
+    hidden++
+    size = fitSize(paras(), inside(box, BULLET), o.sizes.slice(-1), gap)
+  }
+  const at = size ?? o.sizes.at(-1)!
+  const text: TextProps[] = []
+  for (const i of kept) {
+    const runs = runsOf(i)
+    runs.forEach((r, k) => text.push({ text: r.text, options: { bold: !!r.bold, color: r.bold ? C.navy : i.lead ? C.gray : C.navy, ...(k ? {} : { bullet: { code: '2022', indent: BULLET * 72 } }), ...(k === runs.length - 1 ? { breakLine: true } : {}), paraSpaceAfter: gap } }))
+  }
+  if (hidden) text.push({ text: o.moreText(hidden), options: { color: C.blue, fontSize: Math.min(at, 14), paraSpaceAfter: 0 } })
+  s.addText(text, { ...box, fontFace: PPTX_FONT, fontSize: at, valign: 'top', lang: o.lang })
+}
+
+function presentationHeading(pptx: Pptx, s: PSlide, slide: Pick<PresentationSlide, 'title' | 'subtitle'>, lang: string) {
+  s.background = { color: C.white }
+  s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: W, h: 0.12, fill: { color: C.blue }, line: { color: C.blue } })
+  const box = { x: M, y: 0.3, w: W - 2 * M, h: 0.88 }
+  s.addText(slide.title, { ...box, fontFace: PPTX_FONT, fontSize: fitSize([[{ text: slide.title, bold: true }]], inside(box), [26, 24, 22, 20, 18]) ?? 16, bold: true, color: C.navy, valign: 'middle', lang })
+  s.addShape(pptx.ShapeType.line, { x: M, y: 1.2, w: W - 2 * M, h: 0, line: { color: C.line, width: 1 } })
+  if (!slide.subtitle) return
+  const sub = { x: M, y: 1.26, w: W - 2 * M, h: 0.5 }
+  s.addText(slide.subtitle, { ...sub, fontFace: PPTX_FONT, fontSize: fitSize([[{ text: slide.subtitle }]], inside(sub), [14, 12, 11]) ?? 10, color: C.gray, valign: 'middle', lang })
+}
+
+function titleSlide(pptx: Pptx, s: PSlide, slide: PresentationSlide, lang: string) {
+  s.background = { color: C.navy }
+  s.addShape(pptx.ShapeType.rect, { x: 0, y: H - 0.25, w: W, h: 0.25, fill: { color: C.blue }, line: { color: C.blue } })
+  const box = { x: M + 0.2, y: 1.1, w: W - 2 * M - 0.4, h: 2 }
+  s.addText(slide.title, { ...box, fontFace: PPTX_FONT, fontSize: fitSize([[{ text: slide.title, bold: true }]], inside(box), [38, 34, 30, 26, 24]) ?? 22, bold: true, color: C.white, valign: 'bottom', lang })
+  if (slide.subtitle) s.addText(slide.subtitle, { x: box.x, y: 3.2, w: box.w, h: 0.6, fontFace: PPTX_FONT, fontSize: 20, color: 'B9CDE6', valign: 'middle', lang })
+  const y = slide.subtitle ? 4.05 : 3.4
+  s.addShape(pptx.ShapeType.line, { x: box.x + 0.1, y, w: 1.6, h: 0, line: { color: 'B9CDE6', width: 2 } })
+  s.addText(slide.items.map((i) => ({ text: i.text, options: { breakLine: true, paraSpaceAfter: 6 } })), { x: box.x, y: y + 0.2, w: box.w, h: 2.3, fontFace: PPTX_FONT, fontSize: 16, color: C.white, valign: 'top', lang })
+}
+
+function tableSlide(s: PSlide, slide: PresentationSlide, box: Box, moreText: (n: number) => string, lang: string) {
+  const t = slide.table!
+  const widths = t.widths.map((x) => x * box.w)
+  const high = (cells: readonly string[], size: number, bold: boolean) => Math.max(...cells.map((c, i) => textHeight([[{ text: c, bold: bold || i === 0 }]], widths[i]! - INSET.w, size))) + 0.14
+  const fits = (rows: string[][], size: number) => high(t.columns, size, true) + rows.reduce((n, r) => n + high(r, size, false), 0) <= box.h - 0.4
+  let rows = t.rows
+  let size = [18, 16, 15, 14, 13, 12, 11].find((x) => fits(rows, x))
+  while (!size && rows.length > 1) {
+    rows = rows.slice(0, -1)
+    if (fits(rows, 11)) size = 11
+  }
+  const at = size ?? 11
+  const head = t.columns.map((text) => ({ text, options: { bold: true, color: C.white, fill: { color: C.navy } } }))
+  const body = rows.map((r, i) => r.map((text, k) => ({ text, options: { bold: k === 0, color: k === 0 ? C.navy : C.gray, fill: { color: i % 2 ? C.white : C.light } } })))
+  const rowH = [high(t.columns, at, true), ...rows.map((r) => high(r, at, false))]
+  s.addTable([head, ...body], { x: box.x, y: box.y, w: box.w, colW: widths, rowH, fontFace: PPTX_FONT, fontSize: at, border: { type: 'solid', pt: 0.75, color: C.line }, valign: 'middle', margin: [0.05, 0.1, 0.05, 0.1], autoPage: false, lang })
+  const hidden = slide.more + t.rows.length - rows.length
+  if (hidden) s.addText(moreText(hidden), { x: box.x, y: box.y + rowH.reduce((a, b) => a + b, 0) + 0.05, w: box.w, h: 0.32, fontFace: PPTX_FONT, fontSize: 12, color: C.blue, lang })
+}
+
+/** The mark of a cut: A, B, C … */
+const LETTER = (i: number) => String.fromCharCode(65 + i)
+
+function picturesSlide(s: PSlide, slide: PicturesSlide, images: ReadonlyMap<string, Buffer>, box: Box, words: (typeof PRESENTATION_WORDS)['th' | 'en'], lang: string) {
+  const each = (box.w - (slide.pictures.length - 1) * PICTURE_BOX.gap) / slide.pictures.length
+  slide.pictures.forEach((p, i) => {
+    const img = images.get(p.key)
+    const size = img && imageSize(img)
+    if (!img || !size) return
+    const left = box.x + i * (each + PICTURE_BOX.gap)
+    const text = [...(p.title ? [{ text: p.title, bold: true }] : []), ...(p.caption ? [{ text: p.caption }] : [])]
+    const marked = p.parts > 1
+    const top = box.y + (text.length ? 0.75 : 0) + (marked ? PICTURE_MARK_H : 0)
+    if (text.length) {
+      const cap = { x: left, y: box.y, w: each, h: 0.7 }
+      const at = fitSize(text.map((r) => [r]), inside(cap), [14, 13, 12, 11, 10]) ?? 9
+      s.addText(text.map((r) => ({ text: r.text, options: { bold: !!r.bold, color: r.bold ? C.navy : C.gray, breakLine: true } })), { ...cap, fontFace: PPTX_FONT, fontSize: at, valign: 'top', lang })
+    }
+    const data = `image/png;base64,${img.toString('base64')}`
+    const w = size.w * p.scale
+    const whole = p.crops.length * w + (p.crops.length - 1) * PICTURE_BOX.gap
+    const draw = (crop: { y: number; h: number }, x: number, y: number) =>
+      // The path is only a name: parts of one picture share its bytes in the file.
+      s.addImage({ data, path: `${p.key}.png`, x, y, w, h: size.h * p.scale, ...(crop.h < size.h ? { sizing: { type: 'crop', x: 0, y: crop.y * p.scale, w, h: crop.h * p.scale } } : {}), altText: p.title || slide.title })
+    p.crops.forEach((crop, k) => {
+      const x = left + (each - whole) / 2 + k * (w + PICTURE_BOX.gap)
+      if (marked) {
+        const at = p.first + k
+        const strip = { w, h: PICTURE_MARK_H, margin: 0, fontFace: PPTX_FONT, fontSize: 11, valign: 'middle', align: 'center', lang }
+        const above = [words.piece(at + 1, p.parts), ...(at ? [words.from(LETTER(at - 1))] : [])].join(' · ')
+        s.addText(above, { ...strip, x, y: top - PICTURE_MARK_H, color: C.gray })
+        const bottom = top + ((crop.y ? p.head : 0) + crop.h) * p.scale
+        if (at < p.parts - 1) s.addText(words.goesOn(LETTER(at)), { ...strip, x, y: bottom, bold: true, color: C.blue })
+      }
+      if (!p.head || crop.y === 0) draw(crop, x, top)
+      else if (crop.y === p.head) draw({ y: 0, h: p.head + crop.h }, x, top)
+      else {
+        draw({ y: 0, h: p.head }, x, top)
+        draw(crop, x, top + p.head * p.scale)
+      }
+    })
+  })
+  if (slide.footnote) s.addText(slide.footnote, { x: box.x, y: H - 0.82, w: box.w, h: 0.34, fontFace: PPTX_FONT, fontSize: fitSize([[{ text: slide.footnote }]], { w: box.w - INSET.w, h: 0.24 }, [12, 11, 10, 9]) ?? 8, color: C.blue, lang })
+}
+
+/**
+ * The file as the Office Open XML rules want it (checked with Microsoft's Open XML SDK). pptxgenjs writes a paragraph's
+ * settings again before each of its runs, where the format allows them once, first: a second set takes the bullet away
+ * and PowerPoint may ask to repair the file. It also lists the notes master after the slides instead of before them, and names types for
+ * slide masters that are not in the file.
+ */
+function toOfficeRules(file: Buffer): Buffer {
+  const out: Zippable = {}
+  const parts = unzipSync(file)
+  for (const [name, data] of Object.entries(parts)) {
+    if (name.endsWith('/')) continue
+    if (name === '[Content_Types].xml') {
+      out[name] = strToU8(strFromU8(data).replace(/<Override PartName="\/([^"]+)"[^>]*\/>/g, (x, part: string) => (parts[part] ? x : '')))
+    } else if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) {
+      out[name] = strToU8(strFromU8(data).replace(/<a:p>[\s\S]*?<\/a:p>/g, (p) => {
+        let seen = false
+        return p.replace(/<a:pPr\b[^>]*\/>|<a:pPr\b[\s\S]*?<\/a:pPr>/g, (x) => (seen ? '' : ((seen = true), x)))
+      }))
+    } else if (name === 'ppt/presentation.xml') {
+      out[name] = strToU8(strFromU8(data).replace(/(<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>)(<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>)/, '$2$1'))
+    } else {
+      // Pictures are compressed already.
+      out[name] = [data, { level: /\.(?:png|jpe?g|gif|webp)$/.test(name) ? 0 : 6 }]
+    }
+  }
+  return Buffer.from(zipSync(out))
+}
+
+/** A presentation as a .pptx file. `pictures`: the PNGs its picture slides show, by key. */
+export async function presentationToPptx(raw: PresentationDeck, pictures: ReadonlyMap<string, Buffer>): Promise<Buffer> {
+  const deck = cleanStrings(raw)
+  const words = PRESENTATION_WORDS[deck.lang]
+  const lang = deck.lang === 'th' ? 'th-TH' : 'en-US'
+  const pptx = newFile(deck)
+  for (const slide of deck.slides) {
+    const s = pptx.addSlide()
+    if (slide.part === 'title') {
+      titleSlide(pptx, s, slide as PresentationSlide, lang)
+      continue
+    }
+    presentationHeading(pptx, s, slide, lang)
+    const top = slide.subtitle ? 1.8 : 1.45
+    const box = { x: M, y: top, w: W - 2 * M, h: H - top - 0.55 }
+    const list = { moreText: words.more, lang }
+    if (slide.layout === 'pictures') picturesSlide(s, slide, pictures, { ...box, h: PICTURE_BOX.h }, words, lang)
+    else if (slide.layout === 'table' && slide.table) tableSlide(s, slide, box, words.more, lang)
+    else if (slide.layout === 'diagram' && slide.diagram) drawDiagram(pptx, s, slide, box)
+    else if (slide.layout === 'columns') {
+      const gap = 0.3
+      const w = (box.w - (slide.columns.length - 1) * gap) / slide.columns.length
+      const h = Math.max(...slide.columns.map((c) => cardHeight(c.items, w - 0.2, 18, 0.8, 1.6, box.h - (slide.more ? 0.4 : 0))))
+      slide.columns.forEach((c, i) => {
+        const x = box.x + i * (w + gap)
+        s.addShape(pptx.ShapeType.rect, { x, y: box.y, w, h, fill: { color: C.light }, line: { color: C.line, width: 1 } })
+        s.addShape(pptx.ShapeType.rect, { x, y: box.y, w, h: 0.08, fill: { color: C.blue }, line: { color: C.blue } })
+        s.addText(c.title, { x: x + 0.1, y: box.y + 0.15, w: w - 0.2, h: 0.45, fontFace: PPTX_FONT, fontSize: 16, bold: true, color: C.blue, valign: 'middle', lang })
+        itemList(s, c.items, 0, { x: x + 0.1, y: box.y + 0.62, w: w - 0.2, h: h - 0.7 }, { ...list, sizes: [18, 17, 16, 15, 14, 13, 12, 11] })
+      })
+      if (slide.more) s.addText(words.more(slide.more), { x: box.x, y: box.y + h + 0.05, w: box.w, h: 0.32, fontFace: PPTX_FONT, fontSize: 12, color: C.blue, lang })
+    } else if (slide.layout === 'decision') {
+      const h = cardHeight(slide.items, box.w - 0.5, 24, 0.45 + (slide.more ? 0.4 : 0), 1.8, box.h)
+      s.addShape(pptx.ShapeType.rect, { ...box, h, fill: { color: C.sky }, line: { color: C.blue, width: 1.5 } })
+      itemList(s, slide.items, slide.more, { x: box.x + 0.25, y: box.y + 0.2, w: box.w - 0.5, h: h - 0.35 }, { ...list, sizes: [24, 22, 20, 18, 16, 15, 14, 13, 12] })
+    } else itemList(s, slide.items, slide.more, box, { ...list, sizes: [24, 22, 20, 18, 17, 16, 15, 14, 13, 12] })
+    footer(s, deck)
+    if (slide.notes) s.addNotes(slide.notes)
+  }
+  return toOfficeRules((await pptx.write({ outputType: 'nodebuffer' })) as Buffer)
 }
