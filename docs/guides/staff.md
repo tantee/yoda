@@ -144,6 +144,23 @@ sources, AI labels or refresh, and no Ask AI.
 
 ![The AI brief and Ask AI beside the requirements form](../design/screenshots/task-page-ai/requirements-ai-1-desktop.png)
 
+### AI draft of your task (1.117.28)
+
+On most tasks the AI prepares a draft as soon as the task is yours. The **AI draft** card is above your work. While the AI
+still writes, start on your own if you like: nothing waits for it.
+
+- **A form you have not touched** is filled in when you open the task. **Undo** empties it again.
+- **Otherwise** press **Put in the form**. If you already typed something, Yoda asks before replacing it.
+- **For a review or an approval** the card lists what the AI found and what to check yourself. It never decides or suggests a
+  decision; you approve or ask for changes.
+- **Draft again** makes a new one, up to three times a day per task. **Discard** removes the draft.
+
+Check the draft before you submit. The AI has only read the material: it has not tested, deployed or asked anyone.
+
+The draft comes from the project's deep AI model, or from a runner that reads the code. When neither is available, or the
+month's AI budget is spent, the card says why. Projects that do not use AI, sensitive defects and restricted requests get
+none. Requesters see a short summary on their approvals only.
+
 ### More task pages (1.55)
 
 Every kind of task now has its own page; only general tasks keep the plain text box. The page still writes the

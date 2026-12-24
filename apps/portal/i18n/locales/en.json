@@ -8765,6 +8765,37 @@
       "try": "Try it",
       "tryHint": "Use it the way you will every day before you accept.",
       "tried": "I tried it"
+    },
+    "aiDraft": {
+      "title": "AI draft for this task",
+      "titleDecision": "What the AI found, to help you decide",
+      "titleRequester": "A summary by the AI, to help you decide",
+      "pending": "The AI is preparing a draft. You can start without it.",
+      "runner": "A runner is reading the code to prepare a draft. You can start without it.",
+      "check": "Check it before you use it. Nothing is sent until you submit.",
+      "checkDecision": "The AI does not decide. Check the points, then approve or ask for changes yourself.",
+      "byRunner": "from the code, by a runner",
+      "use": "Put in the form",
+      "useDecision": "Put in my comment",
+      "redraft": "Draft again",
+      "redraftLeft": "Draft again ({n} left today)",
+      "ask": "Ask the AI to draft this",
+      "discard": "Discard",
+      "used": "The AI draft is in your work below. Check and edit it before you submit.",
+      "undo": "Undo",
+      "show": "Show the draft",
+      "hide": "Hide the draft",
+      "failed": "That did not work. Please try again.",
+      "replaceTitle": "Replace what you have typed?",
+      "replaceText": "Your work on this task has something in it. The AI draft takes its place. You can undo right after.",
+      "replace": "Replace",
+      "reason": {
+        "no_helper": "The AI could not prepare a draft: this project has no deep AI model, and no runner that can read its code is online.",
+        "budget": "The AI could not prepare a draft: the project's AI budget for this month is used up.",
+        "unavailable": "The AI could not prepare a draft: its model is not available for this project.",
+        "failed": "The AI could not prepare a draft this time.",
+        "runner_failed": "The runner could not finish a draft."
+      }
     }
   },
   "phases": {

@@ -1132,6 +1132,31 @@ export const taskBriefings = pgTable('task_briefings', {
 })
 
 /**
+ * The AI's draft of a person's task (docs/design/task-ai-draft.md), apart from what the person typed (`task_drafts`).
+ * One row per task, so per attempt. `state`: `pending` while the job works, `runner` while `agent_task_id` reads the
+ * code, `ready`, `failed` or `skipped` with `reason`, `discarded` by the assignee. A new run keeps the last draft until
+ * its own is ready. `requested_at` names the run: a run whose row has moved on writes nothing.
+ */
+export const taskAiDrafts = pgTable('task_ai_drafts', {
+  taskId: uuid('task_id')
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  state: text('state').notNull(),
+  reason: text('reason'),
+  data: jsonb('data').$type<TaskViewData>(),
+  text: text('text').notNull().default(''),
+  confidence: text('confidence'),
+  missing: jsonb('missing').$type<string[]>().notNull().default([]),
+  model: text('model'),
+  /** The read-only runner task that writes (or wrote) it. */
+  agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'set null' }),
+  day: text('day').notNull(),
+  runs: integer('runs').notNull().default(1),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
+})
+
+/**
  * One question to ถาม AI (task views phase B), recorded before the model is called so parallel requests cannot pass
  * the daily limits (per task and per person, per Bangkok `day`). 1.117.22: the person's newest questions keep their text
  * and how they ended (`answer`, or `failed` with the reason; neither while it is being answered), so leaving the page

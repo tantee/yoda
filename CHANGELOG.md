@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.28 — 2026-12-24
+
+**The AI drafts every step's task.** Open a task and a draft is waiting, on any step of the workflow: the form filled in, or for
+a review or approval the points worth checking. You edit it and submit. The AI never submits, approves or asks for changes.
+Migration `0132_task_ai_drafts` (one new table).
+
+- **When.** Once a task has an assignee, the project's deep model writes the draft in the background (the department's when the
+  project has none). Without a deep model, a read-only runner writes it; code reviews and security reviews go to a runner first.
+  With neither, the page says so and the task works as before. The light draft model is not used in its place.
+- **On the page.** The card **AI ร่างให้ / AI draft** has use, draft again (3 times a day per task) and discard. An
+  untouched form is filled in when the page opens, with undo. What you typed is replaced only after you confirm.
+- **Requesters** get a plain summary for their approvals. Their own answers and UAT are not drafted: only they know them.
+- **Not drafted:** projects without AI, sensitive defects, restricted requests, and tasks that already have an AI draft or
+  workspace. A spent budget is said on the page. Usage is logged under `task-ai-draft`.
+- Design and rules: [docs/design/task-ai-draft.md](docs/design/task-ai-draft.md).
+
 ## 1.117.27 — 2026-12-24
 
 **A change request the requester has since approved no longer stops an auto-assign project at every step.** Once a requester had

@@ -16,6 +16,7 @@ import { runWorkCleanup, sweepWorkCleanup } from '../work/cleanup.js'
 import { removeDroppedFiles } from '../work/drafts.js'
 import { runDraft } from '../ai/drafter.js'
 import { runBriefing } from '../work/briefing.js'
+import { runTaskAiDraft } from '../work/ai-draft.js'
 import { runBrief } from '../discussions/brief.js'
 import { runDeck } from '../discussions/decks.js'
 import { notifyOverdueActions, runActionProposals } from '../discussions/actions.js'
@@ -94,6 +95,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     for (const id of await staleWaits(deps.db)) await deps.jobs.send('step-resume', { id })
   })
   await deps.jobs.work('task-briefing', (run) => runBriefing(deps, run.id, run))
+  await deps.jobs.work('task-ai-draft', (run) => runTaskAiDraft(deps, run.id, run))
   await deps.jobs.work('agent-light-run', (run) => runLightAgentTask(deps, run.id, run))
   // 1.84.0: what people read of a tool approval, in the team language.
   await deps.jobs.work('approval-translate', (run) => translateApprovalTexts(deps, run.id))

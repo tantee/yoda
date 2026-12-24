@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -47,6 +47,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'repo-scope',
   'phase-sync',
   'task-briefing',
+  'task-ai-draft',
   'coordinator-tick',
   'coordinator-sweep',
   'coordinator-digest',
@@ -210,6 +211,8 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   'knowledge-capture': 'stately',
   // One briefing per task at a time (task views phase B): a second open while it runs is answered "pending".
   'task-briefing': 'exclusive',
+  // One AI draft per person's task (= task id) running, one look queued behind it (its runner ended meanwhile).
+  'task-ai-draft': 'stately',
   // The phase coordinator (phase A): one tick per item running, one queued behind it; one sweep and one digest at a time.
   'coordinator-tick': 'stately',
   'coordinator-sweep': 'exclusive',
@@ -243,7 +246,7 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   // 1.117.13: one onboarding look per project running (= project id), one queued behind it (links in a burst).
   'knowledge-onboarding': 'stately',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'workspace-sketches', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup', 'knowledge-onboarding']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'workspace-sketches', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup', 'knowledge-onboarding']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -361,7 +364,7 @@ export class InlineJobQueue implements JobQueue {
    * Jobs the inline queue drops unless a test includes them: the chat's AI housekeeping after a reply (title and
    * rolling summary) is one more model call, which would shift every scripted model's answers.
    */
-  static readonly INLINE_OPT_IN: readonly JobName[] = ['request-suggest', 'chat-maintain', 'knowledge-capture', 'task-briefing', 'agenda-deck', 'topic-actions', 'topic-knowledge']
+  static readonly INLINE_OPT_IN: readonly JobName[] = ['request-suggest', 'chat-maintain', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'agenda-deck', 'topic-actions', 'topic-knowledge']
 
   async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void | boolean> {
     if (this.opts.ignore?.includes(name)) return

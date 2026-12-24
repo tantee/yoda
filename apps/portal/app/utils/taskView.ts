@@ -160,6 +160,27 @@ export function mergeDraft(fresh: TaskViewData | null, draft: TaskViewData | nul
   return draft
 }
 
+/**
+ * The AI's suggested fields over the form's fresh start (task-ai-draft.md). What the task itself decides stays: the
+ * test cases to run, the intake chips, the five parts of a design and its diagram. A person's own marks (results,
+ * verdicts, ticks, times) are never in the suggestion. Null when the fields are of another form.
+ */
+export function applyAiDraft(fresh: TaskViewData | null, ai: TaskViewData | null | undefined): TaskViewData | null {
+  if (!fresh || !ai || ai.view !== fresh.view) return null
+  const data = plainCopy(ai)
+  if (fresh.view === 'verify' && data.view === 'verify') {
+    return { ...fresh, cases: fresh.cases.map(c => ({ ...c, note: data.cases.find(x => x.id.toUpperCase() === c.id.toUpperCase())?.note || c.note })) }
+  }
+  if (fresh.view === 'intake' && data.view === 'intake') {
+    const fields = fresh.fields.map(f => ({ ...f, value: f.value || data.fields.find(x => x.key === f.key)?.value || '' }))
+    return { ...fresh, fields: fields.length ? fields : data.fields, gaps: data.gaps.length ? data.gaps : fresh.gaps }
+  }
+  if (fresh.view === 'design' && data.view === 'design') {
+    return { ...fresh, sections: fresh.sections.map(s => ({ ...s, comment: data.sections.find(x => x.key === s.key)?.comment || s.comment })) }
+  }
+  return data
+}
+
 /** One done-when item: checked by the form (`auto`) or ticked by hand (`index` into the template's checklist). */
 export type CheckItem = { key: string; label: string; done: boolean; auto: boolean; index?: number }
 

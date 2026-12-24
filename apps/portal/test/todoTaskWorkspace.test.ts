@@ -6,7 +6,10 @@ import * as vue from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import PanelBoundary from '../app/components/PanelBoundary.vue'
 import TaskWorkspaceCard from '../app/components/task/WorkspaceCard.vue'
+import TaskAiDraft from '../app/components/task/AiDraft.vue'
+import { useTaskAiDraft } from '../app/composables/useTaskAiDraft'
 import { useTaskBriefing } from '../app/composables/useTaskBriefing'
 import { useTaskDraft } from '../app/composables/useTaskDraft'
 import { initialViewData } from '../app/utils/taskView'
@@ -24,6 +27,8 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as never
+
+globalThis.visualViewport ??= Object.assign(new EventTarget(), { width: 1024, height: 768, offsetLeft: 0, offsetTop: 0, scale: 1 }) as never
 
 const draft: RequirementsData = {
   view: 'requirements',
@@ -124,6 +129,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
     useLiveEvents: () => undefined,
     errorKey: () => 'errors.generic',
     errorParams: () => ({}),
+    useTaskAiDraft,
     useTaskDraft,
     useTaskBriefing,
     useUpload: () => ({ removeDraftFile: async () => undefined }),
@@ -136,7 +142,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
-      components: { AppDialog, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
+      components: { AppDialog, TaskAiDraft, PanelBoundary, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
       config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
@@ -390,6 +396,99 @@ describe('asking for changes: which step the item goes back to', () => {
     await flushPromises()
     expect(w.find('[data-testid="changes-limit"]').exists()).toBe(false)
     expect(w.get('[data-testid="changes-step"]').text()).toContain('task.redoInStep')
+    w.unmount()
+  })
+})
+
+describe('the AI draft of the task (1.117.28)', () => {
+  const ready = (o: Record<string, unknown> = {}) => ({ state: 'ready', reason: null, runsLeft: 2, mine: true, draft: { text: '', data: draft, confidence: 'medium', missing: [], byRunner: false, at: 'x' }, ...o })
+  /** An empty form: nothing of an earlier step or of the person in it. */
+  const blank = (o: Partial<TaskWithContext> = {}) => clarifyTask({ inputs: [], workspace: undefined, ...o } as never)
+  let help: unknown
+  let saved: unknown
+  const calls: string[] = []
+  const serve = () => {
+    calls.length = 0
+    answer = (url, opts) => {
+      if (url === '/tasks/t-clarify/draft' && !opts?.method) return saved
+      if (url === '/tasks/t-clarify/ai-draft') {
+        calls.push(opts?.method ?? 'GET')
+        return help
+      }
+      return undefined
+    }
+  }
+  type Page = { viewData: RequirementsData; text: string }
+  const story = (w: { vm: unknown }) => (w.vm as Page).viewData.stories[0]?.want
+
+  it('fills a form nobody has touched, never sends it, and can be undone', async () => {
+    help = ready()
+    saved = null
+    serve()
+    const { w, api, errors } = await mountPage(blank())
+    expect(errors).toEqual([])
+    expect(story(w)).toBe('ให้ระบบเตือน cross-allergy')
+    expect(api.mock.calls.some(([url]) => url.endsWith('/submit'))).toBe(false)
+    await w.get('[data-testid="task-ai-draft-undo"]').trigger('click')
+    expect(story(w) ?? '').toBe('')
+    expect(w.find('[data-testid="task-ai-draft-use"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('leaves saved work alone, and asks before replacing it', async () => {
+    const mine = { ...draft, stories: [{ ...draft.stories[0]!, want: 'ของฉัน' }] }
+    help = ready()
+    saved = { draft: { data: mine, text: '', checks: [], updatedAt: 'x', attachments: [] } }
+    serve()
+    const { w } = await mountPage(blank())
+    expect(story(w)).toBe('ของฉัน')
+    await w.get('[data-testid="task-ai-draft-use"]').trigger('click')
+    await flushPromises()
+    expect(story(w)).toBe('ของฉัน')
+    const yes = document.querySelector<HTMLElement>('[data-testid="task-ai-draft-replace-yes"]')!
+    yes.click()
+    await flushPromises()
+    expect(story(w)).toBe('ให้ระบบเตือน cross-allergy')
+    await w.get('[data-testid="task-ai-draft-undo"]').trigger('click')
+    expect(story(w)).toBe('ของฉัน')
+    w.unmount()
+  })
+
+  it('a draft that arrives after the page opened waits for a click', async () => {
+    help = { state: 'failed', reason: 'failed', runsLeft: 2, mine: true, draft: null }
+    saved = null
+    serve()
+    const { w } = await mountPage(blank())
+    help = ready()
+    await w.get('[data-testid="task-ai-draft-redraft"]').trigger('click')
+    await flushPromises()
+    expect(calls).toEqual(['GET', 'POST'])
+    expect(story(w) ?? '').toBe('')
+    expect(w.find('[data-testid="task-ai-draft-use"]').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('for an approval, the findings wait for a click and no decision is made', async () => {
+    help = ready({ draft: { text: 'พบ: ข้อ 2 ยังไม่มีเกณฑ์', data: null, confidence: 'medium', missing: [], byRunner: false, at: 'x' } })
+    saved = null
+    serve()
+    const { w, api, errors } = await mountPage(blank({ type: 'approval', view: 'approval', templateTaskKey: 'approve' } as never))
+    expect(errors).toEqual([])
+    const page = w.vm as unknown as Page
+    expect(page.text).toBe('')
+    await w.get('[data-testid="task-ai-draft-use"]').trigger('click')
+    expect(page.text).toBe('พบ: ข้อ 2 ยังไม่มีเกณฑ์')
+    expect(api.mock.calls.some(([url]) => /approve|reject|submit/.test(url))).toBe(false)
+    w.unmount()
+  })
+
+  it('a finished task asks for no draft', async () => {
+    help = ready()
+    saved = null
+    serve()
+    const { w } = await mountPage(blank({ state: 'accepted' } as never))
+    expect(calls).toEqual([])
+    expect(w.find('[data-testid="task-ai-draft"]').exists()).toBe(false)
     w.unmount()
   })
 })
