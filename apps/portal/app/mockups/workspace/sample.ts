@@ -292,6 +292,7 @@ function sampleScreensPart(line: boolean) {
     ],
     line: line ? ALT : null,
     sketchesLeft: 17,
+    autoSketch: null,
     polish: true,
   }
 }
