@@ -59,19 +59,29 @@ export const DepartmentStatus = z.object({
 })
 export type DepartmentStatus = z.infer<typeof DepartmentStatus>
 
+/** What an active item waits for: someone to take its task, its move to the next step, or a PM's decision on a proposal. */
+export const BoardWaiting = z.enum(['assign', 'step', 'pm'])
+export type BoardWaiting = z.infer<typeof BoardWaiting>
+
 export const BoardItem = z.object({
   id: uuid,
   title: z.string(),
   priority: Priority,
   targetDate: IsoDate.nullable(),
   overdue: z.boolean(),
+  ownerId: uuid,
   ownerName: z.string(),
   /** Whole days without an event, once the item counts as stuck; null otherwise. */
   stuckDays: z.number().int().nullable(),
+  waiting: z.array(BoardWaiting),
 })
 export type BoardItem = z.infer<typeof BoardItem>
 
-export const BoardColumn = z.object({ stepKey: z.string(), stepName: LocalizedText, items: z.array(BoardItem) })
+/**
+ * `stepKey` null: the last column, for items whose step is in no known workflow. Two columns may share a key when
+ * workflows give it different names.
+ */
+export const BoardColumn = z.object({ stepKey: z.string().nullable(), stepName: LocalizedText, items: z.array(BoardItem) })
 export type BoardColumn = z.infer<typeof BoardColumn>
 
 /** A project member's load. Task counts span all projects (staff work only), like automatic assignment. */
@@ -127,7 +137,7 @@ export const WeeklySummaryOutcome = z.object({
 export type WeeklySummaryOutcome = z.infer<typeof WeeklySummaryOutcome>
 
 export const ProjectStatus = ProjectStatusSummary.extend({
-  /** One column per step of the templates in use, in template order. */
+  /** Every active work item of the project, whoever owns it: one column per step of the workflows in use, added steps too. */
   board: z.array(BoardColumn),
   people: z.array(PersonLoad),
   /** Newest first. */

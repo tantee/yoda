@@ -282,6 +282,11 @@ development, testing, close), and each step holds tasks for people and AI.
 **Projects** lists the projects you can see. A project page has tabs for **Status**, **Work items**, **Members
 & settings**, **Repository**, **Knowledge** and **AI budget**.
 
+The board under **Status** shows every active work item of the project, whoever owns it, in the column of its current
+step. Steps the AI added to an item have their own column, and an item whose step is no longer known is under *No step*.
+A card says when it waits: *Awaiting assignment*, *Awaiting step move* or *Awaiting PM*. **Owner** above the board
+narrows it to your own items or one person's. Done and cancelled items are under **Work items**.
+
 ![Project members, roles and the autonomy setting](../images/staff-project-members.webp)
 
 - Roles are per project (BA, SA, DEV, QC, PM, and since 1.34 **OPS** for operations and **OWNER** for the system

@@ -4,6 +4,17 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.30 — 2026-12-24
+
+**The project board shows every active work item.** An item at a step the AI had added to it (*ตรวจผลกระทบต่อข้อมูล*,
+*ให้ผู้ขอทดลองก่อน*, *ตรวจความปลอดภัย* and so on) was missing from the board under **สถานะ**. No migration.
+
+- **No item is left out.** Every active item of the project is on the board, whoever owns it and whatever it waits for. Steps added to an item have their own column in workflow order, and an item whose step is no longer known is in a last column, *ไม่ระบุขั้นตอน*. Done and cancelled items stay off the board; the counts and the health are unchanged.
+- **Workflows with a different step under the same key** no longer share a column under the first one's name.
+- **Cards say what they wait for:** *รอมอบหมาย*, *รอย้ายขั้นตอน* or *รอ PM*.
+- **An owner filter** above the board: everyone (the start), only yours, or one person. The board's count follows it.
+- *Work by step* on the status overview names an added step instead of showing its key.
+
 ## 1.117.28 — 2026-12-24
 
 **The AI drafts every step's task.** Open a task and a draft is waiting, on any step of the workflow: the form filled in, or for

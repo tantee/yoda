@@ -1,9 +1,10 @@
 import type { FastifyInstance } from 'fastify'
 import type { DepartmentStatus, ProjectStatus, WorkItemDetail } from '@yoda/shared'
+import { libraryStep } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { aiCalls, discussions, events, projectRepos, workItemRepos, workItems } from '../src/db/schema.js'
+import { aiCalls, discussions, events, projectRepos, proposals, tasks, workItemRepos, workItems } from '../src/db/schema.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDate } from '../src/status/health.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
@@ -39,6 +40,8 @@ const status = async (who: Who, projectId: string): Promise<ProjectStatus> => {
   expect(res.statusCode).toBe(200)
   return res.json()
 }
+
+const cards = (s: ProjectStatus) => s.board.flatMap((c) => c.items.map((i) => ({ ...i, step: c.stepKey })))
 
 const daysAgo = (n: number) => sql`now() - make_interval(days => ${n})`
 const bangkokDaysAgo = (n: number) => bangkokDate(new Date(Date.now() - n * 86400000))
@@ -214,6 +217,71 @@ describe('status routes', () => {
     expect(Object.keys(names).sort()).toEqual(['dev', 'intake', 'qc'])
     expect(names.intake).toEqual(s.board[0]!.stepName)
     expect(s.stepNames.dev).toEqual(s.board.find((col) => col.stepKey === 'dev')!.stepName)
+  })
+
+  it('the board holds every active item, also at an added or unknown step, and no done or cancelled one', async () => {
+    const db = await testDb()
+    const id = await project('แล็บ')
+    const theirs = await createItem(id, { title: 'ทำอยู่', ownerId: dev.id })
+    const added = await createItem(id, { title: 'ตรวจข้อมูล' })
+    const lost = await createItem(id, { title: 'ขั้นตอนหาย' })
+    const none = await createItem(id, { title: 'ไม่มีขั้นตอน' })
+    const other = await createItem(id, { title: 'งานใหญ่', templateKey: 'software-change' })
+    const done = await createItem(id, { title: 'เสร็จแล้ว' })
+    const gone = await createItem(id, { title: 'ยกเลิกแล้ว' })
+    const step = libraryStep('security-review')!
+    await db
+      .update(workItems)
+      .set({ currentStepKey: step.key, adaptations: { added: [{ after: 'dev', library: 'security-review', step }], skipped: [], autoSkipped: [] } })
+      .where(eq(workItems.id, added.id))
+    await db.update(workItems).set({ currentStepKey: 'nowhere' }).where(eq(workItems.id, lost.id))
+    await db.update(workItems).set({ currentStepKey: null }).where(eq(workItems.id, none.id))
+    await db.update(workItems).set({ state: 'done', currentStepKey: null }).where(eq(workItems.id, done.id))
+    expect((await call(pm, 'POST', `/work-items/${gone.id}/cancel`)).statusCode).toBe(200)
+
+    // Any member sees everyone's items.
+    const s = await status(qc, id)
+    expect(cards(s).map((c) => c.id).sort()).toEqual([theirs, added, lost, none, other].map((i) => i.id).sort())
+    const at = new Map(cards(s).map((c) => [c.id, c]))
+    expect(at.get(theirs.id)).toMatchObject({ step: 'intake', ownerId: dev.id, ownerName: 'สมชาย' })
+    expect(at.get(added.id)!.step).toBe('added-security-review')
+    expect(at.get(lost.id)!.step).toBeNull()
+    expect(at.get(none.id)!.step).toBeNull()
+    const keys = s.board.map((c) => c.stepKey)
+    expect(keys.indexOf('added-security-review')).toBeGreaterThan(keys.indexOf('dev'))
+    expect(keys.indexOf('added-security-review')).toBeLessThan(keys.indexOf('qc'))
+    expect(s.board.find((c) => c.stepKey === 'added-security-review')!.stepName).toEqual(step.name)
+    expect(keys.at(-1)).toBeNull()
+
+    expect(s.activeItems).toBe(5)
+    expect(s.stepNames['added-security-review']).toEqual(step.name)
+  })
+
+  it('items waiting for an assignment, a step move or the PM are on the board and say so', async () => {
+    const db = await testDb()
+    const id = await project('แล็บ')
+    const make = async (title: string, set: Partial<typeof tasks.$inferInsert>) => {
+      const item = await createItem(id, { title })
+      await db.delete(proposals).where(eq(proposals.workItemId, item.id))
+      await db.update(tasks).set(set).where(eq(tasks.workItemId, item.id))
+      return item.id
+    }
+    const working = { state: 'in_progress', executor: 'human', assigneeId: pm.id, proposedAssigneeId: null }
+    const busy = await make('ทำอยู่', working)
+    const proposed = await make('รอยืนยันคน', { ...working, state: 'proposed', assigneeId: null, proposedAssigneeId: dev.id })
+    const nobody = await make('ไม่มีคน', { ...working, state: 'open', assigneeId: null })
+    const ai = await make('AI ทำอยู่', { ...working, state: 'open', executor: 'ai', assigneeId: null })
+    const finished = await make('รอย้าย', { ...working, state: 'accepted' })
+    const moving = await make('เสนอย้าย', { ...working, state: 'accepted' })
+    const asks = await make('รอ PM', working)
+    await db.insert(proposals).values([
+      { projectId: id, workItemId: moving, kind: 'step_advance', createdByKind: 'system' },
+      { projectId: id, workItemId: asks, kind: 'switch_workflow', createdByKind: 'ai' },
+      { projectId: id, workItemId: busy, kind: 'xp_request', createdByKind: 'person' },
+    ])
+
+    const waiting = Object.fromEntries(cards(await status(pm, id)).map((c) => [c.id, c.waiting]))
+    expect(waiting).toEqual({ [busy]: [], [proposed]: ['assign'], [nobody]: ['assign'], [ai]: [], [finished]: ['step'], [moving]: ['step'], [asks]: ['pm'] })
   })
 
   it('the project status says whether AI (the fast model) is configured', async () => {

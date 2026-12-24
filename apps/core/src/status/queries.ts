@@ -1,5 +1,4 @@
 import {
-  BoardColumn,
   DepartmentStatus,
   DiscussionSummary,
   PersonLoad,
@@ -7,10 +6,10 @@ import {
   ProjectStatusSummary,
   TimelineEvent,
   WeeklySummary,
-  type BoardItem,
+  libraryStep,
+  type BoardColumn,
   type LocalizedText,
   type Me,
-  type Priority,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, like, lt, or, sql, type SQL } from 'drizzle-orm'
@@ -33,6 +32,7 @@ import { listProjectRepos } from '../gitlab/repos.js'
 import { DAY_START } from '../work/assign.js'
 import { canSeeProject } from '../work/queries.js'
 import { requestAccess } from '../requests/service.js'
+import { buildBoard, priorityRank, type BoardRow } from './board.js'
 import { bangkokDate, computeHealth, HEALTH_RULES, type HealthItem } from './health.js'
 import { isoWeek, weeklyRef } from './weekly.js'
 
@@ -43,10 +43,7 @@ type ItemRow = {
   projectId: string
   templateId: string
   title: string
-  priority: string
-  targetDate: string | null
   currentStepKey: string | null
-  ownerName: string
   overdue: boolean
   /** Whole days since the item's latest event (or its creation). */
   idleDays: number
@@ -65,27 +62,27 @@ type DiscussionRow = {
 }
 
 const UNDECIDED = ['open', 'scheduled']
-const priorityRank = (p: string) => ({ urgent: 0, high: 1, normal: 2, low: 3 })[p as Priority] ?? 4
 const days = (from: SQL) => sql<number>`floor(extract(epoch from (now() - ${from})) / 86400)::int`
+
+const LAST_ACTIVITY = sql`coalesce((select max(e.created_at) from events e where e.work_item_id = ${workItems.id}), ${workItems.createdAt})`
+/** Past its target date today (Asia/Bangkok). */
+const overdueToday = () => sql<boolean>`coalesce(${workItems.targetDate} < ${bangkokDate()}::date, false)`
 
 /** Active work items of the projects, with their idle days (latest event per item) and overdue flag. */
 async function activeItems(db: Db, projectIds: string[]): Promise<ItemRow[]> {
   if (!projectIds.length) return []
-  const lastActivity = sql`coalesce((select max(e.created_at) from events e where e.work_item_id = ${workItems.id}), ${workItems.createdAt})`
   return db
     .select({
       id: workItems.id,
       projectId: workItems.projectId,
       templateId: workItems.templateId,
       title: workItems.title,
-      priority: workItems.priority,
-      targetDate: workItems.targetDate,
       currentStepKey: workItems.currentStepKey,
-      ownerName: people.displayName,
-      overdue: sql<boolean>`coalesce(${workItems.targetDate} < ${bangkokDate()}::date, false)`,
-      idleDays: days(lastActivity),
+      overdue: overdueToday(),
+      idleDays: days(LAST_ACTIVITY),
     })
     .from(workItems)
+    // Keeps the join: with one table Drizzle leaves column names bare, and LAST_ACTIVITY's subquery would read its own `id`.
     .innerJoin(people, eq(people.id, workItems.ownerId))
     .where(and(inArray(workItems.projectId, projectIds), eq(workItems.state, 'active')))
     .orderBy(asc(workItems.createdAt), asc(workItems.id))
@@ -144,7 +141,7 @@ async function summarize(
   db: Db,
   rows: ProjectRow[],
   spend: Map<string, number>,
-): Promise<{ summaries: ProjectStatusSummary[]; items: ItemRow[]; discussions: DiscussionRow[] }> {
+): Promise<{ summaries: ProjectStatusSummary[]; discussions: DiscussionRow[] }> {
   const ids = rows.map((p) => p.id)
   const [items, discussionRows, failures] = await Promise.all([
     activeItems(db, ids),
@@ -176,7 +173,7 @@ async function summarize(
     for (const i of its) {
       if (!i.currentStepKey) continue
       countsByStep[i.currentStepKey] = (countsByStep[i.currentStepKey] ?? 0) + 1
-      stepNames[i.currentStepKey] ??= steps.get(i.templateId)?.get(i.currentStepKey) ?? { th: i.currentStepKey, en: i.currentStepKey }
+      stepNames[i.currentStepKey] ??= steps.get(i.templateId)?.get(i.currentStepKey) ?? addedStepName(i.currentStepKey) ?? { th: i.currentStepKey, en: i.currentStepKey }
     }
     return ProjectStatusSummary.parse({
       projectId: p.id,
@@ -193,7 +190,7 @@ async function summarize(
       aiBudgetUsd: budget,
     })
   })
-  return { summaries, items, discussions: discussionRows }
+  return { summaries, discussions: discussionRows }
 }
 
 const projectCols = { id: projects.id, name: projects.name, kind: projects.kind, aiBudgetUsd: projects.aiBudgetUsd }
@@ -225,6 +222,9 @@ export async function getDepartmentStatus(db: Db, me: Me): Promise<DepartmentSta
   })
 }
 
+/** The name of a step added to an item from the library (`added-<library>`): it is in no template. */
+const addedStepName = (key: string) => (key.startsWith('added-') ? libraryStep(key.slice('added-'.length))?.name : undefined)
+
 /** Step names (by template id, then step key) of the templates `items` use. */
 async function stepNamesOf(db: Db, items: ItemRow[]): Promise<Map<string, Map<string, LocalizedText>>> {
   const templateIds = [...new Set(items.map((i) => i.templateId))]
@@ -236,42 +236,44 @@ async function stepNamesOf(db: Db, items: ItemRow[]): Promise<Map<string, Map<st
   return new Map(defs.map((d) => [d.id, new Map((d.definition as WorkflowTemplateDef).steps.map((s) => [s.key, s.name]))]))
 }
 
-/** One column per step of the templates the active items use (template order), items most urgent first. */
-async function board(db: Db, items: ItemRow[]): Promise<BoardColumn[]> {
-  if (!items.length) return []
-  const templateIds = [...new Set(items.map((i) => i.templateId))]
+/** A task of the item's current step that still counts (no attempt a send-back or reopen left behind). */
+const CURRENT_TASKS = sql`from tasks t where t.work_item_id = ${workItems.id} and t.step_key = ${workItems.currentStepKey} and t.superseded_at is null`
+const pendingProposal = (kind: SQL) =>
+  sql`exists (select 1 from proposals p where p.work_item_id = ${workItems.id} and p.state = 'pending' and p.kind ${kind})`
+
+/** The board of every active work item of the project, whoever owns it and whatever it waits for. */
+async function projectBoard(db: Db, projectId: string): Promise<BoardColumn[]> {
+  const rows: BoardRow[] = await db
+    .select({
+      id: workItems.id,
+      templateId: workItems.templateId,
+      adaptations: workItems.adaptations,
+      title: workItems.title,
+      priority: workItems.priority,
+      targetDate: workItems.targetDate,
+      currentStepKey: workItems.currentStepKey,
+      ownerId: workItems.ownerId,
+      ownerName: people.displayName,
+      overdue: overdueToday(),
+      idleDays: days(LAST_ACTIVITY),
+      // A proposed person to confirm, or a task nobody holds (an open AI task is the AI's: it is working on it).
+      waitsAssign: sql<boolean>`exists (select 1 ${CURRENT_TASKS} and (t.state = 'proposed' or (t.state in ('open', 'in_progress', 'submitted') and t.assignee_id is null and not (t.state = 'open' and t.executor = 'ai'))))`,
+      // The step is done (the latest attempt of each task accepted), or its move is proposed.
+      waitsStep: sql<boolean>`(${pendingProposal(sql`= 'step_advance'`)} or coalesce((select bool_and(l.state = 'accepted') from (select distinct on (t.template_task_key) t.state ${CURRENT_TASKS} order by t.template_task_key, t.attempt desc) l), false))`,
+      // Staff XP proposals are not about the work, and not every member's to know.
+      waitsPm: pendingProposal(sql`not in ('step_advance', 'xp_request', 'xp_question')`) as SQL<boolean>,
+    })
+    .from(workItems)
+    .innerJoin(people, eq(people.id, workItems.ownerId))
+    .where(and(eq(workItems.projectId, projectId), eq(workItems.state, 'active')))
+    .orderBy(asc(workItems.createdAt), asc(workItems.id))
+  const templateIds = [...new Set(rows.map((r) => r.templateId))]
+  if (!templateIds.length) return []
   const defs = await db
     .select({ id: workflowTemplates.id, definition: workflowTemplates.definition })
     .from(workflowTemplates)
     .where(inArray(workflowTemplates.id, templateIds))
-  const byId = new Map(defs.map((d) => [d.id, d.definition as WorkflowTemplateDef]))
-  const columns = new Map<string, BoardColumn>()
-  // Templates in the order their first item appears, so the board is stable.
-  for (const id of templateIds) {
-    for (const step of byId.get(id)?.steps ?? []) {
-      if (!columns.has(step.key)) columns.set(step.key, { stepKey: step.key, stepName: step.name, items: [] })
-    }
-  }
-  const sorted = [...items].sort(
-    (a, b) =>
-      priorityRank(a.priority) - priorityRank(b.priority) ||
-      (a.targetDate ?? '9999-12-31').localeCompare(b.targetDate ?? '9999-12-31'),
-  )
-  for (const i of sorted) {
-    const column = i.currentStepKey ? columns.get(i.currentStepKey) : undefined
-    if (!column) continue
-    const card: BoardItem = {
-      id: i.id,
-      title: i.title,
-      priority: i.priority as Priority,
-      targetDate: i.targetDate,
-      overdue: i.overdue,
-      ownerName: i.ownerName,
-      stuckDays: i.idleDays >= HEALTH_RULES.stuckDays ? i.idleDays : null,
-    }
-    column.items.push(card)
-  }
-  return [...columns.values()].map((c) => BoardColumn.parse(c))
+  return buildBoard(rows, new Map(defs.map((d) => [d.id, d.definition as WorkflowTemplateDef])))
 }
 
 /** Members with their roles and load across all projects (staff work only, as automatic assignment counts it). */
@@ -398,9 +400,9 @@ export async function getProjectStatus(
   if (!project || !(await canSeeProject(db, me, projectId))) throw notFound()
   const usage = await monthUsage(db, projectId)
   const currentWeek = isoWeek(opts.now ?? new Date())
-  const { summaries, items, discussions: ds } = await summarize(db, [project], new Map([[projectId, usage.costUsd]]))
+  const { summaries, discussions: ds } = await summarize(db, [project], new Map([[projectId, usage.costUsd]]))
   const [columns, load, timeline, repos, weekly] = await Promise.all([
-    board(db, items),
+    projectBoard(db, projectId),
     peopleLoad(db, projectId),
     recentEvents(db, projectId, project.kind === 'shared' && !(await requestAccess(db, me, projectId)).see),
     listProjectRepos(db, projectId),

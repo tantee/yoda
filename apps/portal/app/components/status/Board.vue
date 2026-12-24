@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import type { BoardColumn } from '@yoda/shared'
+import { useDateFormat, useI18n } from '#imports'
 import { localized } from '~/utils/localized'
 
 /**
  * The project board (proposal §4.2, §6.5): one column per step, `minmax(176px, 1fr)` so six fit at 1,440 px, scrolling
  * with snap inside its own container on narrow screens. Cards: title, priority glyph + due date, flags (overdue in
- * red with the date, idle days) with a red left edge, owner.
+ * red with the date, idle days) with a red left edge, owner. Chips say what an item waits for.
  */
 defineProps<{ columns: BoardColumn[] }>()
 const { t, locale } = useI18n()
@@ -14,9 +15,9 @@ const { date, dateShort } = useDateFormat()
 
 <template>
   <div class="status-board" :style="{ '--board-cols': columns.length }" data-testid="board">
-    <section v-for="col in columns" :key="col.stepKey" class="status-board__col" :data-step="col.stepKey" data-testid="board-column">
+    <section v-for="col in columns" :key="`${col.stepKey}:${col.stepName.th}`" class="status-board__col" :data-step="col.stepKey ?? ''" data-testid="board-column">
       <header class="status-board__head">
-        <h3 class="text-body-2 font-weight-medium text-truncate">{{ localized(col.stepName, locale) }}</h3>
+        <h3 class="text-body-2 font-weight-medium text-truncate" :title="localized(col.stepName, locale)">{{ localized(col.stepName, locale) }}</h3>
         <span class="count-pill">{{ col.items.length }}</span>
       </header>
       <NuxtLink
@@ -44,6 +45,9 @@ const { date, dateShort } = useDateFormat()
           <v-chip v-if="item.stuckDays !== null" size="x-small" color="error" prepend-icon="mdi-timer-sand" data-testid="board-stuck">
             {{ t('status.stuckShort', { n: item.stuckDays }) }}
           </v-chip>
+        </div>
+        <div v-if="item.waiting.length" class="board-card__flags">
+          <v-chip v-for="w in item.waiting" :key="w" size="x-small" color="warning" :data-waiting="w" data-testid="board-waiting">{{ t(`status.boardWaiting.${w}`) }}</v-chip>
         </div>
         <div class="board-card__owner text-caption text-medium-emphasis">
           <v-icon icon="mdi-account-outline" size="14" aria-hidden="true" /> {{ item.ownerName }}

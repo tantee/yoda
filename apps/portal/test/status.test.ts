@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { HealthReasonCode, WeeklySummaryReason, type HealthReason } from '@yoda/shared'
+import { BoardWaiting, HealthReasonCode, WeeklySummaryReason, type HealthReason } from '@yoda/shared'
 import { bangkokToday, debounceMax, isOverdue, outcomeMessageKey, reasonLink, reasonText, spendPercent, usd } from '../app/utils/status'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
@@ -109,6 +109,8 @@ describe('status i18n', () => {
       'status.health.on_track', 'status.health.at_risk', 'status.health.blocked', 'status.board', 'status.people', 'status.recentEvents',
       'status.discussions', 'status.repos', 'status.weekly.title', 'status.weekly.draft', 'status.weekly.regenerate',
       'status.weekly.confirm', 'status.weekly.noAi', 'status.weekly.empty', 'status.weekly.notWritten', 'status.weekly.notConfigured', 'status.overdue', 'status.stuck',
+      'status.boardFilter.owner', 'status.boardFilter.everyone', 'status.boardFilter.mine', 'status.boardFilter.none', 'status.boardFilter.clear', 'status.boardFilter.count',
+      ...BoardWaiting.options.map((w) => `status.boardWaiting.${w}`),
       'workItems.targetDate', 'projects.tabs.status',
     ]
     for (const locale of ['th', 'en'] as const) for (const k of keys) expect(typeof lookup(LOCALES[locale], k), `${locale} ${k}`).toBe('string')

@@ -1009,6 +1009,9 @@ the page (in use it stays fixed at the bottom of the screen).
 ![Project status, mobile](screenshots/proposed/project-status-mobile.png)
 
 - KPIs 2 × 2, board scrolls horizontally inside its own container with snap, tables drop the role column.
+- *Since 1.117.30* the board holds every active item, also at a step added to that item (a column of its own, in
+  workflow order) or at an unknown step (a last *No step* column). Workflows share a column only when the step's key and
+  a name match. Cards carry chips for what they wait for (assignment, step move, PM), and an owner filter sits above.
 
 ### 9.4 Requester: my requests
 
