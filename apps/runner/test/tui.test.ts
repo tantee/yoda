@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,6 +43,7 @@ function sampleStatus(over: Partial<TuiStatus> = {}): TuiStatus {
     codexHome: '/home/runner/.config/yoda-runner/codex-home',
     service: { installed: true, running: true, detail: 'running (systemd --user)' },
     autoUpdate: 'on, about every 6 h; not checked yet',
+    setupScan: false,
     doctor: [ok('config'), ok('git'), warn('codex login', 'not signed in to the runner Codex home')],
     doctorError: null,
     ...over,
@@ -52,7 +53,7 @@ function sampleStatus(over: Partial<TuiStatus> = {}): TuiStatus {
 describe('TUI menu logic (pure)', () => {
   it('moves with arrows (wrapping), runs number/Enter actions, and quits with q/Esc/Ctrl+C', () => {
     let s = initialTuiState()
-    expect(TUI_MENU.map((m) => m.id)).toEqual(['switch', 'guidance', 'doctor', 'restart', 'refresh', 'exit'])
+    expect(TUI_MENU.map((m) => m.id)).toEqual(['switch', 'guidance', 'doctor', 'restart', 'setup-scan-toggle', 'setup-scan-run', 'refresh', 'exit'])
     s = reduceTui(s, { name: 'down' }).state
     expect(s.menuIndex).toBe(1)
     s = reduceTui(s, { name: 'up' }).state
@@ -81,9 +82,15 @@ describe('TUI menu logic (pure)', () => {
     expect(r4.state.screen).toBe('message')
     expect(r4.effect).toEqual({ type: 'restart' })
     const r5 = reduceTui(initialTuiState(), { str: '5', name: '5' })
-    expect(r5.effect).toEqual({ type: 'refresh' })
+    expect(r5.state).toMatchObject({ screen: 'message', busy: true })
+    expect(r5.effect).toEqual({ type: 'setup-scan-toggle' })
     const r6 = reduceTui(initialTuiState(), { str: '6', name: '6' })
-    expect(r6.effect).toEqual({ type: 'quit' })
+    expect(r6.state).toMatchObject({ screen: 'message', busy: true })
+    expect(r6.effect).toEqual({ type: 'setup-scan-run' })
+    const r7 = reduceTui(initialTuiState(), { str: '7', name: '7' })
+    expect(r7.effect).toEqual({ type: 'refresh' })
+    const r8 = reduceTui(initialTuiState(), { str: '8', name: '8' })
+    expect(r8.effect).toEqual({ type: 'quit' })
   })
 
   it('agents sub-screen: arrows/numbers/Enter choose an agent; Esc returns to the menu', () => {
@@ -135,12 +142,19 @@ describe('TUI rendering (pure)', () => {
       '  2. Show sign-in / install guidance',
       '  3. Run doctor',
       '  4. Restart background service',
-      '  5. Refresh status',
-      '  6. Exit',
-      '↑/↓ move',
+      'Setup scan: off (a scan a Yoda admin asks for is refused)',
+      '  5. Setup scan: off (turn on)',
+      '  6. Scan Claude Code setup',
+      '  7. Refresh status',
+      '  8. Exit',
+      '↑/↓ move · Enter select · 1-8 choose',
     ]) {
       expect(text).toContain(s)
     }
+    const on = renderTui(initialTuiState(), sampleStatus({ setupScan: true }))
+    expect(on).toContain('Setup scan: on (a Yoda admin may list')
+    expect(on).toContain('  5. Setup scan: on (turn off)')
+    expect(renderTui(initialTuiState(), sampleStatus({ setupScan: null }))).toContain('  5. Setup scan: not configured')
     const moved = renderTui({ ...initialTuiState(), menuIndex: 2 }, status)
     expect(moved).toContain('> 3. Run doctor')
     const agents = renderTui({ ...initialTuiState(), screen: 'agents', agentIndex: 2 }, status)
@@ -230,6 +244,7 @@ describe('TUI status gathering and service state', () => {
     expect(status.service).toEqual({ installed: true, running: false, detail: 'installed, not running (failed)' })
     expect(status.doctor).toHaveLength(2)
     expect(status.doctorError).toBeNull()
+    expect(status.setupScan).toBe(false)
     expect(doctor).toHaveBeenCalledTimes(1)
     const text = formatTuiStatus(status).join('\n')
     expect(text).not.toContain(TOKEN)
@@ -357,12 +372,75 @@ describe('runTui terminal runtime', () => {
     expect(restart).toHaveBeenCalledTimes(1)
     expect(gather).toHaveBeenCalledTimes(2)
     t.input.emit('keypress', '', { name: 'escape' })
-    // 6 = Exit
-    t.input.emit('keypress', '6', { name: '6' })
+    // 8 = Exit
+    t.input.emit('keypress', '8', { name: '8' })
     expect(await p).toBe(0)
     expect(t.setRawMode.mock.calls.map((c) => c[0])).toEqual([true, false])
     expect(t.text()).toContain('\u001b[?25h')
     expect(process.listenerCount('SIGINT')).toBe(before)
+  })
+
+  it('turns the setup scan on (config and service) and off again, and scans this host without sending', async () => {
+    const path = join(tmp.dir, 'config.json')
+    writeFileSync(path, JSON.stringify({ version: 2, instances: [{ name: 'yoda', coreUrl: 'https://core.example.invalid/api', token: TOKEN }] }))
+    const home = join(tmp.dir, 'home')
+    mkdirSync(join(home, '.claude', 'skills', 'my-skill'), { recursive: true })
+    writeFileSync(join(home, '.claude', 'skills', 'my-skill', 'SKILL.md'), '---\nname: my-skill\n---\nSKILL-TEXT')
+    const saved = () => (JSON.parse(readFileSync(path, 'utf8')) as { allowSetupScan?: boolean }).allowSetupScan
+    const t = fakeTty()
+    const restart = vi.fn(() => 0)
+    const p = runTui({
+      env: { YODA_RUNNER_CONFIG: path, HOME: home },
+      input: t.input as unknown as NodeJS.ReadStream,
+      output: t.output as unknown as NodeJS.WriteStream,
+      gather: async () => sampleStatus({ setupScan: saved() ?? false }),
+      restartService: restart,
+    })
+    const back = async (menu: string) => {
+      const from = t.text().length
+      t.input.emit('keypress', '', { name: 'escape' })
+      await waitFor(() => t.text().slice(from).includes(menu))
+    }
+    await waitFor(() => t.text().includes('5. Setup scan: off (turn on)'))
+    t.input.emit('keypress', '6', { name: '6' })
+    await waitFor(() => t.text().includes('1 item(s): skill 1'))
+    expect(t.text()).toContain('Nothing was sent')
+    expect(t.text()).toContain('An admin cannot import from here yet')
+    expect(t.text()).not.toContain('SKILL-TEXT')
+    await back('5. Setup scan: off (turn on)')
+    t.input.emit('keypress', '5', { name: '5' })
+    await waitFor(() => t.text().includes('setup scan turned on') && t.text().includes('restarted the background service'))
+    expect(saved()).toBe(true)
+    await back('5. Setup scan: on (turn off)')
+    t.input.emit('keypress', '5', { name: '5' })
+    await waitFor(() => t.text().includes('setup scan turned off'))
+    expect(saved()).toBe(false)
+    expect(restart).toHaveBeenCalledTimes(2)
+    expect(t.text()).not.toContain(TOKEN)
+    t.input.emit('keypress', 'q', { name: 'q' })
+    expect(await p).toBe(0)
+  })
+
+  it('never turns the setup scan on when the config could not be read', async () => {
+    const path = join(tmp.dir, 'config.json')
+    const text = JSON.stringify({ version: 2, allowSetupScan: 'no', instances: [{ name: 'yoda', coreUrl: 'https://core.example.invalid/api', token: TOKEN }] })
+    writeFileSync(path, text)
+    const t = fakeTty()
+    const restart = vi.fn(() => 0)
+    const p = runTui({
+      env: { YODA_RUNNER_CONFIG: path },
+      input: t.input as unknown as NodeJS.ReadStream,
+      output: t.output as unknown as NodeJS.WriteStream,
+      gather: async () => sampleStatus({ setupScan: null, configError: 'invalid runner config: allowSetupScan' }),
+      restartService: restart,
+    })
+    await waitFor(() => t.text().includes('Setup scan: not configured'))
+    t.input.emit('keypress', '5', { name: '5' })
+    await waitFor(() => t.text().includes('yoda-runner: invalid runner config: allowSetupScan'))
+    expect(readFileSync(path, 'utf8')).toBe(text)
+    expect(restart).not.toHaveBeenCalled()
+    t.input.emit('keypress', 'q', { name: 'q' })
+    expect(await p).toBe(0)
   })
 
   it('switch action calls the agent switch without prompting and shows its result', async () => {

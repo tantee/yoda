@@ -924,8 +924,12 @@ recommended set** fetches the Nuxt, Vue, Vitest and Vuetify skills, superpowers,
 server plugins from GitHub, each pinned to a commit and cleaned (no hooks, MCP servers or frontmatter that
 pre-approves tools). Nothing changes on runners until you **Publish**; **History** republishes an earlier revision.
 The baseline reaches Codex and OpenCode too: instructions and shared memory, skills and agents in each agent's own
-format. **Import from a runner's machine** lists a runner's own Claude Code setup (names and sources only) when its owner set
-`"allowSetupScan": true`; picked skills from GitHub are fetched by core, picked local text is uploaded through the
+format. **Import from a runner's machine** lists a runner's own Claude Code setup (names, descriptions, sources and sizes only) when its owner allowed it:
+on that machine, `yoda-runner baseline allow on` (runner 1.117.33 or later; it restarts the runner's service), or
+**Setup scan** in `yoda-runner tui`. On an older runner, set `"allowSetupScan": true` in
+`~/.config/yoda-runner/config.json` and run `yoda-runner service restart`. The page shows these steps, and shows them
+again, with a button to scan again, when a runner refuses. `yoda-runner baseline scan` lists the setup on the machine itself and
+sends nothing. In an import, picked skills from GitHub are fetched by core, picked local text is uploaded through the
 secret and personal-data filter, and memory notes become drafts; imported items land switched off until you read
 them and switch them on. Fetching from GitHub, re-pinning (check what changes first, then pin that commit), the
 recommended set and a scan's picks ask you to sign in again if your sign-in is older than 10 minutes. **Shared memory** lists the notes runner agents shared

@@ -160,7 +160,7 @@ same way section 1 was taken. It runs in two phases so no secret is ever uploade
    **draft**. Nothing joins the baseline until it is published.
 
 Because the scan reads someone's home folder, the runner only does it when its config says `allowSetupScan: true`
-(default false). It answers a scan request with "not allowed on this runner" otherwise. `yoda-runner baseline scan`
+(default false; the machine's owner changes it with `yoda-runner baseline allow on|off` or in `yoda-runner tui`). It answers a scan request with "not allowed on this runner" otherwise. `yoda-runner baseline scan`
 on the host does the same scan locally, for the person at that machine.
 
 ## 3. How a runner materialises the baseline

@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { ApiError, runnerInfo, type Fetch } from './api.js'
 import { configWarnings, readConfigFile, resolveConfig, type RunnerConfig } from './config.js'
 import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './git.js'
+import { setupScanDetail } from './setup-scan-cli.js'
 import { tokenSaverStatus } from './token-saver.js'
 import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
 import { autoReposSettings } from './auto-repos.js'
@@ -268,14 +269,16 @@ export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
   for (const cfg of resolved.instances) {
     const ts = tokenSaverStatus(cfg)
     out.push({ level: ts.level, what: resolved.instances.length > 1 ? `[${cfg.name}] tokenSaver` : 'tokenSaver', detail: ts.detail })
-    // 1.83.0: the agent baseline's cache, and whether an admin may list this host's setup.
+    // 1.83.0: the agent baseline's cache.
     const root = baselineCacheRoot(cfg)
     const problem = cfg.agentBaseline ? cacheRootProblem(root, cfg.workRoot, tmpdir()) : null
     const what = resolved.instances.length > 1 ? `[${cfg.name}] agentBaseline` : 'agentBaseline'
     if (!cfg.agentBaseline) out.push({ level: 'ok', what, detail: 'off' })
     else if (cfg.executor === 'fake' || (cfg.executor === 'claude' && (cfg.agentSettings ?? 'isolated') !== 'isolated')) out.push({ level: 'warn', what, detail: 'not used: Claude Code needs agentSettings "isolated" (codex and opencode always use it)' })
-    else out.push({ level: problem ? 'fail' : 'ok', what, detail: problem ?? `on (cache ${root}); allowSetupScan ${cfg.allowSetupScan ? 'on' : 'off'}` })
+    else out.push({ level: problem ? 'fail' : 'ok', what, detail: problem ?? `on (cache ${root})` })
   }
+  // Shared by every instance; off is the default, not a problem.
+  out.push({ level: 'ok', what: 'allowSetupScan', detail: setupScanDetail(resolved.instances[0]!.allowSetupScan) })
 
   // ls-remote runs in an empty scratch dir with no repository above it, so no repository's config is read.
   const cwd = mkdtempSync(join(tmpdir(), 'yoda-runner-doctor-'))

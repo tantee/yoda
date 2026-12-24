@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { Project, SetupScan } from '@yoda/shared'
+import BaselineScanAllowSteps from './ScanAllowSteps.vue'
 import { advisedPicks, bytes, pickable, scanGroups } from '~/utils/agent-baseline'
 
 /**
  * 1.83.0: นำเข้าจากเครื่อง runner (design 2.2, D6). The admin asks a runner for the list of its host's Claude Code setup
  * (names, sources and sizes; never a secret). The runner answers only when its config allows it (allowSetupScan). The
  * admin picks: core fetches what has a public source itself, the runner uploads the picked text, which is filtered
- * again; text becomes org items (drafts until published), memory files become drafts to review.
+ * again; text becomes org items (drafts until published), memory files become drafts to review. The page says how to
+ * allow scans on the runner's machine, before a scan and when one is refused.
  */
 const emit = defineEmits<{ imported: [] }>()
 const { t } = useI18n()
@@ -45,12 +47,12 @@ function follow(s: SetupScan) {
   }
 }
 
-async function start() {
-  if (!runnerId.value) return
+async function start(id: string | null) {
+  if (!id) return
   busy.value = true
   error.value = ''
   try {
-    follow(await api<SetupScan>('/agent-baseline/scans', { method: 'POST', body: { runnerId: runnerId.value } }))
+    follow(await api<SetupScan>('/agent-baseline/scans', { method: 'POST', body: { runnerId: id } }))
   } catch (e) {
     error.value = t(errorKey(e))
   } finally {
@@ -73,6 +75,8 @@ async function importPicks() {
     busy.value = false
   }
 }
+/** Before a scan, and while one waits; a refusal shows the same steps, and a list means the runner allows it. */
+const showAllowHelp = computed(() => !scan.value || !['refused', 'listed', 'fetching'].includes(scan.value.state))
 const groups = computed(() => (scan.value ? scanGroups(scan.value.items) : []))
 const pickedMemory = computed(() => !!scan.value?.items.some((i) => i.kind === 'memory' && picks.value.includes(i.key)))
 </script>
@@ -80,14 +84,21 @@ const pickedMemory = computed(() => !!scan.value?.items.some((i) => i.kind === '
 <template>
   <div data-testid="baseline-import">
     <p class="text-body-2 text-medium-emphasis mb-3">{{ t('baseline.import.intro') }}</p>
+    <v-alert v-if="showAllowHelp" type="info" variant="tonal" density="compact" class="mb-3 text-body-2" :title="t('baseline.import.allow.title')" data-testid="baseline-import-help">
+      <BaselineScanAllowSteps />
+    </v-alert>
     <div class="d-flex flex-wrap align-center ga-2 mb-3">
       <v-select v-model="runnerId" :items="runners.map((r) => ({ value: r.id, title: r.name }))" :label="t('baseline.import.runner')" hide-details style="max-width: 320px" data-testid="baseline-import-runner" />
-      <v-btn color="primary" :disabled="!runnerId" :loading="busy" prepend-icon="mdi-magnify-scan" data-testid="baseline-import-scan" @click="start">{{ t('baseline.import.scan') }}</v-btn>
+      <v-btn color="primary" :disabled="!runnerId" :loading="busy" prepend-icon="mdi-magnify-scan" data-testid="baseline-import-scan" @click="start(runnerId)">{{ t('baseline.import.scan') }}</v-btn>
     </div>
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
     <template v-if="scan">
       <v-alert v-if="scan.state === 'requested'" type="info" variant="tonal" density="compact" class="mb-3" data-testid="baseline-import-waiting">{{ t('baseline.import.waiting', { name: scan.runnerName }) }}</v-alert>
-      <v-alert v-else-if="scan.state === 'refused'" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="baseline-import-refused">{{ t('baseline.import.refused', { name: scan.runnerName }) }}</v-alert>
+      <v-alert v-else-if="scan.state === 'refused'" type="warning" variant="tonal" density="compact" class="mb-3 text-body-2" :title="t('baseline.import.refused', { name: scan.runnerName })" data-testid="baseline-import-refused">
+        <p class="mb-2">{{ t('baseline.import.refusedWhy') }}</p>
+        <BaselineScanAllowSteps />
+        <v-btn class="mt-3" color="primary" size="small" :loading="busy" prepend-icon="mdi-refresh" data-testid="baseline-import-retry" @click="start(scan.runnerId)">{{ t('baseline.import.retry', { name: scan.runnerName }) }}</v-btn>
+      </v-alert>
       <v-alert v-else-if="scan.state === 'failed'" type="error" variant="tonal" density="compact" class="mb-3">{{ scan.error }}</v-alert>
       <v-alert v-else-if="scan.state === 'fetching'" type="info" variant="tonal" density="compact" class="mb-3">{{ t('baseline.import.fetching', { name: scan.runnerName }) }}</v-alert>
       <v-alert v-else-if="scan.state === 'done' && scan.result" type="success" variant="tonal" density="compact" class="mb-3" data-testid="baseline-import-done">
