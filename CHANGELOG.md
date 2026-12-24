@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.31 — 2026-12-24
+
+**A project has a bulletin board, ประกาศ / Bulletin.** Any member posts an update or a note, and the others acknowledge that
+they have read it. It is not a task: no workflow, assignee or due date. Migration `0133_project_bulletins`.
+
+- **On top of the project's Status tab.** Pinned posts first, then the newest; it starts with three and folds long ones. The tab
+  counts the posts you have not acknowledged. Text is Markdown. **รับทราบ / Acknowledge** on a post marks it read for you; the
+  filter shows only those still waiting for you.
+- **Who has read it.** Everyone who sees the project sees how many acknowledged and who. The author, the PMs and admins also
+  see who has not. The people counted are the project's current members, without the author.
+- **Who may do what.** The author edits; the author, the PMs and admins delete; the PMs and admins pin. An edit keeps the
+  acknowledgements and shows when it was made. An archived project's board is read only. Requesters never see it.
+- **Notices.** A new post tells each member in the bell (new kind *ประกาศของโครงการ*), in Yoda only unless they choose email,
+  LINE or Telegram for it in their notification settings. Acknowledging reads the notice; deleting the post removes it.
+- **API.** `GET` and `POST /projects/:id/bulletins`, `GET …/summary`, `PATCH` and `DELETE …/:bulletinId`, `PUT …/pin`,
+  `GET …/acks`, `POST …/ack` (idempotent). Live events `bulletin.posted`, `bulletin.deleted`, `bulletin.changed` and
+  `bulletin.acknowledged`.
+
 ## 1.117.30 — 2026-12-24
 
 **The project board shows every active work item.** An item at a step the AI had added to it (*ตรวจผลกระทบต่อข้อมูล*,

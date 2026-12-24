@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import type { LiveEvent, ProjectStatus } from '@yoda/shared'
+import type { BulletinSummary, LiveEvent, ProjectStatus } from '@yoda/shared'
+import { debounceMax } from '~/utils/status'
 
 /**
- * The project status tab (proposal §8.2, mockup §9.3): KPI tiles, the reasons callout, the step board, then the
+ * The project status tab (proposal §8.2, mockup §9.3): the bulletin board, KPI tiles, the reasons callout, the step board, then the
  * weekly summary and recent events beside member load and open discussions. The page owns loading and live reloads.
  */
 const props = defineProps<{ projectId: string; status: ProjectStatus | null; noAi: boolean; canManage: boolean }>()
-const emit = defineEmits<{ refresh: []; showOverdue: [] }>()
+const emit = defineEmits<{ refresh: []; showOverdue: []; bulletins: [BulletinSummary] }>()
 const { t } = useI18n()
 const weekly = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
 const { date } = useDateFormat()
@@ -14,15 +15,22 @@ const EVENT_ROWS = 5
 const allEvents = ref(false)
 const events = computed(() => (props.status ? (allEvents.value ? props.status.recentEvents : props.status.recentEvents.slice(0, EVENT_ROWS)) : []))
 
+const bulletins = ref<{ reload: () => Promise<void> } | null>(null)
+const reloadBulletins = () => bulletins.value?.reload()
+
 /** The page forwards this project's live events. */
 function onLive(e: LiveEvent) {
+  if (e.type.startsWith('bulletin.')) reloadBulletinsSoon()
   weekly.value?.onLive(e)
 }
-defineExpose({ onLive })
+const reloadBulletinsSoon = debounceMax(() => void reloadBulletins(), 300, 3000)
+onBeforeUnmount(() => reloadBulletinsSoon.cancel())
+defineExpose({ onLive, reloadBulletins })
 </script>
 
 <template>
   <div data-testid="status-tab">
+    <ProjectBulletinPanel ref="bulletins" :project-id="projectId" class="mb-4" @counts="c => emit('bulletins', c)" />
     <div v-if="!status" data-testid="status-loading">
       <div class="status-kpis mb-4"><v-skeleton-loader v-for="i in 4" :key="i" type="article" class="status-skeleton" /></div>
       <v-skeleton-loader type="table-row@4" class="status-skeleton" />

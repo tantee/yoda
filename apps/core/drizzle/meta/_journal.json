@@ -932,6 +932,13 @@
       "when": 1798083425639,
       "tag": "0132_task_ai_drafts",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1798097565107,
+      "tag": "0133_project_bulletins",
+      "breakpoints": true
     }
   ]
 }

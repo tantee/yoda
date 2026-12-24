@@ -1379,6 +1379,10 @@
       "answered": "Question from another project answered",
       "converted": "Question turned into a request",
       "withdrawn": "Question withdrawn"
+    },
+    "bulletin": {
+      "posted": "Bulletin posted",
+      "deleted": "Bulletin post deleted"
     }
   },
   "knowledge": {
@@ -1824,7 +1828,8 @@
       "hr_review": "Assessment reviews",
       "hr_result": "Assessment results",
       "workspace_team": "Teammates on tasks (added, mentioned)",
-      "project_relation": "Project relations (suggested, asked to accept, ended)"
+      "project_relation": "Project relations (suggested, asked to accept, ended)",
+      "bulletin": "Project bulletin posts"
     },
     "channels": {
       "email": "Email",
@@ -13922,5 +13927,44 @@
         "masked": "{n} national ID number(s) masked"
       }
     }
+  },
+  "bulletin": {
+    "title": "Bulletin",
+    "new": "New post",
+    "newTitle": "New bulletin post",
+    "editTitle": "Edit bulletin post",
+    "post": "Post",
+    "titleLabel": "Title",
+    "bodyLabel": "Message",
+    "bodyHint": "Markdown works. Every member is notified in Yoda.",
+    "editHint": "Markdown works. Acknowledgements are kept and nobody is notified again.",
+    "pinLabel": "Pin to the top",
+    "pinned": "Pinned",
+    "pin": "Pin",
+    "unpin": "Unpin",
+    "edit": "Edit",
+    "delete": "Delete",
+    "edited": "Edited {at}",
+    "ack": "Acknowledge",
+    "ackedAt": "You acknowledged this on {at}",
+    "ackCount": "{n} of {total} acknowledged",
+    "ackedTitle": "Acknowledged ({n})",
+    "ackedNone": "Nobody has acknowledged it yet",
+    "pendingTitle": "Not yet ({n})",
+    "pendingNone": "Everyone has acknowledged it",
+    "filter": {
+      "label": "Filter posts",
+      "all": "All",
+      "unacked": "Not acknowledged"
+    },
+    "empty": "No posts yet. Any member can post progress, a planned shutdown, or anything everyone should know.",
+    "allAcked": "You have acknowledged every post",
+    "more": "Show more ({n} left)",
+    "deleteTitle": "Delete “{title}”?",
+    "deleteText": "The post and the list of who acknowledged it are deleted for good.",
+    "unackedCount": "{n} bulletin posts not acknowledged",
+    "less": "Show less",
+    "unfold": "Read all",
+    "fold": "Show less"
   }
 }
