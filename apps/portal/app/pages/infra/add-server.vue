@@ -111,7 +111,7 @@ const retiredHit = ref<{ assetId: string; name: string } | null>(null)
 const acting = ref(false)
 
 const keys = ref<SealKey[]>([])
-const keyGate = computed(() => (form.siteId ? addServerKeyGate(form.siteId, keys.value) : { changed: [], toCompare: [] }))
+const keyGate = computed(() => (form.siteId ? addServerKeyGate(form.siteId, keys.value) : { changed: [], toCompare: [], first: false }))
 const keysAck = ref(false)
 // N4: a tick for one site's keys never counts for another site or another list of keys.
 watch([() => form.siteId, () => keys.value.map((k) => `${k.runnerId}:${k.fingerprint}`).join(',')], () => (keysAck.value = false))
