@@ -9,7 +9,7 @@ import { errorKind, lostAccess } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { pickedStep, reviewSteps } from '~/utils/stepReview'
 import { checklistCases } from '~/utils/testCases'
-import { checkItems, draftInForm, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
+import { applyAiDraft, checkItems, draftInForm, formViewOf, galleryImages, implementerIsPerson, initialViewData, inputAnchor, mergeDraft, nextAction, plainBriefing, type ViewStart } from '~/utils/taskView'
 import { kudosPayload as kudosToSend, mayPraise, type KudosDraft } from '~/utils/motivation'
 
 // The trail comes from the task itself (staff: project › work item; requesters: their request).
@@ -198,6 +198,7 @@ async function load() {
     loadError.value = ''
     loadFailure.value = null
     notFound.value = false
+    if (loaded.type !== 'ai' && workable.value) void aiDraft.load()
     if (!staff.value) void loadIntake()
     else {
       // Staff only: the project (members, PM role) and the work item (steps, dates) for the side panel.
@@ -374,6 +375,7 @@ async function setUpWork() {
   if (setUpFor === round) return
   setUpFor = round
   armed = false
+  workReady.value = false
   const saved = await draft.load()
   if (task.value?.id !== tk.id) return
   // A task sent back starts from what was sent last time; a saved draft wins over both.
@@ -384,9 +386,56 @@ async function setUpWork() {
     syncDraftFiles(saved.attachments ?? [])
   }
   workTab.value = formView.value ? 'form' : 'text'
+  pristine.value = saved || tk.result?.data ? null : work()
+  beforeAi.value = null
+  workReady.value = true
   await nextTick()
   armed = true
 }
+
+/**
+ * The AI's draft of this task (docs/design/task-ai-draft.md), in its own card. It fills the form by itself only when
+ * the person first opens a form task they have not touched; a decision, and a plain text result (sent without a
+ * preview), wait for their click. The person always submits.
+ */
+const aiDraft = useTaskAiDraft(id)
+const workReady = ref(false) // the work card is filled: what the person had saved is known
+type Work = { data: TaskViewData | null; text: string }
+/** The work card as it stood when set up empty; null once there was something of the person's in it. */
+const pristine = ref<string | null>(null)
+/** What the AI's draft replaced, until the person changes something again. */
+const beforeAi = ref<{ was: Work; now: string } | null>(null)
+const work = () => JSON.stringify({ data: viewData.value, text: text.value })
+const typed = computed(() => work() !== pristine.value)
+const aiFields = computed(() => (task.value ? applyAiDraft(initialViewData(task.value, !staff.value, viewStart()), aiDraft.data.value?.draft?.data) : null))
+const canUndoAi = computed(() => !!beforeAi.value && beforeAi.value.now === work())
+function useAiDraft() {
+  const d = aiDraft.data.value?.draft
+  if (!d || !task.value) return
+  const was: Work = JSON.parse(work())
+  // The fields fill the form; the words beside them stay in the card to read. Without fields, the words are the draft.
+  if (aiFields.value) {
+    viewData.value = aiFields.value
+    workTab.value = 'form'
+  }
+  else {
+    text.value = d.text || composeResultText(d.data, '', lang.value)
+    if (formView.value && formView.value !== 'approval') workTab.value = 'text'
+  }
+  beforeAi.value = { was, now: work() }
+}
+function undoAiDraft() {
+  if (!beforeAi.value || !canUndoAi.value) return
+  viewData.value = beforeAi.value.was.data
+  text.value = beforeAi.value.was.text
+  beforeAi.value = null
+}
+let firstAnswer = true // only the answer the page opened with may fill the form: nothing appears under the person's hands later
+watch([() => aiDraft.data.value, workReady], ([d, ready]) => {
+  if (!d || !ready || !firstAnswer) return
+  firstAnswer = false
+  if (d.state === 'ready' && d.mine && staff.value && !isDecision.value && aiFields.value && !typed.value) useAiDraft()
+})
 watch(() => [task.value?.id, task.value?.state, isAssignee.value, staff.value], () => void setUpWork())
 watch([viewData, text, ticked], () => {
   if (armed) draft.schedule()
@@ -403,6 +452,9 @@ function resetWork() {
   armed = false
   viewData.value = null
   ticked.value = []
+  workReady.value = false
+  pristine.value = null
+  beforeAi.value = null
 }
 function toggleCheck(i: number) {
   ticked.value = ticked.value.includes(i) ? ticked.value.filter(x => x !== i) : [...ticked.value, i].sort((a, b) => a - b)
@@ -796,6 +848,23 @@ useLiveEvents((e) => {
           </v-card>
           </PanelBoundary>
           <TaskKudosList v-if="!active" :task-id="task.id" />
+
+          <PanelBoundary v-if="task.type !== 'ai' && workable && aiDraft.data.value" :title="t('taskView.aiDraft.title')">
+            <TaskAiDraft
+              :help="aiDraft.data.value"
+              :decision="isDecision"
+              :requester="!staff"
+              :typed="typed && !canUndoAi"
+              :used="canUndoAi"
+              :busy="aiDraft.busy.value || busy"
+              :failed="aiDraft.failed.value"
+              class="mb-4"
+              @use="useAiDraft"
+              @undo="undoAiDraft"
+              @redraft="aiDraft.redraft"
+              @discard="aiDraft.discard"
+            />
+          </PanelBoundary>
 
           <v-card v-if="isAssignee && workable" class="mb-4 task-work" data-testid="task-work">
             <div class="task-card-head">

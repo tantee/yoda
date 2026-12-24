@@ -739,6 +739,10 @@ export async function recordAgentEvent(
   if (row.stepRunId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
     ctx.jobs.push({ name: 'step-resume', id: row.stepRunId })
   }
+  // The AI draft of a person's task (work/ai-draft.ts) a runner wrote: the draft takes its report, or goes on without.
+  if (row.origin === 'step' && !row.stepRunId && row.taskId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
+    ctx.jobs.push({ name: 'task-ai-draft', id: row.taskId })
+  }
   // A UI mockup revision round that ended (1.52): handed back, it replaces the earlier round; otherwise the earlier round
   // stays the step's result.
   let earlierStays = false

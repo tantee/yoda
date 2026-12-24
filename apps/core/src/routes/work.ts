@@ -9,6 +9,7 @@ import {
   TaskDraftSave,
   TaskAskInput,
   TaskAskHistory,
+  TaskAiDraftResponse,
   TaskAskResponse,
   TaskBriefingResponse,
   WorkflowSuggestion,
@@ -46,6 +47,7 @@ import { reviewCommentsOf } from '../work/review-comments.js'
 import { getTaskDraft, removeDroppedFiles, removeTaskDraftFile, saveTaskDraft } from '../work/drafts.js'
 import { checkDropBox, storeDropBoxFile } from '../handoffs/draft-files.js'
 import { lockPlace } from '../handoffs/service.js'
+import { discardTaskAiDraft, redraftTask, taskAiDraft } from '../work/ai-draft.js'
 import { askHistory, askTask, taskBriefing } from '../work/briefing.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
@@ -389,6 +391,28 @@ export function workRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await requireTaskVisible(db(), request.me, id)
     return TaskBriefingResponse.parse(await taskBriefing(app.deps, request.me, id, { refresh: true }))
+  })
+  /**
+   * The AI's draft of a person's task (docs/design/task-ai-draft.md): whoever may see the task reads it; its assignee
+   * asks for a new one (at most TASK_AI_DRAFT_DAILY_RUNS a day) or discards it. Using it is a save of their own draft.
+   */
+  app.get('/tasks/:id/ai-draft', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id, { requesterTask: true })
+    return TaskAiDraftResponse.parse(await taskAiDraft(app.deps, request.me, id))
+  })
+  app.post('/tasks/:id/ai-draft', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return TaskAiDraftResponse.parse(await redraftTask(app.deps, request.me, id))
+  })
+  app.delete('/tasks/:id/ai-draft', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id, { requesterTask: true })
+    return TaskAiDraftResponse.parse(await discardTaskAiDraft(app.deps, request.me, id))
   })
   /** ถาม AI: one question about this task, answered from its sources (staff tasks; not for withheld items). */
   app.post('/tasks/:id/ask', async (request) => {
