@@ -100,6 +100,12 @@ describe('itemSteps', () => {
     expect(itemSteps([tplOld, tpl], item({})).map(s => s.status)).toEqual(['done', 'current', 'pending'])
     expect(itemSteps([tplOld, tpl], item({ templateVersion: 1, currentStepKey: 'intake' })).map(s => s.key)).toEqual(['intake'])
   })
+  it('follows the steps added to the item, so an item in one of them still shows where it is', () => {
+    const step = (key: string) => ({ key, name: { th: key, en: key } })
+    const w = item({ currentStepKey: 'added-security-review', adaptedSteps: ['intake', 'dev', 'added-security-review', 'close'].map(step) })
+    expect(itemSteps([tpl], w).map(s => s.status)).toEqual(['done', 'done', 'current', 'pending'])
+    expect(workItemFilterOptions([w], [tpl]).steps.map(s => s.key)).toContain('added-security-review')
+  })
   it('marks every step done for a done item and returns nothing for an unknown template', () => {
     expect(itemSteps([tpl], item({ state: 'done', currentStepKey: null })).map(s => s.status)).toEqual(['done', 'done', 'done'])
     expect(itemSteps([tpl], item({ templateKey: 'x' }))).toEqual([])

@@ -687,6 +687,9 @@ function toWorkItem(r: WorkItemJoined, state: AdvanceState): WorkItem {
     featureFlag: w.featureFlag,
     breaking: w.breaking,
     parentId: w.parentId,
+    ...(w.adaptations?.added?.length
+      ? { adaptedSteps: adaptDefinition(r.definition as WorkflowTemplateDef, w.adaptations).steps.map((s) => ({ key: s.key, name: s.name })) }
+      : {}),
     createdAt: w.createdAt.toISOString(),
     updatedAt: w.updatedAt.toISOString(),
   })

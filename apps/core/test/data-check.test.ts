@@ -84,7 +84,7 @@ async function setup(o: { repo?: boolean; runner?: boolean; patch?: Partial<type
   const res = await call(pm, 'POST', `/projects/${projectId}/work-items`, { title: 'เพิ่มหน่วยในผลแล็บ', description: 'เพิ่มคอลัมน์ unit', templateKey: 'x-light', requesterId: pm.id })
   expect(res.statusCode, res.body).toBe(201)
   const itemId = res.json().id as string
-  await db.update(workItems).set({ adaptations: { added: [{ after: 'work', library: 'data-check', step: libraryStep('data-check')! }], skipped: [], autoSkipped: [] } }).where(eq(workItems.id, itemId))
+  await db.update(workItems).set({ adaptations: { added: [{ after: 'work', late: 'work', library: 'data-check', step: libraryStep('data-check')! }], skipped: [], autoSkipped: [] } }).where(eq(workItems.id, itemId))
   await drive(itemId, 'accept', pm, { text: 'รับเรื่อง', decision: 'approve' })
   return { projectId, itemId, rc }
 }
@@ -138,7 +138,7 @@ describe('the library step', () => {
 
   it('a step stored before 1.117.24 runs as the library has it now, reading what the earlier steps wrote', () => {
     const old = { key: STEP, name: name('ตรวจ'), tasks: [{ key: KEY, type: 'review', role: 'QC', title: name('ตรวจ'), instructions: name('ตรวจ'), dependsOn: [] }] } as unknown as NonNullable<ReturnType<typeof libraryStep>>
-    const adapted = adaptDefinition(def([{ key: 'b1', type: 'human', role: 'DEV', title: name('b'), instructions: name('b'), dependsOn: [] }]), { added: [{ after: 'b', library: 'data-check', step: old }], skipped: [], autoSkipped: [] })
+    const adapted = adaptDefinition(def([{ key: 'b1', type: 'human', role: 'DEV', title: name('b'), instructions: name('b'), dependsOn: [] }]), { added: [{ after: 'b', late: 'b', library: 'data-check', step: old }], skipped: [], autoSkipped: [] })
     expect(adapted.steps[2]!.tasks[0]).toMatchObject({ type: 'ai', runBy: 'deep-or-runner' })
     expect(taskInputKeys(adapted, STEP, KEY)).toEqual(['a1', 'b1'])
   })

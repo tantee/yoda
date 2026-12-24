@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.26 — 2026-12-24
+
+**Steps the AI adds run where they belong.** An added step went right after the step the item was in, so *Requester
+preview* could come before development had started. No migration; items already in that state are corrected on start.
+
+- **A fixed place for each added step.** *Data impact check* runs after design, *Security review* after development, and *Requester preview* then *Documentation* after testing, before the release and the closing step. For a new feature: intake, requirements, design, data check, development, security review, testing, requester preview, documentation, release, close. Other workflows, the department's and projects' own included, follow the same order, read from what their steps do.
+- **Suggested only when it is time.** The AI is offered a step from the step it follows until the next phase: no requester preview before testing, nothing after the release. In a bug fix or a quick change, which have no design step after intake, the data impact check is no longer suggested.
+- **Open items are put right.** When core starts, an item that reached an added step too early goes back to the first step it had not been through (development, for an early preview). The early step's open task closes and opens again in its turn; finished steps stay finished. A step whose place the item had already passed runs next instead of being dropped. The timeline shows *Added steps put in their proper order*.
+- **The project's work item list** shows added steps too. Before, an item standing in one showed no step as current.
 ## 1.117.25 — 2026-12-24
 
 **When you ask for changes on a review or approval, you choose which step the work goes back to.** Since 1.117.9 the item

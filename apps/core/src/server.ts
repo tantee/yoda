@@ -123,6 +123,10 @@ const deps = live.attach({ db, bus, storage, ai, jobs, settings, outbound, setup
 // 1.9.0: the single GitLab of 1.8.x becomes the legacy code host connection, and repos linked before get it.
 await ensureLegacyConnection(deps)
 const app = await buildApp(deps)
+// 1.117.26: items whose added steps were placed out of order go on in the right order, before anything works on them.
+await reorderAdaptedItems(app.deps)
+  .then((n) => n && app.log.info(`steps put in order on ${n} work item(s)`))
+  .catch((err) => app.log.warn({ err }, 'added steps order'))
 await registerJobHandlers(app.deps)
 // 1.79.2: open merge requests whose head pipeline Yoda never read (the order of work across repositories waits for it).
 await jobs.send('code-mr-pipeline-sweep', { id: 'start' }).catch((err) => app.log.warn({ err }, 'merge request pipeline backfill'))

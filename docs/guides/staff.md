@@ -449,7 +449,9 @@ into the department (admins) or into a project (that project's PMs and admins), 
     model nor a usable runner, in a "do not send to AI" project, and for a sensitive defect. A check already waiting for
     QC becomes automatic within 15 minutes, unless someone has started it.
   - **Adding** applies at once (it only makes the process more careful); the PMs get a notice and the timeline shows
-    *The AI added a step*. The step appears in the item's step list right after the one it was suggested in.
+    *The AI added a step*. The step takes its proper place in the item's step list: the data
+    impact check after design, the security review after development, and the requester preview and documentation
+    after testing, before the release. Each is suggested only when the item gets to that part of the work.
   - **Skipping** needs a PM: it shows on **To-do** as *Change steps* with the AI's reason (**Skip the step** /
     **Keep it**). In an auto-assign project it applies by itself only when the step's own skip rule holds, and never
     twice in a row on one item, and not while the project's picks are on hold (below). An accepted skip happens when

@@ -7,7 +7,9 @@ import { AiGateway } from '../src/ai/gateway.js'
 import { notifications, proposals, stepSuggestions, tasks, workflowChoices, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
-import { STEP_SUGGEST_SYSTEM_PROMPT } from '../src/workflow/adaptive.js'
+import { runWork } from '../src/work/context.js'
+import { applySuggestion, STEP_SUGGEST_SYSTEM_PROMPT } from '../src/workflow/adaptive.js'
+import { reorderAdaptedItems } from '../src/workflow/reorder.js'
 import { autoApplyHold, calibrationOf, correctionExamples, projectWorkflows, SELECT_SYSTEM_PROMPT } from '../src/workflow/select.js'
 import { textStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
@@ -127,13 +129,13 @@ afterEach(async () => {
 })
 
 describe('the step library and adapted definitions', () => {
-  it('adds library steps after their anchor, never after the last step, and keeps every floor', async () => {
+  it('adds library steps at their place in the workflow, never after the last step, and keeps every floor', async () => {
     const sc = ((await call(pm, 'GET', '/workflows/software-change')).json() as WorkflowDetail).published!
     const step = libraryStep('security-review')!
     expect(step.key).toBe('added-security-review')
     expect(step.tasks.every((t) => t.type === 'review' || t.type === 'human')).toBe(true)
     const adapted = adaptDefinition(sc, { added: [{ after: 'sa', library: 'security-review', step }, { after: 'close', library: 'documentation', step: libraryStep('documentation')! }], skipped: [], autoSkipped: [] })
-    expect(adapted.steps.map((s) => s.key)).toEqual(['intake', 'ba', 'sa', 'added-security-review', 'dev', 'qc', 'close'])
+    expect(adapted.steps.map((s) => s.key)).toEqual(['intake', 'ba', 'sa', 'dev', 'added-security-review', 'qc', 'added-documentation', 'close'])
     expect(keepsFloors(sc, adapted)).toBe(true)
     expect([...floorApprovalKeys(adapted)].sort()).toEqual([...floorApprovalKeys(sc)].sort())
     // Nothing to add from the last step, and a step added once is not offered again.
@@ -331,13 +333,132 @@ describe('adaptive steps (D10)', () => {
     expect(await suggestionsOf(id)).toEqual([expect.objectContaining({ action: 'none', outcome: 'none' })])
     expect(await pendingAdapt(id)).toBeUndefined()
 
+    // Not offered yet: the item has not reached testing ("check").
     stepAnswer = { action: 'add', target: 'documentation', confidence: 'high', reasonTh: 'ต้องมีคู่มือ', reasonEn: 'Needs a guide' }
+    const early = await create(p1, 'x-light', { title: 'งานที่ยังไม่ทดสอบ' })
+    await passIntake(early)
+    expect((await itemOf(early)).adaptations.added).toEqual([])
+    expect(stepPrompts.at(-1)).toContain('security-review:')
+    expect(stepPrompts.at(-1)).not.toContain('documentation:')
+    expect(stepPrompts.at(-1)).not.toContain('right after the current step')
+
+    stepAnswer = { action: 'add', target: 'security-review', confidence: 'high', reasonTh: 'แตะสิทธิ์', reasonEn: 'Permissions' }
     const other = await create(p1, 'x-light', { title: 'งานที่สอง' })
     await passIntake(other)
     expect((await itemOf(other)).adaptations.added).toHaveLength(1)
     const sw = await call(pm, 'POST', `/work-items/${other}/switch-workflow`, { templateKey: 'bug-fix', reason: 'เป็นบั๊ก' })
     expect(sw.statusCode, sw.body).toBe(200)
     expect((await itemOf(other)).adaptations).toEqual({ added: [], skipped: [], autoSkipped: [] })
+  })
+})
+
+describe('added steps in their place (1.117.26)', () => {
+  type Added = [after: string, library: string]
+  const stored = (list: Added[]) => ({ added: list.map(([after, library]) => ({ after, library, step: libraryStep(library)! })), skipped: [], autoSkipped: [] })
+  const deps = () => app.deps as Parameters<typeof reorderAdaptedItems>[0]
+  const stepsOf = async (id: string) => ((await call(pm, 'GET', `/work-items/${id}`)).json() as WorkflowDetail & { steps: { key: string; status: string }[] }).steps
+  const tasksOf = async (id: string) => (await testDb()).select().from(tasks).where(eq(tasks.workItemId, id))
+
+  /** A new-feature item standing in `at`, every task of the steps before it (`passed`) accepted. */
+  async function itemAt(at: string, passed: string[], added: Added[] = [], autonomy = 'auto-assign') {
+    const db = await testDb()
+    const project1 = await project('ระบบนัดหมาย', [[pm, ['PM']], [dev, ['DEV', 'SA', 'BA', 'QC']]], { autonomy })
+    const id = await create(project1, 'new-feature')
+    const adaptations = stored(added)
+    const nf = ((await call(pm, 'GET', '/workflows/new-feature')).json() as WorkflowDetail).published!
+    const steps = [...nf.steps, ...adaptations.added.map((a) => a.step)]
+    await db.delete(tasks).where(eq(tasks.workItemId, id))
+    const rows = passed.flatMap((k) => steps.find((s) => s.key === k)!.tasks.map((t) => ({ k, t })))
+    await db.insert(tasks).values(rows.map(({ k, t }) => ({ workItemId: id, projectId: project1, stepKey: k, templateTaskKey: t.key, attempt: 1, type: t.type, role: t.role, executor: t.type === 'ai' ? 'ai' : 'human', state: 'accepted', result: { text: 'เสร็จ', attachmentIds: [] } })))
+    await db.update(workItems).set({ currentStepKey: at, adaptations }).where(eq(workItems.id, id))
+    return { id, projectId: project1 }
+  }
+  const openTask = async (item: { id: string; projectId: string }, stepKey: string, key: string, role: string, type = 'human') =>
+    (await (await testDb()).insert(tasks).values({ workItemId: item.id, projectId: item.projectId, stepKey, templateTaskKey: key, attempt: 1, type, role, executor: type === 'ai' ? 'ai' : 'human', state: 'open', assigneeId: pm.id }).returning())[0]!
+
+  it("the owner's item, previewed before development, goes on at development with nothing skipped", async () => {
+    const item = await itemAt(
+      'added-requester-preview',
+      ['intake', 'ba', 'sa', 'added-data-check'],
+      [['sa', 'security-review'], ['sa', 'requester-preview'], ['sa', 'data-check']],
+    )
+    const early = await openTask(item, 'added-requester-preview', 'added-requester-preview-try', 'REQUESTER')
+    expect(await reorderAdaptedItems(deps())).toBe(1)
+    await jobs.drain()
+
+    expect((await stepsOf(item.id)).map((s) => `${s.key}:${s.status}`)).toEqual([
+      'intake:done', 'ba:done', 'sa:done', 'added-data-check:done', 'dev:current', 'added-security-review:pending', 'qc:pending', 'added-requester-preview:pending', 'release:pending', 'close:pending',
+    ])
+    const rows = await tasksOf(item.id)
+    // The early preview is closed, development opens, and everything done stays done.
+    expect(rows.find((t) => t.id === early.id)).toMatchObject({ state: 'rejected', supersededAt: expect.any(Date) })
+    expect(rows.find((t) => t.templateTaskKey === 'implement')).toMatchObject({ stepKey: 'dev', attempt: 1 })
+    expect(rows.filter((t) => ['intake', 'ba', 'sa', 'added-data-check'].includes(t.stepKey)).every((t) => t.state === 'accepted' && !t.supersededAt)).toBe(true)
+    expect((await timelineOf(app, pm, item.id)).find((e) => e.type === 'work_item.steps_reordered')?.payload).toMatchObject({ from: 'added-requester-preview', to: 'dev' })
+    const list = (await call(pm, 'GET', `/projects/${item.projectId}/work-items`)).json() as { id: string; adaptedSteps?: { key: string }[] }[]
+    expect(list.find((w) => w.id === item.id)?.adaptedSteps?.map((s) => s.key)).toEqual((await stepsOf(item.id)).map((s) => s.key))
+    // Once is enough.
+    expect(await reorderAdaptedItems(deps())).toBe(0)
+
+    // Each later step is entered in its turn; the preview opens again for the requester after testing.
+    const db = await testDb()
+    const seen: string[] = []
+    for (const next of ['added-security-review', 'qc', 'added-requester-preview', 'release']) {
+      const at = (await itemOf(item.id)).currentStepKey!
+      const nf = ((await call(pm, 'GET', '/workflows/new-feature')).json() as WorkflowDetail).published!
+      const step = nf.steps.find((s) => s.key === at) ?? libraryStep(at.slice('added-'.length))!
+      await db.delete(tasks).where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, at), eq(tasks.state, 'open')))
+      await db.delete(tasks).where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, at), eq(tasks.state, 'proposed')))
+      await db.insert(tasks).values(step.tasks.map((t) => ({ workItemId: item.id, projectId: item.projectId, stepKey: at, templateTaskKey: t.key, attempt: 9, type: t.type, role: t.role, executor: t.type === 'ai' ? 'ai' : 'human', state: 'accepted', result: { text: 'เสร็จ', attachmentIds: [] } })))
+      const adv = await call(pm, 'POST', `/work-items/${item.id}/advance`)
+      expect(adv.statusCode, `${at} ${adv.body}`).toBeLessThan(300)
+      await jobs.drain()
+      seen.push((await itemOf(item.id)).currentStepKey!)
+      expect(seen.at(-1)).toBe(next)
+      if (next === 'added-requester-preview') {
+        expect((await tasksOf(item.id)).find((t) => t.templateTaskKey === 'added-requester-preview-try' && !t.supersededAt)).toMatchObject({ attempt: 2 })
+      }
+    }
+  })
+
+  it('a finished early preview stays done and its waiting proposal is replaced', async () => {
+    const item = await itemAt('added-requester-preview', ['intake', 'ba', 'sa', 'added-requester-preview'], [['sa', 'requester-preview']], 'propose')
+    const db = await testDb()
+    const [old] = await db.insert(proposals).values({ projectId: item.projectId, workItemId: item.id, kind: 'step_advance', createdByKind: 'system', summary: '', reason: '', payload: { fromStep: 'added-requester-preview', toStep: 'dev' } }).returning()
+    await reorderAdaptedItems(deps())
+    expect((await itemOf(item.id)).currentStepKey).toBe('dev')
+    expect((await db.select().from(proposals).where(eq(proposals.id, old!.id)))[0]!.state).toBe('superseded')
+    expect((await tasksOf(item.id)).find((t) => t.stepKey === 'added-requester-preview')).toMatchObject({ state: 'accepted', supersededAt: null })
+  })
+
+  it('an item in development keeps its work; a check added too late runs next', async () => {
+    const item = await itemAt('dev', ['intake', 'ba', 'sa'], [['dev', 'data-check']])
+    const code = await openTask(item, 'dev', 'implement', 'DEV', 'ai')
+    await reorderAdaptedItems(deps())
+    expect((await stepsOf(item.id)).map((s) => s.key)).toEqual(['intake', 'ba', 'sa', 'dev', 'added-data-check', 'qc', 'release', 'close'])
+    expect((await itemOf(item.id)).currentStepKey).toBe('dev')
+    expect((await tasksOf(item.id)).find((t) => t.id === code.id)!.state).toBe('open')
+  })
+
+  it('adds each step in its phase only, and records where it went', async () => {
+    const item = await itemAt('sa', ['intake', 'ba'])
+    const db = await testDb()
+    const add = (stepKey: string, target: string) =>
+      runWork(deps(), { id: null, kind: 'ai' }, (ctx) =>
+        applySuggestion(ctx, { workItemId: item.id, stepKey, action: 'add', target, confidence: 'high', reason: name('จำเป็น') }))
+    const at = (key: string) => db.update(workItems).set({ currentStepKey: key }).where(eq(workItems.id, item.id))
+    for (const early of ['security-review', 'requester-preview', 'documentation']) expect(await add('sa', early)).toBeNull()
+    expect(await add('sa', 'data-check')).toBe('applied')
+    await at('dev')
+    expect(await add('dev', 'requester-preview')).toBeNull()
+    expect(await add('dev', 'security-review')).toBe('applied')
+    await at('qc')
+    expect(await add('qc', 'documentation')).toBe('applied')
+    await at('added-documentation')
+    expect(await add('added-documentation', 'requester-preview')).toBeNull()
+    expect((await itemOf(item.id)).adaptations.added.map((a) => [a.library, a.after])).toEqual([['data-check', 'sa'], ['security-review', 'dev'], ['documentation', 'qc']])
+    expect((await stepsOf(item.id)).map((s) => s.key)).toEqual(['intake', 'ba', 'sa', 'added-data-check', 'dev', 'added-security-review', 'qc', 'added-documentation', 'release', 'close'])
+    expect(await reorderAdaptedItems(deps())).toBe(0)
   })
 })
 
