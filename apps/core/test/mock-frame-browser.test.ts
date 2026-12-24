@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { MOCK_RUNTIME, mockFrameDocument } from '@yoda/shared'
+import { compileLook, MOCK_RUNTIME, mockFrameDocument } from '@yoda/shared'
 import { chromium, type Browser } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { MOCK_CSP, mockDocument, sanitizeMockHtml, storedMock } from '../src/workspace/mock.js'
@@ -114,6 +114,26 @@ describe.skipIf(!have)('the mock frame in Chromium', () => {
     expect(png.readUInt32BE(16)).toBe(1280)
     expect(png.readUInt32BE(20)).toBeGreaterThanOrEqual(1400)
     expect(png.readUInt32BE(20)).toBeLessThan(1500)
+  })
+
+  it("shows a page in the product's look, in the frame and in the SRS picture, whatever look the page brings", async () => {
+    const { css, shell } = compileLook({ name: 'x', colors: [{ name: 'p', role: 'primary', value: '#0f766e' }], kit: { button: { height: '44px', radius: '3px' }, shell: { kind: 'sidebar', navWidth: '200px', navBg: '#123456', brand: 'Clinic', menu: [{ label: 'A' }] } } })
+    const kept = sanitizeMockHtml(`<style>*{background:red!important}</style><button id="b" class="y-btn is-primary" style="background:red;border-radius:99px;position:fixed">ok</button><img src="${base}/leaked">`, { compose: { shell, title: 'T' } })
+    const r = await frame(await mockDocument(storedMock(kept), { look: { css } }), async (f) => {
+      expect(await f.evaluate(`(() => { const s = getComputedStyle(document.getElementById('b')); return [s.backgroundColor, s.borderRadius, s.minHeight, s.position].join('|') })()`)).toBe('rgb(15, 118, 110)|3px|44px|static')
+      await f.page().evaluate('document.querySelector("iframe").contentWindow.postMessage({yoda:"snapshot"},"*")')
+      await f.page().waitForFunction('window.got.some(m=>m.yoda==="snapshot")', undefined, { timeout: 5000 })
+      const pixel = await f.page().evaluate(`(async () => {
+        const image = new Image()
+        image.src = window.got.find(m => m.yoda === 'snapshot').image
+        await image.decode()
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.drawImage(image, -4, -200)
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+      })()`)
+      expect(pixel).toEqual([18, 52, 86, 255])
+    })
+    expect(r.hits).toEqual([])
   })
 
   const hostile = (b: string) => ({

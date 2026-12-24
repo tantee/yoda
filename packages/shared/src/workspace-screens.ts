@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { MockLookView } from './mock-look.js'
 import { WorkspaceModel, WorkspaceView, type WsListKey } from './workspace.js'
 import { WorkspaceTeamPart } from './workspace-team.js'
 
@@ -56,6 +57,8 @@ export const WorkspaceScreenRound = z.object({
   authorName: z.string().nullable(),
   /** What went wrong (a failed round), in the team language. */
   note: z.string().nullable().default(null),
+  /** Where the page's look comes from (null: the page brings its own, as every round before 1.119.0 and a runner's). */
+  look: MockLookView.nullable().default(null),
   createdAt: z.string(),
 })
 export type WorkspaceScreenRound = z.infer<typeof WorkspaceScreenRound>
@@ -384,16 +387,16 @@ export const scriptJson = (v: unknown) =>
 
 /**
  * A page (already sanitized: `head` and `body` as the sanitizer wrote them) as the frame's document: the CSP first in
- * the head, the fonts, the base styles, then the page **as JSON data only** and Yoda's script, which builds the page
+ * the head, the fonts, the base styles, the page's kept look (`lookCss`), then the page **as JSON data only** and Yoda's script, which builds the page
  * from it (see `MOCK_RUNTIME`). No byte of the page is parsed as markup by the frame. `state` is the state shown first.
  */
-export function mockFrameDocument(page: { head: string; body: string }, opts: { csp: string; fontCss?: string; lang?: string; state?: string | null }): string {
+export function mockFrameDocument(page: { head: string; body: string }, opts: { csp: string; fontCss?: string; lookCss?: string; lang?: string; state?: string | null }): string {
   const state = (opts.state ?? '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 24)
   return [
     `<!doctype html><html lang="${opts.lang === 'en' ? 'en' : 'th'}" data-yoda-state="${state}"><head>`,
     `<meta http-equiv="Content-Security-Policy" content="${attr(opts.csp)}">`,
     '<meta charset="utf-8"><meta name="referrer" content="no-referrer"><meta name="viewport" content="width=device-width, initial-scale=1">',
-    `<style>${(opts.fontCss ?? '').replace(/</g, '')}\n${MOCK_BASE_CSS}</style>`,
+    `<style>${(opts.fontCss ?? '').replace(/</g, '')}\n${MOCK_BASE_CSS}${opts.lookCss ? `\n${opts.lookCss.replace(/</g, '')}` : ''}</style>`,
     `</head><body><script type="application/json" id="yoda-page">${scriptJson({ head: page.head, body: page.body })}</script><script>${MOCK_RUNTIME}</script></body></html>`,
   ].join('')
 }

@@ -270,6 +270,7 @@ import {
   SshJobStatus,
   SudoMode,
   type CredentialScope,
+  type MockLook,
   type SealTarget,
   type ScannedHostKey,
 } from '@yoda/shared'
@@ -3197,6 +3198,8 @@ export const workspaceScreens = pgTable(
     status: text('status').notNull().default('ready'),
     /** The sanitized page (null while a runner round is pending, or when it failed). */
     html: text('html'),
+    /** The page's look, as it was when the page was made (its style sheet included); null: the page brings its own. */
+    look: jsonb('look').$type<MockLook>(),
     states: jsonb('states').$type<{ id: string; label: string }[]>().notNull().default(sql`'[]'::jsonb`),
     imageIds: uuid('image_ids').array().notNull().default(sql`'{}'::uuid[]`),
     agentTaskId: uuid('agent_task_id').references(() => agentTasks.id, { onDelete: 'set null' }),

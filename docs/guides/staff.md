@@ -1139,6 +1139,10 @@ touching the main requirement. Screenshots: [docs/design/screenshots/requirement
   with made-up data only. Ask for changes in the box below it (**ให้ AI แก้**); each sketch is a round, and the newest
   ten rounds of a screen are kept. The AI also sketches a screen when you ask for it in the chat. 20 sketches a day per
   workspace.
+- **Where the look comes from.** The AI writes what is on the page; Yoda adds the colours, sizes, header and menu from the
+  project's confirmed DESIGN.md. The line above the page names the version and lists what the document does not say. With
+  no confirmed DESIGN.md the page has a neutral look and says why. When DESIGN.md changes, screens already made stay as
+  they are; sketch again to get the new look.
 - **Look at it like a user.** Switch **จอคอม** / **มือถือ**, pick a state, and **ลองกดตาม flow** to click its buttons
   through to the next screen. The page is shown isolated: it cannot run its own scripts, load anything or reach the
   network, and Yoda checks it for anything that looks like a real national id, hospital number, or a team member's

@@ -1,8 +1,9 @@
+import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { MOCK_HTML_MAX_BYTES, WORKSPACE_HAND_ROUNDS_KEPT, WsScreenSource, type Task, type WorkItemDetail, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceScreenRound, type WsDiffEntry } from '@yoda/shared'
+import { DesignSystem, joinDesignDoc, MOCK_HTML_MAX_BYTES, WORKSPACE_HAND_ROUNDS_KEPT, WsScreenSource, type Task, type WorkItemDetail, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceScreenRound, type WsDiffEntry } from '@yoda/shared'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { events, tasks, workspaceScreenPins, workspaceScreens } from '../src/db/schema.js'
+import { agentTasks, attachments, events, knowledgeEntries, tasks, workspaceScreenPins, workspaceScreens } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
@@ -104,6 +105,11 @@ async function sketched(): Promise<{ ws: WorkspaceFullView; round: WorkspaceScre
   vi.restoreAllMocks()
   const out = (res.json() as { workspace: WorkspaceFullView }).workspace
   return { ws: out, round: out.screens.find((r) => r.screenKey === 'S-1')! }
+}
+const readAll = async (s: AsyncIterable<Buffer | string>) => {
+  const parts: Buffer[] = []
+  for await (const c of s) parts.push(Buffer.from(c))
+  return Buffer.concat(parts).toString('utf8')
 }
 const hand = (who: Who, ws: WorkspaceFullView, body: Record<string, unknown>) => call(who, 'POST', `/workspaces/${ws.id}/screens/hand`, body)
 
@@ -394,5 +400,153 @@ describe('requirements workspace: the hand editor of the mock screens', { timeou
     }
     expect(((await call(ba, 'GET', `/workspaces/${ws.id}`)).json() as WorkspaceFullView).sketchesLeft).toBe(before)
   })
-})
 
+  it("1.119.0: a sketch keeps the look of the project's design document, and the editor, SRS, requester and hand-off show it", async () => {
+    const source = { repo: 'dept/web', path: 'src/theme.ts' }
+    const app1 = {
+      repo: 'dept/web', name: 'Clinic web',
+      colors: [{ name: 'p', role: 'primary', value: '#0f766e', source }],
+      kit: { shell: { kind: 'sidebar', brand: 'Clinic', menu: [{ label: 'นัดหมาย' }, { label: 'ผลตรวจ' }], source } },
+      components: [{ name: 'AppCard', use: 'lists of visits', source }],
+    }
+    const body = (...apps: object[]) => joinDesignDoc('# Design\n\nPROSE-OF-THE-DOCUMENT', DesignSystem.parse({ apps }))
+    const { ws } = await workspace()
+    const base = `/workspaces/${ws.id}`
+    const ask = vi.spyOn(app.deps.ai, 'generateObject').mockResolvedValue({ model: 'm', object: { html: '<style>.y-btn{color:red}</style><div data-state="list"><h1>นัดของฉัน</h1><button class="y-btn is-primary" style="background:#f00">เลื่อน</button></div>', states: [], menu: 'ผลตรวจ', note: '' } } as never)
+    let turn = 0
+    const sketch = async () => {
+      // By turns: one person may sketch only a few times a minute.
+      const res = await call(turn++ % 2 ? pm : ba, 'POST', `${base}/screens/sketch`, { screen: 'S-1', request: '' })
+      expect(res.statusCode, res.body).toBe(200)
+      const out = res.json() as { round: string; removed: string[]; workspace: WorkspaceFullView }
+      return { removed: out.removed, round: out.workspace.screens.find((r) => r.screenKey === 'S-1')! }
+    }
+    const frame = async (id: string) => (await call(ba, 'GET', `${base}/screens/${id}`)).json().doc as string
+    const prompt = () => (ask.mock.calls.at(-1)![0] as unknown as { prompt: string }).prompt
+
+    // The document as people keep it: a knowledge entry, confirmed and changed through the API (each version has its own id).
+    const db = await testDb()
+    const entry = async (over: object) => (await db.insert(knowledgeEntries).values({ lineageId: randomUUID(), version: 1, sourceKind: 'ai', scope: 'project', projectId: ws.projectId, type: 'document', title: 'UI guideline design style screens', body: body(app1), status: 'draft', topic: 'design', ...over } as never).returning())[0]!.id
+    const knowledge = async (method: 'POST' | 'PATCH', path: string, payload?: object) => {
+      const res = await app.inject({ method, url: `/knowledge/${path}`, headers: auth(pm), payload })
+      expect(res.statusCode, res.body).toBe(200)
+      return (res.json() as { id: string }).id
+    }
+
+    // Missing, waiting for a person, two apps with no main one, not for AI: neutral, and it says why. The prompt has nothing of it.
+    const first = await sketch()
+    expect(first.round.look).toMatchObject({ neutral: 'missing', app: null })
+    let id = await entry({})
+    expect((await sketch()).round.look).toMatchObject({ neutral: 'unconfirmed' })
+    expect(prompt()).not.toMatch(/AppCard|PROSE/)
+    id = await knowledge('POST', `${id}/confirm`)
+    const admin = { ...app1, name: 'Admin', colors: [{ name: 'p', role: 'primary', value: '#123456', source }] }
+    id = await knowledge('PATCH', id, { body: body(admin, app1) })
+    expect((await sketch()).round.look).toMatchObject({ neutral: 'no_primary', app: null })
+    id = await knowledge('PATCH', id, { noAi: true, body: body(app1) })
+    const closed = (await sketch()).round
+    expect(closed.look).toMatchObject({ neutral: 'no_ai', entryId: null })
+    expect(await frame(closed.id)).not.toMatch(/#0f766e|นัดหมาย/)
+    expect(prompt()).not.toMatch(/AppCard|PROSE|นัดหมาย/)
+
+    // Two apps, one of them the main one. The project's own UI guidance goes to the AI beside it; the document only as its digest.
+    id = await knowledge('PATCH', id, { noAi: false, body: body(admin, { ...app1, primary: true }) })
+    await entry({ topic: null, body: 'Confirm buttons sit on the right.', status: 'confirmed' })
+    const version = (await db.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, id)))[0]!.version
+    const { round, removed } = await sketch()
+    expect(removed).toContain('colours and styles')
+    expect(round.look).toMatchObject({ neutral: null, entryId: id, version, app: 'Clinic web' })
+    expect(round.look).not.toHaveProperty('css')
+    expect(prompt()).toContain('AppCard')
+    expect(prompt()).toContain('Confirm buttons sit on the right.')
+    expect(prompt()).not.toMatch(/#0f766e|PROSE|design-system/)
+    const shown = await frame(round.id)
+    expect(shown).toContain('.y-btn.is-primary{background:#0f766e')
+    expect(shown).toContain('ผลตรวจ')
+    expect(shown).not.toMatch(/color:red|#f00|#123456/)
+    const [row] = await db.select().from(workspaceScreens).where(eq(workspaceScreens.id, round.id))
+    expect(row!.html).not.toMatch(/<style|#0f766e/)
+    expect(row!.html).toContain('<a class="y-menu-item is-on">ผลตรวจ</a>')
+
+    // The document changes: rounds made before keep the look they were made with, and so does a hand edit of one.
+    // A proposed version changes nothing until a person accepts it.
+    const red = { ...app1, colors: [{ name: 'p', role: 'primary', value: '#aa0000', source }] }
+    const proposal = await entry({ body: body(red), supersedesId: id })
+    expect((await sketch()).round.look).toMatchObject({ neutral: null, entryId: id })
+    id = await knowledge('POST', `${proposal}/accept-version`)
+    expect(await frame(round.id)).toBe(shown)
+    const latestRound = (await sketch()).round
+    expect(await frame(latestRound.id)).toContain('#aa0000')
+    await knowledge('PATCH', id, { noAi: true })
+    const page = (await db.select().from(workspaceScreens).where(eq(workspaceScreens.id, latestRound.id)))[0]!.html!
+    const n = ((await call(ba, 'GET', base)).json() as WorkspaceFullView).headN
+    const edit = await hand(ba, ws, { screen: 'S-1', baseRoundId: latestRound.id, base: n, html: page.replace('</main>', '<p style="color:#f00;text-align:right" class="y-muted">แก้มือ</p></main>') })
+    expect(edit.statusCode, edit.body).toBe(200)
+    const saved = edit.json() as { round: WorkspaceScreenRound; n: number }
+    expect(saved.round.look).toMatchObject({ neutral: null, entryId: id, app: 'Clinic web' })
+    const edited = await frame(saved.round.id)
+    expect(edited).toContain('#aa0000')
+    expect(edited).toContain('แก้มือ')
+    expect(edited).not.toContain('#f00')
+
+    // The SRS, the hand-off's files and the requester all show that look; the requester is told of no document.
+    expect((await call(ba, 'POST', `${base}/agree`, { n: saved.n })).statusCode).toBe(200)
+    expect((await call(ba, 'GET', `${base}/document-screens/${saved.round.id}`)).json().doc).toBe(edited)
+    const off = await call(ba, 'POST', `${base}/handoff`, { n: saved.n })
+    expect(off.statusCode, off.body).toBe(200)
+    const files = await db.select().from(attachments).where(eq(attachments.contentType, 'text/html'))
+    expect(files.length).toBeGreaterThan(0)
+    const file = await readAll(await app.deps.storage.get(files.at(-1)!.storageKey))
+    expect(file).toContain('#aa0000')
+    expect(files.at(-1)!.extractedText).not.toContain('#aa0000')
+    const signoff = (await latest(ws.workItemId, 'signoff-scope'))!
+    const plain = (await call(nurse, 'GET', `/tasks/${signoff.id}/workspace-plain`)).json()
+    expect(plain.screens[0].look).toMatchObject({ neutral: null, entryId: null, version: null, app: null, fallback: [], contrast: [] })
+    expect((await call(nurse, 'GET', `/tasks/${signoff.id}/workspace-plain/screens/${saved.round.id}`)).json().doc).toBe(edited)
+  })
+
+  it('1.119.0: a runner that polishes gets the confirmed design document, unless it is not for AI', async () => {
+    const { ws } = await sketched()
+    const db = await testDb()
+    const source = { repo: 'dept/web', path: 'src/theme.ts' }
+    const md = joinDesignDoc('# Design', DesignSystem.parse({ apps: [{ repo: 'dept/web', name: 'Clinic web', colors: [{ name: 'p', role: 'primary', value: '#0f766e', source }] }] }))
+    const [doc] = await db.insert(knowledgeEntries).values({ lineageId: randomUUID(), version: 1, sourceKind: 'ai', scope: 'project', projectId: ws.projectId, type: 'document', title: 'Design system', body: md, status: 'draft', topic: 'design' } as never).returning()
+    const polish = async () => {
+      const res = await call(pm, 'POST', `/workspaces/${ws.id}/polish`, { screens: ['S-1'], note: '' })
+      expect(res.statusCode, res.body).toBe(200)
+      const taskId = (res.json() as { agentTaskId: string }).agentTaskId
+      const files = await db.select().from(attachments).where(eq(attachments.workItemId, ws.workItemId))
+      const [task] = await db.select().from(agentTasks).where(eq(agentTasks.id, taskId))
+      const out = { names: files.map((f) => f.fileName).sort(), text: files.find((f) => f.fileName === 'DESIGN.md')?.extractedText, goal: task!.goal }
+      // Ready for the next one.
+      await db.delete(workspaceScreens).where(eq(workspaceScreens.source, 'runner'))
+      await db.delete(attachments).where(eq(attachments.workItemId, ws.workItemId))
+      return out
+    }
+    expect((await polish()).names).toEqual(['screens-brief.md', 'sketch-s-1.html'])
+    await db.update(knowledgeEntries).set({ status: 'confirmed' }).where(eq(knowledgeEntries.id, doc!.id))
+    const got = await polish()
+    expect(got.names).toEqual(['DESIGN.md', 'screens-brief.md', 'sketch-s-1.html'])
+    expect(got.text).toBe(md)
+    expect(got.goal).toContain('in/DESIGN.md')
+    await db.update(knowledgeEntries).set({ noAi: true }).where(eq(knowledgeEntries.id, doc!.id))
+    const none = await polish()
+    expect(none.names).toEqual(['screens-brief.md', 'sketch-s-1.html'])
+    expect(none.goal).not.toContain('DESIGN.md')
+  })
+
+  it('1.119.0: a page made before looks stays as it was, in the frame and after a hand edit', async () => {
+    const { ws, round } = await sketched()
+    const db = await testDb()
+    const old = '<!doctype html><html><head><meta charset="utf-8"><style>.a{background:#00f}</style></head><body><p class="a" style="color:#f00">เดิม</p></body></html>'
+    await db.update(workspaceScreens).set({ html: old, look: null }).where(eq(workspaceScreens.id, round.id))
+    const get = async (id: string) => (await call(ba, 'GET', `/workspaces/${ws.id}/screens/${id}`)).json().doc as string
+    const before = await get(round.id)
+    expect(before).toContain('.a{background:#00f}')
+    expect(before).toContain('color:#f00')
+    expect(before).not.toContain('.y-btn')
+    const saved = (await hand(ba, ws, { screen: 'S-1', baseRoundId: round.id, base: ws.headN, html: old.replace('เดิม', 'แก้') })).json() as { round: WorkspaceScreenRound }
+    expect(saved.round.look).toBeNull()
+    expect(await get(saved.round.id)).toBe(before.replace('เดิม', 'แก้'))
+  })
+})

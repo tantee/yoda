@@ -57,6 +57,16 @@ describe('the page copy the editor works on', () => {
 })
 
 describe('edits', () => {
+  it("1.119.0: on a page in Yoda's look every new block is made of the kit's classes, with no look of its own", () => {
+    for (const kind of PALETTE) {
+      const d = doc()
+      const at = insertBlock(d, kind, WORDS, null, true)!
+      expect(elAt(d, at)!.outerHTML, kind).not.toContain('style=')
+    }
+    expect(makeBlock(doc(), 'button', WORDS, true).className).toBe('y-btn is-primary')
+    expect(makeBlock(doc(), 'button', WORDS).getAttribute('style')).toContain('background')
+  })
+
   it('moves an element before, after or into another, never into itself', () => {
     const d = doc()
     expect(moveTo(d, '0.2', { path: '0.0', where: 'before' })).toBe('0.0')

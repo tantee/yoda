@@ -415,6 +415,10 @@ Ids, code names (tables, APIs) and terms in the glossary are not translated.
 | Good for | Talking through a screen with the requester; trying options. | The screens the team agrees on; screens that must look like the real product. |
 | Needs | AI allowed on the project. | A runner online with the design capability. |
 
+Since phase 1 of [mock screens that look like the real product](mockup-realism.md) a sketch holds content in fixed `y-*`
+classes, and Yoda adds the look, header and menu from the project's confirmed DESIGN.md (or a neutral look, and says so).
+The look is kept with the round, so a page never changes afterwards.
+
 The chat decides which: "ขอหน้าจอ…" sketches; **ให้ runner ขัดเกลา** (or "ทำให้เหมือนระบบจริง") sends the selected
 screens to a runner as an agent task, and the result comes back into the workspace as the next round of those screens.
 

@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_screens" ADD COLUMN "look" jsonb;

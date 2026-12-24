@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 import { MOCK_HTML_MAX_BYTES } from '@yoda/shared'
+import type { KitPage } from './mock.js'
 
 /**
  * Every mock page is sanitized here, in a worker thread (re-reviews of PR #181, M3, M4, L11, L12): a runner's import,
@@ -100,7 +101,7 @@ async function slot<T>(lane: Lane, work: () => Promise<T>): Promise<T> {
   }
 }
 
-function inWorker(raw: string, timeoutMs: number): Promise<SanitizedPage> {
+function inWorker(raw: string, timeoutMs: number, kit: KitPage | null): Promise<SanitizedPage> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(workerFile(), { resourceLimits: { maxOldGenerationSizeMb: 256 }, env: {} })
     let done = false
@@ -117,7 +118,7 @@ function inWorker(raw: string, timeoutMs: number): Promise<SanitizedPage> {
     )
     worker.once('error', () => finish(() => reject(new Error('import_failed'))))
     worker.once('exit', () => finish(() => reject(new Error('import_failed'))))
-    worker.postMessage(raw)
+    worker.postMessage({ raw, kit })
   })
 }
 
@@ -126,9 +127,9 @@ function inWorker(raw: string, timeoutMs: number): Promise<SanitizedPage> {
  * is not): never refused as busy, and kept to its share of the workers. `hand`: a page a person saved: in the same
  * share, after every waiting import and sketch, refused with `mock_busy` when `MOCK_HAND_QUEUE_MAX` already wait or
  * its workspace (`handKey`) already holds `MOCK_HAND_PER_KEY` places; its time limit is `MOCK_HAND_TIMEOUT_MS`.
- * Neither: a view: served first, refused with `mock_busy` when the queue of views is full.
+ * Neither: a view: served first, refused with `mock_busy` when the queue of views is full. `kit`: a page in Yoda's look.
  */
-export async function sanitizeIsolated(raw: string, opts: { timeoutMs?: number; wait?: boolean; hand?: boolean; handKey?: string } = {}): Promise<SanitizedPage> {
+export async function sanitizeIsolated(raw: string, opts: { timeoutMs?: number; wait?: boolean; hand?: boolean; handKey?: string; kit?: KitPage | null } = {}): Promise<SanitizedPage> {
   if (raw.length > MOCK_HTML_MAX_BYTES * 3) throw new MockRefused('mock_too_large')
   if (opts.hand) {
     const key = opts.handKey ?? ''
@@ -136,12 +137,12 @@ export async function sanitizeIsolated(raw: string, opts: { timeoutMs?: number; 
     if (held >= MOCK_HAND_PER_KEY) throw new Error('mock_busy')
     handHeld.set(key, held + 1)
     try {
-      return await slot('hand', () => inWorker(raw, opts.timeoutMs ?? MOCK_HAND_TIMEOUT_MS))
+      return await slot('hand', () => inWorker(raw, opts.timeoutMs ?? MOCK_HAND_TIMEOUT_MS, opts.kit ?? null))
     } finally {
       const left = (handHeld.get(key) ?? 1) - 1
       if (left) handHeld.set(key, left)
       else handHeld.delete(key)
     }
   }
-  return slot(opts.wait ? 'background' : 'view', () => inWorker(raw, opts.timeoutMs ?? MOCK_WORKER_TIMEOUT_MS))
+  return slot(opts.wait ? 'background' : 'view', () => inWorker(raw, opts.timeoutMs ?? MOCK_WORKER_TIMEOUT_MS, opts.kit ?? null))
 }

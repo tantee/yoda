@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { embeddedFontCss } from '@yoda/artifact-templates'
-import { MOCK_GLOBAL_ATTRS, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, MOCK_SVG_ATTRS, MOCK_TAG_ATTRS, MOCK_TAGS, mockCsp, mockFrameDocument } from '@yoda/shared'
+import { composeShell, MOCK_GLOBAL_ATTRS, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, MOCK_SVG_ATTRS, MOCK_TAG_ATTRS, MOCK_TAGS, mockCsp, mockFrameDocument, type MockShell } from '@yoda/shared'
 import { parse } from 'parse5'
 import { MockRefused, sanitizeIsolated } from './mock-isolated.js'
 
@@ -61,10 +61,35 @@ export function cleanCss(css: string): string {
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
 const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
 
+/**
+ * A page in Yoda's look (docs/design/mockup-realism.md): the same allow-lists, and nothing in it may say how it looks:
+ * no style element, inline styles for layout only, icons in the colour of their text. `compose`: the page is only the
+ * content the AI wrote, so the shell's own parts are taken out of it and the product's shell is put around it.
+ */
+export type KitPage = { compose?: { shell: MockShell; title: string; active?: string } }
+type Kit = 'page' | 'content' | null
+
+/** Inline properties a kit page keeps: where things are and how much room they take, never how they look. */
+const LAYOUT_PROP = /^(?:display|flex(?:-[a-z]+)?|grid(?:-[a-z-]+)?|(?:row-|column-)?gap|(?:align|justify|place)-[a-z]+|order|(?:min-|max-)?(?:width|height)|(?:margin|padding)(?:-[a-z]+)?|text-align|vertical-align|white-space|overflow(?:-[xy])?)$/
+/** Plain words, numbers and `calc()`-like functions; no strings, variables or negative sizes (nothing covers the shell). */
+const LAYOUT_VALUE = /^(?!.*(?:var|env|attr)\s*\()(?!(?:.*[\s,(])?-\s*[\d.])[a-z0-9 .%()+*/,-]{1,120}$/i
+export function layoutCss(css: string): string {
+  const out: string[] = []
+  for (const d of cleanCss(css).split(';')) {
+    const at = d.indexOf(':')
+    const prop = d.slice(0, at).trim().toLowerCase()
+    const value = d.slice(at + 1).trim().replace(/\s+/g, ' ')
+    if (at > 0 && LAYOUT_PROP.test(prop) && LAYOUT_VALUE.test(value)) out.push(`${prop}: ${value}`)
+  }
+  return out.length ? `${out.join('; ')};` : ''
+}
+const SHELL_CLASS = /^y-(?:app|nav|brand|menu|menu-item|main|bar|content)$/
+const PAINT = new Set(['fill', 'stroke', 'stop-color'])
+
 export type Sanitized = { head: string; body: string; removed: string[] }
 
 /** One element's kept attributes (null: the element itself goes). */
-function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string>): Attr[] {
+function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string>, kit: Kit): Attr[] {
   const out: Attr[] = []
   for (const a of attrs) {
     const name = a.name.toLowerCase()
@@ -74,7 +99,16 @@ function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string
       if (!name.startsWith('data-')) removed.add(name.startsWith('on') ? 'event handlers' : `${name} attributes`)
       continue
     }
-    if (name === 'style') value = cleanCss(value)
+    if (name === 'style') {
+      value = kit ? layoutCss(value) : cleanCss(value)
+      if (kit && value.replace(/[\s;]/g, '').length < a.value.replace(/[\s;]/g, '').length) removed.add('colours and styles')
+      if (kit && !value) continue
+    }
+    if (kit && svg && PAINT.has(name) && value.trim().toLowerCase() !== 'none') value = 'currentColor'
+    if (kit === 'content' && name === 'class') {
+      value = value.split(/\s+/).filter((c) => c && !SHELL_CLASS.test(c)).join(' ')
+      if (!value) continue
+    }
     if (name === 'data-goto') {
       value = value.trim().toUpperCase()
       if (!/^S-\d{1,3}$/.test(value)) continue
@@ -90,6 +124,8 @@ function keptAttrs(tag: string, attrs: Attr[], svg: boolean, removed: Set<string
     if (svg && name === 'clip-path' && !/^url\(#[A-Za-z0-9_-]+\)$/.test(value.trim())) continue
     out.push({ name, value })
   }
+  // An icon that names no paint would be black, whatever the text around it.
+  if (kit && tag === 'svg' && !out.some((a) => a.name === 'fill')) out.push({ name: 'fill', value: 'currentColor' })
   return out
 }
 
@@ -295,7 +331,7 @@ export function mockTooComplex(raw: string): boolean {
   return false
 }
 
-function onePass(raw: string): Sanitized {
+function onePass(raw: string, kit: Kit): Sanitized {
   const removed = new Set<string>()
   const input = raw.slice(0, MOCK_HTML_MAX_BYTES * 3)
   if (mockTooComplex(input)) throw new Error('mock_too_complex')
@@ -314,10 +350,14 @@ function onePass(raw: string): Sanitized {
       return ''
     }
     const kids = () => (n.childNodes ?? []).map((c) => emit(c, inSvg, depth + 1)).join('')
-    if (!KEEP.has(tag)) return kids()
+    if (!KEEP.has(tag) || (kit === 'content' && tag === 'main')) return kids()
     if (tag === 'style' && inSvg) {
       // Inside <svg> a style's text is markup, not raw text: a `<` there becomes a tag on the next parse (B1). Dropped.
       removed.add('<style> inside <svg>')
+      return ''
+    }
+    if (tag === 'style' && kit) {
+      removed.add('colours and styles')
       return ''
     }
     if (tag === 'style') {
@@ -325,7 +365,7 @@ function onePass(raw: string): Sanitized {
       return `<style>${cleanCss(css)}</style>`
     }
     if (tag === 'html' || tag === 'head' || tag === 'body') return kids()
-    const attrs = keptAttrs(tag, n.attrs ?? [], inSvg, removed)
+    const attrs = keptAttrs(tag, n.attrs ?? [], inSvg, removed, kit)
     if (tag === 'a') {
       if ((n.attrs ?? []).some((a) => a.name.toLowerCase() === 'href')) removed.add('links')
     }
@@ -370,11 +410,18 @@ export function mockMarkupSafe(html: string): boolean {
  * output is parsed once more and checked element by element; a page that does not settle, or fails that check, is
  * emptied (security review of PR #181, B1).
  */
-export function sanitizeMockHtml(raw: string): Sanitized {
-  let s = onePass(raw)
+export function sanitizeMockHtml(raw: string, page: KitPage | null = null): Sanitized {
+  if (!page?.compose) return settle(raw, page ? 'page' : null)
+  const content = settle(raw, 'content')
+  const whole = settle(joined({ head: content.head, body: composeShell(page.compose.shell, { ...page.compose, content: content.body }), removed: [] }), 'page')
+  return { ...whole, removed: [...new Set([...content.removed, ...whole.removed])] }
+}
+
+function settle(raw: string, kit: Kit): Sanitized {
+  let s = onePass(raw, kit)
   const removed = new Set(s.removed)
   for (let i = 0; i < 4; i++) {
-    const next = onePass(joined(s))
+    const next = onePass(joined(s), kit)
     next.removed.forEach((r) => removed.add(r))
     if (next.head === s.head && next.body === s.body) {
       if (mockMarkupSafe(joined(next))) return { ...next, removed: [...removed] }
@@ -403,11 +450,12 @@ export const MOCK_CSP = mockCsp(MOCK_RUNTIME_HASH)
 /**
  * A stored page as the frame's document: sanitized again (an older round, a database edit), then wrapped by
  * `mockFrameDocument` (Yoda's CSP first in the head, the fonts, the base styles, the page, Yoda's script last).
- * `state` is the state shown first. The sanitize runs in the worker thread (`sanitizeIsolated`), once per page.
+ * `state` is the state shown first; `look` is the round's kept look (its style sheet goes after the base styles, and the page
+ * is held to a kit page's rules again). The sanitize runs in the worker thread (`sanitizeIsolated`), once per page.
  */
-export async function mockDocument(stored: string, opts: { lang?: string; state?: string | null; wait?: boolean } = {}): Promise<string> {
-  const { wait, ...frame } = opts
-  return mockFrameDocument(await sanitizedForView(stored, !!wait), { ...frame, csp: MOCK_CSP, fontCss: embeddedFontCss() })
+export async function mockDocument(stored: string, opts: { lang?: string; state?: string | null; wait?: boolean; look?: { css: string } | null } = {}): Promise<string> {
+  const { wait, look, ...frame } = opts
+  return mockFrameDocument(await sanitizedForView(stored, !!wait, !!look), { ...frame, ...(look ? { lookCss: look.css } : {}), csp: MOCK_CSP, fontCss: embeddedFontCss() })
 }
 
 /**
@@ -428,7 +476,7 @@ const viewCache = new Map<string, Sanitized>()
 const viewPending = new Map<string, Promise<Sanitized>>()
 const viewFailed = new Map<string, { n: number; until: number }>()
 const EMPTY: Sanitized = { head: '', body: '', removed: ['unsafe markup'] }
-const pageKey = (stored: string) => createHash('sha256').update(stored, 'utf8').digest('base64')
+const pageKey = (stored: string, kit: boolean) => `${kit ? 'kit:' : ''}${createHash('sha256').update(stored, 'utf8').digest('base64')}`
 function keep(key: string, s: Sanitized): void {
   viewCache.delete(key)
   viewCache.set(key, s)
@@ -436,13 +484,13 @@ function keep(key: string, s: Sanitized): void {
 }
 
 /** Puts a page just sanitized and stored (`stored` is `storedMock(s)`) in the view cache. */
-export function rememberSanitized(stored: string, s: Sanitized): void {
-  keep(pageKey(stored), s)
+export function rememberSanitized(stored: string, s: Sanitized, kit = false): void {
+  keep(pageKey(stored, kit), s)
 }
 
 /** `wait`: the background lane, for a caller that bounds its own queue (the prototype page, re-review of PR #199, L4). */
-async function sanitizedForView(stored: string, wait = false): Promise<Sanitized> {
-  const key = pageKey(stored)
+async function sanitizedForView(stored: string, wait: boolean, kit: boolean): Promise<Sanitized> {
+  const key = pageKey(stored, kit)
   const hit = viewCache.get(key)
   if (hit) {
     keep(key, hit)
@@ -452,7 +500,7 @@ async function sanitizedForView(stored: string, wait = false): Promise<Sanitized
   if (failed && failed.until > Date.now()) throw new Error('mock_busy')
   let pending = viewPending.get(key)
   if (!pending) {
-    pending = sanitizeIsolated(stored, wait ? { wait: true } : {})
+    pending = sanitizeIsolated(stored, { ...(wait ? { wait: true } : {}), ...(kit ? { kit: {} } : {}) })
       .then(
         (s) => s,
         (err: unknown): Sanitized => {
