@@ -127,5 +127,7 @@ describe('the actions of a card header share the title\'s line', () => {
     expect(MAIN_CSS).toContain('.card-head .v-btn--icon.v-btn--size-small.v-btn--density-default { width: 28px; height: 28px; }')
     expect(MAIN_CSS).toContain('.card-head > .d-flex { align-items: center; }')
     expect(MAIN_CSS).toMatch(/\.card-head \{[^}]*align-items: center;[^}]*min-height: 48px; padding: 8px 16px;/)
+    // A 36px toggle made the bulletin board's header 53px.
+    expect(MAIN_CSS).toContain('.card-head .v-btn-toggle.v-btn-group { height: 28px; }')
   })
 })

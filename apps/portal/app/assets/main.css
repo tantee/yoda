@@ -55,6 +55,7 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .card-head > .d-flex { align-items: center; }
 .card-head .v-btn--icon.v-btn--size-small.v-btn--density-default { width: 28px; height: 28px; }
 .card-head > .v-switch .v-selection-control { min-height: 30px; }
+.card-head .v-btn-toggle.v-btn-group { height: 28px; }
 .card-head > :is(h2, h3):has(+ .v-btn--icon:last-child) { flex: 1 1 0; min-width: 0; }
 .card-body { padding: 16px; min-width: 0; overflow-wrap: anywhere; }
 .count-pill {
@@ -89,12 +90,14 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
   > * + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)):has(.v-field-label) { margin-top: 12px; }
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
   > :is(.v-input, :has(> :is(.v-text-field, .v-file-input):first-child)) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: var(--field-gap); }
-/* After a field that shows its details row (a counter, hint or error), that row already holds part of the gap. 12px, not
-   8 (1.117.39): a hint of two lines fills the row, and the label of the field under it touched the hint's last line. */
+/* A hint, error or counter keeps at least 8px clear of the label under it, which rises about 9px (1.117.39): 6px under
+   its text, and 12px from the next field. The 6px are in the field itself, so grids and columns with a 12px gap have
+   them too. */
+.v-input .v-input__details { padding-bottom: 6px; }
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
   > .v-input:has(> .v-input__details) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: 12px; }
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
-  > .v-input:has(> .v-input__details) + :is(.v-checkbox, .v-switch) { margin-top: 8px; }
+  > .v-input:has(> .v-input__details) + :is(.v-checkbox, .v-switch) { margin-top: 4px; }
 /* An alert under a field without a details row sat on its border. */
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
   > :is(.v-text-field, .v-file-input):not(:has(> .v-input__details)) + .v-alert { margin-top: 12px; }

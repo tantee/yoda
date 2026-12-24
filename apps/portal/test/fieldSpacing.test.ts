@@ -133,7 +133,9 @@ describe('stacked fields keep a gap (no label on the field above)', () => {
     expect(MAIN_CSS).toMatch(/:root \{ --field-gap: 1[2-9]px; \}/)
     const field = ':is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child))'
     expect(MAIN_CSS).toContain(`> :is(.v-input, :has(> :is(.v-text-field, .v-file-input):first-child)) + ${field} { margin-top: var(--field-gap); }`)
-    // Below a hint: 12px clears the label, which rises about 9px (1.117.39).
+    // A hint keeps 8px clear of the next label (1.117.39): 6 under it and the smallest gap of 12, less the label's rise
+    // of about 9. The 6 are in the field, so a grid with a 12px gap keeps them too.
+    expect(MAIN_CSS).toContain('.v-input .v-input__details { padding-bottom: 6px; }')
     expect(MAIN_CSS).toContain(`> .v-input:has(> .v-input__details) + ${field} { margin-top: 12px; }`)
     expect(MAIN_CSS).toContain(`> * + ${field}:has(.v-field-label) { margin-top: 12px; }`)
     expect(MAIN_CSS).toMatch(/\.d-flex\.flex-wrap:has\(> \.v-text-field, > \.v-file-input\) \{ row-gap: var\(--field-gap\) !important; \}/)

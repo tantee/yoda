@@ -10558,7 +10558,7 @@
       },
       "unreadable": "ค่าที่บันทึกไว้เปิดไม่ได้แล้ว (master key เปลี่ยน) กรุณาใส่ใหม่",
       "secret": "Channel secret",
-      "token": "Channel access token (แบบ long-lived)",
+      "token": "Channel access token (long-lived)",
       "keep": "เว้นว่างเพื่อใช้ค่าเดิม",
       "writeOnly": "บันทึกได้อย่างเดียว จะไม่แสดงอีก การบันทึกต้องเข้าสู่ระบบมาไม่นาน",
       "save": "บันทึกข้อมูลเชื่อมต่อ",

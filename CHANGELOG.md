@@ -10,9 +10,10 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 its rows, so each label lay on the field or the hint above it. No migration.
 
 - **Add server:** the rows have the same gap as every other form. Required fields say *(จำเป็น)* / *(required)*, and beside the disabled button *ยังขาด:* / *Still needed:* names what is missing. A wrong address or port says so under the field.
-- **Card headers:** on *การเข้าถึงเซิร์ฟเวอร์* / *Server access* the edit and unlink buttons are on the title's line at one height, and the two cards' headers are equally tall. The fix is in the shared header, so other cards have it too; a close button no longer drops under a long title.
-- **Every form:** hints and errors on two lines have room for Thai marks, and the next field's label no longer touches them. An alert under a field, or a toggle beside a search field, lines up as well.
+- **Card headers:** on *การเข้าถึงเซิร์ฟเวอร์* / *Server access* the edit and unlink buttons are on the title's line at one height, and the two cards' headers are equally tall. The fix is in the shared header, so other cards have it too, the project's bulletin board among them; a close button no longer drops under a long title.
+- **Every form:** hints and errors on two lines have room for Thai marks, and at least 8px stay clear between them and the next field's label. An alert under a field, or a toggle beside a search field, lines up as well.
 - **Infrastructure dialogs:** the days of a change window have their own line, so the fields beside each other are one height, and labels that were cut on a phone are shorter.
+- **Requests inbox and project bot:** the filter and saved views buttons are as tall as the search field, and the *Channel access token* label is no longer cut on a phone.
 
 ## 1.117.38 — 2026-12-24
 

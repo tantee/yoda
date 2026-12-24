@@ -397,7 +397,7 @@ async function boardMoved(id: string, action: NonNullable<ReturnType<typeof boar
         </v-chip-group>
         <v-menu :close-on-content-click="false" max-width="420">
           <template #activator="{ props: a }">
-            <v-btn v-bind="a" size="small" variant="outlined" prepend-icon="mdi-filter-variant" data-testid="inbox-more-filters">
+            <v-btn v-bind="a" variant="outlined" prepend-icon="mdi-filter-variant" data-testid="inbox-more-filters">
               {{ t('triage.c.filters.title') }}<v-badge v-if="filterCount" :content="filterCount" inline color="primary" />
             </v-btn>
           </template>
@@ -428,7 +428,7 @@ async function boardMoved(id: string, action: NonNullable<ReturnType<typeof boar
         </v-menu>
         <v-menu>
           <template #activator="{ props: a }">
-            <v-btn v-bind="a" size="small" variant="outlined" prepend-icon="mdi-bookmark-outline" data-testid="inbox-views">{{ activeView?.name ?? t('triage.c.views.title') }}</v-btn>
+            <v-btn v-bind="a" variant="outlined" prepend-icon="mdi-bookmark-outline" data-testid="inbox-views">{{ activeView?.name ?? t('triage.c.views.title') }}</v-btn>
           </template>
           <v-list density="compact" min-width="260">
             <v-list-item v-for="v in views" :key="v.id" :active="v.id === activeViewId" :title="v.name" :subtitle="v.shared ? (v.mine ? t('triage.c.views.sharedMine') : t('triage.c.views.sharedBy', { name: v.ownerName ?? '' })) : ''" data-testid="inbox-view-item" @click="applyView(v)">
