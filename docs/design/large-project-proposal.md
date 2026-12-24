@@ -393,6 +393,12 @@ to an earlier role with a reason, and there are no loop limits.
   picks the target step and the question or reason (required), and may attach files. The engine supersedes the open
   tasks of the current step (kept in the timeline), reopens the target step's tasks with the reason as feedback
   ("## ถูกส่งกลับ / Sent back" in their pack and their task page), and records `work_item.sent_back`.
+- **From a review or approval** (1.117.25): `changes` on one may carry the target (`sendBackToStep` on
+  `POST /tasks/:id/submit`; `GET /tasks/:id` lists the choices and the default in `sendBack`). A step key sends the item
+  back with the comment as the reason (422 `not_a_send_back_step` when it is not one of the step's targets); `null`
+  redoes the work in the step; left out, only the **first task of the step** goes back by itself, to the closest target,
+  and any other task is redone in its step. The limit applies as for the button. A phase's own item is never offered a
+  step before the repeated one.
 - **Return**: when the target step completes, the item **returns to the step that sent it**. Steps in between keep
   their accepted results, except (a) any policy floor or approval task in between is reopened (it approved the old
   content), and (b) the sender may tick "ทำขั้นระหว่างทางใหม่ / redo the steps in between".

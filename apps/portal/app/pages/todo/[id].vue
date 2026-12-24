@@ -84,6 +84,8 @@ const changesOpen = ref(false)
 const changesReason = ref('')
 const changesError = ref('')
 const changesKind = ref<ApprovalReason | null>(null)
+/** The earlier step the item goes back to; '' redoes the work in this step. */
+const changesStep = ref('')
 
 /**
  * Requesters, and staff who see this task only as its requester (outside the project), get a trimmed view:
@@ -493,10 +495,17 @@ const copyInput = (input: TaskInput) => {
 }
 const confirmTask = () => act('confirm')
 
+const changesSteps = computed(() => {
+  const options = task.value?.sendBack?.options ?? []
+  return options.length ? [...options.map(o => ({ value: o.key, title: localized(o.name, locale.value) })), { value: '', title: t('task.redoInStep') }] : []
+})
+const changesStepUsed = computed(() => task.value?.sendBack?.options.find(o => o.key === changesStep.value) ?? null)
+
 function openChanges() {
   // ตรวจโค้ด: the comments go as the change request; a short line of the reviewer's own leads them.
   changesReason.value = text.value || (reviewComments.value ? t('taskView.codeReview.sendReason', { n: reviewComments.value }) : '')
   changesKind.value = null
+  changesStep.value = task.value?.sendBack?.auto ?? ''
   changesError.value = ''
   changesOpen.value = true
 }
@@ -512,6 +521,7 @@ async function sendChanges() {
   // decision view sends its fields (the design's verdicts, the review's comments for the AI…).
   if (decisionData.value) Object.assign(body, { data: decisionData.value, lang: lang.value })
   else if (changesKind.value) Object.assign(body, { data: { view: 'approval', version: 1, reason: changesKind.value }, lang: lang.value })
+  if (changesSteps.value.length) body.sendBackToStep = changesStep.value || null
   const ok = await act('submit', body)
   if (ok) {
     changesOpen.value = false
@@ -1022,6 +1032,20 @@ useLiveEvents((e) => {
           autofocus
           data-testid="changes-reason"
         />
+        <template v-if="changesSteps.length">
+          <v-select
+            v-model="changesStep"
+            :items="changesSteps"
+            :label="t('task.sendBackToStep')"
+            :hint="changesStepUsed ? t('sendBack.used', { used: changesStepUsed.used, max: changesStepUsed.max }) : t('task.redoInStepHint')"
+            persistent-hint
+            class="mt-3"
+            data-testid="changes-step"
+          />
+          <v-alert v-if="changesStepUsed && changesStepUsed.used >= changesStepUsed.max" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="changes-limit">
+            {{ t('task.sendBackLimit') }}
+          </v-alert>
+        </template>
         <template #actions>
           <v-btn variant="text" :disabled="busy" data-testid="changes-cancel" @click="changesOpen = false">{{ t('common.cancel') }}</v-btn>
           <v-btn color="primary" variant="flat" :loading="busy" data-testid="changes-submit" @click="sendChanges">{{ staff ? t('task.sendBack') : t('task.requester.sendChanges') }}</v-btn>

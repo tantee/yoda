@@ -639,6 +639,11 @@ export const TaskSubmit = TaskResult.omit({ workspace: true }).extend({
   lang: z.enum(['th', 'en']).optional(),
   /** With an approval: ทำได้ดี for the people whose work it approves (requester: ขอบคุณทีม). Never stored in the result. */
   kudos: KudosInput.optional(),
+  /**
+   * With `changes` on a review or approval: the earlier step to send the work item back to (one of the task's
+   * `sendBack.options`), or null to redo the work in this step. Absent: `sendBack.auto` decides. Never stored in the result.
+   */
+  sendBackToStep: z.string().max(100).nullable().optional(),
 })
 export type TaskSubmit = z.infer<typeof TaskSubmit>
 
@@ -745,6 +750,23 @@ export const TaskInput = z.object({
 })
 export type TaskInput = z.infer<typeof TaskInput>
 
+/** A send-back target of the item's current step, with how often that edge was used and its limit. */
+export const SendBackOption = z.object({
+  key: z.string(),
+  name: LocalizedText,
+  used: z.number().int(),
+  max: z.number().int(),
+})
+export type SendBackOption = z.infer<typeof SendBackOption>
+
+/** Where asking for changes on an open review or approval may send its work item, and where it goes when nothing is chosen. */
+export const TaskSendBack = z.object({
+  options: z.array(SendBackOption),
+  /** The step's first task goes back to this step by itself; null: the work is redone in the task's own step. */
+  auto: z.string().nullable(),
+})
+export type TaskSendBack = z.infer<typeof TaskSendBack>
+
 export const TaskWithContext = Task.extend({
   workItemTitle: z.string(),
   workItemPriority: Priority,
@@ -756,6 +778,8 @@ export const TaskWithContext = Task.extend({
    * shows the trimmed requester view (no project / work item links, uploads go to their own conversation).
    */
   viewerIsRequester: z.boolean(),
+  /** Task detail, an open review or approval whose step may send the item back. Absent otherwise. */
+  sendBack: TaskSendBack.optional(),
 })
 export type TaskWithContext = z.infer<typeof TaskWithContext>
 
@@ -786,15 +810,6 @@ export const SendBackState = z.object({
   redoBetween: z.boolean(),
 })
 export type SendBackState = z.infer<typeof SendBackState>
-
-/** A send-back target of the item's current step, with how often that edge was used and its limit. */
-export const SendBackOption = z.object({
-  key: z.string(),
-  name: LocalizedText,
-  used: z.number().int(),
-  max: z.number().int(),
-})
-export type SendBackOption = z.infer<typeof SendBackOption>
 
 /** POST /tasks/:id/override-failing-tests (D12): a DEV or PM accepts a runner's result although its tests fail. */
 export const TaskTestsOverride = z.object({ reason: z.string().trim().min(1).max(2000) })
