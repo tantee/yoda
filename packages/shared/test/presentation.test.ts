@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyOps,
+  bestDrawing,
   clipWords,
   emptyModel,
   longTexts,
@@ -10,6 +11,7 @@ import {
   presentationCounts,
   presentationDeck,
   presentationOutline,
+  READABLE_PT,
   shorterText,
   WorkspaceModel,
   type DrawnPicture,
@@ -58,7 +60,7 @@ const big = build([
   ...Array.from({ length: 9 }, (_, i) => op('impact', { title: `ไฟล์ ${i + 1}`, area: 'file', change: 'changed' })),
 ])
 const pagesOf = (m: WorkspaceModel) => m.screens.map((s, i) => ({ key: s.id, roundId: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}` }))
-const pic = (w: number, h: number, over: Partial<DrawnPicture> = {}): DrawnPicture => ({ w, h, font: 32, head: 0, cuts: Array.from({ length: Math.floor(h / 100) }, (_, i) => (i + 1) * 100), ...over })
+const pic = (w: number, h: number, over: Partial<DrawnPicture> = {}): DrawnPicture => ({ w, h, font: 32, head: 0, rough: [], cuts: Array.from({ length: Math.floor(h / 100) }, (_, i) => (i + 1) * 100), ...over })
 const part = (d: { slides: { part: string }[] }) => d.slides.map((s) => s.part)
 
 describe('outline', () => {
@@ -172,6 +174,32 @@ describe('pictures', () => {
     })
     expect(parts.at(-1)!.y + parts.at(-1)!.h).toBe(5000)
     expect(planPicture({ ...src, cuts: [] }, 2).slides).toEqual([[{ y: 0, h: 5000 }]])
+  })
+  it('keeps a picture whole whenever its text is readable, even if parts would make it larger', () => {
+    const p = planPicture(pic(800, 1200), 2)
+    expect(p.pt).toBeGreaterThanOrEqual(READABLE_PT)
+    expect(p.slides).toEqual([[{ y: 0, h: 1200 }]])
+  })
+  it('takes no more parts than readable text needs', () => {
+    const p = planPicture(pic(800, 2000), 2)
+    expect(p.slides.map((s) => s.length)).toEqual([2])
+    expect(p.pt).toBeGreaterThanOrEqual(READABLE_PT)
+  })
+  it('does not cut through a decision while another cut leaves the text readable', () => {
+    const src = pic(800, 2000, { cuts: [950, 1000, 1050], rough: [1000] })
+    expect(planPicture(src, 2).slides.flat()[1]!.y).toBe(1050)
+    // Nowhere else to cut: rather that than text nobody can read.
+    expect(planPicture({ ...src, cuts: [1000] }, 2).slides.flat()[1]!.y).toBe(1000)
+  })
+  it('takes the drawing that is readable in the fewest parts, then the one with the largest text', () => {
+    const [down, across, wider] = [pic(800, 2000), pic(2400, 500), pic(2800, 500)]
+    expect(bestDrawing([down, across, wider])).toBe(across)
+    expect(bestDrawing([pic(9000, 400), down])).toBe(down)
+  })
+  it('numbers the parts of a cut picture over its slides', () => {
+    const o = presentationOutline(source({ model: small, pages: [] }))
+    const flows = presentationDeck(o, new Map(o.pictures.map((p) => [p.key, pic(800, 5000)]))).slides.filter((s) => s.part === 'flows') as PicturesSlide[]
+    expect(flows.map((s) => s.pictures.map((p) => [p.first, p.crops.length, p.parts]))).toEqual([[[0, 3, 6]], [[3, 3, 6]]])
   })
 })
 

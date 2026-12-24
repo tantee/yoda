@@ -1,4 +1,4 @@
-import { DECK_LABELS, deckLang, diagramGrid, PICTURE_BOX, PRESENTATION_WORDS, type Deck, type PicturesSlide, type PresentationDeck, type PresentationItem, type PresentationSlide, type Slide } from '@yoda/shared'
+import { DECK_LABELS, deckLang, diagramGrid, PICTURE_BOX, PICTURE_MARK_H, PRESENTATION_WORDS, type Deck, type PicturesSlide, type PresentationDeck, type PresentationItem, type PresentationSlide, type Slide } from '@yoda/shared'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import pptxgenjs from 'pptxgenjs'
 import { fitSize, textHeight, type FitRun } from './text-fit.js'
@@ -191,7 +191,7 @@ function drawSlide(pptx: Pptx, deck: Deck, slide: Slide, images: Map<string, Dec
         const rows: TextProps[] = [{ text: o.title, options: { bold: true, fontSize: 15, color: C.navy, breakLine: true, paraSpaceAfter: 8 } }]
         for (const [label, text] of [[L.pros, o.pros], [L.cons, o.cons], [L.cost, o.cost], [L.risk, o.risk]] as const) {
           if (!text) continue
-          rows.push({ text: `${label}: `, options: { bold: true, color: C.blue } }, { text, options: { color: C.gray, breakLine: true, paraSpaceAfter: 6 } })
+          rows.push({ text: `${label}: `, options: { bold: true, color: C.blue, paraSpaceAfter: 6 } }, { text, options: { color: C.gray, breakLine: true, paraSpaceAfter: 6 } })
         }
         s.addText(rows, { x: x + 0.12, y: box.y + 0.18, w: cw - 0.24, h: box.h - 0.3, fontFace: PPTX_FONT, fontSize: 11, valign: 'top', fit: 'shrink' })
       })
@@ -247,8 +247,7 @@ export async function deckToPptx(raw: Deck, all: Map<string, DeckImage>): Promis
   const pptx = newFile(deck)
   const lang = deckLang(deck)
   for (const slide of deck.slides) drawSlide(pptx, deck, slide, images, lang)
-  const out = await pptx.write({ outputType: 'nodebuffer' })
-  return out as Buffer
+  return toOfficeRules((await pptx.write({ outputType: 'nodebuffer' })) as Buffer)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -332,7 +331,10 @@ function tableSlide(s: PSlide, slide: PresentationSlide, box: Box, moreText: (n:
   if (hidden) s.addText(moreText(hidden), { x: box.x, y: box.y + rowH.reduce((a, b) => a + b, 0) + 0.05, w: box.w, h: 0.32, fontFace: PPTX_FONT, fontSize: 12, color: C.blue, lang })
 }
 
-function picturesSlide(s: PSlide, slide: PicturesSlide, images: ReadonlyMap<string, Buffer>, box: Box, lang: string) {
+/** The mark of a cut: A, B, C … */
+const LETTER = (i: number) => String.fromCharCode(65 + i)
+
+function picturesSlide(s: PSlide, slide: PicturesSlide, images: ReadonlyMap<string, Buffer>, box: Box, words: (typeof PRESENTATION_WORDS)['th' | 'en'], lang: string) {
   const each = (box.w - (slide.pictures.length - 1) * PICTURE_BOX.gap) / slide.pictures.length
   slide.pictures.forEach((p, i) => {
     const img = images.get(p.key)
@@ -340,7 +342,8 @@ function picturesSlide(s: PSlide, slide: PicturesSlide, images: ReadonlyMap<stri
     if (!img || !size) return
     const left = box.x + i * (each + PICTURE_BOX.gap)
     const text = [...(p.title ? [{ text: p.title, bold: true }] : []), ...(p.caption ? [{ text: p.caption }] : [])]
-    const top = box.y + (text.length ? 0.75 : 0)
+    const marked = p.parts > 1
+    const top = box.y + (text.length ? 0.75 : 0) + (marked ? PICTURE_MARK_H : 0)
     if (text.length) {
       const cap = { x: left, y: box.y, w: each, h: 0.7 }
       const at = fitSize(text.map((r) => [r]), inside(cap), [14, 13, 12, 11, 10]) ?? 9
@@ -354,6 +357,14 @@ function picturesSlide(s: PSlide, slide: PicturesSlide, images: ReadonlyMap<stri
       s.addImage({ data, path: `${p.key}.png`, x, y, w, h: size.h * p.scale, ...(crop.h < size.h ? { sizing: { type: 'crop', x: 0, y: crop.y * p.scale, w, h: crop.h * p.scale } } : {}), altText: p.title || slide.title })
     p.crops.forEach((crop, k) => {
       const x = left + (each - whole) / 2 + k * (w + PICTURE_BOX.gap)
+      if (marked) {
+        const at = p.first + k
+        const strip = { w, h: PICTURE_MARK_H, margin: 0, fontFace: PPTX_FONT, fontSize: 11, valign: 'middle', align: 'center', lang }
+        const above = [words.piece(at + 1, p.parts), ...(at ? [words.from(LETTER(at - 1))] : [])].join(' · ')
+        s.addText(above, { ...strip, x, y: top - PICTURE_MARK_H, color: C.gray })
+        const bottom = top + ((crop.y ? p.head : 0) + crop.h) * p.scale
+        if (at < p.parts - 1) s.addText(words.goesOn(LETTER(at)), { ...strip, x, y: bottom, bold: true, color: C.blue })
+      }
       if (!p.head || crop.y === 0) draw(crop, x, top)
       else if (crop.y === p.head) draw({ y: 0, h: p.head + crop.h }, x, top)
       else {
@@ -366,18 +377,29 @@ function picturesSlide(s: PSlide, slide: PicturesSlide, images: ReadonlyMap<stri
 }
 
 /**
- * pptxgenjs writes a paragraph's settings again before each of its runs. The format allows them once, first, and a
- * second set takes the bullet away, so only the first is kept.
+ * The file as the Office Open XML rules want it (checked with Microsoft's Open XML SDK). pptxgenjs writes a paragraph's
+ * settings again before each of its runs, where the format allows them once, first: a second set takes the bullet away
+ * and PowerPoint may ask to repair the file. It also lists the notes master after the slides instead of before them, and names types for
+ * slide masters that are not in the file.
  */
-function oneParagraphSetting(file: Buffer): Buffer {
+function toOfficeRules(file: Buffer): Buffer {
   const out: Zippable = {}
-  for (const [name, data] of Object.entries(unzipSync(file))) {
-    // Pictures are compressed already.
-    if (!/^ppt\/slides\/slide\d+\.xml$/.test(name)) out[name] = [data, { level: /\.png$/.test(name) ? 0 : 6 }]
-    else out[name] = strToU8(strFromU8(data).replace(/<a:p>[\s\S]*?<\/a:p>/g, (p) => {
-      let seen = false
-      return p.replace(/<a:pPr\b[\s\S]*?<\/a:pPr>/g, (x) => (seen ? '' : ((seen = true), x)))
-    }))
+  const parts = unzipSync(file)
+  for (const [name, data] of Object.entries(parts)) {
+    if (name.endsWith('/')) continue
+    if (name === '[Content_Types].xml') {
+      out[name] = strToU8(strFromU8(data).replace(/<Override PartName="\/([^"]+)"[^>]*\/>/g, (x, part: string) => (parts[part] ? x : '')))
+    } else if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) {
+      out[name] = strToU8(strFromU8(data).replace(/<a:p>[\s\S]*?<\/a:p>/g, (p) => {
+        let seen = false
+        return p.replace(/<a:pPr\b[^>]*\/>|<a:pPr\b[\s\S]*?<\/a:pPr>/g, (x) => (seen ? '' : ((seen = true), x)))
+      }))
+    } else if (name === 'ppt/presentation.xml') {
+      out[name] = strToU8(strFromU8(data).replace(/(<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>)(<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>)/, '$2$1'))
+    } else {
+      // Pictures are compressed already.
+      out[name] = [data, { level: /\.(?:png|jpe?g|gif|webp)$/.test(name) ? 0 : 6 }]
+    }
   }
   return Buffer.from(zipSync(out))
 }
@@ -398,7 +420,7 @@ export async function presentationToPptx(raw: PresentationDeck, pictures: Readon
     const top = slide.subtitle ? 1.8 : 1.45
     const box = { x: M, y: top, w: W - 2 * M, h: H - top - 0.55 }
     const list = { moreText: words.more, lang }
-    if (slide.layout === 'pictures') picturesSlide(s, slide, pictures, { ...box, h: PICTURE_BOX.h }, lang)
+    if (slide.layout === 'pictures') picturesSlide(s, slide, pictures, { ...box, h: PICTURE_BOX.h }, words, lang)
     else if (slide.layout === 'table' && slide.table) tableSlide(s, slide, box, words.more, lang)
     else if (slide.layout === 'diagram' && slide.diagram) drawDiagram(pptx, s, slide, box)
     else if (slide.layout === 'columns') {
@@ -421,5 +443,5 @@ export async function presentationToPptx(raw: PresentationDeck, pictures: Readon
     footer(s, deck)
     if (slide.notes) s.addNotes(slide.notes)
   }
-  return oneParagraphSetting((await pptx.write({ outputType: 'nodebuffer' })) as Buffer)
+  return toOfficeRules((await pptx.write({ outputType: 'nodebuffer' })) as Buffer)
 }

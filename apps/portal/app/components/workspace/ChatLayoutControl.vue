@@ -50,5 +50,7 @@ async function show() {
 <style scoped>
 .ws-layout { display: flex; align-items: center; gap: 8px; }
 .ws-layout__group { display: flex; gap: 2px; }
+/* As tall as the text buttons on the same row. */
+.ws-layout__group .v-btn { width: 36px; height: 36px; }
 .ws-layout__status { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; font-weight: 400; }
 </style>

@@ -127,6 +127,8 @@ export const screenWidth = (screens: number) => (screens > 3 ? 820 : 1100)
 export const PresentationPictureMeta = z.object({
   /** Rows (picture pixels) where a cut goes through no box or text. */
   cuts: z.array(z.number().int().min(1).max(PRESENTATION_PICTURE_SIDE)).max(400).default([]),
+  /** Those of `cuts` that go through more than one line of a flow, such as a decision's branches. */
+  rough: z.array(z.number().int().min(1).max(PRESENTATION_PICTURE_SIDE)).max(400).default([]),
   /** Height of the main text, picture pixels. */
   font: z.number().min(1).max(200).default(14),
   /** Rows at the top repeated on every part (a sequence's participants). */
@@ -164,7 +166,7 @@ const W = {
     decide: 'เลือกแนวทาง', answer: 'ตอบคำถาม', waits: (ids: string) => `ยังรอคำตอบ: ${ids}`,
     noAnswer: 'ผู้ที่ต้องตอบ: ', to: { requester: 'ผู้ขอ', team: 'ทีม' },
     more: (n: number) => `และอีก ${n} รายการ ดูในบันทึกย่อของสไลด์`, moreNamed: (s: string) => `ยังมีใน Yoda: ${s}`,
-    missing: 'วาดภาพไม่สำเร็จ ดูภาพนี้ใน Yoda', continued: (i: number, n: number) => `(${i}/${n})`, topOnly: 'แสดงส่วนบน', story: 'รองรับ',
+    missing: 'วาดภาพไม่สำเร็จ ดูภาพนี้ใน Yoda', continued: (i: number, n: number) => `(${i}/${n})`, topOnly: 'แสดงส่วนบน', piece: (i: number, n: number) => `ส่วนที่ ${i}/${n}`, goesOn: (at: string) => `ต่อที่ ${at}`, from: (at: string) => `ต่อจาก ${at}`, story: 'รองรับ',
     full: 'รายละเอียดครบ',
   },
   en: {
@@ -193,7 +195,7 @@ const W = {
     decide: 'Choose the way forward', answer: 'Answer', waits: (ids: string) => `Waiting for the answer: ${ids}`,
     noAnswer: 'Who answers: ', to: { requester: 'requester', team: 'team' },
     more: (n: number) => `and ${n} more, in this slide's notes`, moreNamed: (s: string) => `More in Yoda: ${s}`,
-    missing: 'The picture could not be drawn. See it in Yoda.', continued: (i: number, n: number) => `(${i}/${n})`, topOnly: 'top part', story: 'Serves',
+    missing: 'The picture could not be drawn. See it in Yoda.', continued: (i: number, n: number) => `(${i}/${n})`, topOnly: 'top part', piece: (i: number, n: number) => `Part ${i}/${n}`, goesOn: (at: string) => `Continues at ${at}`, from: (at: string) => `Continued from ${at}`, story: 'Serves',
     full: 'Full text',
   },
 } as const
@@ -454,8 +456,10 @@ export function presentationCounts(o: PresentationOutline): PresentationOptions[
 
 /** The room a slide has for pictures, inches: the builder draws to the same numbers. */
 export const PICTURE_BOX = { w: 12.13, h: 4.85, gap: 0.3 }
-/** Text of a diagram smaller than this is hard to read from the back of a room. */
-const READABLE_PT = 10
+/** The strip above and below each part of a cut picture: which part it is, and the letter it continues at. */
+export const PICTURE_MARK_H = 0.32
+/** Text smaller than this is hard to read in a meeting: a picture is cut only when it would be. */
+export const READABLE_PT = 9
 const LARGEST_PT = 18
 
 /** A part of a picture, in its pixels. */
@@ -463,45 +467,76 @@ export type PictureCrop = { y: number; h: number }
 export type PicturePlan = { slides: PictureCrop[][]; /** Inches per pixel, the same for every part. */ scale: number; pt: number; /** The rest below was left out. */ cut: boolean }
 export type DrawnPicture = PresentationPictureMeta & { w: number; h: number }
 
-/** `n` parts of about the same height, cut only at the rows given; null when a cut has no place. */
-function split(p: DrawnPicture, n: number): PictureCrop[] | null {
-  const cuts = [...new Set(p.cuts)].filter((c) => c > p.head + 40 && c < p.h - 40).sort((a, b) => a - b)
-  const out: PictureCrop[] = []
-  let from = p.head
-  for (let i = 1; i < n; i++) {
-    const want = from + (p.h - from) / (n - i + 1)
-    const c = cuts.filter((x) => x > from + 40).sort((a, b) => Math.abs(a - want) - Math.abs(b - want))[0]
-    if (!c) return null
-    out.push({ y: from, h: c - from })
-    from = c
+/** `n` parts cut only at the rows given, the tallest as short as it can be; null when the cuts do not give `n`. */
+function split(p: DrawnPicture, rows: readonly number[], n: number): PictureCrop[] | null {
+  const ends = [...rows, p.h]
+  const fill = (tallest: number): PictureCrop[] | null => {
+    const out: PictureCrop[] = []
+    let from = p.head
+    while (from < p.h) {
+      const to = ends.findLast((c) => c > from && c - from <= tallest)
+      if (!to || out.length === n) return null
+      out.push({ y: from, h: to - from })
+      from = to
+    }
+    return out
   }
-  out.push({ y: from, h: p.h - from })
-  return out
+  let low = 1
+  let high = p.h - p.head
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2)
+    if (fill(mid)) high = mid
+    else low = mid + 1
+  }
+  const parts = fill(high)
+  return parts?.length === n ? parts : null
 }
 
 /**
- * Where a tall picture goes: side by side in parts, over at most `maxSlides` slides, whichever makes its text largest.
- * A second slide is taken only when the text would be too small on one, and it helps.
+ * Where a picture goes. Whole on one slide whenever its text is readable there. Otherwise in parts side by side, as few
+ * slides and parts as make it readable (at most `maxSlides`), or the most readable way when none does. A cut that goes
+ * through several lines (a decision's branches) is taken only when the others leave the text too small.
  */
 export function planPicture(p: DrawnPicture, maxSlides: number, box: { w: number; h: number; gap: number } = PICTURE_BOX): PicturePlan {
-  const plan = (slides: number, across: number): PicturePlan | null => {
-    const n = slides * across
-    const parts = n === 1 ? [{ y: 0, h: p.h }] : split(p, n)
-    if (!parts) return null
-    const tallest = n === 1 ? p.h : Math.max(...parts.map((x) => x.h)) + p.head
-    const scale = Math.min((box.w - (across - 1) * box.gap) / (across * p.w), box.h / tallest, LARGEST_PT / 72 / p.font)
-    return { slides: Array.from({ length: slides }, (_, i) => parts.slice(i * across, (i + 1) * across)), scale, pt: scale * p.font * 72, cut: false }
-  }
-  let best: PicturePlan = plan(1, 1)!
-  for (let slides = 1; slides <= maxSlides; slides++) {
-    if (slides > 1 && best.pt >= READABLE_PT) break
-    // One more part must be worth the cut.
-    for (let across = 1; across <= 4; across++) {
-      const x = plan(slides, across)
-      if (x && x.pt > best.pt * (slides > best.slides.length ? 1.2 : 1.12)) best = x
+  const whole = Math.min(box.w / p.w, box.h / p.h, LARGEST_PT / 72 / p.font)
+  const one: PicturePlan = { slides: [[{ y: 0, h: p.h }]], scale: whole, pt: whole * p.font * 72, cut: false }
+  if (one.pt >= READABLE_PT) return one
+  const inParts = (rows: readonly number[]): PicturePlan => {
+    let best = one
+    for (let slides = 1; slides <= maxSlides; slides++) {
+      for (let across = 1; across <= 4; across++) {
+        const parts = slides * across > 1 && split(p, rows, slides * across)
+        if (!parts) continue
+        const tallest = Math.max(...parts.map((x) => x.h)) + p.head
+        const scale = Math.min((box.w - (across - 1) * box.gap) / (across * p.w), (box.h - 2 * PICTURE_MARK_H) / tallest, LARGEST_PT / 72 / p.font)
+        const x = { slides: Array.from({ length: slides }, (_, i) => parts.slice(i * across, (i + 1) * across)), scale, pt: scale * p.font * 72, cut: false }
+        if (x.pt >= READABLE_PT) return x
+        // One more part must be worth the cut.
+        if (x.pt > best.pt * 1.12) best = x
+      }
     }
+    return best
   }
-  return best
+  const cuts = [...new Set(p.cuts)].filter((c) => c > p.head + 40 && c < p.h - 40).sort((a, b) => a - b)
+  const rough = new Set(p.rough)
+  const clean = inParts(cuts.filter((c) => !rough.has(c)))
+  if (clean.pt >= READABLE_PT || !rough.size) return clean
+  const any = inParts(cuts)
+  return any.pt > clean.pt * 1.25 ? any : clean
+}
+
+/** Which of several drawings of one diagram suits a slide best: readable in the fewest parts, then the largest text. */
+export function bestDrawing<T extends DrawnPicture>(ways: readonly [T, ...T[]]): T {
+  const rank = (d: T) => {
+    const p = planPicture(d, 2)
+    return { readable: p.pt >= READABLE_PT, parts: p.slides.flat().length, pt: p.pt }
+  }
+  return ways.reduce((a, b) => {
+    const [x, y] = [rank(a), rank(b)]
+    if (x.readable !== y.readable) return y.readable ? b : a
+    if (x.readable && x.parts !== y.parts) return y.parts < x.parts ? b : a
+    return y.pt > x.pt ? b : a
+  })
 }
 
 /** A screen beside another one: its top part, when the page is much taller than its half of the slide. */
@@ -515,7 +550,7 @@ function planHalf(p: DrawnPicture): PicturePlan {
   return { slides: [[{ y: 0, h }]], scale: full, pt: full * p.font * 72, cut: true }
 }
 
-export type PlacedPicture = { key: string; title: string; caption: string; crops: PictureCrop[]; scale: number; head: number }
+export type PlacedPicture = { key: string; title: string; caption: string; crops: PictureCrop[]; /** The number of the first part here, from 0, and of all parts of the picture. */ first: number; parts: number; scale: number; head: number }
 export type PicturesSlide = { part: 'flows' | 'screens'; layout: 'pictures'; title: string; subtitle: string; pictures: PlacedPicture[]; footnote: string; notes: string }
 export type PresentationDeck = Pick<Deck, 'title' | 'subtitle'> & { lang: PresentationLang; slides: (PresentationSlide | PicturesSlide)[] }
 
@@ -556,8 +591,9 @@ export function presentationDeck(o: PresentationOutline, drawn: ReadonlyMap<stri
     const after = kinds.diagram.length - i - 1
     const d = drawn.get(p.key)!
     const plan = planPicture(d, Math.max(1, Math.min(2, left - Math.min(after, left - 1))))
+    const parts = plan.slides.flat().length
     plan.slides.forEach((crops, k) =>
-      flows.push({ part: 'flows', layout: 'pictures', title: plan.slides.length > 1 ? `${p.title} ${w.continued(k + 1, plan.slides.length)}` : p.title, subtitle: w.part.flows, pictures: [{ key: p.key, title: '', caption: '', crops, scale: plan.scale, head: d.head }], footnote: '', notes: p.caption }),
+      flows.push({ part: 'flows', layout: 'pictures', title: plan.slides.length > 1 ? `${p.title} ${w.continued(k + 1, plan.slides.length)}` : p.title, subtitle: w.part.flows, pictures: [{ key: p.key, title: '', caption: '', crops, first: k * plan.slides[0]!.length, parts, scale: plan.scale, head: d.head }], footnote: '', notes: p.caption }),
     )
   })
   const screens: PicturesSlide[] = []
@@ -578,7 +614,7 @@ export function presentationDeck(o: PresentationOutline, drawn: ReadonlyMap<stri
       pictures: group.map((p) => {
         const d = drawn.get(p.key)!
         const plan = alone ? planPicture(d, 1) : planHalf(d)
-        return { key: p.key, title: alone ? '' : plan.cut ? `${p.title} (${w.topOnly})` : p.title, caption: alone ? '' : p.caption, crops: plan.slides[0]!, scale: plan.scale, head: d.head }
+        return { key: p.key, title: alone ? '' : plan.cut ? `${p.title} (${w.topOnly})` : p.title, caption: alone ? '' : p.caption, crops: plan.slides[0]!, first: 0, parts: plan.slides[0]!.length, scale: plan.scale, head: d.head }
       }),
       footnote: '',
       notes: group.map((p) => [p.title, p.caption].filter(Boolean).join('\n')).join('\n\n'),

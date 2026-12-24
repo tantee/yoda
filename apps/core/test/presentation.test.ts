@@ -9,6 +9,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { runPresentation, sweepPresentations } from '../src/presentations/service.js'
 import { resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
+import { expectOfficeFile } from './office-file.js'
 import { acceptStepAdvance, auth, login, makeApp, withRev, type Who } from './support.js'
 
 /** The presentation export (docs/design/presentation-export.md): who may make one, what is in it, and how it fails. */
@@ -99,8 +100,7 @@ async function read(who: Who, id: string) {
   const files = unzipSync(new Uint8Array(res.rawPayload))
   const names = Object.keys(files)
   const text = (re: RegExp) => names.filter((n) => re.test(n)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).map((n) => strFromU8(files[n]!).replace(/<\/a:p>/g, '\n').replace(/<[^>]+>/g, ''))
-  // PowerPoint repairs a file whose paragraph has its settings twice, or after its text.
-  for (const n of names.filter((x) => /^ppt\/slides\/slide\d+\.xml$/.test(x))) for (const p of strFromU8(files[n]!).match(/<a:p>[\s\S]*?<\/a:p>/g) ?? []) expect(p.match(/<a:pPr\b/g)?.length ?? 0, p.slice(0, 300)).toBeLessThanOrEqual(1)
+  expectOfficeFile(res.rawPayload)
   return { res, names, slides: text(/^ppt\/slides\/slide\d+\.xml$/), notes: text(/^ppt\/notesSlides\/notesSlide\d+\.xml$/).join('\n') }
 }
 

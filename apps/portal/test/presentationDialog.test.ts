@@ -7,7 +7,7 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import PresentationDialog from '../app/components/PresentationDialog.vue'
-import { freeRows, quietRows } from '../app/utils/presentationPicture'
+import { bothDirections, freeRows, quietRows, roughRows, wrapLabels } from '../app/utils/presentationPicture'
 import { apiCalls, savedFiles, setApiResponder } from './support/imports'
 
 /** 1.121.0: slides of a workspace version or a task (docs/design/presentation-export.md). */
@@ -130,6 +130,22 @@ describe('the slides dialog', () => {
 describe('where a tall picture may be cut', () => {
   it('between boxes that leave room, never through one', () => {
     expect(freeRows([{ top: 0, bottom: 40 }, { top: 60, bottom: 100 }, { top: 90, bottom: 130 }, { top: 134, bottom: 180 }], 200)).toEqual([50])
+  })
+  it('rather through one line of a flow than through the branches of a decision', () => {
+    expect(roughRows([50, 150, 250], [{ top: 40, bottom: 60 }, { top: 140, bottom: 160 }, { top: 140, bottom: 260 }])).toEqual([150])
+  })
+  it('a flow and a state diagram are drawn in both directions', () => {
+    expect(bothDirections('flowchart TD\n  a --> b')).toEqual(['flowchart TD\n  a --> b', 'flowchart LR\n  a --> b'])
+    expect(bothDirections('stateDiagram-v2\n  a --> b')[1]).toBe('stateDiagram-v2\n  direction LR\n  a --> b')
+    expect(bothDirections('flowchart LR\n  subgraph s["x"]\n  end')).toHaveLength(1)
+    expect(bothDirections('sequenceDiagram\n  a->>b: x')).toHaveLength(1)
+  })
+  it('breaks a label between words, Thai too, and never inside a code', () => {
+    const wrap = (s: string, n: number) => wrapLabels(`flowchart TD\n  a["${s}"]`, n, (x) => x.length).split('"')[1]!.split('<br/>')
+    expect(wrap('บันทึกนัดใหม่และส่ง SMS', 14)).toEqual(['บันทึกนัดใหม่', 'และส่ง SMS'])
+    expect(wrap('เว็บผู้ป่วย (OPD Portal)', 14)).toEqual(['เว็บผู้ป่วย', '(OPD Portal)'])
+    expect(wrap('one two#45;three', 8)).toEqual(['one two#45;', 'three'])
+    expect(wrapLabels('flowchart LR\n  subgraph sys["a b c d"]', 2, (x) => x.length)).toContain('"a b c d"')
   })
   it('where rows of pixels repeat', () => {
     const w = 4

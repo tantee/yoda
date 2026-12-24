@@ -1,4 +1,4 @@
-import { planPicture, type PresentationPictureMeta } from '@yoda/shared'
+import { bestDrawing, type PresentationPictureMeta } from '@yoda/shared'
 import { cleanDiagramSvg, mermaidCodeSafe, readableMermaid } from './diagramSafety'
 import { mermaidConfig, withMermaid } from './mermaidApi'
 import { oneDiagramAtATime } from './mermaidQueue'
@@ -14,7 +14,7 @@ const FONT = 16
 /** An SVG drawn as an image cannot use the page's fonts, so it is laid out and drawn in a system font; the slides use it too. */
 const CONFIG = {
   ...mermaidConfig({ fontFamily: 'Tahoma, "Noto Sans Thai", sans-serif', fontSize: FONT }),
-  flowchart: { htmlLabels: false, curve: 'basis', nodeSpacing: 36, rankSpacing: 36, padding: 10, wrappingWidth: 220 },
+  flowchart: { htmlLabels: false, curve: 'basis', nodeSpacing: 36, rankSpacing: 36, padding: 10, wrappingWidth: 2000 },
   sequence: { mirrorActors: false, actorFontSize: FONT, messageFontSize: FONT, noteFontSize: FONT, messageMargin: 28, wrap: true, width: 170 },
 }
 /** Mermaid wraps a message before it reads the entity codes in it, and would cut `#125;` in two. */
@@ -52,7 +52,11 @@ export function quietRows(pixels: Uint32Array, width: number, height: number, ro
 
 const BOXES = '.node, .edgeLabel, .cluster-label, rect.actor, .messageText, .messageLine0, .messageLine1, .labelText, .loopText, .noteText, .note'
 
-type Laid = { svg: string; w: number; h: number; cuts: number[]; head: number }
+type Laid = { svg: string; w: number; h: number; cuts: number[]; rough: number[]; font: number; head: number }
+
+/** The rows that go through more than one of the lines: a cut there would part a decision's branches, or a line going back. */
+export const roughRows = (cuts: readonly number[], lines: readonly { top: number; bottom: number }[]): number[] =>
+  cuts.filter((c) => lines.filter((l) => l.top < c && l.bottom > c).length > 1)
 
 /** The SVG's size and free rows, read while it is on the page (hidden, cleaned first as every diagram is). */
 function measure(svg: string): Laid {
@@ -80,7 +84,9 @@ function measure(svg: string): Laid {
     const top = el.getBoundingClientRect().top
     const rows = [...el.querySelectorAll(BOXES)].map((x) => x.getBoundingClientRect()).filter((r) => r.height > 0 || r.width > 0).map((r) => ({ top: r.top - top - 3, bottom: r.bottom - top + 3 }))
     const actors = [...el.querySelectorAll('rect.actor')].map((x) => x.getBoundingClientRect().bottom - top)
-    return { svg: new XMLSerializer().serializeToString(el), w, h, cuts: freeRows(rows, h), head: actors.length ? Math.ceil(Math.max(...actors) + 6) : 0 }
+    const lines = [...el.querySelectorAll('.edgePaths path')].map((x) => x.getBoundingClientRect()).map((r) => ({ top: r.top - top, bottom: r.bottom - top }))
+    const cuts = freeRows(rows, h)
+    return { svg: new XMLSerializer().serializeToString(el), w, h, cuts, rough: roughRows(cuts, lines), font: FONT, head: actors.length ? Math.ceil(Math.max(...actors) + 6) : 0 }
   } finally {
     holder.remove()
   }
@@ -100,26 +106,67 @@ async function paint(d: Laid): Promise<DrawnPng> {
   ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
   const png = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/png'))
   if (!png) throw new Error('snapshot_failed')
-  return { png, meta: { cuts: d.cuts.map((c) => Math.round(c * scale)).filter((c) => c >= 1).slice(0, 400), font: FONT * scale, head: Math.round(d.head * scale) } }
+  const rows = (list: number[]) => list.map((c) => Math.round(c * scale)).filter((c) => c >= 1).slice(0, 400)
+  return { png, meta: { cuts: rows(d.cuts), rough: rows(d.rough), font: FONT * scale, head: Math.round(d.head * scale) } }
 }
 
-/** A diagram as a picture. One that reads left to right is also tried top to bottom, and the more readable one is kept. */
+/** A flow or state diagram's code in both directions; anything else as it is. Top to bottom, lines go through a group's name. */
+export function bothDirections(code: string): [string, ...string[]] {
+  if (/^\s*subgraph\b/m.test(code)) return [code]
+  if (/^flowchart (?:LR|TD)\b/.test(code)) return [code, code.replace(/^flowchart (LR|TD)\b/, (_, d) => `flowchart ${d === 'LR' ? 'TD' : 'LR'}`)]
+  if (/^stateDiagram-v2\n/.test(code)) return [code, code.replace('\n', '\n  direction LR\n')]
+  return [code]
+}
+/** How wide a flow's labels may be, pixels. Narrow ones make its boxes, and most of all its decisions, smaller. */
+const LABEL_WIDTHS = [220, 130]
+
+/**
+ * A flow's labels in lines of at most `width`, broken between words. Mermaid's own wrap knows no Thai words (they have
+ * no spaces between them) and cuts one in two. An entity code such as `#45;` is one letter and stays whole.
+ */
+export function wrapLabels(code: string, width: number, measureText: (s: string) => number): string {
+  const words = new Intl.Segmenter('th', { granularity: 'word' })
+  const wrap = (label: string) => {
+    const lines = ['']
+    for (const piece of label.split(/(#\w+;|<br\s*\/?>)/)) {
+      if (/^<br/.test(piece)) {
+        lines.push('')
+        continue
+      }
+      for (const word of /^#\w+;$/.test(piece) ? [piece] : [...words.segment(piece)].map((s) => s.segment).reduce<string[]>((all, s) => (/^[([“]$/.test(all.at(-1) ?? '') ? [...all.slice(0, -1), all.at(-1)! + s] : [...all, s]), [])) {
+        const line = lines.at(-1)!
+        // Closing marks and spaces stay with the word before them, an opening one with the word after.
+        if (line && /[\p{L}\p{N}([“]/u.test(word) && measureText((line + word).replace(/#\w+;/g, 'x')) > width) lines.push(word)
+        else lines[lines.length - 1] = line + word
+      }
+    }
+    return lines.map((l) => l.trim()).filter(Boolean).join('<br/>')
+  }
+  return code.split('\n').map((l) => (/^\s*(?:subgraph|classDef|class|style)\b/.test(l) ? l : l.replace(/"([^"]*)"/g, (_, label: string) => `"${wrap(label)}"`))).join('\n')
+}
+
+function textMeasure(): (s: string) => number {
+  const ctx = document.createElement('canvas').getContext('2d')!
+  ctx.font = `${FONT}px Tahoma, "Noto Sans Thai", sans-serif`
+  return (s) => ctx.measureText(s).width
+}
+
+/** A diagram as a picture: drawn in both directions and with narrow labels too, and the way that suits a slide best is kept. */
 export async function diagramPicture(raw: string, signal: AbortSignal): Promise<DrawnPng> {
   const code = readableMermaid(raw)
   if (!mermaidCodeSafe(code)) throw new Error('unsafe diagram')
-  const ways = /^flowchart LR\b/.test(code) ? [code, code.replace(/^flowchart LR\b/, 'flowchart TD')] : [code]
+  const texts = /^flowchart\b/.test(code) ? LABEL_WIDTHS.map((w) => wrapLabels(code, w, textMeasure())) : [code]
   const laid = await oneDiagramAtATime(() =>
     withMermaid(configFor(code), async (api) => {
       const out: Laid[] = []
-      for (const c of ways) {
+      for (const way of texts.flatMap(bothDirections)) {
         signal.throwIfAborted()
-        out.push(measure(cleanDiagramSvg((await api.render(`present-${Math.random().toString(36).slice(2)}`, c)).svg)))
+        out.push(measure(cleanDiagramSvg((await api.render(`present-${Math.random().toString(36).slice(2)}`, way)).svg)))
       }
       return out
     }),
   )
-  const size = (d: Laid) => planPicture({ ...d, font: FONT }, 1).pt
-  return paint(laid.reduce((a, b) => (size(b) > size(a) ? b : a)))
+  return paint(bestDrawing(laid as [Laid, ...Laid[]]))
 }
 
 /** A mock screen's PNG (a data URL from the isolated frame), with the rows where nothing is drawn. */
@@ -135,5 +182,5 @@ export async function screenPicture(dataUrl: string): Promise<DrawnPng> {
   const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height)
   const cuts = quietRows(new Uint32Array(data.buffer), canvas.width, canvas.height)
   const png = Uint8Array.from(atob(dataUrl.slice(dataUrl.indexOf(',') + 1)), (c) => c.charCodeAt(0))
-  return { png: new Blob([png], { type: 'image/png' }), meta: { cuts: cuts.filter((c) => c >= 1).slice(0, 400), font: 14, head: 0 } }
+  return { png: new Blob([png], { type: 'image/png' }), meta: { cuts: cuts.filter((c) => c >= 1).slice(0, 400), rough: [], font: 14, head: 0 } }
 }

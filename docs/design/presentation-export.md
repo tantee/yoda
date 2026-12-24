@@ -67,14 +67,28 @@ These checks catch added facts, not every change of meaning. That is why the sav
 
 - PowerPoint shrinks text only after someone edits the box. Core measures the text with Tahoma's widths and picks the size itself.
   Thai marks take no width. Tahoma is on Windows and Mac and has Thai.
-- A tall diagram is cut between its boxes and placed side by side, on two slides at most, whichever gives the largest text.
+- A diagram stays whole on one slide whenever its text is at least 9 pt there. A flow or state diagram is drawn in both
+  directions, a flow also with narrower labels, and the drawing readable in the fewest parts is used. The browser wraps labels
+  between Thai words, because Mermaid cuts a word in two.
+- When it must be cut, it goes side by side in as few parts as make it readable, on two slides at most. Cuts run between steps,
+  through one line only; one through a decision's branches is taken only when the text would be too small otherwise. Each part has
+  its number ("Part 2/6"), and both sides of a cut have the same letter ("Continues at A", "Continued from A").
 - One mock screen fills a slide. With more than three, two share a slide and are painted 820 px wide, so their text is readable.
 - Limits: 15 slides, 4 diagrams, 6 mock screens, 9 lines or rows on a slide. What is left out is named on the slide or in its notes.
 
+![A short flow kept whole, and a long one in marked parts](screenshots/presentation-export/large-requirements-1.png)
 ![A large requirement](screenshots/presentation-export/large-requirements-2.png)
 ![Work that is almost empty](screenshots/presentation-export/almost-empty.png)
 
-## 6. Decisions made while building
+## 6. A valid file
+
+pptxgenjs writes a paragraph's settings more than once, puts the notes master list in the wrong place, and names types for parts
+that are not in the file. PowerPoint may ask to repair such a file, so core corrects all three (`toOfficeRules`), in these slides and in
+the slides of a meeting topic. Tests check the same rules (`apps/core/test/office-file.ts`). Files of every kind above were also
+checked with Microsoft's Open XML SDK validator 3.3.0 for Office 2010, 2019 and 365, in a throwaway container: no errors. It is not in
+CI because it needs .NET. To repeat it, run `OpenXmlValidator` over a saved file.
+
+## 7. Decisions made while building
 
 - **No migration.** An export lives for a day, so its state is in object storage with its files.
 - **Decisions come only from saved facts:** the approval that waits, a version nobody agreed yet, proposals to decide, blockers
@@ -86,6 +100,6 @@ These checks catch added facts, not every change of meaning. That is why the sav
 ![The buttons on a computer](screenshots/presentation-export/buttons.png)
 ![The buttons and the dialog on a phone](screenshots/presentation-export/phone.png)
 
-## 7. Later, if wanted
+## 8. Later, if wanted
 
 PDF from Yoda itself (the office image can convert the file), and choosing single diagrams and screens.

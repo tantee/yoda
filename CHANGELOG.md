@@ -17,7 +17,10 @@ handing in or approving never waits for one. No migration. Design: [the presenta
   from the AI is never sent to it. Without AI the slides hold the saved text.
 - **The same people, the same content.** Whoever can read the work can make its slides; a requester gets what their own page shows.
   Attached files, and so pictures of real systems, are never put in. The file belongs to the person who made it and is deleted after a day.
-- **On a phone** the buttons at the top of a workspace no longer overlap.
+- **Flows people can follow.** A flow stays whole on one slide when its text is readable. A longer one is cut between steps, and
+  each part says its number and where it continues.
+- **Slides of a meeting topic** no longer break the PowerPoint format, which could make PowerPoint ask to repair the file.
+- **On a phone** the buttons at the top of a workspace no longer overlap. On a computer they all have the same height.
 
 ## 1.120.0 — 2026-12-24
 

@@ -1211,6 +1211,7 @@ review and approval tasks. Use it when it helps: nothing waits for it, and it ch
 - **What is in it.** At most 15 slides: the title with the version and status, background, proposal, diagrams, mock screens, data
   and API, options and risks, what is settled, open questions, and last the decisions needed. When there is more than fits, the slide
   says how much, and the notes hold the list.
+- **Long flows** are cut into numbered parts. **Continues at A** leads to the part that says **Continued from A**.
 - **Edit it freely.** All text can be edited in PowerPoint. Diagrams and mock screens are pictures.
 - **Not in it.** Attached files and pictures of real systems. If you need one, add it to the file yourself.
 - **Who can make it.** Anyone who can read the work. Requesters get only what their own page shows.
