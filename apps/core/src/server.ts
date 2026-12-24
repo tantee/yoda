@@ -1,5 +1,6 @@
 // First: drops empty AI base URLs before the AI SDK is imported (env-preload.ts).
 import { ensureLegacyConnection } from './code-hosts/connections.js'
+import { reorderAdaptedItems } from './workflow/reorder.js'
 import './env-preload.js'
 import { readFileSync } from 'node:fs'
 import { buildApp } from './app.js'
