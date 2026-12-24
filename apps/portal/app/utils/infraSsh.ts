@@ -204,3 +204,60 @@ export async function bootstrapSeals(
   const value: SealedValue = { kind, password, targets: [target], expiresAt, bootstrap: { sudoMode: decision.sudoMode, siteKey: decision.siteKey, from: [...decision.from] } }
   return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, bootstrapAad(bootstrapId, kind, k.fingerprint)) })))
 }
+
+/**
+ * Add server (1.120.0): which runner keys need a person before a password is sealed to them.
+ *
+ * - `changed`: this browser sealed to that runner before under another key. Always stops (pair the runner again, or
+ *   compare by hand on the Vault page).
+ * - `toCompare`: every key this browser has not sealed to for the site, whatever core says about how it was confirmed
+ *   (security review of #280, M2: a key added to core's database under a new runner id, marked "pairing", would
+ *   otherwise open the password). One tick lists them; `first` when this browser never sealed to the site.
+ *
+ * Nothing is asked on later servers of the site until it gains a runner key this browser has not seen.
+ */
+export function addServerKeyGate(siteId: string, keys: readonly SealKey[], store: PinStore | null = pinStore()): { changed: SealKey[]; toCompare: SealKey[]; first: boolean } {
+  let seen: Record<string, string> | undefined
+  try {
+    seen = (JSON.parse(store?.getItem(PIN_KEY) ?? '{}') as Record<string, Record<string, string>>)[siteId]
+  } catch {
+    seen = undefined
+  }
+  const known = seen ?? {}
+  const changed = keys.filter((k) => known[k.runnerId] && known[k.runnerId] !== k.fingerprint)
+  const toCompare = keys.filter((k) => !known[k.runnerId])
+  return { changed, toCompare, first: !seen }
+}
+
+/** Add server: the plain reason for a failure code (an i18n key under `infra.addServer.fail`). */
+export function addServerFailKey(reason: string): string {
+  const known = ['too_many_wrong_passwords', 'wrong_password', 'auth_failed', 'passwords_off', 'prompt_refused', 'address_refused', 'refused', 'timeout', 'unreachable', 'sudo_refused', 'script_failed', 'new_login_failed', 'new_sudo_failed', 'expired', 'key_wait_expired', 'runner_old', 'host_key_unconfirmed', 'host_key_changed', 'site_key_unverified', 'sealed_mismatch', 'login_is_ops', 'no_login', 'facts_failed', 'timed_out']
+  return known.includes(reason) ? reason : 'failed'
+}
+
+/** What the removal of yoda-ops reports while the server page waits (1.120.0). */
+export type RemoveView = { status: string; outcome: string | null; keyRemoved: boolean; sudoRemoved: boolean; accountRemoved: boolean; accountRemoving?: boolean }
+
+const REMOVAL_WHY = ['unreachable', 'auth_failed', 'host_key_changed', 'no_login'] as const
+/** A removal's outcome code as a key under infra.removeOps.why (an unknown code reads as `failed`). */
+export const removalWhy = (o: string | null | undefined) => ((REMOVAL_WHY as readonly string[]).includes(o ?? '') ? o! : 'failed')
+
+/**
+ * What the removal came to, as an i18n key under infra.removeOps (security review of #280):
+ * - `reason` from core: `not_allowed` (M5, only admins and infra operators take yoda-ops off; whom to ask is shown),
+ *   `no_ops`, `host_key`, `runner_old`;
+ * - done: `removed` (the account is being removed, S5), `account_kept` (a yoda-ops made by hand), `key_removed`;
+ * - failed: `expired` (no runner took it within the hour, M4) or `failed` with why; both can be tried again.
+ */
+export function removalView(r: { reason: string | null; view: RemoveView | null } | null): { key: string; type: 'info' | 'success' | 'warning' | 'error'; outcome?: string; retry?: boolean } | null {
+  if (!r) return null
+  if (r.reason) return { key: r.reason, type: r.reason === 'no_ops' ? 'info' : 'warning' }
+  const v = r.view
+  if (!v || v.status === 'queued' || v.status === 'running') return { key: 'waiting', type: 'info' }
+  if (v.status === 'done') {
+    if (v.outcome === 'account_kept') return { key: 'account_kept', type: 'success' }
+    return v.accountRemoved || v.accountRemoving ? { key: 'removed', type: 'success' } : { key: 'key_removed', type: 'warning' }
+  }
+  if (v.outcome === 'expired') return { key: 'expired', type: 'error', retry: true }
+  return { key: 'failed', type: 'error', outcome: v.outcome ?? '', retry: true }
+}

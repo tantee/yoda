@@ -4754,13 +4754,14 @@ export const infraLinks = pgTable(
   ],
 )
 
-/** Every change to an asset or a source (§6.9): who, what, when. Never deleted; never holds a secret. */
+/** Every change to an asset or a source (§6.9): who, what, when. Never deleted (also not with its asset); never holds a secret. */
 export const infraAudit = pgTable(
   'infra_audit',
   {
     id: bigserial('id', { mode: 'number' }).primaryKey(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-    assetId: uuid('asset_id').references(() => infraAssets.id, { onDelete: 'cascade' }),
+    /** No foreign key (1.120.0): an asset deleted for good keeps its history. */
+    assetId: uuid('asset_id'),
     sourceId: uuid('source_id').references(() => infraSources.id, { onDelete: 'set null' }),
     actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),
     actorKind: text('actor_kind').notNull(),

@@ -998,22 +998,14 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   is owned by you (not the task runner's owner) and gets **infra-apply** only when you switch on **It may also run
   approved changes** for that code. Only admins add or remove the infra abilities of any runner. **Pair again**
   cancels a code that was seen, its infra half included.
-- **Adding a server (1.115.0):** **Infrastructure → Add server** (admins and infra operators). Give the address,
-  port, owning project, environment and patient data; a runner of the site reads the host key and you **Trust** it
-  (production and patient-data servers need the "I compared it" tick, recorded in the audit). Then either type an
-  existing account's password (sealed in your browser to the site's runners, for this server and its trusted key
-  only, with a 15-minute expiry; a runner uses it once to create `yoda-ops` and it is discarded, never stored), or
-  copy the snippet and run it as root on the server, then **Check**. `yoda-ops` gets the site's generated key
-  (**yoda-ops** for full sudo, **yoda-ops (no sudo)** for none) limited by `from=`, and a first fact run follows. The
-  site needs its runner addresses (for `from=`) and a runner of 1.115.0 or later. Prefer a temporary account over
-  your personal admin password. A key pinned before is shown with who pinned it and confirmed again (with the tick
-  on production and patient-data servers). A `yoda-ops` already on the server that Yoda did not create stops the
-  setup (`exists`): remove or rename it first; one Yoda created on an earlier run is used again. The account you enter
-  cannot be `yoda-ops` itself. If the bootstrap waits because the runner that made the site key is offline, the page
-  says so: start that runner, or revoke the site key in Infra → Vault so an online runner makes a new one. A server that already uses another login keeps it unless you tick
-  **Replace**, and its first fact run follows the usual project rule unless your own Add server run just created it.
-  The page shows the site key's fingerprint and the runner addresses; the first time (or when they change) compare
-  them with the runner's log before you tick and seal.
+- **Adding a server (1.120.0):** **Infrastructure → Add server** (admins and infra operators) is one short form:
+  site, address and port, an account that may sudo and its password, and the owner project (the rest under **More
+  options**). A runner of the site reads the host key and the login methods, trusts the key on first contact and pins
+  it before any password is used (patient-data servers need one *trust this server* click), creates `yoda-ops` with the
+  site key limited by `from=`, checks its own work and shows the result. A failure keeps the form for a retry. A
+  server that takes keys only gets one command to run. Retired servers can be restored or deleted for good, and
+  `yoda-ops` removed from them. See [Adding a server](infra-add-server.md) ([ภาษาไทย](infra-add-server.th.md)),
+  including [what first-contact trust does not protect against](infra-add-server.md#what-first-contact-trust-does-not-protect-against).
 - **ไซต์และรันเนอร์**: rename the sites and check their addresses here. The manual path stays: create a site per
   server room or network and confirm each infra runner's sealing key there by typing the fingerprint the runner logs
   at start, read on the runner machine itself (Yoda does not show a pending key's fingerprint). The runner also needs **Server operations over SSH** (`infra-ssh`) on the Runners page,

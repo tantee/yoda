@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AssetLinkKind, type InfraAsset, type InfraAssetDetail, type Person } from '@yoda/shared'
 import { KIND_ICONS } from '~/utils/infra'
+import { removalView, removalWhy, type RemoveView } from '~/utils/infraSsh'
 
 /**
  * One infrastructure asset (infra assets §10): facts, owners, links, secret references, source and times, drift,
@@ -65,7 +66,76 @@ async function act(path: string, after?: () => void) {
   }
 }
 const confirm = () => act('confirm')
-const retire = () => act('retire', () => (retireOpen.value = false))
+
+// Retire, restore and delete for good (1.120.0). A server Yoda logs in to as yoda-ops can have it taken off too.
+const removeOps = ref(true)
+const restoreOpen = ref(false)
+const deleteOpen = ref(false)
+const deleteName = ref('')
+type RemoveAnswer = { removeJobId: string | null; removeReason: string | null; removeBy?: string[] }
+const removal = ref<{ jobId: string | null; reason: string | null; removeBy: string[]; view: RemoveView | null } | null>(null)
+let removalTimer: ReturnType<typeof setInterval> | null = null
+function watchRemoval(jobId: string | null, reason: string | null, removeBy: string[] = []) {
+  removal.value = { jobId, reason, removeBy, view: null }
+  if (!jobId) return
+  if (removalTimer) clearInterval(removalTimer)
+  removalTimer = setInterval(async () => {
+    const v = await api<RemoveView>(`/infra/remove-ops/${jobId}`).catch(() => null)
+    if (removal.value) removal.value.view = v
+    if (v && v.status !== 'queued' && v.status !== 'running' && removalTimer) clearInterval(removalTimer)
+  }, 3000)
+}
+onBeforeUnmount(() => removalTimer && clearInterval(removalTimer))
+const removalText = computed(() => removalView(removal.value))
+const removalOutcome = removalWhy
+async function retire() {
+  busy.value = true
+  actionError.value = ''
+  try {
+    const r = await api<InfraAsset & RemoveAnswer>(`/infra/assets/${id.value}/retire`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
+    retireOpen.value = false
+    if (isServer.value && removeOps.value) watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
+    await load()
+  } catch (e) {
+    actionError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+const restore = () => act('restore', () => {
+  restoreOpen.value = false
+  removal.value = null
+})
+/** Try the removal again (the last one ran out of time or could not reach the server). */
+async function retryRemoval() {
+  busy.value = true
+  actionError.value = ''
+  try {
+    const r = await api<RemoveAnswer>(`/infra/assets/${id.value}/remove-ops`, { method: 'POST' })
+    watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
+  } catch (e) {
+    actionError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+async function deleteForever() {
+  busy.value = true
+  actionError.value = ''
+  try {
+    const r = await api<RemoveAnswer>(`/infra/assets/${id.value}/delete`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
+    deleteOpen.value = false
+    if (isServer.value && removeOps.value && (r.removeJobId || (r.removeReason && r.removeReason !== 'no_ops'))) {
+      watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
+      deleted.value = true
+    } else await router.push('/infra')
+  } catch (e) {
+    actionError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
+const deleted = ref(false)
 
 async function recollect() {
   if (!asset.value?.sourceId) return
@@ -151,6 +221,8 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
             {{ recollectAsked ? t('infra.sources.requested') : t('infra.actions.recollect') }}
           </v-btn>
           <v-btn v-if="asset.canEdit && asset.state === 'active'" variant="text" color="error" prepend-icon="mdi-archive-outline" data-testid="infra-retire" @click="retireOpen = true">{{ t('infra.actions.retire') }}</v-btn>
+          <v-btn v-if="asset.canEdit && asset.state === 'retired' && !deleted" color="primary" variant="flat" prepend-icon="mdi-archive-arrow-up-outline" data-testid="infra-restore" @click="restoreOpen = true">{{ t('infra.actions.restore') }}</v-btn>
+          <v-btn v-if="asset.canEdit && asset.state === 'retired' && !deleted" variant="text" color="error" prepend-icon="mdi-delete-forever-outline" data-testid="infra-delete" @click="deleteOpen = true">{{ t('infra.actions.delete') }}</v-btn>
         </template>
         <template #meta>
           <InfraChips :asset="asset" size="small" />
@@ -168,6 +240,13 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
           </v-tabs>
         </template>
       </PageHeader>
+      <v-alert v-if="removalText" :type="removalText.type as 'info' | 'success' | 'warning' | 'error'" :icon="removalText.key === 'waiting' ? false : undefined" variant="tonal" class="mb-4" data-testid="infra-removal">
+        <v-progress-circular v-if="removalText.key === 'waiting'" indeterminate size="16" width="2" class="mr-2" />{{ t(`infra.removeOps.${removalText.key}`, { why: t(`infra.removeOps.why.${removalOutcome(removalText.outcome)}`), names: removal?.removeBy.join(', ') || t('infra.removeOps.anyManager') }) }}
+        <div v-if="(removalText.retry && !deleted) || (deleted && removalText.key !== 'waiting')" class="d-flex flex-wrap ga-2 mt-2">
+          <v-btn v-if="removalText.retry && !deleted" variant="tonal" :loading="busy" data-testid="infra-removal-retry" @click="retryRemoval">{{ t('infra.removeOps.tryAgain') }}</v-btn>
+          <v-btn v-if="deleted" variant="tonal" to="/infra">{{ t('nav.infra') }}</v-btn>
+        </div>
+      </v-alert>
 
       <v-alert v-if="actionError" type="error" variant="tonal" class="mb-4">{{ actionError }}</v-alert>
       <v-alert v-if="asset.drift === 'drifted'" type="error" variant="tonal" class="mb-4" data-testid="infra-drift">
@@ -274,7 +353,14 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
 
       <InfraChangeDialog v-if="asset.projects[0]" v-model="changeOpen" :project-id="changeProject!" :asset-ids="[asset.id]" :environment="asset.environment" @created="(v) => router.push(`/infra/changes/${v.id}`)" />
       <InfraAssetDialog v-model="editOpen" :project-id="asset.projects[0]?.projectId ?? null" :asset="asset" :people="people" @saved="load" />
-      <ConfirmDialog v-model="retireOpen" :title="t('infra.retire.title', { name: asset.name })" :text="t('infra.retire.text')" :confirm-label="t('infra.actions.retire')" destructive :busy="busy" :error="actionError" @confirm="retire" />
+      <ConfirmDialog v-model="retireOpen" :title="t('infra.retire.title', { name: asset.name })" :text="t('infra.retire.text')" :confirm-label="t('infra.actions.retire')" destructive :busy="busy" :error="actionError" @confirm="retire">
+        <v-checkbox v-if="isServer" v-model="removeOps" density="compact" hide-details :label="t('infra.removeOps.ask')" data-testid="infra-remove-ops" />
+      </ConfirmDialog>
+      <ConfirmDialog v-model="restoreOpen" :title="t('infra.restore.title', { name: asset.name })" :text="t('infra.restore.text')" :confirm-label="t('infra.actions.restore')" :busy="busy" :error="actionError" confirm-testid="infra-restore-ok" @confirm="restore" />
+      <ConfirmDialog v-model="deleteOpen" :title="t('infra.delete.title', { name: asset.name })" :text="t('infra.delete.text')" :confirm-label="t('infra.actions.delete')" destructive :disabled="deleteName.trim() !== asset.name" :busy="busy" :error="actionError" confirm-testid="infra-delete-ok" @confirm="deleteForever">
+        <v-text-field v-model="deleteName" :label="t('infra.delete.confirmName')" :placeholder="asset.name" autocomplete="off" data-testid="infra-delete-name" />
+        <v-checkbox v-if="isServer" v-model="removeOps" density="compact" hide-details :label="t('infra.removeOps.ask')" data-testid="infra-delete-remove-ops" />
+      </ConfirmDialog>
       <AppDialog v-model="linkOpen" :title="t('infra.links.add')" size="form" :busy="busy">
         <v-alert v-if="linkError" type="error" variant="tonal" density="compact" class="mb-4">{{ linkError }}</v-alert>
         <v-btn-toggle v-model="linkDirection" mandatory density="compact" variant="outlined" divided class="mb-4">

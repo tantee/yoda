@@ -2,6 +2,8 @@ import type { InfraAsset, InfraAssetDetail, InfraGraph, InfraSource } from '@yod
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeProject } from './defect-fixtures.js'
+import { eq } from 'drizzle-orm'
+import { infraCredentials, infraSites, infraSshHosts, infraSshJobs, people } from '../src/db/schema.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
@@ -31,10 +33,62 @@ afterEach(async () => {
   await app.close()
 })
 
-const req = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string, payload?: unknown) =>
+const req = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE', url: string, payload?: unknown) =>
   app.inject({ method, url, headers: auth(who), ...(payload === undefined ? {} : { payload: payload as object }) })
 
 describe('infra routes', () => {
+  it('retire and delete wait for a password job, and someone without the right is told who removes yoda-ops (security review of #280)', async () => {
+    const db = await testDb()
+    await db.update(people).set({ isInfraOperator: true }).where(eq(people.id, pm.id))
+    const vm = (await req(dev, 'POST', '/infra/assets', { kind: 'vm', name: 'pacs-01', environment: 'prod', projects: [{ projectId, relation: 'owns' }] })).json() as InfraAsset
+    const [site] = await db.insert(infraSites).values({ name: 'DC-A', fromAddresses: ['10.20.0.15'] }).returning()
+    // A yoda-ops login Yoda made (re-check A4: without one there is nothing to remove, and nobody is named).
+    const [cred] = await db.insert(infraCredentials).values({ siteId: site!.id, name: 'yoda-ops', kind: 'ssh_key', origin: 'generated', loginUser: 'yoda-ops', sudoMode: 'nopasswd', scope: { kind: 'site' } }).returning()
+    await db.insert(infraSshHosts).values({ assetId: vm.id, siteId: site!.id, address: '10.20.1.9', port: 22, credentialId: cred!.id })
+    const [boot] = await db.insert(infraSshJobs).values({ kind: 'bootstrap', siteId: site!.id, assetIds: [vm.id], payload: {} }).returning()
+    const busy = await req(dev, 'POST', `/infra/assets/${vm.id}/retire`, { removeOps: true })
+    expect(busy.statusCode).toBe(409)
+    expect(busy.json()).toMatchObject({ error: 'bootstrap_running' })
+    await db.update(infraSshJobs).set({ status: 'failed' }).where(eq(infraSshJobs.id, boot!.id))
+    const retired = await req(dev, 'POST', `/infra/assets/${vm.id}/retire`, { removeOps: true })
+    expect(retired.statusCode, retired.body).toBe(200)
+    expect(retired.json()).toMatchObject({ state: 'retired', removeJobId: null, removeReason: 'not_allowed', removeBy: ['pm'] })
+    const again = await req(dev, 'POST', `/infra/assets/${vm.id}/remove-ops`)
+    expect(again.json()).toMatchObject({ removeJobId: null, removeReason: 'not_allowed', removeBy: ['pm'] })
+  })
+
+  it('re-check of #280: rights come first (A4), access waits for a password job (A5), restore waits for a removal (A3)', async () => {
+    const db = await testDb()
+    const vm = (await req(dev, 'POST', '/infra/assets', { kind: 'vm', name: 'pacs-02', environment: 'prod', projects: [{ projectId, relation: 'owns' }] })).json() as InfraAsset
+    const [site] = await db.insert(infraSites).values({ name: 'DC-A', fromAddresses: ['10.20.0.15'] }).returning()
+    await db.insert(infraSshHosts).values({ assetId: vm.id, siteId: site!.id, address: '10.20.1.9', port: 22 })
+    const [boot] = await db.insert(infraSshJobs).values({ kind: 'bootstrap', siteId: site!.id, assetIds: [vm.id], payload: {} }).returning()
+    // A4: an outsider and a made-up id learn nothing (not even that a password job runs); an active server is not retried.
+    for (const url of [`/infra/assets/${vm.id}/remove-ops`, `/infra/assets/${vm.id}/retire`, `/infra/assets/${vm.id}/delete`]) {
+      const r = await req(outsider, 'POST', url)
+      expect(r.statusCode, url).toBe(404)
+    }
+    expect((await req(dev, 'POST', `/infra/assets/00000000-0000-4000-8000-00000000abcd/remove-ops`)).statusCode).toBe(404)
+    expect((await req(qc, 'POST', `/infra/assets/${vm.id}/remove-ops`)).statusCode).toBe(403)
+    const active = await req(dev, 'POST', `/infra/assets/${vm.id}/remove-ops`)
+    expect(active.statusCode).toBe(409)
+    expect(active.json()).toMatchObject({ reason: 'not_retired' })
+    // A5: changing or removing the access waits for the password job.
+    const put = await req(admin, 'PUT', `/infra/assets/${vm.id}/ssh`, { siteId: site!.id, address: '10.20.1.10', port: 22 })
+    expect(put.statusCode, put.body).toBe(409)
+    expect(put.json()).toMatchObject({ error: 'bootstrap_running' })
+    const del = await req(admin, 'DELETE', `/infra/assets/${vm.id}/ssh`)
+    expect(del.statusCode).toBe(409)
+    expect((await req(outsider, 'DELETE', `/infra/assets/${vm.id}/ssh`)).statusCode).toBe(404)
+    // A3: a removal a runner is doing now: restore waits for it.
+    await db.update(infraSshJobs).set({ status: 'failed' }).where(eq(infraSshJobs.id, boot!.id))
+    expect((await req(dev, 'POST', `/infra/assets/${vm.id}/retire`)).statusCode).toBe(200)
+    await db.insert(infraSshJobs).values({ kind: 'remove_ops', siteId: site!.id, status: 'running', assetIds: [vm.id], payload: {} })
+    const restore = await req(dev, 'POST', `/infra/assets/${vm.id}/restore`)
+    expect(restore.statusCode).toBe(409)
+    expect(restore.json()).toMatchObject({ error: 'remove_ops_running' })
+  })
+
   it('creates, maps, changes, links, graphs, confirms and retires assets with the right people', async () => {
     const host = await req(dev, 'POST', '/infra/assets', { kind: 'host', name: 'pve-02', environment: 'shared', projects: [{ projectId, relation: 'uses' }] })
     expect(host.statusCode, host.body).toBe(201)

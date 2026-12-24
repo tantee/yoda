@@ -3,7 +3,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { knownHostsName, parseKnownHostsLine, sha256Fingerprint, b64Decode, type BundleHost, type ScannedHostKey } from '@yoda/shared'
+import { knownHostsName, parseKnownHostsLine, sha256Fingerprint, b64Decode, type AuthMethod, type BundleHost, type ScannedHostKey } from '@yoda/shared'
 import { addKey, startAgent, type Agent } from './agent.js'
 
 /**
@@ -67,13 +67,27 @@ export type HostSession = {
   /** Runs a fixed command on the host; `stdin` (the sudo password for `sudo -S`) goes through a pipe. */
   exec: (command: string, opts?: { stdin?: string; timeoutMs?: number }) => Promise<RunResult>
   close: () => Promise<void>
+  /** A password login: the last question ssh passed on that was not a plain password question (left unanswered). */
+  refusedPrompt?: () => string | null
 }
+
+/**
+ * A plain password question, as OpenSSH asks it for `password` (`user@host's password:`) and as PAM usually asks it
+ * through keyboard-interactive (`Password:`, `(user@host) Password:`). Anything else (a one-time code, "new password",
+ * a token) is not answered (1.120.0).
+ */
+export function plainPasswordPrompt(prompt: string): boolean {
+  return /^(\([^()\n]{1,200}\) )?([^\s'()]{1,200}'s )?password:$/i.test(prompt.trim())
+}
+
+/** A prompt as it may be shown: letters, digits and a few marks, at most 80 characters. */
+export const promptText = (prompt: string) => prompt.replace(/[^A-Za-z0-9 :()'@._-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80)
 
 /**
  * Opens what a host needs for one job: the folder, the pinned known_hosts, and the login (key in a fresh agent, or a
  * password server for SSH_ASKPASS). `secret` is the login's value in memory; it is never written anywhere.
  */
-export async function openHost(host: BundleHost, secret: { privateKey?: string; password?: string }, opts: { tools: SshTools; lifetimeSeconds: number; connectTimeout?: number }): Promise<HostSession> {
+export async function openHost(host: BundleHost, secret: { privateKey?: string; password?: string }, opts: { tools: SshTools; lifetimeSeconds: number; connectTimeout?: number; authMethod?: AuthMethod; connectTo?: string }): Promise<HostSession> {
   const dir = mkdtempSync(join(tmpdir(), 'yoda-ssh-'))
   chmodSync(dir, 0o700)
   let agent: Agent | null = null
@@ -81,6 +95,7 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
   // The password socket answers once per ssh call (security review of #205, L2): `exec` arms it for one connection,
   // the first connection disarms it, and anything else that connects gets nothing.
   let armed = false
+  let refused: string | null = null
   const cleanup = async () => {
     await agent?.stop().catch(() => undefined)
     await new Promise<void>((r) => (pwServer ? pwServer.close(() => r()) : r()))
@@ -88,7 +103,10 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
   }
   try {
     const known = join(dir, 'known_hosts')
-    writeFileSync(known, `${knownHostsName(host.address, host.port)} ${host.hostKey.algorithm} ${host.hostKey.key}\n`, { mode: 0o600 })
+    // Re-check of #280, A9: `connectTo` is the address the runner resolved and checked; ssh connects there and matches
+    // the pin under an alias, so it does not look the name up again.
+    const alias = opts.connectTo ? 'yoda-checked-host' : null
+    writeFileSync(known, `${alias ?? knownHostsName(host.address, host.port)} ${host.hostKey.algorithm} ${host.hostKey.key}\n`, { mode: 0o600 })
     const env: Record<string, string> = {}
     const args = [
       '-F', '/dev/null',
@@ -106,9 +124,9 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       '-o', `ConnectTimeout=${opts.connectTimeout ?? 10}`,
       '-o', 'ServerAliveInterval=15',
       '-o', 'ServerAliveCountMax=2',
-      '-o', 'KbdInteractiveAuthentication=no',
       '-o', 'LogLevel=ERROR',
       '-o', 'IdentitiesOnly=yes',
+      ...(alias ? ['-o', `HostKeyAlias=${alias}`] : []),
     ]
     if (host.login.kind === 'ssh_key') {
       if (!secret.privateKey || !host.login.publicKey) throw new Error('no key')
@@ -116,15 +134,28 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       await addKey(agent.socket, secret.privateKey, opts.lifetimeSeconds)
       const pub = join(dir, 'login.pub')
       writeFileSync(pub, `${host.login.publicKey}\n`, { mode: 0o600 })
-      args.push('-o', 'BatchMode=yes', '-o', `IdentityAgent=${agent.socket}`, '-o', `IdentityFile=${pub}`, '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no')
+      args.push('-o', 'BatchMode=yes', '-o', `IdentityAgent=${agent.socket}`, '-o', `IdentityFile=${pub}`, '-o', 'PreferredAuthentications=publickey', '-o', 'PasswordAuthentication=no', '-o', 'KbdInteractiveAuthentication=no')
     } else {
       if (!secret.password) throw new Error('no password')
       const sock = join(dir, 'pw.sock')
       const password = secret.password
-      pwServer = createServer((c) => {
-        if (!armed) return c.destroy()
-        armed = false
-        c.end(`${password}\n`)
+      // 1.120.0: askpass sends the question first; only a plain password question gets the password (once per call).
+      pwServer = createServer({ allowHalfOpen: true }, (c) => {
+        let prompt = ''
+        c.setEncoding('utf8')
+        c.on('data', (d: string) => {
+          if (prompt.length < 400) prompt += d
+        })
+        c.on('end', () => {
+          if (!plainPasswordPrompt(prompt)) {
+            refused = promptText(prompt) || '?'
+            return c.end()
+          }
+          if (!armed) return c.end()
+          armed = false
+          c.end(`${password}\n`)
+        })
+        c.on('error', () => undefined)
       })
       await new Promise<void>((r, j) => pwServer!.listen(sock, () => r()).once('error', j))
       chmodSync(sock, 0o600)
@@ -132,23 +163,33 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       // Reads the password from the job's own socket: never from an environment variable, an argument or a file.
       writeFileSync(
         askpass,
-        `#!/bin/sh\nexec ${shQuote(process.execPath)} -e ${shQuote(`require('net').connect(${JSON.stringify(sock)}).pipe(process.stdout)`)}\n`,
+        `#!/bin/sh\nexec ${shQuote(process.execPath)} -e ${shQuote(`const c=require('net').connect(${JSON.stringify(sock)});c.end(String(process.argv[1]||'').slice(0,400));c.pipe(process.stdout)`)} -- "$1"\n`,
         { mode: 0o700 },
       )
       Object.assign(env, { SSH_ASKPASS: askpass, SSH_ASKPASS_REQUIRE: 'force', DISPLAY: 'none' })
-      args.push('-o', 'BatchMode=no', '-o', 'PreferredAuthentications=password', '-o', 'PubkeyAuthentication=no', '-o', 'NumberOfPasswordPrompts=1', '-o', 'IdentityAgent=none')
+      const kbd = opts.authMethod === 'keyboard-interactive'
+      args.push(
+        '-o', 'BatchMode=no',
+        '-o', `PreferredAuthentications=${kbd ? 'keyboard-interactive' : 'password'}`,
+        '-o', `KbdInteractiveAuthentication=${kbd ? 'yes' : 'no'}`,
+        '-o', `PasswordAuthentication=${kbd ? 'no' : 'yes'}`,
+        '-o', 'PubkeyAuthentication=no',
+        '-o', 'NumberOfPasswordPrompts=1',
+        '-o', 'IdentityAgent=none',
+      )
     }
     args.push('-p', String(host.port), '-l', host.login.loginUser ?? 'root')
     return {
       exec: async (command, o = {}) => {
         armed = !!pwServer
         try {
-          return await run(opts.tools.ssh, [...args, '--', host.address, command], { env: toolEnv(dir, env), stdin: o.stdin, timeoutMs: o.timeoutMs ?? 90_000 })
+          return await run(opts.tools.ssh, [...args, '--', opts.connectTo ?? host.address, command], { env: toolEnv(dir, env), stdin: o.stdin, timeoutMs: o.timeoutMs ?? 90_000 })
         } finally {
           armed = false
         }
       },
       close: cleanup,
+      refusedPrompt: () => refused,
     }
   } catch (err) {
     await cleanup()
@@ -162,6 +203,71 @@ export function classifyFailure(r: RunResult): 'host_key_changed' | 'auth_failed
   if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|host key for .* has changed|No .* host key is known/i.test(r.stderr)) return 'host_key_changed'
   if (/Permission denied|Too many authentication failures|Authentication failed/i.test(r.stderr)) return 'auth_failed'
   return 'unreachable'
+}
+
+/** The methods in ssh's "Permission denied (publickey,password)." (lowercase names, at most 10). */
+export function deniedMethods(stderr: string): string[] | null {
+  const m = /Permission denied \(([a-z0-9@,.-]{1,300})\)/i.exec(stderr)
+  return m ? m[1]!.toLowerCase().split(',').filter(Boolean).slice(0, 10) : null
+}
+
+/** Why a password login did not get in, in the plain terms Add server shows (1.120.0). */
+export function loginFailure(r: RunResult): 'host_key_changed' | 'wrong_password' | 'passwords_off' | 'refused' | 'timeout' | 'unreachable' | 'failed' {
+  const why = classifyFailure(r)
+  if (why === 'host_key_changed') return why
+  if (why === 'auth_failed') {
+    const methods = deniedMethods(r.stderr)
+    return methods && !methods.includes('password') && !methods.includes('keyboard-interactive') ? 'passwords_off' : 'wrong_password'
+  }
+  if (why === 'failed') return 'failed'
+  if (/Connection refused/i.test(r.stderr)) return 'refused'
+  if (r.timedOut || /timed out/i.test(r.stderr)) return 'timeout'
+  return 'unreachable'
+}
+
+/**
+ * Which login methods a server offers `user` (1.120.0): ssh with every method turned off gets the server's list from
+ * its answer to no credential at all. Nothing secret is sent; the host key must be one of `keys` (the scan's).
+ */
+export async function probeAuthMethods(address: string, port: number, user: string, keys: readonly ScannedHostKey[], tools: SshTools): Promise<string[] | null> {
+  if (!keys.length) return null
+  const dir = mkdtempSync(join(tmpdir(), 'yoda-probe-'))
+  chmodSync(dir, 0o700)
+  try {
+    const known = join(dir, 'known_hosts')
+    writeFileSync(known, keys.map((k) => `${knownHostsName(address, port)} ${k.algorithm} ${k.key}\n`).join(''), { mode: 0o600 })
+    const r = await run(
+      tools.ssh,
+      [
+        '-F', '/dev/null',
+        '-o', `UserKnownHostsFile=${known}`,
+        '-o', 'GlobalKnownHostsFile=/dev/null',
+        '-o', 'StrictHostKeyChecking=yes',
+        '-o', 'UpdateHostKeys=no',
+        '-o', 'CheckHostIP=no',
+        '-o', 'BatchMode=yes',
+        '-o', 'PreferredAuthentications=none',
+        '-o', 'PubkeyAuthentication=no',
+        '-o', 'PasswordAuthentication=no',
+        '-o', 'KbdInteractiveAuthentication=no',
+        '-o', 'GSSAPIAuthentication=no',
+        '-o', 'HostbasedAuthentication=no',
+        '-o', 'IdentityAgent=none',
+        '-o', 'IdentitiesOnly=yes',
+        '-o', 'IdentityFile=/dev/null',
+        '-o', 'ConnectTimeout=10',
+        '-o', 'ControlMaster=no',
+        '-o', 'LogLevel=ERROR',
+        '-p', String(port),
+        '-l', user,
+        '--', address, 'true',
+      ],
+      { env: toolEnv(dir), timeoutMs: 30_000 },
+    )
+    return deniedMethods(r.stderr)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 /** `ssh-keyscan` from inside the site: the host keys a host offers (public; a person confirms one). */

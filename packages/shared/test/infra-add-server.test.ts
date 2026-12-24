@@ -77,3 +77,24 @@ describe('Add server (1.115.0)', () => {
     expect(BOOTSTRAP_UNDO_SCRIPT).toContain('@@fail nostate@@')
   })
 })
+
+describe('Add server 1.120.0: addresses a runner is never sent to (security review of #280, N1)', () => {
+  it('refuses loopback, link-local and unspecified addresses, and keeps private ones', async () => {
+    const { refusedServerAddress } = await import('../src/index.js')
+    for (const a of ['127.0.0.1', '127.1.2.3', 'localhost', 'LOCALHOST', 'db.localhost', '0.0.0.0', '169.254.169.254', '::', '::1', '[::1]', 'fe80::1', 'FE80::abcd', '::ffff:127.0.0.1', '::ffff:169.254.1.1']) expect(refusedServerAddress(a), a).toBe(true)
+    for (const a of ['10.20.1.9', '192.168.1.20', '172.16.0.4', '100.64.0.1', 'pacs-db.hospital.local', 'fd00::1', '2001:db8::1', '128.0.0.1']) expect(refusedServerAddress(a), a).toBe(false)
+  })
+
+  it('refuses every form a resolver reads as loopback or link-local, and this machine\'s names (re-check A9)', async () => {
+    const { refusedServerAddress, refusedIp } = await import('../src/index.js')
+    const forms = ['127.1', '2130706433', '0x7f000001', '0177.0.0.1', '017700000001', '0', '2852039166', '0xa9.0xfe.0xa9.0xfe', '169.16689662', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '::ffff:a9fe:a9fe', '::127.0.0.1', 'fe80::1%eth0', '0:0:0:0:0:0:0:1', '0000::0001']
+    for (const a of forms) expect(refusedServerAddress(a), a).toBe(true)
+    for (const a of ['ip6-localhost', 'ip6-loopback', 'localhost.localdomain', 'localhost6', 'localhost.', 'LocalHost.LocalDomain']) expect(refusedServerAddress(a), a).toBe(true)
+    // A number is an IPv4 address to a resolver: 1234 is 0.0.4.210.
+    expect(refusedServerAddress('1234')).toBe(true)
+    for (const a of ['db-127.hospital.local', '127.example', '0x1.example', '10.1', '167772165', '0xa000005', '::ffff:10.0.0.1', '::ffff:a00:5', 'fe00::1', '2001:db8::127.0.0.1']) expect(refusedServerAddress(a), a).toBe(false)
+    // What a resolver hands the runner.
+    for (const a of ['127.0.0.53', '169.254.169.254', '::1', 'fe80::42', '::ffff:127.0.0.1', '0.0.0.0']) expect(refusedIp(a), a).toBe(true)
+    for (const a of ['10.20.1.9', '2001:db8::1', 'db.hospital.local']) expect(refusedIp(a), a).toBe(false)
+  })
+})

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AssetCriticality, AssetEnvironment } from './infra.js'
-import { HostAddress, LoginUser, SealInput, WizardSudoMode } from './infra-ssh.js'
+import { AuthMethod, HostAddress, LoginUser, SealInput, WizardSudoMode } from './infra-ssh.js'
 
 /**
  * Servers → Add server (1.115.0, docs/design/2026-12-21-infra-easy-setup.md §4.4, E6–E9): admins and infra operators
@@ -18,6 +18,109 @@ export const OPS_USER = 'yoda-ops'
 export const BOOTSTRAP_RUNNER_VERSION = '1.115.0'
 /** How long a sealed one-time password may wait for its runner (core and the runner both enforce it). */
 export const BOOTSTRAP_TTL_MINUTES = 15
+/**
+ * Runners older than this (1.120.0) cannot say which login methods a server offers, answer keyboard-interactive, check
+ * their own work after Add server, or take `yoda-ops` off a server. They still make `yoda-ops` with a password.
+ */
+export const ADD_SERVER_RUNNER_VERSION = '1.120.0'
+/** Key-only servers: how long Yoda keeps trying the new login after showing the command. */
+export const KEY_WAIT_MINUTES = 15
+/** Wrong passwords in an hour for one account after which the page says another try could lock it. */
+export const LOCK_WARNING_AFTER = 2
+/**
+ * Wrong passwords in an hour for one account at one address and port (whatever server record it was tried through)
+ * after which core refuses another try until the oldest of them is an hour old (security review of #280, S4).
+ */
+export const WRONG_PASSWORD_LIMIT = 5
+/**
+ * Key-only servers: at most this many login checks in any 10 minutes (security review of #280, S3). Each check that
+ * fails before the command ran is an "Invalid user yoda-ops" line in the server's log, and fail2ban's sshd filter bans
+ * after 5 in 10 minutes by default; a ban would stop all of Yoda's work on that server.
+ */
+export const KEY_WAIT_TRIES_PER_10_MIN = 4
+/** A removal of `yoda-ops` no runner took in this time ends (the account is still on the server; the page says so). */
+export const REMOVE_OPS_TTL_MINUTES = 60
+
+/** An IPv4 address as `inet_aton` reads it (1 to 4 parts; decimal, 0x hex or 0 octal), as a 32-bit number. */
+function looseIpv4(a: string): number | null {
+  const parts = a.split('.')
+  if (parts.length > 4 || parts.some((p) => !/^(0x[0-9a-f]*|[0-9]+)$/.test(p))) return null
+  const nums = parts.map((p) => (p.startsWith('0x') ? parseInt(p.slice(2) || '0', 16) : /^0[0-7]+$/.test(p) ? parseInt(p, 8) : /^0[0-9]+$/.test(p) ? NaN : Number(p)))
+  if (nums.some((n) => !Number.isFinite(n))) return null
+  const last = nums.pop()!
+  if (nums.some((n) => n > 255) || last >= 2 ** (8 * (4 - nums.length))) return null
+  return nums.reduce((acc, n, i) => acc + n * 2 ** (8 * (3 - i)), 0) + last
+}
+
+/** An IPv6 address (with `::`, a dotted IPv4 tail and a `%zone`) as 16 bytes. */
+function ipv6Bytes(a: string): number[] | null {
+  const s = a.replace(/%.*$/, '')
+  if (!/^[0-9a-f:.]+$/.test(s) || (s.match(/::/g) ?? []).length > 1) return null
+  let tail: number[] = []
+  let head = s
+  const v4 = /:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s)
+  if (v4) {
+    const q = v4[1]!.split('.').map(Number)
+    if (q.some((n) => n > 255)) return null
+    tail = q
+    head = s.slice(0, -v4[1]!.length - 1)
+    if (head.endsWith(':')) head += ':'
+  }
+  const groupsWanted = 8 - tail.length / 2
+  const [l, r] = head.includes('::') ? head.split('::') : [head, null]
+  const left = l ? l.split(':') : []
+  const right = r ? r.split(':') : []
+  if ([...left, ...right].some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null
+  const fill = groupsWanted - left.length - right.length
+  if (r === null ? fill !== 0 : fill < 1) return null
+  const groups = [...left, ...Array(fill).fill('0'), ...right].map((g) => parseInt(g, 16))
+  return [...groups.flatMap((g) => [g >> 8, g & 255]), ...tail]
+}
+
+const refusedV4 = (n: number) => {
+  const x = Math.floor(n / 2 ** 24)
+  const y = Math.floor(n / 2 ** 16) % 256
+  return x === 127 || x === 0 || (x === 169 && y === 254)
+}
+
+function refusedV6(b: number[]): boolean {
+  const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0)
+  const v4 = () => ((b[12]! * 256 + b[13]!) * 256 + b[14]!) * 256 + b[15]!
+  if (zeros(0, 15) && (b[15] === 0 || b[15] === 1)) return true // :: and ::1
+  if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return true // fe80::/10
+  if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return refusedV4(v4()) // ::ffff:a.b.c.d
+  if (zeros(0, 12)) return refusedV4(v4()) // the old ::a.b.c.d
+  return false
+}
+
+/** Names that are this machine on common systems. */
+const LOCAL_NAMES = new Set(['localhost', 'localhost.localdomain', 'localhost6', 'localhost6.localdomain6', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet'])
+
+/**
+ * Whether an IP address (as a resolver returns it, or written in any form a resolver accepts) is loopback, link-local or
+ * unspecified (re-check of #280, A9). Not an IP address: false.
+ */
+export function refusedIp(address: string): boolean {
+  const a = address.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (a.includes(':')) {
+    const b = ipv6Bytes(a)
+    return !!b && refusedV6(b)
+  }
+  const n = looseIpv4(a)
+  return n !== null && refusedV4(n)
+}
+
+/**
+ * Addresses Add server refuses (security review of #280, N1; re-check A9): loopback, link-local and unspecified ones,
+ * which would point a runner at itself or at its own network's metadata services, in every form a resolver reads
+ * (127.1, 2130706433, 0x7f000001, 0177.0.0.1, ::ffff:7f00:1) and the names for this machine. Private addresses stay
+ * allowed: hospital servers use them. Any other name is checked by the runner, on what it resolves to.
+ */
+export function refusedServerAddress(address: string): boolean {
+  const a = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (LOCAL_NAMES.has(a) || a.endsWith('.localhost')) return true
+  return refusedIp(a)
+}
 
 /** Step 1, where: the asset is found by its address and port, or made. */
 export const AddServerStart = z.object({
@@ -30,6 +133,10 @@ export const AddServerStart = z.object({
   criticality: AssetCriticality.default('normal'),
   holdsPatientData: z.boolean().default(false),
   noAi: z.boolean().default(false),
+  /** 1.120.0: the account the person will log in with; the runner asks the server which login methods it offers it. */
+  loginUser: LoginUser.optional(),
+  /** 1.120.0: the address belongs to a retired server: `restore` it, or delete it for good and `fresh` start again. */
+  retired: z.enum(['restore', 'fresh']).optional(),
 })
 export type AddServerStart = z.infer<typeof AddServerStart>
 
@@ -52,7 +159,16 @@ export type AddServerStarted = z.infer<typeof AddServerStarted>
  * Step 2: trust the scanned host key, or confirm the key a vault manager pinned before (the same fingerprint: recorded,
  * not pinned again). `compared`: the person ticked "I compared it with the server's console".
  */
-export const AddServerTrust = z.object({ fingerprint: z.string().trim().min(10).max(100), compared: z.boolean().default(false) })
+export const AddServerTrust = z.object({
+  fingerprint: z.string().trim().min(10).max(100),
+  /** The person compared it with the server's console (optional; recorded when they say so). */
+  compared: z.boolean().default(false),
+  /**
+   * 1.120.0, patient-data servers: the person clicked "trust this server" with the key shown. An acknowledgement that
+   * Yoda trusts what answered at this address first, not a verification.
+   */
+  acknowledged: z.boolean().optional(),
+})
 export type AddServerTrust = z.infer<typeof AddServerTrust>
 
 /**
@@ -69,8 +185,18 @@ export const AddServerBootstrap = z.object({
   sudoSeals: z.array(SealInput).max(10).default([]),
   /** The server has another login: replace it with yoda-ops (recorded; review of #233, M4). */
   replace: z.boolean().default(false),
+  /** 1.120.0: keyboard-interactive when the server offers no plain password login (default password). */
+  authMethod: AuthMethod.optional(),
 })
 export type AddServerBootstrap = z.infer<typeof AddServerBootstrap>
+
+/** 1.120.0, a retry with another address or port (a server not reached yet). */
+export const AddServerRetarget = z.object({ address: HostAddress, port: z.number().int().min(1).max(65535) })
+export type AddServerRetarget = z.infer<typeof AddServerRetarget>
+
+/** 1.120.0, key-only servers: Yoda tries the new login for a while (`KEY_WAIT_MINUTES`) after the command is shown. */
+export const AddServerKeyWait = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false), loginUser: LoginUser.optional() })
+export type AddServerKeyWait = z.infer<typeof AddServerKeyWait>
 
 /** Step 3b: the site key for a sudo mode (made on first use) and the snippet to run on the server as root. */
 export const AddServerKeyInput = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false) })
@@ -112,6 +238,77 @@ export const AddServerProgress = z.object({
 })
 export type AddServerProgress = z.infer<typeof AddServerProgress>
 
+/** One line of the result list (1.120.0): what Yoda checked by itself. */
+export const AddServerCheckKey = z.enum(['hostKey', 'account', 'sudo', 'restricted', 'newLogin', 'facts', 'passwordDiscarded'])
+export type AddServerCheckKey = z.infer<typeof AddServerCheckKey>
+export const AddServerCheck = z.object({ key: AddServerCheckKey, state: z.enum(['ok', 'failed', 'pending', 'skipped']) })
+export type AddServerCheck = z.infer<typeof AddServerCheck>
+
+/**
+ * 1.120.0: everything the one-page Add server shows, for a server being added (also when the page is opened again).
+ *
+ * `stage`: `scanning` (the runner reads the host key and the login methods), `trust` (a patient-data server: one click),
+ * `login` (the password or the key-only command), `working` (the runner makes `yoda-ops`, then the checks run),
+ * `key_wait` (key-only: Yoda tries the new login), `done`, `failed` (a plain reason, retry on the page),
+ * `host_key_changed` (stops; a person decides).
+ */
+export const AddServerState = z.object({
+  assetId: uuid,
+  name: z.string(),
+  siteId: uuid,
+  siteName: z.string(),
+  address: z.string(),
+  port: z.number().int(),
+  environment: AssetEnvironment,
+  holdsPatientData: z.boolean(),
+  retired: z.boolean(),
+  stage: z.enum(['scanning', 'trust', 'login', 'working', 'key_wait', 'done', 'failed', 'host_key_changed']),
+  hostKey: z.object({
+    status: z.enum(['none', 'scanned', 'pinned', 'changed']),
+    algorithm: z.string().nullable(),
+    fingerprint: z.string().nullable(),
+    /** Pinned on first contact (trusted as it answered), not compared. */
+    firstContact: z.boolean(),
+    pinnedByName: z.string().nullable(),
+    pinnedAt: z.string().nullable(),
+    /** `changed`: what the server shows now. */
+    seen: z.string().nullable(),
+    /** What the last scan read (shown on patient-data servers before the click). */
+    scanned: z.array(z.object({ algorithm: z.string(), fingerprint: z.string() })),
+  }),
+  /** The last scan could not reach the server: `unreachable`, `refused` or `timeout`. */
+  scanError: z.string().nullable(),
+  /** The login methods the server offers the account (null: not known, an older runner or no account given). */
+  authMethods: z.array(z.string()).nullable(),
+  /** The account the methods are for. */
+  probeUser: z.string().nullable(),
+  /** The server's login now, when it is another one than `yoda-ops` (replaced only when asked). */
+  credential: z.object({ id: uuid, name: z.string() }).nullable(),
+  bootstrap: AddServerProgress.shape.bootstrap,
+  /** The runner keys the password was sealed to (to check afterwards). */
+  sealedTo: z.array(z.object({ runnerName: z.string().nullable(), fingerprint: z.string() })),
+  /** `nextAt`: when Yoda tries the login next (or a "check now" may run): at most `KEY_WAIT_TRIES_PER_10_MIN` in 10 minutes. */
+  keyWait: z.object({ until: z.string(), tries: z.number().int(), last: z.string().nullable(), sudoMode: WizardSudoMode, nextAt: z.string().nullable() }).nullable(),
+  checks: z.array(AddServerCheck),
+  /** `stage: failed`: the reason code, the step, and the question keyboard-interactive asked. */
+  failure: z.object({ reason: z.string(), step: z.string().nullable(), prompt: z.string().nullable() }).nullable(),
+  /** Wrong passwords for this account here in the last hour; `lockWarning` once another could lock it. */
+  failedAttempts: z.number().int(),
+  lockWarning: z.boolean(),
+  /** `WRONG_PASSWORD_LIMIT` wrong passwords in the hour: core refuses another try until this time. */
+  retryAt: z.string().nullable(),
+  /** No runner of the site is 1.120.0 or newer: no login-method check, keyboard-interactive or self-check. */
+  runnerOld: z.boolean(),
+  factsJobId: uuid.nullable(),
+})
+export type AddServerState = z.infer<typeof AddServerState>
+
+/** What a retire or a permanent delete asks of the server (1.120.0). */
+export const AssetRemoveInput = z.object({ removeOps: z.boolean().default(false) })
+export type AssetRemoveInput = z.infer<typeof AssetRemoveInput>
+export const AssetRemoveResult = z.object({ removeJobId: uuid.nullable(), removeReason: z.string().nullable() })
+export type AssetRemoveResult = z.infer<typeof AssetRemoveResult>
+
 // ---------------------------------------------------------------------------------------------------------------
 // The fixed scripts (run as root on the server; the runner's own copy, never built by core or a model)
 // ---------------------------------------------------------------------------------------------------------------
@@ -138,18 +335,8 @@ export const BOOTSTRAP_MADE_FILE = `${BOOTSTRAP_STATE_DIR}/account.made`
  * and put back what the run recorded in its state folder. Sets `undone=no` when an account it made is still there.
  * Needs `run` set.
  */
-const SETUP_FUNCTIONS = `u=${OPS_USER}
-sd=/etc/sudoers.d
-f=$sd/$u
-B=${BOOTSTRAP_STATE_DIR}
-S=$B/$run
-M=$B/account.made
-undone=yes
-as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
-home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
-q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
-set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
-# The account's live processes (zombies aside), read from /proc: procps may be missing.
+/** The account's live processes, and killing them (needs `u`). Also run on their own by the removal's detached part. */
+const PROC_FUNCTIONS = `# The account's live processes (zombies aside), read from /proc: procps may be missing.
 user_procs() {
   n=$(id -u "$u" 2>/dev/null) || return 0
   for p in /proc/[0-9]*; do
@@ -166,7 +353,20 @@ kill_user() {
     sleep 1
   done
   [ -z "$(user_procs)" ]
-}
+}`
+
+const SETUP_FUNCTIONS = `u=${OPS_USER}
+sd=/etc/sudoers.d
+f=$sd/$u
+B=${BOOTSTRAP_STATE_DIR}
+S=$B/$run
+M=$B/account.made
+undone=yes
+as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
+home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
+set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
+${PROC_FUNCTIONS}
 # Who the account is: its uid, home and the home's inode (an account removed and made again by hand gets a new home).
 # Its home's birth time where the system has one (final check of #233, F1), else -: busybox stat has no %W, and
 # overlayfs and some older file systems report 0. There the check rests on the uid, the inode and the home, and on the
@@ -334,6 +534,87 @@ ${RUN_ID_CHECK}
 rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"; rmdir ${BOOTSTRAP_STATE_DIR} 2>/dev/null; printf '@@finished@@\\n'
 `
 
+/**
+ * 1.120.0: takes `yoda-ops` off a server, run as root through `yoda-ops`'s own sudo (the account cannot be removed
+ * while its login runs, so that is left to a detached root process that waits for it to end). Prints
+ * `@@sudo_removed@@`, `@@key_removed@@`, `@@account_removing@@`, then `@@ok@@`.
+ */
+/**
+ * The removal (1.120.0), run as root through `yoda-ops`'s own sudo; its one argument is the site key's base64 body.
+ *
+ * - An account Yoda made (`made_here`, the same root-owned record the setup checks): its sudoers file, its password
+ *   and its keys go at once; the account, its home and its processes go a few seconds later, from a detached part
+ *   (the runner is logged in as `yoda-ops` while this runs). Prints `@@account_removing@@`: the runner reports the
+ *   account as being removed, not removed.
+ * - Any other `yoda-ops` (made by hand; security review of #280, S5): only what Yoda put there goes, the sudoers file
+ *   and the line with the site key. The account, its home, its password and its other keys stay. Prints
+ *   `@@account_kept@@`.
+ */
+/**
+ * Takes the line with the site key (\`$key\`, its base64 body) out of \`.ssh/authorized_keys\`, run as the account in its
+ * home (security re-check of #280, A2): umask 077; the file is replaced only when grep read it all and the copy has every
+ * byte it should (busybox grep does not report a full disk), so a full disk or a folder it cannot write leaves it as it
+ * was; then it checks the key is really gone.
+ */
+const DROP_SITE_KEY = `umask 077; a=.ssh/authorized_keys; t=.ssh/.authorized_keys.yoda; [ -f "$a" ] || exit 0; rm -f "$t"; grep -v -F -- "$key" "$a" > "$t"; r=$?; if [ "$r" -gt 1 ] || [ ! -f "$t" ] || [ "$(grep -v -F -- "$key" "$a" | wc -c)" -ne "$(wc -c < "$t")" ]; then rm -f "$t"; exit 1; fi; mv -f "$t" "$a" || { rm -f "$t"; exit 1; }; ! grep -q -F -- "$key" "$a"`
+
+export const REMOVE_OPS_SCRIPT = `set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
+run=remove
+${SETUP_FUNCTIONS}
+key=\${1:-}
+[ "$(id -u)" = 0 ] || { printf '@@fail not_root@@\\n'; exit 1; }
+id "$u" >/dev/null 2>&1 || { printf '@@ok@@\\n'; exit 0; }
+[ "$(id -u "$u")" != 0 ] || { printf '@@fail uid_zero@@\\n'; exit 1; }
+case "$key" in '' | *[!A-Za-z0-9+/=]*) printf '@@fail key@@\\n'; exit 1 ;; esac
+h=$(home_of)
+hq=
+case "$h" in /?*) hq=$(q "$h") ;; esac
+# ok only when the sudo file and the site key are really gone (re-check A2).
+sok=; kok=
+done_sudo() { rm -f "$f"; [ -e "$f" ] || { sok=1; printf '@@sudo_removed@@\\n'; }; }
+finish() { if [ -n "$sok" ] && [ -n "$kok" ]; then printf "$1"'@@ok@@\\n'; else printf '@@fail partial@@\\n'; fi; }
+if made_here; then
+  done_sudo
+  set_pw '!*'
+  if [ -z "$hq" ]; then kok=1; elif as_user "umask 077; cd $hq && rm -f .ssh/authorized_keys && [ ! -e .ssh/authorized_keys ]" </dev/null; then kok=1; fi
+  [ -z "$kok" ] || printf '@@key_removed@@\\n'
+  rm -f "$M"
+  t=$(mktemp /tmp/yoda-ops-remove.XXXXXX) || { printf '@@fail mktemp@@\\n'; exit 1; }
+  cat > "$t" <<'YODA_REMOVE'
+u=${OPS_USER}
+rm -f "$0"
+${PROC_FUNCTIONS}
+sleep 3
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  id "$u" >/dev/null 2>&1 || break
+  kill_user
+  userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1
+  sleep 1
+done
+YODA_REMOVE
+  setsid /bin/sh "$t" </dev/null >/dev/null 2>&1 &
+  finish '@@account_removing@@\\n'
+else
+  done_sudo
+  # Only the site key's line, written back as the account (root never writes in its home).
+  drop='${DROP_SITE_KEY}'
+  if [ -z "$hq" ]; then kok=1; elif as_user "cd $hq && key=$(q "$key") && ( $drop )" </dev/null; then kok=1; fi
+  [ -z "$kok" ] || printf '@@key_removed@@\\n'
+  finish '@@account_kept@@\\n'
+fi
+`
+
+/**
+ * Without sudo, `yoda-ops` can only take its own key off: the line with the site key (`$1`, its base64 body); any
+ * other line stays. The account stays until root removes it.
+ */
+export const REMOVE_OPS_KEY_ONLY = `key=\${1:-}
+case "$key" in '' | *[!A-Za-z0-9+/=]*) exit 1 ;; esac
+cd "$HOME" || exit 1
+( ${DROP_SITE_KEY} ) && printf '@@key_removed@@\\n'
+`
+
 /** Quotes `text` for a POSIX shell. */
 export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
 
@@ -341,9 +622,36 @@ export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
  * "I'll add it myself": the same script, for the person to paste into a root shell on the server (no client address:
  * `from=` is the site's runner addresses).
  */
+/**
+ * 1.120.0, servers that take keys only: the same script, as ONE command in two forms. Holds no secret (the public key
+ * only), safe to run twice (an account the script made is used again), readable before it runs.
+ *
+ * - `onServer`: pasted into a session the person already has on the server; sudo asks for their password as usual.
+ * - `fromComputer`: pasted on their own computer; it copies the script with their own SSH key, then runs it with
+ *   `ssh -t` so sudo can ask for a password on the terminal.
+ */
+export function opsCommands(p: { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string; address: string; port: number; user: string | null }): { onServer: string; fromComputer: string } {
+  const args = `${posixQuote(p.mode)} ${posixQuote(p.fromAddresses.join(','))} ${posixQuote(p.publicKey.trim())}`
+  const script = BOOTSTRAP_SCRIPT.trimEnd()
+  const head = '# Yoda: create yoda-ops for server operations over SSH (no secret here; safe to run twice).'
+  const onServer = [head, `sudo sh -s -- ${args} <<'YODA_OPS'`, script, 'YODA_OPS', ''].join('\n')
+  const target = `${p.user ?? 'YOUR_ACCOUNT'}@${p.address}`
+  const ssh = `ssh -p ${p.port}`
+  const file = '.yoda-ops-setup.sh'
+  const fromComputer = [
+    head,
+    `${ssh} ${posixQuote(target)} 'umask 077; cat > ${file}' <<'YODA_OPS'`,
+    script,
+    'YODA_OPS',
+    `${ssh} -t ${posixQuote(target)} ${posixQuote(`sudo sh ${file} ${args}; rm -f ${file}`)}`,
+    '',
+  ].join('\n')
+  return { onServer, fromComputer }
+}
+
 export function bootstrapSnippet(p: { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string }): string {
   return [
-    '# Yoda: create yoda-ops for server operations over SSH. Run as root (sudo -i), then press Check in Yoda.',
+    '# Yoda: create yoda-ops for server operations over SSH. Run as root (sudo -i); Yoda notices the new login by itself.',
     `sh -s -- ${posixQuote(p.mode)} ${posixQuote(p.fromAddresses.join(','))} ${posixQuote(p.publicKey.trim())} <<'YODA_OPS'`,
     BOOTSTRAP_SCRIPT.trimEnd(),
     'YODA_OPS',

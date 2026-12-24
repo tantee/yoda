@@ -2,9 +2,9 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BOOTSTRAP_UNDO_SCRIPT, b64Decode, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
+import { BOOTSTRAP_UNDO_SCRIPT, OPS_USER, REMOVE_OPS_KEY_ONLY, REMOVE_OPS_SCRIPT, b64Decode, opsCommands, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { DEFAULT_TOOLS } from '../src/infra/ssh/exec.js'
+import { DEFAULT_TOOLS, probeAuthMethods, scanHostKeys } from '../src/infra/ssh/exec.js'
 import { memoryGenerations } from '../src/infra/ssh/generations.js'
 import { runSshJob, type SshJobDeps } from '../src/infra/ssh/jobs.js'
 import { loadOrCreateRunnerKey } from '../src/infra/ssh/keys.js'
@@ -70,7 +70,7 @@ exec /usr/sbin/sshd -D -e
     )
     writeFileSync(join(ctx, 'pw'), password)
     // /home on a tmpfs: it has birth times (overlayfs reports none), so the F1/R4 birth-time checks run where stat has %W.
-    execFileSync('docker', ['create', '--name', NAME, '--tmpfs', '/home:mode=755', '-p', '127.0.0.1::22', image, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
+    execFileSync('docker', ['create', '--name', NAME, '--tmpfs', '/home:mode=755', '--tmpfs', '/full:size=256k,mode=755', '-p', '127.0.0.1::22', image, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
     execFileSync('docker', ['cp', ctx, `${NAME}:/setup`], { stdio: 'pipe' })
     execFileSync('docker', ['start', NAME], { stdio: 'pipe' })
     port = Number(execFileSync('docker', ['port', NAME, '22/tcp'], { encoding: 'utf8' }).trim().split('\n')[0]!.split(':').pop())
@@ -87,7 +87,8 @@ exec /usr/sbin/sshd -D -e
     }
     if (!hostKey!) throw new Error('sshd did not come up')
     const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'runner-key.json'))
-    deps = { key, tools: DEFAULT_TOOLS, parallel: 1, log: () => undefined, generations: memoryGenerations() }
+    // The container listens on this machine: the loopback refusal (re-check A9) is the one thing these tests turn off.
+    deps = { key, tools: DEFAULT_TOOLS, parallel: 1, log: () => undefined, generations: memoryGenerations(), addressRefused: () => false }
   }, 300_000)
 
   afterAll(() => {
@@ -193,7 +194,8 @@ exec /usr/sbin/sshd -D -e
     expect(exists('yoda-ops')).toBe(false)
     expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
     expect(gone(STATE)).toBe(true)
-    expect(await run(await job('full', { password: `${password}-wrong` }))).toMatchObject({ ok: false, outcome: 'auth_failed', step: 'login' })
+    // 1.120.0: a wrong password is said as such (the server offers passwords), with the methods it offered.
+    expect(await run(await job('full', { password: `${password}-wrong` }))).toMatchObject({ ok: false, outcome: 'wrong_password', step: 'login', authMethods: expect.arrayContaining(['password']) })
   }, 120_000)
 
   it('makes yoda-ops with sudo full from the one-time password; the key works only from the runner address', async () => {
@@ -365,4 +367,216 @@ exec /usr/sbin/sshd -D -e
     expect(sh('cat /etc/sudoers.d/yoda-ops')).toBe('yoda-ops ALL=(ALL) NOPASSWD: ALL\n')
     expect(onlyRecord()).toBe(true)
   }, 60_000)
+  // --- 1.120.0 -------------------------------------------------------------------------------------------------------
+  const sshdSet = (lines: string[]) => {
+    // First value wins in sshd_config: on top, marked, then sshd reads it again.
+    for (const l of [...lines].reverse()) sh(`sed -i '1i ${l} # yoda-test' /etc/ssh/sshd_config`)
+    sh('kill -HUP 1')
+    execFileSync('sleep', ['1'])
+  }
+  const sshdReset = () => {
+    sh(`sed -i '/# yoda-test$/d' /etc/ssh/sshd_config && kill -HUP 1`)
+    execFileSync('sleep', ['1'])
+  }
+  const sealedSite = () => sealTo(deps.key.publicKey, { kind: 'ssh_key', privateKey: site.pem }, sealAad(ID(40), 'ssh_key', deps.key.fingerprint, 1))
+  /** The address this runner reaches the container from (as sshd sees it), from the from= list the script wrote. */
+  let client = ''
+
+  it('reads the login methods with no credential, and keeps the scan as it was', async () => {
+    const { keys } = await scanHostKeys('127.0.0.1', port, DEFAULT_TOOLS)
+    expect(keys.length).toBeGreaterThan(0)
+    expect(await probeAuthMethods('127.0.0.1', port, 'admin', keys, DEFAULT_TOOLS)).toEqual(expect.arrayContaining(['publickey', 'password']))
+    const r = (await runSshJob(deps, { id: ID(91), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: '127.0.0.1', port, probeUser: 'admin' }] })) as Extract<ReportSshJobInput, { kind: 'scan_host_key' }>
+    expect(r.hosts[0]).toMatchObject({ authMethods: expect.arrayContaining(['password']) })
+    // A key that is not the server's: the probe does not get past the host key.
+    expect(await probeAuthMethods('127.0.0.1', port, 'admin', [{ algorithm: 'ssh-ed25519', key: keyOf('not-the-host').line.split(' ')[1]!, fingerprint: 'x' }], DEFAULT_TOOLS)).toBeNull()
+  }, 60_000)
+
+  it('a server with passwords off says so (not "wrong password"), and the probe shows it', async () => {
+    sshdSet(['PasswordAuthentication no', 'KbdInteractiveAuthentication no'])
+    try {
+      const { keys } = await scanHostKeys('127.0.0.1', port, DEFAULT_TOOLS)
+      expect(await probeAuthMethods('127.0.0.1', port, 'admin', keys, DEFAULT_TOOLS)).toEqual(['publickey'])
+      expect(await run(await job('full'))).toMatchObject({ ok: false, outcome: 'passwords_off', step: 'login', authMethods: ['publickey'] })
+    } finally {
+      sshdReset()
+    }
+  }, 60_000)
+
+  it.runIf(image.startsWith('debian'))('keyboard-interactive with one plain password question gets the password (the runner moves to it by itself)', async () => {
+    sshdSet(['PasswordAuthentication no', 'KbdInteractiveAuthentication yes', 'UsePAM yes'])
+    try {
+      const { keys } = await scanHostKeys('127.0.0.1', port, DEFAULT_TOOLS)
+      expect(await probeAuthMethods('127.0.0.1', port, 'admin', keys, DEFAULT_TOOLS)).toEqual(expect.arrayContaining(['keyboard-interactive']))
+      const j = await job('full')
+      expect(await run(j)).toMatchObject({ ok: true, outcome: 'ok', checks: { newLogin: true, sudo: true, restricted: true } })
+      // A wrong one is still a wrong password.
+      expect(await run({ ...(await job('full', { password: `${password}-wrong` })), authMethod: 'keyboard-interactive' })).toMatchObject({ ok: false, outcome: 'wrong_password' })
+    } finally {
+      sshdReset()
+    }
+  }, 120_000)
+
+  it.runIf(image.startsWith('debian'))('keyboard-interactive asking something else (an expired password) is not answered, and the question is reported', async () => {
+    sshdSet(['PasswordAuthentication no', 'KbdInteractiveAuthentication yes', 'UsePAM yes'])
+    sh('chage -d 0 admin')
+    try {
+      const r = await run({ ...(await job('full')), authMethod: 'keyboard-interactive' })
+      expect(r).toMatchObject({ ok: false, outcome: 'prompt_refused', step: 'login' })
+      expect(r.prompt).toMatch(/password/i)
+      expect(r.prompt).not.toMatch(/^password:$/i)
+    } finally {
+      sh('chage -d "$(date +%Y-%m-%d)" admin')
+      sshdReset()
+    }
+  }, 120_000)
+
+  it('Yoda checks its own work, and a wrong password then the right one works (retry is safe to repeat)', async () => {
+    expect(await run(await job('full', { password: `${password}-wrong` }))).toMatchObject({ ok: false, outcome: 'wrong_password' })
+    const r = await run(await job('full'))
+    expect(r).toMatchObject({ ok: true, outcome: 'ok', checks: { newLogin: true, sudo: true, restricted: true } })
+    client = /from="203\.0\.113\.7,([0-9a-f.:]+)"/.exec(sh('cat /home/yoda-ops/.ssh/authorized_keys'))![1]!
+    const f = (await runSshJob(deps, { id: ID(92), kind: 'facts', sets: ['system'], hosts: [{ ...opsHost(), login: { ...opsHost().login, blob: await sealedSite() } }], skipped: [], selfCheck: true })) as Extract<ReportSshJobInput, { kind: 'facts' }>
+    expect(f.hosts[0]).toMatchObject({ outcome: 'ok', selfCheck: { account: true, sudo: true, restricted: true } })
+  }, 180_000)
+
+  it('key-only: the command run on the server (twice) makes yoda-ops; the login check and the self-check pass; removal takes it off', async () => {
+    sh(`${removeOps}; rm -rf ${STATE}; rm -f /etc/sudoers.d/yoda-ops`)
+    sshdSet(['PasswordAuthentication no', 'KbdInteractiveAuthentication no'])
+    try {
+      const cmd = opsCommands({ mode: 'full', fromAddresses: [client], publicKey: site.line, address: '127.0.0.1', port, user: 'admin' })
+      expect(cmd.onServer).not.toMatch(/PRIVATE KEY/)
+      // In a root session the person already has (sudo is there and lets root in without a password).
+      for (let i = 0; i < 2; i++) expect(execFileSync('docker', ['exec', '-i', NAME, 'sh'], { input: cmd.onServer, encoding: 'utf8', stdio: 'pipe' })).toContain('@@ok@@')
+      expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toEqual([`restrict,from="${client}" ${site.line}`])
+      const login = { ...opsHost(), login: { ...opsHost().login, blob: await sealedSite() } }
+      const t = (await runSshJob(deps, { id: ID(93), kind: 'test_login', hosts: [login], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>
+      expect(t.hosts[0]).toMatchObject({ outcome: 'ok' })
+      const f = (await runSshJob(deps, { id: ID(94), kind: 'facts', sets: ['system'], hosts: [login], skipped: [], selfCheck: true })) as Extract<ReportSshJobInput, { kind: 'facts' }>
+      expect(f.hosts[0]).toMatchObject({ outcome: 'ok', selfCheck: { account: true, sudo: true, restricted: true } })
+
+      // Retire or delete: yoda-ops, its sudo and its key come off. A process still running as yoda-ops is stopped
+      // (security review of #280, S5), and the report says "being removed", not "removed", while it runs.
+      const uid = sh(`id -u ${OPS_USER}`).trim()
+      execFileSync('docker', ['exec', '-d', '-u', OPS_USER, NAME, 'sleep', '600'])
+      const procsOf = () => Number(sh(`n=0; for p in /proc/[0-9]*; do [ "$(stat -c %u $p 2>/dev/null)" = ${uid} ] && n=$((n+1)); done; echo $n`).trim())
+      expect(procsOf()).toBeGreaterThan(0)
+      const rm = (await runSshJob(deps, { id: ID(95), kind: 'remove_ops', host: login })) as Extract<ReportSshJobInput, { kind: 'remove_ops' }>
+      expect(rm).toMatchObject({ ok: true, outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoved: false, accountRemoving: true })
+      let left = true
+      for (let i = 0; i < 30 && left; i++) {
+        execFileSync('sleep', ['1'])
+        left = exists(OPS_USER)
+      }
+      expect(left).toBe(false)
+      expect(procsOf()).toBe(0)
+      expect(sh('ls /tmp').trim().split('\n').filter((f) => f.startsWith('yoda-ops-remove'))).toEqual([])
+      expect(sh('ls /etc/sudoers.d')).not.toContain(OPS_USER)
+      // Gone: a second removal cannot log in, and says so.
+      expect(await runSshJob(deps, { id: ID(96), kind: 'remove_ops', host: login })).toMatchObject({ ok: false, outcome: 'auth_failed' })
+    } finally {
+      sshdReset()
+    }
+  }, 180_000)
+
+  it('a yoda-ops made by hand keeps its account and home; only the sudo file and the site key line come off (S5)', async () => {
+    sh(`${removeOps}; rm -rf ${STATE}; rm -f /etc/sudoers.d/yoda-ops`)
+    const own = keyOf('their-own')
+    // A password of its own (a locked account takes no key logins on Alpine's sshd).
+    sh(`${byHand} && echo 'yoda-ops:${password}-other' | chpasswd && echo 'yoda-ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/yoda-ops && chmod 440 /etc/sudoers.d/yoda-ops`)
+    execFileSync('docker', ['exec', '-u', OPS_USER, NAME, 'sh', '-c', `mkdir -m 700 -p ~/.ssh && printf '%s\\n%s\\n' '${own.line}' 'restrict,from="${client}" ${site.line}' > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && echo mine > ~/keep.txt`])
+    const login = { ...opsHost(), login: { ...opsHost().login, blob: await sealedSite() } }
+    const rm = (await runSshJob(deps, { id: ID(97), kind: 'remove_ops', host: login })) as Extract<ReportSshJobInput, { kind: 'remove_ops' }>
+    expect(rm).toMatchObject({ ok: true, outcome: 'account_kept', keyRemoved: true, sudoRemoved: true, accountRemoved: false, accountRemoving: false })
+    execFileSync('sleep', ['5'])
+    expect(exists(OPS_USER)).toBe(true)
+    expect(sh('cat /home/yoda-ops/keep.txt')).toBe('mine\n')
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys')).toBe(`${own.line}\n`)
+    expect(sh('ls /etc/sudoers.d')).not.toContain(OPS_USER)
+    sh(`${removeOps}`)
+  }, 120_000)
+
+  it('the site key line comes off only when it really can: a full disk, a .ssh it cannot write, umask 002 (re-check A2)', () => {
+    sh(`${removeOps}; rm -rf ${STATE} /full/*; rm -f /etc/sudoers.d/yoda-ops`)
+    const own = keyOf('their-own')
+    const blob = site.line.split(' ')[1]!
+    const lines = `${own.line}\nrestrict ${site.line}\n`
+    const home = '/full/yoda-ops'
+    const make = image.startsWith('debian') ? `useradd -m -d ${home} -s /bin/sh yoda-ops` : `adduser -D -h ${home} -s /bin/sh yoda-ops`
+    sh(`${make} && echo 'yoda-ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/yoda-ops && chmod 440 /etc/sudoers.d/yoda-ops`)
+    const reset = () => {
+      sh(`rm -f /full/fill; chmod 700 ${home}/.ssh 2>/dev/null; true`)
+      execFileSync('docker', ['exec', '-i', '-u', OPS_USER, NAME, 'sh', '-c', 'mkdir -m 700 -p ~/.ssh && cat > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'], { input: lines })
+      sh('echo "yoda-ops ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/yoda-ops && chmod 440 /etc/sudoers.d/yoda-ops')
+    }
+    const ak = () => sh(`cat ${home}/.ssh/authorized_keys`)
+    const fill = () => sh('dd if=/dev/zero of=/full/fill bs=1k count=1024 2>/dev/null; true')
+    const root = (umask = '022') => spawnSync('docker', ['exec', '-i', NAME, 'sh', '-c', `umask ${umask}; exec sh -s -- ${blob}`], { input: REMOVE_OPS_SCRIPT, encoding: 'utf8' }).stdout
+    const self = (umask = '022') => spawnSync('docker', ['exec', '-i', '-u', OPS_USER, NAME, 'sh', '-c', `umask ${umask}; exec sh -s -- ${blob}`], { input: REMOVE_OPS_KEY_ONLY, encoding: 'utf8' }).stdout
+    try {
+      // A full disk: nothing is lost, and nothing says it went.
+      reset()
+      fill()
+      let out = root()
+      expect(out).not.toContain('@@ok@@')
+      expect(out).not.toContain('@@key_removed@@')
+      expect(ak()).toBe(lines)
+      reset()
+      fill()
+      expect(self()).not.toContain('@@key_removed@@')
+      expect(ak()).toBe(lines)
+      // A .ssh folder the account cannot write: the same.
+      reset()
+      sh(`chmod 500 ${home}/.ssh`)
+      out = root()
+      expect(out).not.toContain('@@ok@@')
+      expect(out).not.toContain('@@key_removed@@')
+      expect(sh(`cat ${home}/.ssh/authorized_keys`)).toBe(lines)
+      // umask 002: the file written back is still the account's alone.
+      reset()
+      out = root('002')
+      expect(out).toContain('@@account_kept@@\n@@ok@@')
+      expect(ak()).toBe(`${own.line}\n`)
+      expect(sh(`stat -c %a ${home}/.ssh/authorized_keys`).trim()).toBe('600')
+      reset()
+      expect(self('002')).toContain('@@key_removed@@')
+      expect(ak()).toBe(`${own.line}\n`)
+      expect(sh(`stat -c %a ${home}/.ssh/authorized_keys`).trim()).toBe('600')
+    } finally {
+      sh(`rm -f /full/fill; ${removeOps}; rm -rf /full/*; rm -f /etc/sudoers.d/yoda-ops`)
+    }
+  }, 120_000)
+
+  it('key-only from the person\'s own computer: their own key, sudo asking for their password on the terminal', async () => {
+    sh(`${removeOps}; rm -rf ${STATE}; rm -f /etc/sudoers.d/yoda-ops`)
+    const own = keyOf('person@laptop')
+    sh(`mkdir -p /home/admin/.ssh && echo '${own.line}' > /home/admin/.ssh/authorized_keys && chown -R admin /home/admin/.ssh && chmod 700 /home/admin/.ssh && chmod 600 /home/admin/.ssh/authorized_keys`)
+    const home = join(tmp.dir, 'person')
+    execFileSync('mkdir', ['-p', join(home, 'bin')])
+    writeFileSync(join(home, 'id'), own.pem, { mode: 0o600 })
+    // The person's ssh, with this test's own key and known_hosts only (never the Mac user's ~/.ssh).
+    writeFileSync(join(home, 'bin', 'ssh'), `#!/bin/sh\nexec /usr/bin/ssh -F /dev/null -o UserKnownHostsFile=${join(home, 'known')} -o StrictHostKeyChecking=no -o IdentitiesOnly=yes -o IdentityAgent=none -i ${join(home, 'id')} "$@"\n`, { mode: 0o700 })
+    const cmd = opsCommands({ mode: 'full', fromAddresses: [client], publicKey: site.line, address: '127.0.0.1', port, user: 'admin' }).fromComputer
+    // A terminal for sudo's question: python's pty answers it with the person's password once asked.
+    const driver = `import os,pty,sys,select
+pid,fd=pty.fork()
+if pid==0:
+    os.execvp('sh',['sh','-c',sys.stdin.read() if False else os.environ['CMD']])
+out=b'';sent=False
+while True:
+    r,_,_=select.select([fd],[],[],60)
+    if not r: break
+    try: d=os.read(fd,4096)
+    except OSError: break
+    if not d: break
+    out+=d
+    if not sent and b'assword' in out.split(b'@@')[-1][-200:]:
+        os.write(fd,(os.environ['PW']+'\\n').encode()); sent=True
+sys.stdout.write(out.decode('utf8','replace'))
+`
+    const res = spawnSync('python3', ['-c', driver], { env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, HOME: home, CMD: cmd, PW: password }, encoding: 'utf8', timeout: 120_000 })
+    expect(res.stdout).toContain('@@ok@@')
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim()).toBe(`restrict,from="${client}" ${site.line}`)
+    expect(sh('ls -a /home/admin')).not.toContain('.yoda-ops-setup.sh')
+  }, 180_000)
 })

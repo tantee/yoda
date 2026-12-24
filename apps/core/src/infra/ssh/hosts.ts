@@ -17,7 +17,7 @@ import {
 import { and, asc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
-import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraSites, infraSshHosts, people } from '../../db/schema.js'
+import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraSites, infraSshHosts, infraSshJobs, people } from '../../db/schema.js'
 import { notify } from '../../notifications/service.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
@@ -154,6 +154,8 @@ export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: S
   if (a.state !== 'active') throw hostRefused('retired')
   const manager = await canManageCredentials(ctx.tx, me)
   if (!manager && !(await canEditSshHost(ctx.tx, me, assetId))) throw forbidden()
+  // Re-check A5: a password job's report would attach its login to the new address (asked after the rights check).
+  if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
   const [before] = await ctx.tx.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).for('update')
@@ -207,13 +209,25 @@ export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Prom
   // (otherwise the host's team could remove, re-add and pin a key of their choosing).
   const [pin] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (pin?.confirmedByManager && !(await canManageCredentials(ctx.tx, me))) throw forbidden()
+  if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
   await ctx.tx.delete(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   const rows = await ctx.tx.delete(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).returning({ siteId: infraSshHosts.siteId })
   if (rows.length) await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.host.access_removed', siteId: rows[0]!.siteId, assetId, summary: `${a.name}: เลิกเข้าใช้ทาง SSH` })
 }
 
+/** A password job for the server is queued or running (it may still create `yoda-ops`). */
+export async function bootstrapLive(db: Conn, assetId: string): Promise<boolean> {
+  const [j] = await db
+    .select({ id: infraSshJobs.id })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'bootstrap'), inArray(infraSshJobs.status, ['queued', 'running']), sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`))
+    .limit(1)
+  return !!j
+}
+
 /** Scan host keys (ssh-keyscan from inside the site). Returns the job. */
-export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[]): Promise<string> {
+/** `probeUser` (1.120.0): the runner also asks which login methods the server offers that account. */
+export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[], probeUser?: string): Promise<string> {
   const ids = [...new Set(assetIds)].slice(0, INFRA_SSH_MAX_HOSTS)
   const hosts = await ctx.tx.select().from(infraSshHosts).where(inArray(infraSshHosts.assetId, ids))
   if (hosts.length !== ids.length) throw hostRefused('no_access_settings')
@@ -225,7 +239,7 @@ export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[]): Pro
     siteId: sites[0]!,
     requestedBy: me.id,
     assetIds: ids,
-    payload: { hosts: hosts.map((h) => ({ assetId: h.assetId, address: h.address, port: h.port })) },
+    payload: { hosts: hosts.map((h) => ({ assetId: h.assetId, address: h.address, port: h.port, ...(probeUser ? { probeUser } : {}) })) },
   })
   for (const h of hosts) await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.hostkey.scan_requested', siteId: h.siteId, assetId: h.assetId, jobId, summary: 'ขออ่านกุญแจเครื่อง' })
   return jobId
@@ -242,9 +256,26 @@ const prefer = (a: string) => {
 }
 
 /** What the runner's scan saw. A confirmed host whose pin is not among them is marked changed (never re-pinned). */
-export async function completeScan(ctx: WorkCtx, rc: RunnerCtx, jobId: string, hosts: { assetId: string; keys: ScannedHostKey[]; error?: string }[], wanted: string[]): Promise<void> {
+export async function completeScan(
+  ctx: WorkCtx,
+  rc: RunnerCtx,
+  jobId: string,
+  hosts: { assetId: string; keys: ScannedHostKey[]; error?: string }[],
+  wanted: string[],
+  asked: { assetId: string; address: string; port: number }[] = [],
+): Promise<void> {
   for (const h of hosts) {
     if (!wanted.includes(h.assetId)) continue
+    // Security review of #280, S1: a scan of the address the host had before (a retry moved it meanwhile) says nothing
+    // about the new one; storing it would pin the old machine's key for the new address.
+    const job = asked.find((x) => x.assetId === h.assetId)
+    if (job) {
+      const [now] = await ctx.tx.select({ address: infraSshHosts.address, port: infraSshHosts.port }).from(infraSshHosts).where(eq(infraSshHosts.assetId, h.assetId))
+      if (!now || now.address.toLowerCase() !== job.address.toLowerCase() || now.port !== job.port) {
+        await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, assetId: h.assetId, jobId, action: 'infra.hostkey.scan_ignored', summary: `ไม่ใช้ผลอ่านกุญแจของที่อยู่เดิม ${job.address}:${job.port}`, payload: { address: job.address, port: job.port } })
+        continue
+      }
+    }
     const keys: ScannedHostKey[] = []
     for (const k of h.keys) keys.push({ algorithm: k.algorithm, key: k.key, fingerprint: await keyFingerprint(k.key) })
     keys.sort((x, y) => prefer(x.algorithm) - prefer(y.algorithm))

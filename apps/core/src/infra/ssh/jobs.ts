@@ -1,9 +1,11 @@
 import {
+  ADD_SERVER_RUNNER_VERSION,
   BOOTSTRAP_TTL_MINUTES,
   FACT_SCHEMAS,
   INFRA_SSH_JOB_TIMEOUT_MINUTES,
   INFRA_SSH_RUNNER_VERSION,
   OPS_JOB_STALE_MINUTES,
+  REMOVE_OPS_TTL_MINUTES,
   type BundleHost,
   type FactRunInput,
   type FactSet,
@@ -18,7 +20,7 @@ import {
   olderVersion,
   targetAllowed,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, ne, notInArray, or, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraRunnerKeys, infraSites, infraSshHosts, infraSshJobs, people, runners } from '../../db/schema.js'
@@ -30,6 +32,7 @@ import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
 import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap, isAddServerKey } from './add-server.js'
+import { applyRemoveOpsReport, buildRemoveOpsJob, expireRemoveOps, removeOpsLost, keyLoginChecked } from './add-server-flow.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
@@ -113,10 +116,15 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
   const ttl = new Date(Date.now() - BOOTSTRAP_TTL_MINUTES * 60_000)
   const late = await ctx.tx.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), eq(infraSshJobs.status, 'queued'), lt(infraSshJobs.createdAt, ttl))).for('update', { skipLocked: true })
   for (const j of late) await dropBootstrap(ctx, j, 'expired')
+  // A removal of yoda-ops no runner took within its hour ends, and says yoda-ops is still there (security review of #280, M4).
+  const removeTtl = new Date(Date.now() - REMOVE_OPS_TTL_MINUTES * 60_000)
+  const oldRemovals = await ctx.tx.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'remove_ops'), eq(infraSshJobs.status, 'queued'), lt(infraSshJobs.createdAt, removeTtl))).for('update', { skipLocked: true })
+  for (const j of oldRemovals) await expireRemoveOps(ctx, j)
   for (const j of stale) {
     if (j.kind === 'bootstrap') await discardBootstrapPassword(ctx, j, 'timed_out')
     if (isOpsKind(j.kind)) await opsJobEnded(ctx, j, 'timed_out')
     if (j.kind === 'generate_key') await failGenerate(ctx, String(j.payload.credentialId))
+    if (j.kind === 'remove_ops') await removeOpsLost(ctx, j)
     await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: j.siteId, jobId: j.id, runnerId: j.runnerId, action: 'infra.job.timed_out', summary: `งาน ${j.kind} ไม่มีผลภายใน ${INFRA_SSH_JOB_TIMEOUT_MINUTES} นาที` })
   }
 }
@@ -206,16 +214,27 @@ async function personMe(tx: Conn, id: string | null): Promise<Me | null> {
   return p ? meFromPerson(p) : null
 }
 
+/**
+ * The same expiry, every minute from the job queue (security review of #280, N2): a one-time password no runner took
+ * is wiped from the database at its expiry even when no runner of the site asks for work.
+ */
+export async function sweepSshJobs(deps: WorkDeps): Promise<void> {
+  await runWork(deps, { id: null, kind: 'system' }, (ctx) => expireStale(ctx))
+}
+
 /** `infra_ssh_claim` (infra runners with `infra-ssh`): the oldest queued job of its site this runner can do. */
 export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob | null> {
   const me = await sshRunner(deps.db, rc)
   if (!me) return null
   return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     await expireStale(ctx)
+    // A runner older than 1.120.0 cannot remove yoda-ops: those jobs would fill its window of 20 and keep other work from
+    // it (security review of #280, M4).
+    const old = !rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)
     const queued = await ctx.tx
       .select()
       .from(infraSshJobs)
-      .where(and(eq(infraSshJobs.siteId, me.siteId), eq(infraSshJobs.status, 'queued')))
+      .where(and(eq(infraSshJobs.siteId, me.siteId), eq(infraSshJobs.status, 'queued'), old ? ne(infraSshJobs.kind, 'remove_ops') : sql`true`))
       .orderBy(asc(infraSshJobs.createdAt))
       .limit(20)
       .for('update', { skipLocked: true })
@@ -252,9 +271,11 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
       return { id: job.id, kind: 'generate_key', credentialId: c.id, generation: c.generation, comment: String(job.payload.comment ?? 'yoda-ops'), recipients }
     }
     case 'scan_host_key': {
-      const hosts = (job.payload.hosts as { assetId: string; address: string; port: number }[] | undefined) ?? []
+      const hosts = (job.payload.hosts as { assetId: string; address: string; port: number; probeUser?: string }[] | undefined) ?? []
       return hosts.length ? { id: job.id, kind: 'scan_host_key', hosts } : 'nothing'
     }
+    case 'remove_ops':
+      return buildRemoveOpsJob(ctx, rc, job, fingerprint)
     case 'facts':
     case 'test_login': {
       const requester = await personMe(ctx.tx, job.requestedBy)
@@ -263,7 +284,7 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
         await ctx.tx.update(infraSshJobs).set({ result: { hosts: skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome, sets: [] })) } }).where(eq(infraSshJobs.id, job.id))
         return 'nothing'
       }
-      return job.kind === 'facts' ? { id: job.id, kind: 'facts', sets: job.sets as FactSet[], hosts, skipped } : { id: job.id, kind: 'test_login', hosts, skipped }
+      return job.kind === 'facts' ? { id: job.id, kind: 'facts', sets: job.sets as FactSet[], hosts, skipped, ...(job.payload.selfCheck === true ? { selfCheck: true } : {}) } : { id: job.id, kind: 'test_login', hosts, skipped }
     }
     case 'ops_check':
     case 'ops_run':
@@ -368,8 +389,8 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
           else await failGenerate(ctx, String(job.payload.credentialId))
           break
         case 'scan_host_key':
-          await completeScan(ctx, rc, job.id, input.hosts, job.assetIds)
-          result = { hosts: input.hosts.map((h) => ({ assetId: h.assetId, keys: h.keys.length, error: h.error ?? null })) }
+          await completeScan(ctx, rc, job.id, input.hosts, job.assetIds, (job.payload.hosts as { assetId: string; address: string; port: number }[] | undefined) ?? [])
+          result = { hosts: input.hosts.map((h) => ({ assetId: h.assetId, keys: h.keys.length, error: h.error ?? null, authMethods: h.authMethods ?? null })) }
           if (input.hosts.length && input.hosts.every((h) => !h.keys.length)) status = 'failed'
           break
         case 'facts':
@@ -380,6 +401,18 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
             status = 'failed'
             error = 'no_host_answered'
           }
+          // 1.120.0, Add server: keep its own check of yoda-ops with the result; a key-only login that got in goes on.
+          if (input.kind === 'facts' && job.payload.selfCheck === true) {
+            result = { hosts: hosts.map((x) => ({ ...x, selfCheck: input.hosts.find((r) => r.assetId === x.assetId)?.selfCheck })) }
+          }
+          if (input.kind === 'test_login' && job.payload.keyWait === true) await keyLoginChecked(ctx, job, hosts[0]?.outcome ?? null)
+          break
+        }
+        case 'remove_ops': {
+          const r = await applyRemoveOpsReport(ctx, rc, job, input)
+          status = r.status
+          result = r.result
+          error = r.error
           break
         }
         case 'bootstrap': {
@@ -402,7 +435,8 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
       if (job.kind === 'generate_key') await failGenerate(ctx, String(job.payload.credentialId))
     }
     await ctx.tx.update(infraSshJobs).set({ status, result, error, finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
-    await opsAudit(ctx.tx, { ...base, action: `infra.job.${status}`, summary: `${job.kind}: ${status === 'done' ? 'สำเร็จ' : `ไม่สำเร็จ${error ? ` (${error})` : ''}`}` })
+    // A key-only wait's login checks that did not get in yet are not each written down (the wait is, once).
+    if (!(job.payload.keyWait === true && status === 'failed')) await opsAudit(ctx.tx, { ...base, action: `infra.job.${status}`, summary: `${job.kind}: ${status === 'done' ? 'สำเร็จ' : `ไม่สำเร็จ${error ? ` (${error})` : ''}`}` })
     return { status }
   })
 }

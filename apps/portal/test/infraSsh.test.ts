@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { bootstrapAad, ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { SealKeyMismatch, bootstrapSeals, rememberSiteKey, siteKeyChange, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
+import { SealKeyMismatch, addServerFailKey, addServerKeyGate, removalView, removalWhy, bootstrapSeals, rememberSiteKey, siteKeyChange, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
 
 /** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
 
@@ -119,5 +119,50 @@ describe('the Add server site key pin (re-review of #233, R2)', () => {
     expect(siteKeyChange('s1', 'full', { ...now, from: ['10.20.0.15', '203.0.113.9'] }, store)).toBe('changed')
     expect(siteKeyChange('s1', 'none', now, store)).toBe('new')
     expect(siteKeyChange('s1', 'full', now, null)).toBe('new')
+  })
+})
+
+describe('Add server 1.120.0: which runner keys need a person', () => {
+  const memory = () => {
+    const m = new Map<string, string>()
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }
+  }
+  it('every runner key this browser has not sealed to is ticked once, pairing or not; a changed one always stops (security review of #280, M2)', async () => {
+    const store = memory()
+    const paired = { ...(await runnerKey('infra-a')).key, confirmedVia: 'pairing' as const }
+    const byHand = { ...(await runnerKey('infra-b')).key, confirmedVia: 'fingerprint' as const }
+    // The first seal from this browser to the site: one tick for all of them.
+    expect(addServerKeyGate('site', [paired, byHand], store)).toEqual({ changed: [], toCompare: [paired, byHand], first: true })
+    rememberRunnerKeys('site', [paired, byHand], store)
+    // Later servers of the site: nothing asked.
+    expect(addServerKeyGate('site', [paired, byHand], store)).toEqual({ changed: [], toCompare: [], first: false })
+    // A key added to core under a new runner id and marked "pairing" (a stolen database, a compromised core) is asked.
+    const planted = { ...(await runnerKey('infra-c')).key, confirmedVia: 'pairing' as const }
+    expect(addServerKeyGate('site', [paired, byHand, planted], store)).toEqual({ changed: [], toCompare: [planted], first: false })
+    // The same runner under another key: stops, even when core says it came with a pairing.
+    const swapped = { ...(await runnerKey('infra-a')).key, runnerId: paired.runnerId, confirmedVia: 'pairing' as const }
+    expect(addServerKeyGate('site', [swapped, byHand], store).changed).toEqual([swapped])
+  })
+
+  it('maps failure codes to plain reasons, unknown ones to a general one', () => {
+    expect(addServerFailKey('passwords_off')).toBe('passwords_off')
+    expect(addServerFailKey('prompt_refused')).toBe('prompt_refused')
+    expect(addServerFailKey('something_new')).toBe('failed')
+  })
+})
+
+describe('Retire and delete: what the removal of yoda-ops came to (security review of #280)', () => {
+  const view = (v: Partial<import('../app/utils/infraSsh').RemoveView>) => ({ reason: null, view: { status: 'done', outcome: null, keyRemoved: false, sudoRemoved: false, accountRemoved: false, ...v } })
+  it('says "being removed" while the account goes, keeps a hand-made one, and offers a retry when it ran out of time', () => {
+    expect(removalView(view({ outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoving: true }))).toEqual({ key: 'removed', type: 'success' })
+    expect(removalView(view({ outcome: 'account_kept', keyRemoved: true, sudoRemoved: true }))).toEqual({ key: 'account_kept', type: 'success' })
+    expect(removalView(view({ outcome: 'key_removed', keyRemoved: true }))).toEqual({ key: 'key_removed', type: 'warning' })
+    expect(removalView(view({ status: 'failed', outcome: 'expired' }))).toEqual({ key: 'expired', type: 'error', retry: true })
+    expect(removalView(view({ status: 'failed', outcome: 'unreachable' }))).toEqual({ key: 'failed', type: 'error', outcome: 'unreachable', retry: true })
+    expect(removalWhy('unreachable')).toBe('unreachable')
+    expect(removalWhy('something')).toBe('failed')
+  })
+  it('someone without the right is told who removes it', () => {
+    expect(removalView({ reason: 'not_allowed', view: null })).toEqual({ key: 'not_allowed', type: 'warning' })
   })
 })

@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.119.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.120.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.119.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.120.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.119.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.120.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.119.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.119.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.119.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.120.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.120.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.120.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.119.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.120.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.119.0 --dir /srv/yoda
+     sh install.sh --version 1.120.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.119.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.120.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.119.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.120.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.119.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.120.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.119.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.120.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.119.0` pins the release; without it, the latest):
+   (`--version 1.120.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -2839,11 +2839,13 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
    the server page) and the login it uses now.
 2. **Host key:** a runner of the site reads it (`ssh-keyscan`). The page shows the fingerprints in full and how to
    read the server's own on its console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). **Trust** pins it as a
-   vault manager's (`via` `wizard`, audited `infra.hostkey.pinned` with `compared`). On production and patient-data
-   servers the "I compared it" tick is required (`compare_required` otherwise); it is recorded, not proven. A key a
+   vault manager's (`via` `wizard`, audited `infra.hostkey.pinned` with `compared`). Since 1.120.0 the page trusts the
+   key on first contact by itself (`firstContact: true` in the audit), and only patient-data servers need a click,
+   *trust this server*, recorded as `acknowledged` (`compare_required` otherwise). The click is an acknowledgement,
+   not a check. A key a
    vault manager pinned before is shown with who pinned it and when, and confirmed here too (**Confirm**, audited
-   `infra.hostkey.compared`, `via` `wizard`; the pin is not changed). On production and patient-data servers a
-   password is sent only when the latest pin or confirmation of the current key carries the tick. Nothing is sent to
+   `infra.hostkey.compared`, `via` `wizard`; the pin is not changed). On patient-data servers a password is sent only
+   when the latest pin or confirmation of the current key carries the tick or the click. Nothing is sent to
    the server before the pin.
 3. **Login**, with **full sudo** (`yoda-ops ALL=(ALL) NOPASSWD: ALL`, for upgrades and the root-only fact sets) or
    **no sudo** (read-only facts as a plain user; E7). The site gets one generated key per mode, scope the whole site
@@ -2904,6 +2906,90 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
 Everything is audited: `infra.add_server.started`, `infra.hostkey.pinned`, `infra.bootstrap.requested` (the account
 name, never the password), `infra.bootstrap.done` (`created: false` when the account an earlier run made was used again) or `.failed`,
 `infra.bootstrap.password_discarded`, `infra.hostkey.compared`, and the fact run.
+
+**One page (1.120.0).** The four steps above now run from one form and one button
+([guide](guides/infra-add-server.md)). What changed for operators:
+
+- **Login methods first.** The scan job carries the account (`probeUser`). A runner of 1.120.0 asks the server which
+  methods it offers that account (`PreferredAuthentications=none`, against the scanned keys only) and reports
+  `authMethods`. Nothing secret is sent. A server that offers neither `password` nor `keyboard-interactive` gets the
+  key-only way, and the password is not used.
+- **Keyboard-interactive** is used only when the server does not offer `password`. The runner's askpass answers it only
+  when the prompt is one plain password question (`Password:`, `user's password:`, `(user@host) Password:`). Any other
+  prompt is refused, nothing is sent, and the job fails `prompt_refused` with the prompt text, which the page shows.
+- **Plain failure codes:** `wrong_password`, `passwords_off`, `prompt_refused`, `refused`, `unreachable` and `timeout`
+  are added to the earlier ones. Each failure keeps the form. **Retarget** (`POST /infra/add-server/:id/retarget`) changes
+  the address, port or account before the server was reached. It drops the old pin, reads the key again and refuses an
+  address another server uses (`address_in_use`), and waits while a bootstrap is queued or running (`409
+  bootstrap_running`). After two wrong passwords for an account in an hour, the state reports `lockWarning`. After
+  `WRONG_PASSWORD_LIMIT` (5) for the same site, address, port and account in an hour (counted over bootstrap jobs, so
+  deleting and adding the server again does not reset it), `POST …/bootstrap` answers `422 {reason:
+  'too_many_wrong_passwords', retryAt}` and the state carries `retryAt`.
+- **Addresses refused:** start and retarget refuse loopback (`127/8`, `::1`, `localhost`, `*.localhost`), `0/8`,
+  `::`, link-local (`169.254/16`, `fe80::/10`) and their IPv4-mapped forms (`address_not_allowed`). Private ranges
+  stay allowed. A late scan report for an address the host no longer has is not stored (`infra.hostkey.scan_ignored`).
+- **The key-only way** (`POST /infra/add-server/:id/key-wait`) attaches the site key to the server and returns one
+  command in two forms. It follows the same rules as the password way: the patient-data click (`compare_required`),
+  and the project rule for anyone but the person whose own Add server run created the server (`not_operator`; only
+  that person's checks carry `wizard`). Then the page's tick queues `test_login` jobs: the first a minute after the
+  command is shown, then one every 2½ minutes, never more than `KEY_WAIT_TRIES_PER_10_MIN` (4) in any 10 minutes, so
+  fail2ban's sshd defaults (5 failures in 10 minutes) are not reached. `POST …/key-wait/check` ("I ran it, check now")
+  queues one at once within the same budget. The state shows `keyWait.nextAt`. It runs for `KEY_WAIT_MINUTES` (15).
+  Audit: `infra.add_server.key_wait`, then `infra.add_server.key_login_ok`. When the time is up, the run fails
+  `key_wait_expired`. The command holds no secret and is safe to run twice.
+- **Self-check:** the bootstrap reports `checks` (`newLogin`, `sudo`, `restricted`). The first fact run carries
+  `selfCheck`: the runner reads `id -un`, the account's `authorized_keys` (one line, the site key, `restrict` and
+  `from=`) and `sudo -n` as `yoda-ops`. `GET /infra/add-server/:id/state` shows the list. The audit
+  `infra.bootstrap.requested` names the runner keys the password was sealed to (`sealedToRunners`).
+- **Retired servers:** `POST /infra/assets/:id/restore` (audited `restored`) and `POST /infra/assets/:id/delete` (retired
+  assets only, the same rights as retiring, audited `deleted` with the name and kind). `infra_audit.asset_id` no
+  longer has a foreign key, so the history stays (migration `0137`). Adding a retired server's address answers
+  `409 {reason: 'retired', assetId, name}`; the start then takes `retired: 'restore'` or `'fresh'`. A server of another
+  site is refused for both (`other_site`). `'fresh'` keeps *patient data* and *no AI* from the old record when it had
+  them. Retire, delete and start-again wait while a bootstrap is live (`409 bootstrap_running`).
+- **Removing `yoda-ops`:** retire and delete take `{ removeOps: true }`. Only admins and infra operators queue it (it
+  is a root step on the server); for anyone else the answer is `removeReason: 'not_allowed'` with `removeBy` (the
+  names of the admins and infra operators), and the retire or delete still happens. It queues a `remove_ops` job (a
+  new job kind). A runner logs in as `yoda-ops` against the pinned key. With sudo, and when the setup record shows Yoda
+  made the account, it removes the sudoers file, locks the password, empties `authorized_keys` and removes the record,
+  then a detached script stops what runs as `yoda-ops` and deletes the account a few seconds after the runner logs out
+  (reported `removed` with `accountRemoving`, shown as "being removed"). A `yoda-ops` made by hand keeps its account
+  and home: only the sudoers file and the site key line go (`account_kept`). Without sudo, it removes only the site
+  key line (`key_removed`). Other outcomes: `unreachable`, `auth_failed`, `host_key_changed`, `no_login`, `failed`.
+  The runner counts a step only when it checked it: the key line comes off through a file written with `umask 077`
+  and moved in place only when the cut copy is complete (a full disk or a `.ssh` it cannot write leaves the file as
+  it was and reports a failure). Core counts `removed` and `account_kept` only with `keyRemoved` and `sudoRemoved`;
+  anything else alerts. `removed` means the sudo file and the key are gone, the password is locked and the account
+  deletes itself; Yoda does not check that afterwards, as it no longer has a login there.
+  A job no runner took within `REMOVE_OPS_TTL_MINUTES` (60) ends `expired`; one a runner took and never reported ends
+  `timed_out` with the same alert. A queued job is cancelled by a restore or by adding the address again in the same
+  site (`infra.remove_ops.cancelled`). While a runner is doing it, restore and adding the address again answer
+  `409 remove_ops_running`. It is dropped at claim time when an active server of the same site has that address and
+  port, or has the same pinned host key under another address. Runners older than 1.120.0 are not offered these jobs, so they never fill their claim window.
+  `POST /infra/assets/:id/remove-ops` tries again: it needs the rights retiring needs and a retired asset (`not_retired`),
+  and says `no_ops` (nothing of Yoda's to remove) before `not_allowed`. Retire, remove-ops and delete check the rights
+  before they say a bootstrap is live. `PUT` and `DELETE /infra/assets/:id/ssh` answer `409 bootstrap_running` too. Each outcome is audited; when anything is left on the server, the
+  person who asked and every admin and infra operator get a security alert. `GET /infra/remove-ops/:id` shows the
+  result.
+- **Expiry without a runner:** the job queue's runner-lease sweep (every minute) also expires queued one-time
+  passwords and removals, so sealed copies are wiped at their expiry even when no runner of the site asks for work.
+- **Runner versions:** a runner older than 1.120.0 (1.115.0 or newer) still does the password bootstrap, with no
+  login-method check (`authMethods` stays null), no self-check lines, no keyboard-interactive (those jobs are refused
+  `runner_old`) and no `remove_ops` (refused `runner_old`).
+
+**What first-contact trust does not protect against:** a machine that answers at the address and port on that first
+contact is pinned and gets the password. Prefer a temporary account, and compare the key shown in the result on
+servers that matter.
+
+**Core never opens a sealed password, and the browser keeps it so.** The password is sealed in the browser to the
+runner keys core lists for the site. The browser remembers, per site, the runner keys it sealed to. Any key it has not
+seen (all of them the first time it seals to the site) needs one tick in the form, with the runner names and
+fingerprints, however core says the key was confirmed (`confirmed_via` is not trusted here). A key it saw before with
+another fingerprint stops the setup. It also remembers the site key and the `from=` list it sealed last for each site
+and sudo mode, and shows a change with one more tick. The seal names the address and port typed in the form; if core's
+state has another, nothing is sealed. The first tick for a site is the one point where the browser takes core's list
+as it is: a core that lists its own key at that moment, to a browser that never sealed to the site, would be sealed
+to. The tick names the runners so the person can see an unknown one.
 
 **Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it): for a runner in a container, an existing config, or a machine the installer does not cover.

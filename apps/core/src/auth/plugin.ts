@@ -83,6 +83,7 @@ export class HttpError extends Error {
         | 'plan_refused'
         | 'add_server_refused'
         | 'bootstrap_running'
+        | 'remove_ops_running'
         | 'peer_refused'
         | 'conflict'
       /** The alias an `alias_taken` error is about. */
@@ -118,6 +119,11 @@ export class HttpError extends Error {
       waiting?: WaitingDraft
       /** Keycloak's own reason for a refusal (never a credential). */
       detail?: string
+      /** 1.120.0, Add server: the server an address belongs to (`retired`, `address_in_use`) and its name. */
+      assetId?: string
+      name?: string
+      /** Add server (security review of #280, S4): when another try is allowed. */
+      retryAt?: string
     },
   ) {
     super(body.error)

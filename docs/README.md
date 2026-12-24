@@ -9,6 +9,7 @@
 | [Staff guide](guides/staff.md) | IT staff: to-do, tasks and AI drafts, work items, chat with the AI secretary, discussions and agendas, status, notifications, runners | [คู่มือเจ้าหน้าที่ IT](guides/staff.th.md) |
 | [Requester guide](guides/requester.md) | People who ask IT for work: new requests, my requests, answering questions, accepting the delivery | [คู่มือผู้แจ้งคำขอ](guides/requester.th.md) |
 | [Admin guide](guides/admin.md) | Administrators: System settings, secrets, environment locks, re-auth, change log, AI budget, email, LINE and Telegram, GitLab, runners, the fun switch, people, recovery | |
+| [Adding a server](guides/infra-add-server.md) | Admins and infra operators: Infrastructure → Add server, first-contact trust and its limits, retries, the key-only way, retired servers | [การเพิ่มเครื่อง](guides/infra-add-server.th.md) |
 
 ## Running Yoda
 
