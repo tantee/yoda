@@ -960,6 +960,11 @@ item. The item's history records it.
   knowledge first and asks only what nothing answers (an open question for the requester or the team). It changes the
   requirement and checks its own work (every story has criteria, every rule a story, a flow has a start, an end and no
   dead end). Each turn is a new version, and its steps show as it works. 60 turns a day per workspace, 120 per person.
+- **Place the chat (1.117.18).** The four buttons at the top right put the chat beside the work (the default), make it
+  wide (more than half of the row), move it below the work at full width, or hide it. While it is hidden, **Show chat**
+  brings it back and says when the AI is working or a turn failed. What you typed, the queued prompts and a running
+  turn are kept when you switch. This browser remembers the choice, for the requirements and the design workspace
+  alike. On a phone the chat keeps its own tab.
 - **See it.** *Story map* (the users' activities across, release slices down), *Structure* (goal → feature → story →
   criteria and rules, actors, quality, out of scope, terms), *Diagrams* (each flow and the use cases, drawn from the
   requirement), *Open questions* and *History*. New and changed parts of the version you look at are green and amber,

@@ -12027,6 +12027,16 @@
       "enableFailed": "The workspace could not be turned on. Try again."
     },
     "chat": {
+      "layout": {
+        "title": "Chat position",
+        "side": "Chat beside the work",
+        "wide": "Wide chat",
+        "bottom": "Chat below the work",
+        "hidden": "Hide chat",
+        "show": "Show chat",
+        "working": "AI is working",
+        "failed": "The last turn failed"
+      },
       "title": "Gather the requirement with the AI",
       "stepwise": "Works step by step",
       "empty": "Tell it what you learnt from the requester or what to change. The AI looks up the project's knowledge first, then changes the requirement as a new version.",

@@ -2,6 +2,7 @@
 import { computed, inject, ref, useI18n, watch } from '#imports'
 import { changeMap, kindOfId, type ChatStep, type WaitingDraft, type WorkspaceAlternative, type WorkspaceAskPreview, type WorkspaceDocument, type WorkspaceView, type WorkspaceScreensPart, type WorkspaceTeamPart, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPinInput, type WsChange, type WsDiffEntry, type WsKind, type WsOp } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
+import { useChatLayout } from '~/composables/useChatLayout'
 import { mentionable, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
 /**
@@ -71,13 +72,17 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { width } = useDisplay()
 const phone = computed(() => width.value < 1024)
-const wide = computed(() => width.value >= 1800)
 const tab = ref(props.initialTab ?? 'map')
 const pane = ref<'chat' | 'visual'>(props.initialPane ?? 'visual')
 
 const atHead = computed(() => props.viewing === props.view.headN)
 /** A "no AI" project or item with no chat history: no chat column, the visual editor takes the room (§10). */
 const noChat = computed(() => !props.view.ai.available && ['no_ai', 'sensitive', 'restricted'].includes(props.view.ai.reason ?? '') && !props.view.messages.length)
+const { canLayout, layout, setLayout, showChat } = useChatLayout(phone, noChat)
+/** Hidden, the chat stays mounted: its draft, queued prompts and running turn go on. */
+const chatShown = computed(() => (phone.value ? pane.value === 'chat' : layout.value !== 'hidden'))
+/** The story map's side column; a wide chat takes its room. */
+const wide = computed(() => width.value >= 1800 && layout.value !== 'wide')
 const canEdit = computed(() => props.view.canEdit && atHead.value)
 const changes = computed<Map<string, WsChange> | null>(() => (props.diff ? changeMap(props.diff) : null))
 const viewingAgreed = computed(() => !!props.view.versions.find((v) => v.n === props.viewing)?.agreedAt)
@@ -176,6 +181,7 @@ const tabs = computed(() => [
         </div>
       </div>
       <div class="ws-top__actions">
+        <WorkspaceChatLayoutControl v-if="canLayout" :layout="layout" :busy="chat.busy || !!view.turn" :error="!!chat.error" @pick="setLayout" @show="showChat" />
         <v-menu v-if="view.canEdit || view.alternatives.length" location="bottom end">
           <template #activator="{ props: p }">
             <v-btn v-bind="p" variant="text" prepend-icon="mdi-source-branch" append-icon="mdi-menu-down" data-testid="ws-alt-menu">{{ line ? line.name : t('workspace.alt.main') }}</v-btn>
@@ -226,10 +232,11 @@ const tabs = computed(() => [
       <v-tab value="visual" prepend-icon="mdi-map-outline">{{ t('workspace.pane.visual') }}</v-tab>
     </v-tabs>
 
-    <div class="ws-body" :class="{ 'ws-body--solo': noChat }">
+    <div class="ws-body" :class="[`ws-body--chat-${layout}`, { 'ws-body--solo': noChat }]">
       <WorkspaceChat
         v-if="!noChat"
-        v-show="!phone || pane === 'chat'"
+        v-show="chatShown"
+        :shown="chatShown"
         class="ws-body__chat"
         :messages="view.messages"
         :ai="{ ...view.ai, busy: chat.busy || view.ai.busy }"
@@ -366,7 +373,12 @@ const tabs = computed(() => [
 .ws-top__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ws-edited-since { max-width: 280px; }
 .ws-body { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* The visual pane keeps 320px (its cards' narrowest); the chat never gets narrower than its normal 360px. */
+.ws-body--chat-wide { grid-template-columns: clamp(360px, 58%, calc(100% - 336px)) minmax(0, 1fr); }
 .ws-body__chat { position: sticky; top: 76px; height: calc(100vh - 200px); min-height: 480px; border: 1px solid rgb(var(--v-theme-on-surface), 0.1); border-radius: 10px; overflow: hidden; }
+.ws-body--chat-bottom, .ws-body--chat-hidden { grid-template-columns: minmax(0, 1fr); }
+/* Below the work: moved by order, not in the DOM, so the chat keeps its draft and queue. */
+.ws-body--chat-bottom .ws-body__chat { order: 1; position: static; height: clamp(360px, 50vh, 520px); min-height: 360px; }
 .ws-body__main { min-width: 0; }
 .ws-tabs { margin-bottom: 12px; border-bottom: 1px solid rgb(var(--v-theme-on-surface), 0.08); }
 .ws-tabs__n { margin-left: 6px; font-size: 12px; padding: 0 6px; border-radius: 999px; background: rgb(var(--v-theme-surface-light)); }

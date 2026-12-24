@@ -26,6 +26,7 @@ import {
   type WsOp,
 } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
+import { useChatLayout } from '~/composables/useChatLayout'
 import { changeClass } from '~/utils/workspace'
 import { mentionable, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
@@ -79,6 +80,9 @@ const pane = ref<'chat' | 'visual'>(props.initialPane ?? 'visual')
 
 const atHead = computed(() => props.viewing === props.view.headN)
 const noChat = computed(() => !props.view.ai.available && ['no_ai', 'sensitive', 'restricted'].includes(props.view.ai.reason ?? '') && !props.view.messages.length)
+const { canLayout, layout, setLayout, showChat } = useChatLayout(phone, noChat)
+/** Hidden, the chat stays mounted: its draft, queued prompts and running turn go on. */
+const chatShown = computed(() => (phone.value ? pane.value === 'chat' : layout.value !== 'hidden'))
 const canEdit = computed(() => props.view.canEdit && atHead.value)
 const changes = computed<Map<string, WsChange> | null>(() => (props.diff ? new Map(props.diff.map((d) => [d.id, d.change])) : null))
 const mark = (id: string) => changeClass(changes.value, id)
@@ -298,6 +302,7 @@ function pickVersion(n: number) {
         </div>
       </div>
       <div class="ws-top__actions">
+        <WorkspaceChatLayoutControl v-if="canLayout" :layout="layout" :busy="chat.busy || !!view.turn" :error="!!chat.error" @pick="setLayout" @show="showChat" />
         <span v-if="canAgree && atHead && !viewingAgreed && editedSince" class="text-caption text-medium-emphasis ws-edited-since" data-testid="ws-edited-since">{{ t('workspace.team.editedSince', { names: editedSince }) }}</span>
         <v-btn v-if="canAgree && atHead && !viewingAgreed" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.design.agree') }}</v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-file-document-outline" data-testid="ws-make-doc" @click="emit('document')">{{ t('workspace.design.makeDoc') }}</v-btn>
@@ -318,10 +323,11 @@ function pickVersion(n: number) {
       <v-tab value="visual" prepend-icon="mdi-sitemap-outline">{{ t('workspace.design.pane') }}</v-tab>
     </v-tabs>
 
-    <div class="ws-body" :class="{ 'ws-body--solo': noChat }">
+    <div class="ws-body" :class="[`ws-body--chat-${layout}`, { 'ws-body--solo': noChat }]">
       <WorkspaceChat
         v-if="!noChat"
-        v-show="!phone || pane === 'chat'"
+        v-show="chatShown"
+        :shown="chatShown"
         class="ws-body__chat"
         :messages="view.messages"
         :ai="{ ...view.ai, busy: chat.busy || view.ai.busy }"
@@ -709,7 +715,12 @@ function pickVersion(n: number) {
 .ws-top__actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .ws-edited-since { max-width: 280px; }
 .ws-body { display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 16px; align-items: start; }
+/* The visual pane keeps 320px (its cards' narrowest); the chat never gets narrower than its normal 360px. */
+.ws-body--chat-wide { grid-template-columns: clamp(360px, 58%, calc(100% - 336px)) minmax(0, 1fr); }
 .ws-body__chat { position: sticky; top: 76px; height: calc(100vh - 200px); min-height: 480px; border: 1px solid rgb(var(--v-theme-on-surface), 0.1); border-radius: 10px; overflow: hidden; }
+.ws-body--chat-bottom, .ws-body--chat-hidden { grid-template-columns: minmax(0, 1fr); }
+/* Below the work: moved by order, not in the DOM, so the chat keeps its draft and queue. */
+.ws-body--chat-bottom .ws-body__chat { order: 1; position: static; height: clamp(360px, 50vh, 520px); min-height: 360px; }
 .ws-body__main { min-width: 0; }
 .ws-tabs { margin-bottom: 12px; border-bottom: 1px solid rgb(var(--v-theme-on-surface), 0.08); }
 .ws-tabs__n { margin-left: 6px; font-size: 12px; padding: 0 6px; border-radius: 999px; background: rgb(var(--v-theme-surface-light)); }

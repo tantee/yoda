@@ -4,6 +4,20 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.18 — 2026-12-24
+
+**Place the workspace chat where the work needs it.** Buttons at the top right of the design workspace and the
+requirements workspace put the chat beside the work (as before, still the default), make it wide, move it below, or hide
+it. No migration.
+
+- **Wide** gives the chat more than half of the row. The design or requirement keeps at least 320 px, so on a narrow
+  desktop window the chat grows less. **Below** stacks the chat under the work at full width. **Hidden** gives the work
+  the whole width; **Show chat** (แสดงแชต) brings the chat back and says when the AI is working or a turn failed.
+- **Nothing is lost when you switch.** The text you typed, the queued prompts and a running turn stay.
+- **Remembered.** The browser keeps the choice, and it applies to both workspaces.
+- **Phones stay as they were:** the chat has its own full-width tab. A project that sends nothing to AI has no chat and
+  no buttons.
+
 ## 1.117.17 — 2026-12-24
 
 **A working OpenCode of another version is no longer a warning.** No migration.
