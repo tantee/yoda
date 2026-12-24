@@ -38,6 +38,7 @@ blank form. The AI helps by default; the person still submits, approves or asks 
 | --- | --- |
 | AI tasks, including a data check the AI runs itself | the AI already does them |
 | Gates | Yoda completes them |
+| The approval of a design | it has the [deep design review](design-review-qa.md) instead (1.117.41) |
 | Human tasks with a requirements or design workspace | the workspace has its own AI draft |
 | A requester's own tasks: answers, UAT, trying it out | only the requester knows the answer; a made-up one would be harmful |
 | Tasks with no assignee, or only proposed | nobody would read it |

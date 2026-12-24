@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.117.39` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.117.41` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -347,7 +347,7 @@ and is locked in the UI, and a key set here also locks that provider's type and 
 | `AI_CUSTOM_API_KEY` | API key of the second provider (not needed for Ollama) | AI | live (reconnects) | optional | `<from the provider console>` |
 | `AI_MODEL_DRAFT` | Model for drafting, briefs and the secretary, `provider:model`: the id of a provider in the list (the slots above are `anthropic`, `openai` and `custom`) | AI | live (reconnects) | optional (`anthropic:claude-opus-5-5`) | `anthropic:claude-opus-5-5` |
 | `AI_MODEL_FAST` | Model for quick jobs and weekly summaries | AI | live (reconnects) | optional (`anthropic:claude-haiku-5-5`) | `anthropic:claude-haiku-5-5` |
-| `AI_MODEL_DEEP` | Model for heavy one-shot generation (system designs, the SRS, mock UI sketches; 1.91.0), the AI drafts of people's tasks (1.117.28) and the data impact check (1.117.24); empty = the drafting model, and a runner does the data impact check. A project may have its own (admins, the project's AI budget tab) | AI | live (reconnects) | optional | `anthropic:claude-opus-5-5` |
+| `AI_MODEL_DEEP` | Model for heavy one-shot generation (system designs, the SRS, mock UI sketches; 1.91.0), the AI drafts of people's tasks (1.117.28), the review of a design before its approval (1.117.41) and the data impact check (1.117.24); empty = the drafting model, and a runner does the data impact check. A project may have its own (admins, the project's AI budget tab) | AI | live (reconnects) | optional | `anthropic:claude-opus-5-5` |
 | `AI_EMBEDDING_MODEL` | Embedding model; empty = trigram search only | AI | live (reconnects) | optional | `openai:text-embedding-3-small` |
 | `AI_WORKERS` | AI jobs run at once | AI | restart | optional (`2`) | `2` |
 | `DAILY_TASK_CAP` | Most automatic assignments per person per day (Asia/Bangkok) | General | live | optional (`8`) | `8` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.117.39 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.117.41 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.117.39` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.117.41` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.39/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.39/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.39/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.41/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.41/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.41/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.39' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.41' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.117.39 --dir /srv/yoda
+     sh install.sh --version 1.117.41 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.117.39`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.117.41`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.117.39 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.117.41 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.117.39`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.117.41`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.117.39`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.117.41`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.117.39` pins the release; without it, the latest):
+   (`--version 1.117.41` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1777,7 +1777,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   has one across all projects (**System settings → AI → Runner minutes**, empty = no limit). At 80% the project's
   PMs (and, for the department budget, the admins) get one notification a month; at 100% no new agent run starts
   (claims are refused `budget_exceeded`, queued tasks wait) and a running one is stopped at its next heartbeat (the
-  task fails `budget_exceeded`). A run may last 8 hours since 1.117.38, so one run can use 480 of the 600. Minutes count from each run's start to its end (or last heartbeat), rounded up,
+  task fails `budget_exceeded`). A run may last 8 hours since 1.117.41, so one run can use 480 of the 600. Minutes count from each run's start to its end (or last heartbeat), rounded up,
   per Asia/Bangkok month.
 - **Knowledge refresh** (1.21.0, D7): every day at 02:00 the `knowledge-refresh` job gives each project's knowledge
   that is due for review (confirmed and not checked for the project's review period, 90 days to start, or citing a
@@ -2404,6 +2404,15 @@ count toward the project's budget: **expect more deep-model use after this upgra
 redrafts per task per day. There is no separate switch: a project's "does not use AI" or a spent budget stops it. The row's
 `state` and `reason` say how a draft ended (`no_helper`, `budget`, `unavailable`, `failed`, `runner_failed`); a failure never
 holds up the task. Rules: [design/task-ai-draft.md](design/task-ai-draft.md).
+
+**Deep review of a design (1.117.41).** The job `design-review` (id = task id) reviews the design under *อนุมัติการออกแบบ* once
+it has an assignee, and checks the team's answers to its questions. It uses the deep model only (the project's, else the
+department's, else `AI_MODEL_DEEP`); without one the card says so and offers a runner. Tables: `design_reviews`,
+`design_review_questions`, `design_review_answers` (migration `0134_design_reviews`). Calls are in `ai_calls` as `feature`
+`design-review` (at most 10 per task per day) and `design-review-answer` (one per check, at most 300 answers per task per
+day), job `deep`, and count toward the project's budget. `design_reviews.state` and `reason` say how a review ended. A failure
+never holds up the approval. A person can also send the design to a runner: a read-only agent task (origin `step`,
+at most 10 per task per day) that counts toward the project's runner minutes, with the time rule of every agent task and a cost guide of 5 USD; `design_reviews.runner` holds its outcome. Rules: [design/design-review-qa.md](design/design-review-qa.md).
 
 **Wave 3 (1.67.0).** The phase coordinator's re-plan (`replan`; 25 steps / 480 s / 500,000 tokens / 2 check rounds)
 runs as an agentic step inside the item's `coordinator-tick` (whose job now expires like the other step jobs, and whose

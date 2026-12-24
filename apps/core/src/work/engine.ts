@@ -80,6 +80,7 @@ import { recordEvent, type WorkCtx } from './context.js'
 import { boundWorkspaces, workspaceKindOf } from '../workspace/enabled.js'
 import { checkAdvanceGuards, guardText, type GuardTrip } from './guards.js'
 import { ownerFloorBarred } from './assign.js'
+import { agreementsOf } from './design-agreements.js'
 import { createTaskAttempt } from './tasks.js'
 import { lateInputsFollowUp } from './late-inputs.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
@@ -1256,7 +1257,7 @@ export async function submitTask(
   if (decides && result.decision === 'approve') await requireNoBlockingDefects(tx, item, task)
   const base = { projectId: task.projectId, workItemId: task.workItemId, taskId }
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
-  const { confidence: _confidence, missing: _missing, ...submitted } = result
+  const { confidence: _confidence, missing: _missing, agreements: _agreements, ...submitted } = result
   result = { ...submitted, attachmentIds: [...new Set(result.attachmentIds)] }
   if (draft !== 'page') await requireDraftDropped(tx, taskId, me.id, draft.drop)
   else if ((await unseenDraftFiles(tx, taskId, me.id, result.attachmentIds)).length) throw draftChanged()
@@ -1264,6 +1265,11 @@ export async function submitTask(
   const fromDraft = await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
   if (via && decides) throw invalidState('approval_not_applicable')
+  // 1.117.41: a decided design review hands its agreements on, whichever way the decision went.
+  if (task.type === 'approval') {
+    const agreements = await agreementsOf(tx, taskId)
+    if (agreements) result = { ...result, agreements }
+  }
   // 1.67.0: a code change across repositories is done only when every repository it needs has its merge request, or a
   // person said (with the reason) that it needs no change (repo-plan.ts `blockingRepos`).
   if (!decides) {

@@ -23,7 +23,7 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { withoutWithheldFiles } from '../defects/ai-view.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agendaItems, agendas, agentRuns, agentTasks, attachments, conversations, events, fileTemplates, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
+import { agendaItems, agendas, agentRuns, agentTasks, designReviews, attachments, conversations, events, fileTemplates, people, projectMembers, projectRepos, projects, runners, tasks, workItemRepos, workItems } from '../db/schema.js'
 import type { Storage } from '../storage/s3.js'
 import { createProposal } from '../proposals/service.js'
 import { requestItems, sharesOf } from './shares.js'
@@ -547,7 +547,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
 export const projectMonthMinutes = (db: Conn, projectId: string): Promise<number> => monthMinutes(db, projectId)
 
 /** Runners that can take agent tasks of the project now: `agent` capability, live, seen lately, owner sees it. */
-async function runnersOnline(db: Conn, projectId: string): Promise<number> {
+export async function runnersOnline(db: Conn, projectId: string): Promise<number> {
   const [row] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(runners)
@@ -594,7 +594,7 @@ async function waitReasonsFor(db: Conn, me: Me, rows: AgentTaskRow[]): Promise<M
 }
 
 /** The views of `rows`, each queued runner task with why it waits. */
-async function viewsWithWaits(db: Conn, me: Me, rows: AgentTaskRow[]): Promise<AgentTask[]> {
+export async function viewsWithWaits(db: Conn, me: Me, rows: AgentTaskRow[]): Promise<AgentTask[]> {
   const [views, waits] = await Promise.all([toViews(db, rows), waitReasonsFor(db, me, rows)])
   return views.map((v) => (waits.has(v.id) ? { ...v, waitReasons: waits.get(v.id) } : v))
 }
@@ -734,7 +734,9 @@ export async function recordAgentEvent(
   }
   // The AI draft of a person's task (work/ai-draft.ts) a runner wrote: the draft takes its report, or goes on without.
   if (row.origin === 'step' && !row.stepRunId && row.taskId && (type === 'agent_task.submitted' || type === 'agent_task.failed' || type === 'agent_task.expired' || type === 'agent_task.cancelled')) {
-    ctx.jobs.push({ name: 'task-ai-draft', id: row.taskId })
+    // The same way, a design review a person sent to a runner (work/design-review.ts).
+    const [review] = await ctx.tx.select({ taskId: designReviews.taskId }).from(designReviews).where(eq(designReviews.agentTaskId, row.id))
+    ctx.jobs.push({ name: review ? 'design-review' : 'task-ai-draft', id: row.taskId })
   }
   // A UI mockup revision round that ended (1.52): handed back, it replaces the earlier round; otherwise the earlier round
   // stays the step's result.
@@ -950,6 +952,9 @@ export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<
     if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.presetKey === 'codebase-onboarding' || row.presetKey === 'ui-mockup' || row.writeRepoId || row.outputs.includes('merge_request')) {
       throw invalidState('not_reroutable')
     }
+    // A design review is for a runner that reads the code: never the light model instead.
+    const [review] = await ctx.tx.select({ taskId: designReviews.taskId }).from(designReviews).where(eq(designReviews.agentTaskId, row.id))
+    if (review) throw invalidState('not_reroutable')
     await ctx.tx
       .update(agentTasks)
       .set({

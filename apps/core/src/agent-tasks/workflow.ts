@@ -1,6 +1,6 @@
 import type { AgentResult, TaskResult, TemplateTask } from '@yoda/shared'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
-import type { Tx } from '../db/client.js'
+import type { Db, Tx } from '../db/client.js'
 import { events, people, projectMembers, projects, runners, tasks } from '../db/schema.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
 import { autoCheckOf } from '../work/auto-check.js'
@@ -22,7 +22,7 @@ export function skippedResult(reason: string): TaskResult {
 }
 
 /** Does the project have a runner that takes agent tasks (`agent`, not revoked, its owner a member or an admin)? */
-async function hasAgentRunner(tx: Tx, projectId: string): Promise<boolean> {
+export async function hasAgentRunner(tx: Db | Tx, projectId: string): Promise<boolean> {
   const [row] = await tx
     .select({ one: sql<number>`1` })
     .from(runners)

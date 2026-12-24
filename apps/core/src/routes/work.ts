@@ -10,6 +10,10 @@ import {
   TaskAskInput,
   TaskAskHistory,
   TaskAiDraftResponse,
+  DesignReviewAnswerInput,
+  DesignReviewResponse,
+  DesignReviewRunnerInput,
+  DesignReviewSettleInput,
   TaskAskResponse,
   TaskBriefingResponse,
   WorkflowSuggestion,
@@ -48,6 +52,7 @@ import { getTaskDraft, removeDroppedFiles, removeTaskDraftFile, saveTaskDraft } 
 import { checkDropBox, storeDropBoxFile } from '../handoffs/draft-files.js'
 import { lockPlace } from '../handoffs/service.js'
 import { discardTaskAiDraft, redraftTask, taskAiDraft } from '../work/ai-draft.js'
+import { addOutdatedRunnerReview, answerDesignQuestion, designReview, redoDesignReview, sendDesignReviewToRunner, settleDesignQuestion, stopDesignReview, stopDesignRunner } from '../work/design-review.js'
 import { askHistory, askTask, taskBriefing } from '../work/briefing.js'
 import { projectWorkflows, recordChoice, suggestWorkflow } from '../workflow/select.js'
 import { switchWorkflow } from '../workflow/switch.js'
@@ -78,6 +83,7 @@ import {
 } from '../work/queries.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
+const DesignQuestionParams = z.object({ id: z.string().uuid(), questionId: z.string().uuid() })
 const PersonParams = z.object({ id: z.string().uuid(), personId: z.string().uuid() })
 // 1.106.0, teammates on a task: adding, changing and removing (20 an hour, as in a workspace); reading the
 // candidates and "seen" (30 a minute).
@@ -413,6 +419,63 @@ export function workRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     await requireTaskVisible(db(), request.me, id, { requesterTask: true })
     return TaskAiDraftResponse.parse(await discardTaskAiDraft(app.deps, request.me, id))
+  })
+  /**
+   * The deep AI review of a design under approval (docs/design/design-review-qa.md): the project's staff read it; the
+   * approver, an SA, a PM and the task's teammates ask for a new one, stop it, answer its questions or conclude them.
+   */
+  app.get('/tasks/:id/design-review', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await designReview(app.deps, request.me, id))
+  })
+  app.post('/tasks/:id/design-review', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await redoDesignReview(app.deps, request.me, id))
+  })
+  app.post('/tasks/:id/design-review/stop', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await stopDesignReview(app.deps, request.me, id))
+  })
+  /** A runner reviews the design again with the code at hand; only when a person asks. */
+  app.post('/tasks/:id/design-review/runner', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { note } = DesignReviewRunnerInput.parse(request.body ?? {})
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await sendDesignReviewToRunner(app.deps, request.me, id, note))
+  })
+  app.post('/tasks/:id/design-review/runner/stop', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await stopDesignRunner(app.deps, request.me, id))
+  })
+  /** Its findings were about an older design: a person adds them to the review anyway. */
+  app.post('/tasks/:id/design-review/runner/add', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await addOutdatedRunnerReview(app.deps, request.me, id))
+  })
+  app.post('/tasks/:id/design-review/questions/:questionId/answer', async (request) => {
+    requireStaff(request)
+    const { id, questionId } = DesignQuestionParams.parse(request.params)
+    const { answer } = DesignReviewAnswerInput.parse(request.body ?? {})
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await answerDesignQuestion(app.deps, request.me, id, questionId, answer))
+  })
+  app.post('/tasks/:id/design-review/questions/:questionId/settle', async (request) => {
+    requireStaff(request)
+    const { id, questionId } = DesignQuestionParams.parse(request.params)
+    const { resolution } = DesignReviewSettleInput.parse(request.body ?? {})
+    await requireTaskVisible(db(), request.me, id)
+    return DesignReviewResponse.parse(await settleDesignQuestion(app.deps, request.me, id, questionId, resolution))
   })
   /** ถาม AI: one question about this task, answered from its sources (staff tasks; not for withheld items). */
   app.post('/tasks/:id/ask', async (request) => {
