@@ -87,21 +87,26 @@ export async function checkAdvanceGuards(
   step: TemplateStep,
   next: TemplateStep,
 ): Promise<GuardTrip | null> {
-  // G8: the requester asked for changes since the item was last reopened.
-  const requesterChanges = await tx.execute<{ id: string }>(sql`
-    SELECT t.id FROM tasks t
-    JOIN events e ON e.task_id = t.id AND e.type = 'task.rejected'
+  // G8: the requester's latest decision since the item was last reopened asks for changes. An approval they gave after
+  // it settles it (the next attempt, or a later sign-off); one given before it, or by a skip rule, does not.
+  const [requesterDecision] = await tx.execute<{ decision: string }>(sql`
+    SELECT t.result->>'decision' AS decision FROM tasks t
+    JOIN events e ON e.task_id = t.id
     WHERE t.work_item_id = ${item.id}
       AND t.role = 'REQUESTER'
-      AND t.state = 'rejected'
-      AND t.result->>'decision' = 'changes'
+      AND (
+        (t.state = 'rejected' AND t.result->>'decision' = 'changes' AND e.type = 'task.rejected')
+        OR (t.state = 'accepted' AND t.result->>'decision' = 'approve' AND e.type = 'task.accepted'
+          AND e.reason IS DISTINCT FROM 'skip_rule')
+      )
       AND e.seq > coalesce(
         (SELECT max(r.seq) FROM events r WHERE r.work_item_id = ${item.id} AND r.type = 'work_item.reopened'),
         0
       )
+    ORDER BY e.seq DESC
     LIMIT 1
   `)
-  if (requesterChanges.length) return { reason: 'requester_changes' }
+  if (requesterDecision?.decision === 'changes') return { reason: 'requester_changes' }
 
   // Development phases: a step its phases ran is their work: the phase items' tasks at the step count too (G1-G3).
   const stepItems = [item.id, ...(step.repeatPerPhase && !item.parentId ? await phaseItems(tx, item.id) : [])]

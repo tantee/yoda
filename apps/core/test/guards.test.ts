@@ -379,6 +379,68 @@ describe('auto-assign guard rails', () => {
     expect(await pendingAdvance(wi)).toMatchObject({ payload: { guard: 'requester_changes' } })
   })
 
+  it('G8: changes the requester asked for on an early approval and then approved do not hold the later steps', async () => {
+    const s = await setup()
+    // People do every task here: no AI job races them.
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, s.projectId))
+    const wi = await create(s, { templateKey: 'new-feature', requesterId: s.requester.id })
+    await finish(s, wi, 'accept-intake', s.pm, approve)
+    await finish(s, wi, 'clarify-requirements', s.ba, { text: 'scope' })
+    await finish(s, wi, 'signoff-scope', s.requester, changes)
+    await finish(s, wi, 'clarify-requirements', s.ba, { text: 'scope v2' })
+    await finish(s, wi, 'signoff-scope', s.requester, approve)
+    // The step itself had rework, which the PM confirms; the requester's request is settled.
+    expect(await pendingAdvance(wi)).toMatchObject({ payload: { fromStep: 'ba', toStep: 'sa', guard: 'rework' } })
+    await acceptAdvance(s, wi)
+    await finish(s, wi, 'explore-existing', s.sa, { text: 'notes' })
+    await finish(s, wi, 'draft-design', s.sa, { text: 'draft' })
+    await finish(s, wi, 'design-system', s.sa, { text: 'design' })
+    await finish(s, wi, 'review-feasibility', s.dev, approve)
+    await finish(s, wi, 'approve-design', s.sa, approve)
+    expect(await pendingAdvance(wi)).toBeUndefined()
+    expect((await item(wi)).currentStepKey).toBe('dev')
+  })
+
+  it('G8 follows the latest requester decision, whichever task it is on', async () => {
+    const s = await setup()
+    const wi = await create(s, { requesterId: s.requester.id })
+    const step = { key: 'later', name: { th: 'l', en: 'l' }, tasks: [] } as unknown as Parameters<typeof checkAdvanceGuards>[2]
+    const guard = async () => {
+      const row = await item(wi)
+      return db.transaction((tx) => checkAdvanceGuards(tx, row, step, step))
+    }
+    const decide = async (key: string, attempt: number, decision: 'approve' | 'changes', over: Partial<typeof tasks.$inferInsert> = {}, reason: string | null = null) => {
+      const state = decision === 'approve' ? ('accepted' as const) : ('rejected' as const)
+      const [t] = await db
+        .insert(tasks)
+        .values({
+          workItemId: wi, projectId: s.projectId, stepKey: 'early', templateTaskKey: key, attempt,
+          type: 'approval', role: 'REQUESTER', executor: 'human', state, assigneeId: s.requester.id,
+          result: { text: 'x', decision, attachmentIds: [] }, ...over,
+        })
+        .returning()
+      await db.insert(events).values({ projectId: s.projectId, workItemId: wi, taskId: t!.id, type: `task.${state}`, actorKind: 'person', reason })
+    }
+    const tripped = { reason: 'requester_changes' }
+
+    await decide('scope', 1, 'approve')
+    expect(await guard()).toBeNull()
+    // An approval given earlier, on another task, does not settle a later change request.
+    await decide('delivery', 1, 'changes')
+    expect(await guard()).toEqual(tripped)
+    // Nor does another role's approval, a requester's task that decides nothing (a trial), or a skipped approval.
+    await decide('review', 1, 'approve', { role: 'QC' })
+    await decide('try', 1, 'approve', { type: 'human', result: { text: 'ok', attachmentIds: [] } })
+    await decide('optional', 1, 'approve', {}, 'skip_rule')
+    expect(await guard()).toEqual(tripped)
+    await decide('delivery', 2, 'approve')
+    expect(await guard()).toBeNull()
+    await decide('scope', 2, 'changes')
+    expect(await guard()).toEqual(tripped)
+    await decide('delivery', 3, 'approve')
+    expect(await guard()).toBeNull()
+  })
+
   it('propose projects are unaffected: proposals carry no guard, capped people are still proposed as before', async () => {
     const s = await setup('propose')
     const wi = await create(s, { priority: 'urgent' })
