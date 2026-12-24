@@ -524,7 +524,13 @@ export const AuthMethod = z.enum(['password', 'keyboard-interactive'])
 export type AuthMethod = z.infer<typeof AuthMethod>
 
 /** What taking `yoda-ops` off a server did (1.119.0). */
-export const RemoveOpsOutcome = z.enum(['removed', 'key_removed', 'unreachable', 'auth_failed', 'host_key_changed', 'no_login', 'failed'])
+/**
+ * What taking `yoda-ops` off a server came to. `removed`: the account Yoda made is being removed (its sudo, password
+ * and keys are gone; the account and home go seconds later). `account_kept`: a `yoda-ops` Yoda did not make keeps its
+ * account and home; its sudoers file and the site key's line are gone (security review of #280, S5). `key_removed`:
+ * no sudo, so only the key's line went. `expired`: no runner took it in time (core).
+ */
+export const RemoveOpsOutcome = z.enum(['removed', 'account_kept', 'key_removed', 'unreachable', 'auth_failed', 'host_key_changed', 'no_login', 'failed', 'expired'])
 export type RemoveOpsOutcome = z.infer<typeof RemoveOpsOutcome>
 
 /** Add server (1.115.0, E7): none (facts as a plain user) or full (`NOPASSWD: ALL`). */
@@ -686,7 +692,7 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
     /** 1.119.0: what the runner checked after making `yoda-ops`. */
     checks: z.object({ newLogin: z.boolean(), sudo: z.boolean().nullable(), restricted: z.boolean() }).optional(),
   }),
-  z.object({ jobId: uuid, kind: z.literal('remove_ops'), ok: z.boolean(), error: s(300).optional(), outcome: RemoveOpsOutcome, keyRemoved: z.boolean().default(false), sudoRemoved: z.boolean().default(false), accountRemoved: z.boolean().default(false) }),
+  z.object({ jobId: uuid, kind: z.literal('remove_ops'), ok: z.boolean(), error: s(300).optional(), outcome: RemoveOpsOutcome, keyRemoved: z.boolean().default(false), sudoRemoved: z.boolean().default(false), accountRemoved: z.boolean().default(false), accountRemoving: z.boolean().default(false) }),
 ])
 export type ReportSshJobInput = z.infer<typeof ReportSshJobInput>
 

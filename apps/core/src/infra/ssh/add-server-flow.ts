@@ -1,10 +1,13 @@
 import {
   ADD_SERVER_RUNNER_VERSION,
   KEY_WAIT_MINUTES,
+  KEY_WAIT_TRIES_PER_10_MIN,
   LOCK_WARNING_AFTER,
   OPS_USER,
+  REMOVE_OPS_TTL_MINUTES,
   olderVersion,
   opsCommands,
+  refusedServerAddress,
   type AddServerCheck,
   type AddServerKeyWait,
   type AddServerRetarget,
@@ -15,15 +18,15 @@ import {
   type SshJob,
   type WizardSudoMode,
 } from '@yoda/shared'
-import { and, desc, eq, gte, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraOpsAudit, infraRunnerKeys, infraSites, infraSshHosts, infraSshJobs, people, runners } from '../../db/schema.js'
 import { notify } from '../../notifications/service.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
-import { opsAudit } from './access.js'
-import { actor, addServerProgress, compareRequired, hostOf, otherLogin, queueFirstFacts, refused, requireManager, sealedToNames, siteKey } from './add-server.js'
+import { canManageCredentials, cannotOperate, opsAudit } from './access.js'
+import { actor, addServerProgress, bootstrapLive, compareRequired, comparedNow, hostOf, otherLogin, ownWizardRun, queueFirstFacts, refused, requireManager, sealedToNames, siteKey, wrongPasswords } from './add-server.js'
 import { requestScan, setSshHost } from './hosts.js'
 import { queueJob } from './jobs.js'
 
@@ -58,9 +61,12 @@ async function reached(db: Conn, assetId: string): Promise<boolean> {
 /** A retry with another address or port: only for a server Yoda has not reached yet. The pin goes with the old address. */
 export async function retargetAddServer(ctx: WorkCtx, me: Me, assetId: string, input: AddServerRetarget, loginUser?: string): Promise<string> {
   await requireManager(ctx.tx, me)
+  if (refusedServerAddress(input.address)) throw refused('address_not_allowed')
   const { a, h } = await hostOf(ctx.tx, assetId)
   if (a.state !== 'active') throw refused('retired')
   if (await reached(ctx.tx, assetId)) throw refused('already_reached')
+  // Security review of #280, S2: a password job's report would attach its login to the new address.
+  if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
   const [other] = await ctx.tx
     .select({ assetId: infraSshHosts.assetId })
     .from(infraSshHosts)
@@ -81,10 +87,14 @@ export async function retargetAddServer(ctx: WorkCtx, me: Me, assetId: string, i
 // Key-only servers
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The first try of each run waits this long between login checks (then `SLOW_MS`). */
-const FAST_MS = 10_000
-const SLOW_MS = 30_000
-const FAST_FOR_MS = 2 * 60_000
+/**
+ * Login checks of the key-only wait (security review of #280, S3): the first one a minute after the command is shown
+ * (the person needs the time to run it, and a check before is only a failed login in the server's log), then one every
+ * `GAP_MS`, so never more than `KEY_WAIT_TRIES_PER_10_MIN` in any 10 minutes; "check now" counts in the same budget.
+ */
+const FIRST_MS = 60_000
+const GAP_MS = 150_000
+const WINDOW_MS = 10 * 60_000
 
 /** The site key, its command in two forms, and the key-only wait (Yoda tries the login itself). */
 export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input: AddServerKeyWait): Promise<{ until: string; onServer: string | null; fromComputer: string | null; status: 'pending' | 'active' }> {
@@ -94,6 +104,9 @@ export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input:
   // The host key is pinned before the first login, with the same rules as the password way.
   if (k?.status === 'changed') throw refused('host_key_changed')
   if (k?.status !== 'confirmed' || !k.confirmedByManager || !k.fingerprint) throw refused('host_key_unconfirmed')
+  // Security review of #280, M6: the patient-data click, and the project rule, as for the password way.
+  if (compareRequired(a) && !(await comparedNow(ctx.tx, assetId, k.fingerprint))) throw refused('compare_required')
+  if (!(await ownWizardRun(ctx.tx, assetId, me.id)) && (await cannotOperate(ctx.tx, me, [assetId])).length) throw refused('not_operator')
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, h.siteId))
   if (!site?.fromAddresses.length) throw refused('no_from_addresses')
   const c = await siteKey(ctx, me, h.siteId, input.sudoMode)
@@ -114,13 +127,17 @@ export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input:
   }
   const until = new Date(Date.now() + KEY_WAIT_MINUTES * 60_000).toISOString()
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.key_wait', siteId: h.siteId, assetId, credentialId: c.id, summary: `${a.name}: รอให้เข้าเครื่องด้วยกุญแจได้ (สูงสุด ${KEY_WAIT_MINUTES} นาที)`, payload: { until, sudoMode: input.sudoMode } })
-  await queueLoginCheck(ctx, assetId, h.siteId, me.id)
   const cmds = opsCommands({ mode: input.sudoMode, fromAddresses: site.fromAddresses, publicKey: c.publicKey, address: h.address, port: h.port, user: input.loginUser ?? null })
   return { until, ...cmds, status: 'active' }
 }
 
+/**
+ * One login check. `wizard` (the check may run outside the project rule) only for the person whose own Add server run
+ * created the server (security review of #280, M6); anyone else's check follows the project rule when it is built.
+ */
 async function queueLoginCheck(ctx: WorkCtx, assetId: string, siteId: string, requestedBy: string | null): Promise<string> {
-  return queueJob(ctx, { kind: 'test_login', siteId, requestedBy, assetIds: [assetId], payload: { keyWait: true, wizard: true } })
+  const wizard = await ownWizardRun(ctx.tx, assetId, requestedBy)
+  return queueJob(ctx, { kind: 'test_login', siteId, requestedBy, assetIds: [assetId], payload: wizard ? { keyWait: true, wizard: true } : { keyWait: true } })
 }
 
 type KeyWait = { at: Date; until: Date; sudoMode: WizardSudoMode }
@@ -136,21 +153,51 @@ async function lastKeyWait(db: Conn, assetId: string, since: Date | null): Promi
   return { at: r.at, until: new Date(String(r.payload.until)), sudoMode: r.payload.sudoMode === 'none' ? 'none' : 'full' }
 }
 
-/** The key-only wait goes on while the page is open: one more login check when it is time. Safe to call often. */
-export async function keyWaitTick(ctx: WorkCtx, me: Me, assetId: string): Promise<void> {
+type CheckRow = { status: string; createdAt: Date; finishedAt: Date | null; result: Record<string, unknown> | null }
+
+/** The login check got in (a check that ran but was refused is `done` too). */
+const gotIn = (j: CheckRow) => j.status === 'done' && (j.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome === 'ok'
+
+/** When the next login check may run: a minute after the wait began, `GAP_MS` after the last, within the 10-minute budget. */
+function nextCheckAt(w: KeyWait, checks: CheckRow[], now = Date.now()): number {
+  let at = w.at.getTime() + FIRST_MS
+  const last = checks[0]
+  if (last) at = Math.max(at, last.createdAt.getTime() + GAP_MS)
+  const recent = checks.filter((j) => now - j.createdAt.getTime() < WINDOW_MS)
+  // The oldest of the last `KEY_WAIT_TRIES_PER_10_MIN` checks must leave the window first.
+  if (recent.length >= KEY_WAIT_TRIES_PER_10_MIN) at = Math.max(at, recent[KEY_WAIT_TRIES_PER_10_MIN - 1]!.createdAt.getTime() + WINDOW_MS)
+  return at
+}
+
+async function waitChecks(db: Conn, assetId: string, w: KeyWait): Promise<CheckRow[]> {
+  return db
+    .select({ status: infraSshJobs.status, createdAt: infraSshJobs.createdAt, finishedAt: infraSshJobs.finishedAt, result: infraSshJobs.result })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'test_login'), has(assetId), gte(infraSshJobs.createdAt, w.at)))
+    .orderBy(desc(infraSshJobs.createdAt))
+}
+
+/**
+ * The key-only wait goes on while the page is open: one more login check when it is time (`now`: the person pressed
+ * "I ran it, check now", which skips the regular gap but not the 10-minute budget). Safe to call often. Returns when the
+ * next check may run, or null when the wait is over.
+ */
+export async function keyWaitTick(ctx: WorkCtx, me: Me, assetId: string, now = false): Promise<{ nextAt: string | null }> {
   await requireManager(ctx.tx, me)
   const { a, h } = await hostOf(ctx.tx, assetId)
-  if (a.state !== 'active') return
+  if (a.state !== 'active') return { nextAt: null }
   const start = await lastStart(ctx.tx, assetId)
   const w = await lastKeyWait(ctx.tx, assetId, start?.at ?? null)
-  if (!w || w.until.getTime() <= Date.now()) return
-  const checks = await ctx.tx.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'test_login'), has(assetId), gte(infraSshJobs.createdAt, w.at))).orderBy(desc(infraSshJobs.createdAt))
-  if (checks.some((j) => j.status === 'queued' || j.status === 'running')) return
-  if (checks.some((j) => j.status === 'done')) return
-  const last = checks[0]
-  const gap = Date.now() - w.at.getTime() < FAST_FOR_MS ? FAST_MS : SLOW_MS
-  if (last && Date.now() - (last.finishedAt ?? last.createdAt).getTime() < gap) return
+  if (!w || w.until.getTime() <= Date.now()) return { nextAt: null }
+  const checks = await waitChecks(ctx.tx, assetId, w)
+  if (checks.some(gotIn)) return { nextAt: null }
+  if (checks.some((j) => j.status === 'queued' || j.status === 'running')) return { nextAt: new Date(nextCheckAt(w, checks)).toISOString() }
+  const recent = checks.filter((j) => Date.now() - j.createdAt.getTime() < WINDOW_MS)
+  const due = now ? recent.length < KEY_WAIT_TRIES_PER_10_MIN : nextCheckAt(w, checks) <= Date.now()
+  if (!due) return { nextAt: new Date(nextCheckAt(w, checks)).toISOString() }
   await queueLoginCheck(ctx, assetId, h.siteId, me.id)
+  const after = await waitChecks(ctx.tx, assetId, w)
+  return { nextAt: new Date(nextCheckAt(w, after)).toISOString() }
 }
 
 /** A key-only login check came back (from jobs.ts): when it got in, the checks and the first fact run follow. */
@@ -160,7 +207,8 @@ export async function keyLoginChecked(ctx: WorkCtx, job: JobRow, outcome: string
   const [f] = await ctx.tx.select({ id: infraSshJobs.id }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'facts'), has(assetId), gte(infraSshJobs.createdAt, job.createdAt), sql`${infraSshJobs.payload}->>'selfCheck' = 'true'`)).limit(1)
   if (f) return
   await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: job.siteId, assetId, jobId: job.id, action: 'infra.add_server.key_login_ok', summary: `เข้าเครื่องด้วย ${OPS_USER} ได้แล้ว: ตรวจและอ่านข้อมูลเครื่อง` })
-  await queueFirstFacts(ctx, assetId, job.requestedBy, job.siteId, true)
+  // M6: outside the project rule only for the person whose own run created the server.
+  await queueFirstFacts(ctx, assetId, job.requestedBy, job.siteId, await ownWizardRun(ctx.tx, assetId, job.requestedBy))
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -215,11 +263,12 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
 
   // The key-only wait.
   const w = await lastKeyWait(db, assetId, since)
-  const waitChecks = w ? loginChecks.filter((j) => j.createdAt >= w.at) : []
-  const lastCheck = waitChecks[0]
+  const myChecks: (CheckRow & { error: string | null })[] = w ? loginChecks.filter((j) => j.createdAt >= w.at) : []
+  const lastCheck = myChecks[0]
   const lastOutcome = lastCheck ? ((lastCheck.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome ?? (lastCheck.status === 'queued' || lastCheck.status === 'running' ? null : (lastCheck.error ?? 'failed'))) : null
-  const keyIn = waitChecks.some((j) => j.status === 'done' && (j.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome === 'ok')
-  const keyWait = w ? { until: w.until.toISOString(), tries: waitChecks.length, last: lastOutcome, sudoMode: w.sudoMode } : null
+  const keyIn = myChecks.some(gotIn)
+  const nextAt = w && !keyIn && w.until.getTime() > Date.now() ? Math.min(nextCheckAt(w, myChecks), w.until.getTime()) : null
+  const keyWait = w ? { until: w.until.toISOString(), tries: myChecks.length, last: lastOutcome, sudoMode: w.sudoMode, nextAt: nextAt ? new Date(nextAt).toISOString() : null } : null
 
   // What Yoda checked.
   const br = (boot?.result ?? {}) as BootstrapResult
@@ -277,7 +326,10 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
   const loginUser = usedPassword ? String(boot!.payload.loginUser ?? '') : probeUser
   const hour = new Date(Date.now() - 3600_000)
   const recent = await db.select({ result: infraSshJobs.result, payload: infraSshJobs.payload }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), has(assetId), gte(infraSshJobs.createdAt, hour)))
-  const failedAttempts = recent.filter((j) => j.payload.loginUser === loginUser && isWrongPassword((j.result as { outcome?: unknown } | null)?.outcome)).length
+  const onThis = recent.filter((j) => j.payload.loginUser === loginUser && isWrongPassword((j.result as { outcome?: unknown } | null)?.outcome)).length
+  // The count core enforces (S4): this account at this address and port, through any server record.
+  const wrong = loginUser ? await wrongPasswords(db, { siteId: h.siteId, address: h.address, port: h.port, loginUser, assetId }) : { count: 0, retryAt: null }
+  const failedAttempts = Math.max(onThis, wrong.count)
 
   // Whether a runner of the site can do the 1.119.0 parts.
   const live = await db
@@ -316,6 +368,7 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
     failure,
     failedAttempts,
     lockWarning: failedAttempts >= LOCK_WARNING_AFTER,
+    retryAt: wrong.retryAt,
     runnerOld,
     factsJobId: facts?.id ?? null,
   }
@@ -328,14 +381,34 @@ export const needsClick = compareRequired
 // Taking yoda-ops off a server (retire, delete)
 // ---------------------------------------------------------------------------------------------------------------
 
-type RemovePayload = { name: string; address: string; port: number; hostKey: { algorithm: string; key: string; fingerprint: string }; credentialId: string; sudoMode: string; why: 'retire' | 'delete' }
+type RemovePayload = { name: string; address: string; port: number; hostKey: { algorithm: string; key: string; fingerprint: string }; credentialId: string; sudoMode: string; why: 'retire' | 'delete' | 'retry' }
+
+/** Who may take `yoda-ops` off a server (admins and infra operators), by name: the page tells others whom to ask. */
+export async function credentialManagerNames(db: Conn): Promise<string[]> {
+  const rows = await db
+    .select({ name: people.displayName })
+    .from(people)
+    .where(and(sql`coalesce(${people.staffOverride}, ${people.lastSeenStaff})`, or(eq(people.isAdmin, true), eq(people.isInfraOperator, true)), sql`${people.accountDisabledAt} is null`))
+    .orderBy(people.displayName)
+  return rows.map((r) => r.name)
+}
+
+async function credentialManagerIds(db: Conn): Promise<string[]> {
+  const rows = await db
+    .select({ id: people.id })
+    .from(people)
+    .where(and(sql`coalesce(${people.staffOverride}, ${people.lastSeenStaff})`, or(eq(people.isAdmin, true), eq(people.isInfraOperator, true)), sql`${people.accountDisabledAt} is null`))
+  return rows.map((r) => r.id)
+}
 
 /**
  * Queues the removal while the server's details are still there (the job keeps them, so it runs after a delete too).
- * Returns the job, or why there is nothing to do: `no_ops` (Yoda does not log in as yoda-ops), `host_key` (no pinned
- * key), `runner_old` (no runner of the site is 1.119.0 or newer).
+ * Returns the job, or why there is nothing to do: `not_allowed` (only admins and infra operators run this root step:
+ * security review of #280, M5; the asset is still retired or deleted, and `removeBy` names whom to ask), `no_ops` (Yoda
+ * does not log in as yoda-ops), `host_key` (no pinned key), `runner_old` (no runner of the site is 1.119.0 or newer).
  */
-export async function requestRemoveOps(ctx: WorkCtx, me: Me, assetId: string, why: 'retire' | 'delete'): Promise<{ jobId: string | null; reason: string | null }> {
+export async function requestRemoveOps(ctx: WorkCtx, me: Me, assetId: string, why: 'retire' | 'delete' | 'retry'): Promise<{ jobId: string | null; reason: string | null; removeBy?: string[] }> {
+  if (!(await canManageCredentials(ctx.tx, me))) return { jobId: null, reason: 'not_allowed', removeBy: await credentialManagerNames(ctx.tx) }
   const [r] = await ctx.tx
     .select({ a: infraAssets, h: infraSshHosts, k: infraHostKeys, c: infraCredentials })
     .from(infraAssets)
@@ -352,15 +425,31 @@ export async function requestRemoveOps(ctx: WorkCtx, me: Me, assetId: string, wh
     .innerJoin(runners, eq(runners.id, infraRunnerKeys.runnerId))
     .where(and(eq(infraRunnerKeys.siteId, r.h.siteId), eq(infraRunnerKeys.status, 'confirmed'), sql`${runners.revokedAt} is null`))
   if (!live.some((x) => !!x.version && !olderVersion(x.version, ADD_SERVER_RUNNER_VERSION))) return { jobId: null, reason: 'runner_old' }
+  // One removal at a time for a server: a second asks for the same thing.
+  const [queued] = await ctx.tx.select({ id: infraSshJobs.id }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'remove_ops'), inArray(infraSshJobs.status, ['queued', 'running']), has(assetId))).limit(1)
+  if (queued) return { jobId: queued.id, reason: null }
   const payload: RemovePayload = { name: r.a.name, address: r.h.address, port: r.h.port, hostKey: { algorithm: r.k.algorithm, key: r.k.key, fingerprint: r.k.fingerprint }, credentialId: r.c.id, sudoMode: r.c.sudoMode, why }
   const jobId = await queueJob(ctx, { kind: 'remove_ops', siteId: r.h.siteId, requestedBy: me.id, assetIds: [assetId], payload })
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.remove_ops.requested', siteId: r.h.siteId, assetId, jobId, credentialId: r.c.id, summary: `${r.a.name}: เอา ${OPS_USER} และกุญแจออกจากเครื่อง`, payload: { why } })
   return { jobId, reason: null }
 }
 
-export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'nothing'> {
-  if (!rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)) return 'later'
+export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'nothing' | 'dropped'> {
   const p = job.payload as RemovePayload
+  // Security review of #280, M4: a removal waits an hour at most, and never runs against a server in use again.
+  if (Date.now() - job.createdAt.getTime() > REMOVE_OPS_TTL_MINUTES * 60_000) return (await expireRemoveOps(ctx, job), 'dropped')
+  const [inUse] = await ctx.tx
+    .select({ assetId: infraSshHosts.assetId })
+    .from(infraSshHosts)
+    .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
+    .where(and(eq(infraAssets.state, 'active'), sql`lower(${infraSshHosts.address}) = ${p.address.toLowerCase()}`, eq(infraSshHosts.port, p.port)))
+    .limit(1)
+  if (inUse) {
+    await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: 'in_use', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
+    await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: job.siteId, assetId: job.assetIds[0] ?? null, jobId: job.id, action: 'infra.remove_ops.cancelled', summary: `${p.name}: ไม่เอา ${OPS_USER} ออก เพราะเครื่องที่ ${p.address}:${p.port} กลับมาใช้งานแล้ว`, payload: { reason: 'in_use', assetId: inUse.assetId } })
+    return 'dropped'
+  }
+  if (!rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)) return 'later'
   const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, p.credentialId))
   if (!c || c.status !== 'active' || c.siteId !== job.siteId || c.loginUser !== OPS_USER || !c.publicKey) return 'nothing'
   const [seal] = await ctx.tx.select().from(infraCredentialSeals).where(and(eq(infraCredentialSeals.credentialId, c.id), eq(infraCredentialSeals.fingerprint, fingerprint)))
@@ -381,32 +470,46 @@ export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
   }
 }
 
-/** The runner's report: recorded, and the person who asked hears plainly when yoda-ops is still on the server. */
+/** Tell the person who asked, and every admin and infra operator, that `yoda-ops` is still on a server (N5). */
+async function alertStillThere(ctx: WorkCtx, job: JobRow, title: string, body: string): Promise<void> {
+  const assetId = job.assetIds[0] ?? null
+  const to = new Set([...(job.requestedBy ? [job.requestedBy] : []), ...(await credentialManagerIds(ctx.tx))])
+  for (const personId of to) {
+    await notify(ctx, { personId, kind: 'security_alert', title, body, link: assetId ? `/infra/assets/${assetId}` : '/infra', dedupeKey: `infra-remove-ops:${job.id}` })
+  }
+}
+
+/** A removal no runner took within `REMOVE_OPS_TTL_MINUTES` ends as `expired` (M4): the account is still on the server. */
+export async function expireRemoveOps(ctx: WorkCtx, job: JobRow): Promise<void> {
+  const p = job.payload as RemovePayload
+  await ctx.tx.update(infraSshJobs).set({ status: 'failed', error: 'expired', result: { outcome: 'expired', keyRemoved: false, sudoRemoved: false, accountRemoved: false, accountRemoving: false }, finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
+  const summary = `${p.name}: ไม่มีรันเนอร์รับงานเอา ${OPS_USER} ออกภายใน ${REMOVE_OPS_TTL_MINUTES} นาที ${OPS_USER} และกุญแจยังอยู่บนเครื่อง`
+  await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: job.siteId, assetId: job.assetIds[0] ?? null, jobId: job.id, credentialId: p.credentialId, action: 'infra.remove_ops.failed', summary, payload: { outcome: 'expired' } })
+  await alertStillThere(ctx, job, `${OPS_USER} ยังอยู่บน ${p.name}`, summary)
+}
+
+/** The runner's report: recorded; the person who asked and the vault managers hear plainly when yoda-ops is still there. */
 export async function applyRemoveOpsReport(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, input: Extract<ReportSshJobInput, { kind: 'remove_ops' }>): Promise<{ status: 'done' | 'failed'; result: Record<string, unknown>; error: string | null }> {
   const p = job.payload as RemovePayload
   const assetId = job.assetIds[0] ?? null
   const all = input.ok && input.outcome === 'removed'
+  // A yoda-ops made by hand keeps its account on purpose (S5): Yoda's sudo file and key are gone, nothing of Yoda's is left.
+  const kept = input.ok && input.outcome === 'account_kept'
   const summary = all
-    ? `${p.name}: เอา ${OPS_USER} สิทธิ์ sudo และกุญแจออกจากเครื่องแล้ว`
-    : input.ok
-      ? `${p.name}: เอากุญแจของ ${OPS_USER} ออกแล้ว แต่บัญชียังอยู่ (ไม่มีสิทธิ์ลบ)`
-      : `${p.name}: เข้าเครื่องไม่ได้ (${input.outcome}) ${OPS_USER} และกุญแจยังอยู่บนเครื่อง`
-  await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, siteId: job.siteId, assetId, jobId: job.id, credentialId: p.credentialId, action: input.ok ? 'infra.remove_ops.done' : 'infra.remove_ops.failed', summary, payload: { outcome: input.outcome, keyRemoved: input.keyRemoved, sudoRemoved: input.sudoRemoved, accountRemoved: input.accountRemoved } })
-  if (!all && job.requestedBy) {
-    await notify(ctx, {
-      personId: job.requestedBy,
-      kind: 'security_alert',
-      title: input.ok ? `${OPS_USER} ยังอยู่บน ${p.name}` : `เอา ${OPS_USER} ออกจาก ${p.name} ไม่ได้`,
-      body: summary,
-      link: assetId ? `/infra/assets/${assetId}` : '/infra',
-      dedupeKey: `infra-remove-ops:${job.id}`,
-    })
-  }
-  return { status: input.ok ? 'done' : 'failed', result: { outcome: input.outcome, keyRemoved: input.keyRemoved, sudoRemoved: input.sudoRemoved, accountRemoved: input.accountRemoved }, error: input.ok ? null : input.outcome }
+    ? `${p.name}: เอาสิทธิ์ sudo และกุญแจของ ${OPS_USER} ออกแล้ว บัญชีกำลังถูกลบ`
+    : kept
+      ? `${p.name}: ${OPS_USER} ไม่ได้สร้างโดย Yoda จึงเอาออกเฉพาะไฟล์ sudo และกุญแจของ Yoda บัญชีและโฟลเดอร์บ้านยังอยู่`
+      : input.ok
+        ? `${p.name}: เอากุญแจของ ${OPS_USER} ออกแล้ว แต่บัญชียังอยู่ (ไม่มีสิทธิ์ลบ)`
+        : `${p.name}: เข้าเครื่องไม่ได้ (${input.outcome}) ${OPS_USER} และกุญแจยังอยู่บนเครื่อง`
+  const result = { outcome: input.outcome, keyRemoved: input.keyRemoved, sudoRemoved: input.sudoRemoved, accountRemoved: input.accountRemoved, accountRemoving: input.accountRemoving }
+  await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, siteId: job.siteId, assetId, jobId: job.id, credentialId: p.credentialId, action: input.ok ? 'infra.remove_ops.done' : 'infra.remove_ops.failed', summary, payload: result })
+  if (!all && !kept) await alertStillThere(ctx, job, input.ok ? `${OPS_USER} ยังอยู่บน ${p.name}` : `เอา ${OPS_USER} ออกจาก ${p.name} ไม่ได้`, summary)
+  return { status: input.ok ? 'done' : 'failed', result, error: input.ok ? null : input.outcome }
 }
 
 /** What the retire or delete dialog shows while it waits. */
-export async function removeOpsView(db: Conn, me: Me, jobId: string): Promise<{ status: string; outcome: string | null; keyRemoved: boolean; sudoRemoved: boolean; accountRemoved: boolean; sudoMode: string }> {
+export async function removeOpsView(db: Conn, me: Me, jobId: string): Promise<{ status: string; outcome: string | null; keyRemoved: boolean; sudoRemoved: boolean; accountRemoved: boolean; accountRemoving: boolean; sudoMode: string }> {
   const [j] = await db.select().from(infraSshJobs).where(and(eq(infraSshJobs.id, jobId), eq(infraSshJobs.kind, 'remove_ops')))
   if (!j) throw notFound()
   if (j.requestedBy !== me.id && !me.isAdmin) {
@@ -416,6 +519,6 @@ export async function removeOpsView(db: Conn, me: Me, jobId: string): Promise<{ 
       throw forbidden()
     }
   }
-  const r = (j.result ?? {}) as { outcome?: string; keyRemoved?: boolean; sudoRemoved?: boolean; accountRemoved?: boolean }
-  return { status: j.status, outcome: r.outcome ?? (j.status === 'failed' || j.status === 'cancelled' ? (j.error ?? 'failed') : null), keyRemoved: !!r.keyRemoved, sudoRemoved: !!r.sudoRemoved, accountRemoved: !!r.accountRemoved, sudoMode: String(j.payload.sudoMode ?? '') }
+  const r = (j.result ?? {}) as { outcome?: string; keyRemoved?: boolean; sudoRemoved?: boolean; accountRemoved?: boolean; accountRemoving?: boolean }
+  return { status: j.status, outcome: r.outcome ?? (j.status === 'failed' || j.status === 'cancelled' ? (j.error ?? 'failed') : null), keyRemoved: !!r.keyRemoved, sudoRemoved: !!r.sudoRemoved, accountRemoved: !!r.accountRemoved, accountRemoving: !!r.accountRemoving, sudoMode: String(j.payload.sudoMode ?? '') }
 }

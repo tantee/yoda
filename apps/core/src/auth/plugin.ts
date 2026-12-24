@@ -121,6 +121,8 @@ export class HttpError extends Error {
       /** 1.119.0, Add server: the server an address belongs to (`retired`, `address_in_use`) and its name. */
       assetId?: string
       name?: string
+      /** Add server (security review of #280, S4): when another try is allowed. */
+      retryAt?: string
     },
   ) {
     super(body.error)

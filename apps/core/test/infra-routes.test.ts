@@ -2,6 +2,8 @@ import type { InfraAsset, InfraAssetDetail, InfraGraph, InfraSource } from '@yod
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeProject } from './defect-fixtures.js'
+import { eq } from 'drizzle-orm'
+import { infraSites, infraSshHosts, infraSshJobs, people } from '../src/db/schema.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
@@ -35,6 +37,24 @@ const req = (who: Who, method: 'GET' | 'POST' | 'PATCH' | 'DELETE', url: string,
   app.inject({ method, url, headers: auth(who), ...(payload === undefined ? {} : { payload: payload as object }) })
 
 describe('infra routes', () => {
+  it('retire and delete wait for a password job, and someone without the right is told who removes yoda-ops (security review of #280)', async () => {
+    const db = await testDb()
+    await db.update(people).set({ isInfraOperator: true }).where(eq(people.id, pm.id))
+    const vm = (await req(dev, 'POST', '/infra/assets', { kind: 'vm', name: 'pacs-01', environment: 'prod', projects: [{ projectId, relation: 'owns' }] })).json() as InfraAsset
+    const [site] = await db.insert(infraSites).values({ name: 'DC-A', fromAddresses: ['10.20.0.15'] }).returning()
+    await db.insert(infraSshHosts).values({ assetId: vm.id, siteId: site!.id, address: '10.20.1.9', port: 22 })
+    const [boot] = await db.insert(infraSshJobs).values({ kind: 'bootstrap', siteId: site!.id, assetIds: [vm.id], payload: {} }).returning()
+    const busy = await req(dev, 'POST', `/infra/assets/${vm.id}/retire`, { removeOps: true })
+    expect(busy.statusCode).toBe(409)
+    expect(busy.json()).toMatchObject({ error: 'bootstrap_running' })
+    await db.update(infraSshJobs).set({ status: 'failed' }).where(eq(infraSshJobs.id, boot!.id))
+    const retired = await req(dev, 'POST', `/infra/assets/${vm.id}/retire`, { removeOps: true })
+    expect(retired.statusCode, retired.body).toBe(200)
+    expect(retired.json()).toMatchObject({ state: 'retired', removeJobId: null, removeReason: 'not_allowed', removeBy: ['pm'] })
+    const again = await req(dev, 'POST', `/infra/assets/${vm.id}/remove-ops`)
+    expect(again.json()).toMatchObject({ removeJobId: null, removeReason: 'not_allowed', removeBy: ['pm'] })
+  })
+
   it('creates, maps, changes, links, graphs, confirms and retires assets with the right people', async () => {
     const host = await req(dev, 'POST', '/infra/assets', { kind: 'host', name: 'pve-02', environment: 'shared', projects: [{ projectId, relation: 'uses' }] })
     expect(host.statusCode, host.body).toBe(201)

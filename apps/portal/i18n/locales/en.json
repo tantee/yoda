@@ -543,7 +543,8 @@
     "extractionBusy": "Busy reading other files: try again in a few seconds.",
     "rateLimited": "Too many in a short time. Try again in a minute.",
     "draftChanged": "New files reached your draft. Check them below, then send again.",
-    "draftFileGone": "A file in your draft was removed, maybe in another tab. Check the files below, then send again."
+    "draftFileGone": "A file in your draft was removed, maybe in another tab. Check the files below, then send again.",
+    "bootstrapRunning": "Yoda is still using the one-time password on this server: wait until it finishes (a few minutes), then try again"
   },
   "todo": {
     "myTasks": "My tasks",
@@ -7005,7 +7006,7 @@
       "missing": "Still needed: {items}",
       "missingFrom": "The site's runner addresses",
       "missingReplace": "The tick to replace the current login with yoda-ops",
-      "missingSiteKeyAck": "The tick that you compared the site key",
+      "missingSiteKeyAck": "tick the site key change",
       "missingRunnerKeysAck": "The tick that you checked the runner keys",
       "port": "SSH port",
       "name": "Name in Yoda",
@@ -7080,7 +7081,9 @@
         "already_used": "That bootstrap was already used",
         "key_pending": "The key is not ready yet: wait a moment",
         "credential_in_use": "This server already has a login: tick \"Replace\" to use yoda-ops instead",
-        "login_is_ops": "Use another account than yoda-ops"
+        "login_is_ops": "Use another account than yoda-ops",
+        "too_many_wrong_passwords": "5 wrong passwords for this account in the last hour: the next try is allowed at {at}",
+        "address_not_allowed": "Not this computer or a link-local address (127.x, localhost, 169.254.x, fe80::): use the address of the server itself"
       },
       "criticalityLabel": "Criticality",
       "criticality": {
@@ -7144,7 +7147,7 @@
       "fromComputer": "From your computer",
       "onServerHint": "Paste it in a session you already have on the server. sudo asks for your password as usual (as root, leave out sudo).",
       "fromComputerHint": "Paste it in a terminal on your computer. It uses your own SSH key to copy the script, then runs it with sudo; sudo may ask for your password.",
-      "keyWaiting": "Yoda tries the new login by itself for {min} minutes ({left} min left, {tries} tries so far). There is nothing to press.",
+      "keyWaiting": "Yoda checks the new login by itself: first a minute after the command is shown, then every few minutes ({tries} tries so far, {left} of {min} min left). Ran it already? Press \"I ran it, check now\".",
       "checks": {
         "hostKey": "The server's key is pinned",
         "account": "The {user} account is there",
@@ -7167,7 +7170,6 @@
       "runnerOld": "The site's runner is older than 1.119.0: it cannot tell which login methods the server takes, answer keyboard-interactive, or check its own work. Upgrade it for that; a password still works.",
       "runnerKeyChanged": "The key of {names} changed since this browser last sealed a password to it. Nothing is sealed to it: pair that runner again (Vault → Runners), or compare it there.",
       "pairAgain": "Open Vault",
-      "runnerKeyCompare": "First seal from this browser to a runner confirmed by hand ({list}): I compared it with the runner's log",
       "fail": {
         "wrong_password": "Wrong password for this account (the server takes passwords and said no).",
         "auth_failed": "The server did not accept this account and password.",
@@ -7191,8 +7193,18 @@
         "no_login": "The runner could not open what was sealed for it.",
         "facts_failed": "The first fact run did not work.",
         "timed_out": "The runner did not finish in time.",
-        "failed": "That did not work."
-      }
+        "failed": "That did not work.",
+        "too_many_wrong_passwords": "Too many wrong passwords for this account in the last hour"
+      },
+      "addressRefused": "Not this computer or a link-local address (127.x, localhost, 169.254.x, fe80::): use the address of the server itself",
+      "addressMoved": "Yoda shows {shown}, but you typed {typed}, so the password was not sent. Press the button again: Yoda reads the server at the address you typed.",
+      "runnerKeysFirst": "This browser sends a password to this site for the first time. Only these runners will be able to open it: {list}. They are our site's runners (asked once, so that a runner key added behind our back cannot read the password)",
+      "runnerKeysNew": "This site has a runner key this browser has not seen: {list}. Only listed runners can open the password. It is our runner (asked because a key added behind our back could read the password)",
+      "siteKeyMoved": "The site key or its runner addresses changed since this browser last added a server here: key {fp}, from {from}. If nobody changed the site's runners or its key, stop and ask an admin.",
+      "siteKeyMovedAck": "I know why it changed (a runner or the site key was changed)",
+      "checkNow": "I ran it, check now",
+      "nextCheck": "Next check at {at}",
+      "retryAt": "{n} wrong passwords for this account in the last hour. Yoda stops here so the server does not lock the account: the next try is allowed at {at}."
     },
     "restore": {
       "title": "Restore {name}?",
@@ -7206,7 +7218,7 @@
     "removeOps": {
       "ask": "Also take yoda-ops and its key off the server",
       "waiting": "Taking yoda-ops off the server…",
-      "removed": "yoda-ops, its sudo and its key were taken off the server.",
+      "removed": "The sudo and the key of yoda-ops were taken off the server; the account is being removed (it is gone within a minute).",
       "key_removed": "The key of yoda-ops was taken off; the account stays (it had no sudo to remove itself). Root can delete it: userdel -r yoda-ops",
       "failed": "{why}: yoda-ops and its key are STILL on the server. Remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",
       "why": {
@@ -7218,7 +7230,12 @@
       },
       "no_ops": "Yoda does not log in as yoda-ops here: nothing to take off.",
       "runner_old": "The site's runner is older than 1.119.0 and cannot take yoda-ops off: yoda-ops and its key are still on the server. Remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",
-      "host_key": "The server's key is not pinned, so Yoda does not log in to take yoda-ops off: it is still on the server."
+      "host_key": "The server's key is not pinned, so Yoda does not log in to take yoda-ops off: it is still on the server.",
+      "account_kept": "yoda-ops on this server was not made by Yoda, so only Yoda's sudo file and key were taken off. The account and its home folder stay.",
+      "expired": "No runner took the removal within an hour: yoda-ops and its key are STILL on the server. Try again when the site's runner is online, or remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",
+      "not_allowed": "The server is retired, but yoda-ops is still on it: only an admin or an infra operator can take it off. Ask {names}.",
+      "anyManager": "an admin or an infra operator",
+      "tryAgain": "Try the removal again"
     }
   },
   "fileTemplates": {

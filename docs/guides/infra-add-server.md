@@ -18,12 +18,19 @@ its own work and shows you the result. You do not run `ssh-keygen` and you do no
 | Field | |
 | --- | --- |
 | Site | Chosen for you when there is only one. |
-| Address and port | A host name or IP, and the SSH port (22). |
+| Address and port | A host name or IP, and the SSH port (22). Private addresses are fine; this computer (`127.x`, `localhost`) and link-local addresses (`169.254.x`, `fe80::`) are refused. |
 | Account and its password | The account Yoda uses once to create `yoda-ops`. It cannot be `yoda-ops` itself. |
 | Owner project | The project the server belongs to. |
 | **More options** | The rights of `yoda-ops` (full sudo, or none), the name in Yoda, the environment, the importance, *this server holds patient data*, *no AI*, *the server takes keys only or I run the commands myself*, and *sudo asks for another password*. |
 
-The line beside the button names anything still missing. Press **Add server** and the page shows the progress:
+The line beside the button names anything still missing. The password goes out only after you press the button for
+it: editing the address, port, account or password takes the press back.
+
+The first time your browser sends a password to a site, the form shows **one tick** with the site's runner names and
+key fingerprints: only those runners will be able to open the password. It asks again only when the site gains a runner
+key your browser has not seen; later servers of the site ask nothing. A runner key that changed always stops the form.
+
+Press **Add server** and the page shows the progress:
 
 1. **Reading the server's key and how it takes logins.** The runner connects and reads the host key. It also asks
    which login methods the server offers the account. No password is sent at this step.
@@ -52,7 +59,7 @@ The address, port and account can be changed. A new address or port drops the ol
 
 | Reason | What to do |
 | --- | --- |
-| Wrong password | Check the password. After two wrong passwords for an account in an hour the page warns you: many servers lock an account after 3 to 5. |
+| Wrong password | Check the password. After two wrong passwords for an account in an hour the page warns you: many servers lock an account after 3 to 5. After **5 in an hour** for that account at that address, Yoda stops and says when the next try is allowed (deleting and adding the server again does not reset it). |
 | Passwords are off for this account | The server does not take passwords. Use **the key-only way**. |
 | The login asked another question | A keyboard-interactive login asked something other than one plain password question (a code, a new password). The page shows the question. Answer it on the server first, or use the key-only way. |
 | No sudo | The account cannot use `sudo` (or needs another password: tick *sudo asks for another password*). |
@@ -72,9 +79,11 @@ When the server does not take passwords for the account, the page says so and do
   for your password in your own terminal.
 
 The command holds no secret: it contains only the site's public key and the runner addresses. It is safe to run twice,
-and you can read it first. It creates `yoda-ops` with the same limits as the automatic way. Yoda tries the new login by
-itself for 15 minutes (every 10 seconds at first, then every 30). There is nothing to press. When the time is up, the page
-offers **Try again**. The host key is pinned before this first login too.
+and you can read it first. It creates `yoda-ops` with the same limits as the automatic way. Yoda checks the new login by
+itself for 15 minutes: the first time a minute after the command is shown, then every 2½ minutes, and never more than 4
+times in any 10 minutes, so a ban tool on the server (fail2ban) does not block the runner. The page shows when it checks
+next. Ran it already? Press **I ran it, check now** (it counts in the same 4). When the time is up, the page offers
+**Try again**. The host key is pinned before this first login too.
 
 Yoda never asks for a private key and has no way to upload or paste one.
 
@@ -95,10 +104,13 @@ machine would be pinned and would receive the password. So:
   this server*, with the key shown and an optional way to compare. The click is recorded as an **acknowledgement**
   that you accept this key. It is not a check that the key is right.
 
-The password is sealed in your browser to the site's runner keys. The portal gets those keys from Yoda's core, which
-keeps the pairing record. A key confirmed by an admin's pairing code needs no checkbox. A key this browser saw before
-with another fingerprint stops the setup, and the page offers to pair that runner again. Core and the portal are
-served by the same install, so a browser has to trust core's record either way: see
+The password is sealed in your browser to the site's runner keys. The portal gets those keys from Yoda's core. Core can
+never open a sealed password, and your browser keeps it that way: it remembers the runner keys it sealed to for each
+site, and asks one tick for any key it has not seen (the first time for the site, and then only for a new key),
+however core says the key was confirmed. A key it saw before with another fingerprint stops the setup, and the page
+offers to pair that runner again. Your browser also remembers the site key and the runner addresses (`from=`) it used
+last; when either changed, the page shows it and asks one tick before the password goes out. The password is sealed
+for the address and port you typed, not for what core answers. See
 [the runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010).
 
 ## Retired servers
@@ -111,10 +123,19 @@ On a retired server's page:
 When you add the address of a retired server, the page offers **Restore** or **Start again**. *Start again* deletes the
 old record for good (its audit history stays) and adds the server fresh.
 
-**Retire** and **Delete for good** can also **remove `yoda-ops` and its key** from the server. A runner logs in as
-`yoda-ops` and removes its sudo rule, its key and the account. The page then shows what was removed. If the server could not
-be reached, or its key changed, the page says so plainly, and `yoda-ops` is still on the server: remove it by hand.
-This works for every kind of infra asset that has a `yoda-ops` login.
+**Retire** and **Delete for good** can also **remove `yoda-ops` and its key** from the server. Only admins and infra
+operators can run this step, because it uses root on the server. Anyone else who may retire the server still can; the
+page then says `yoda-ops` is still there and names the people who can remove it.
+
+A runner logs in as `yoda-ops`, removes its sudo rule and its key, stops what still runs as `yoda-ops`, and removes the
+account a few seconds later (the page says *being removed*). A `yoda-ops` that Yoda did not create keeps its account
+and home folder: only Yoda's sudo file and the site key line are removed.
+
+The removal waits at most **one hour** for a runner of the site. If none takes it in that time (for example the runner
+is offline), it ends: the page says `yoda-ops` is still on the server and offers **Try again**. The same happens when the
+server could not be reached or its key changed. Admins and infra operators get a security alert too. Restoring the
+server, or adding its address again, cancels a removal that is still waiting. Retire and delete wait while Yoda is
+still using a one-time password on the server.
 
 ## Infra runners and versions
 

@@ -27,6 +27,41 @@ export const ADD_SERVER_RUNNER_VERSION = '1.119.0'
 export const KEY_WAIT_MINUTES = 15
 /** Wrong passwords in an hour for one account after which the page says another try could lock it. */
 export const LOCK_WARNING_AFTER = 2
+/**
+ * Wrong passwords in an hour for one account at one address and port (whatever server record it was tried through)
+ * after which core refuses another try until the oldest of them is an hour old (security review of #280, S4).
+ */
+export const WRONG_PASSWORD_LIMIT = 5
+/**
+ * Key-only servers: at most this many login checks in any 10 minutes (security review of #280, S3). Each check that
+ * fails before the command ran is an "Invalid user yoda-ops" line in the server's log, and fail2ban's sshd filter bans
+ * after 5 in 10 minutes by default; a ban would stop all of Yoda's work on that server.
+ */
+export const KEY_WAIT_TRIES_PER_10_MIN = 4
+/** A removal of `yoda-ops` no runner took in this time ends (the account is still on the server; the page says so). */
+export const REMOVE_OPS_TTL_MINUTES = 60
+
+/**
+ * Addresses Add server refuses (security review of #280, N1): loopback, link-local and unspecified ones, which would
+ * point a runner at itself or at its own network's metadata services. Private addresses stay allowed: hospital servers
+ * use them. A name is checked as typed only (a runner resolves it).
+ */
+export function refusedServerAddress(address: string): boolean {
+  const a = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
+  if (a === 'localhost' || a.endsWith('.localhost')) return true
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a)
+  if (v4) {
+    const [x, y] = [Number(v4[1]), Number(v4[2])]
+    return x === 127 || x === 0 || (x === 169 && y === 254)
+  }
+  if (a.includes(':')) {
+    if (a === '::' || a === '::1' || /^0*(:0*)*:0*1$/.test(a) || /^(0*:)+0*$/.test(a)) return true
+    if (/^fe[89ab][0-9a-f]?:/.test(a)) return true
+    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(a)
+    if (mapped) return refusedServerAddress(mapped[1]!)
+  }
+  return false
+}
 
 /** Step 1, where: the asset is found by its address and port, or made. */
 export const AddServerStart = z.object({
@@ -193,13 +228,16 @@ export const AddServerState = z.object({
   bootstrap: AddServerProgress.shape.bootstrap,
   /** The runner keys the password was sealed to (to check afterwards). */
   sealedTo: z.array(z.object({ runnerName: z.string().nullable(), fingerprint: z.string() })),
-  keyWait: z.object({ until: z.string(), tries: z.number().int(), last: z.string().nullable(), sudoMode: WizardSudoMode }).nullable(),
+  /** `nextAt`: when Yoda tries the login next (or a "check now" may run): at most `KEY_WAIT_TRIES_PER_10_MIN` in 10 minutes. */
+  keyWait: z.object({ until: z.string(), tries: z.number().int(), last: z.string().nullable(), sudoMode: WizardSudoMode, nextAt: z.string().nullable() }).nullable(),
   checks: z.array(AddServerCheck),
   /** `stage: failed`: the reason code, the step, and the question keyboard-interactive asked. */
   failure: z.object({ reason: z.string(), step: z.string().nullable(), prompt: z.string().nullable() }).nullable(),
   /** Wrong passwords for this account here in the last hour; `lockWarning` once another could lock it. */
   failedAttempts: z.number().int(),
   lockWarning: z.boolean(),
+  /** `WRONG_PASSWORD_LIMIT` wrong passwords in the hour: core refuses another try until this time. */
+  retryAt: z.string().nullable(),
   /** No runner of the site is 1.119.0 or newer: no login-method check, keyboard-interactive or self-check. */
   runnerOld: z.boolean(),
   factsJobId: uuid.nullable(),
@@ -238,18 +276,8 @@ export const BOOTSTRAP_MADE_FILE = `${BOOTSTRAP_STATE_DIR}/account.made`
  * and put back what the run recorded in its state folder. Sets `undone=no` when an account it made is still there.
  * Needs `run` set.
  */
-const SETUP_FUNCTIONS = `u=${OPS_USER}
-sd=/etc/sudoers.d
-f=$sd/$u
-B=${BOOTSTRAP_STATE_DIR}
-S=$B/$run
-M=$B/account.made
-undone=yes
-as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
-home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
-q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
-set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
-# The account's live processes (zombies aside), read from /proc: procps may be missing.
+/** The account's live processes, and killing them (needs `u`). Also run on their own by the removal's detached part. */
+const PROC_FUNCTIONS = `# The account's live processes (zombies aside), read from /proc: procps may be missing.
 user_procs() {
   n=$(id -u "$u" 2>/dev/null) || return 0
   for p in /proc/[0-9]*; do
@@ -266,7 +294,20 @@ kill_user() {
     sleep 1
   done
   [ -z "$(user_procs)" ]
-}
+}`
+
+const SETUP_FUNCTIONS = `u=${OPS_USER}
+sd=/etc/sudoers.d
+f=$sd/$u
+B=${BOOTSTRAP_STATE_DIR}
+S=$B/$run
+M=$B/account.made
+undone=yes
+as_user() { if command -v runuser >/dev/null 2>&1; then runuser -u "$u" -- /bin/sh -c "$1"; else su -s /bin/sh "$u" -c "$1"; fi; }
+home_of() { awk -F: -v u="$u" '$1 == u { print $6 }' /etc/passwd; }
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\\\\\''/g")"; }
+set_pw() { usermod -p "$1" "$u" >/dev/null 2>&1 || printf '%s:%s\\n' "$u" "$1" | chpasswd -e >/dev/null 2>&1; }
+${PROC_FUNCTIONS}
 # Who the account is: its uid, home and the home's inode (an account removed and made again by hand gets a new home).
 # Its home's birth time where the system has one (final check of #233, F1), else -: busybox stat has no %W, and
 # overlayfs and some older file systems report 0. There the check rests on the uid, the inode and the home, and on the
@@ -439,28 +480,67 @@ rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"; rmdir ${BOOTSTRAP_STATE_DIR} 2>/dev/null; 
  * while its login runs, so that is left to a detached root process that waits for it to end). Prints
  * `@@sudo_removed@@`, `@@key_removed@@`, `@@account_removing@@`, then `@@ok@@`.
  */
+/**
+ * The removal (1.119.0), run as root through `yoda-ops`'s own sudo; its one argument is the site key's base64 body.
+ *
+ * - An account Yoda made (`made_here`, the same root-owned record the setup checks): its sudoers file, its password
+ *   and its keys go at once; the account, its home and its processes go a few seconds later, from a detached part
+ *   (the runner is logged in as `yoda-ops` while this runs). Prints `@@account_removing@@`: the runner reports the
+ *   account as being removed, not removed.
+ * - Any other `yoda-ops` (made by hand; security review of #280, S5): only what Yoda put there goes, the sudoers file
+ *   and the line with the site key. The account, its home, its password and its other keys stay. Prints
+ *   `@@account_kept@@`.
+ */
 export const REMOVE_OPS_SCRIPT = `set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
 run=remove
 ${SETUP_FUNCTIONS}
+key=\${1:-}
 [ "$(id -u)" = 0 ] || { printf '@@fail not_root@@\\n'; exit 1; }
 id "$u" >/dev/null 2>&1 || { printf '@@ok@@\\n'; exit 0; }
 [ "$(id -u "$u")" != 0 ] || { printf '@@fail uid_zero@@\\n'; exit 1; }
-rm -f "$f" && printf '@@sudo_removed@@\\n'
-set_pw '!*'
+case "$key" in '' | *[!A-Za-z0-9+/=]*) printf '@@fail key@@\\n'; exit 1 ;; esac
 h=$(home_of)
-case "$h" in /?*) hq=$(q "$h"); as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null && printf '@@key_removed@@\\n' ;; esac
-rm -f "$M"
-setsid /bin/sh -c '
-u=$0
+hq=
+case "$h" in /?*) hq=$(q "$h") ;; esac
+if made_here; then
+  rm -f "$f" && printf '@@sudo_removed@@\\n'
+  set_pw '!*'
+  [ -z "$hq" ] || { as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null && printf '@@key_removed@@\\n'; }
+  rm -f "$M"
+  t=$(mktemp /tmp/yoda-ops-remove.XXXXXX) || { printf '@@fail mktemp@@\\n'; exit 1; }
+  cat > "$t" <<'YODA_REMOVE'
+u=${OPS_USER}
+rm -f "$0"
+${PROC_FUNCTIONS}
 sleep 3
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do id "$u" >/dev/null 2>&1 || exit 0; userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1; sleep 1; done
-' "$u" </dev/null >/dev/null 2>&1 &
-printf '@@account_removing@@\\n@@ok@@\\n'
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  id "$u" >/dev/null 2>&1 || break
+  kill_user
+  userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1
+  sleep 1
+done
+YODA_REMOVE
+  setsid /bin/sh "$t" </dev/null >/dev/null 2>&1 &
+  printf '@@account_removing@@\\n@@ok@@\\n'
+else
+  rm -f "$f" && printf '@@sudo_removed@@\\n'
+  # Only the site key's line, written back as the account (root never writes in its home).
+  [ -z "$hq" ] || as_user "cd $hq && [ -f .ssh/authorized_keys ] || exit 0; grep -v -F -- $(q "$key") .ssh/authorized_keys > .ssh/.authorized_keys.yoda; mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" </dev/null && printf '@@key_removed@@\\n'
+  printf '@@account_kept@@\\n@@ok@@\\n'
+fi
 `
 
-/** Without sudo, `yoda-ops` can only take its own key off (the account stays until root removes it). */
-export const REMOVE_OPS_KEY_ONLY = 'rm -f "$HOME/.ssh/authorized_keys" && printf \'@@key_removed@@\\n\''
+/**
+ * Without sudo, `yoda-ops` can only take its own key off: the line with the site key (`$1`, its base64 body); any
+ * other line stays. The account stays until root removes it.
+ */
+export const REMOVE_OPS_KEY_ONLY = `key=\${1:-}
+case "$key" in '' | *[!A-Za-z0-9+/=]*) exit 1 ;; esac
+a="$HOME/.ssh/authorized_keys"
+[ -f "$a" ] || { printf '@@key_removed@@\\n'; exit 0; }
+grep -v -F -- "$key" "$a" > "$a.yoda" ; mv -f "$a.yoda" "$a" && printf '@@key_removed@@\\n'
+`
 
 /** Quotes `text` for a POSIX shell. */
 export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`

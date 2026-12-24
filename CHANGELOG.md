@@ -18,8 +18,13 @@ be restored, deleted or added again. Migration `0134_infra_audit_keeps_deleted`.
   account before any password is sent. The key is **trusted on first contact**, pinned before any password is used and
   recorded in the audit (`firstContact`); the result shows it. A **patient-data server** needs one click, *trust this
   server*, with the key shown and an optional way to compare. The click is recorded as an acknowledgement, not a check.
-  **A key that differs from the pinned one always stops** before any password. Runner keys vouched for by pairing need no
-  checkbox. A key this browser saw before with another fingerprint stops, and the page offers to pair again.
+  **A key that differs from the pinned one always stops** before any password.
+- **Core still cannot open the password.** The first time a browser sends a password to a site, the form shows one
+  tick with the runner names and key fingerprints; it asks again only for a runner key that browser has not seen,
+  whatever core says about pairing. A key this browser saw before with another fingerprint stops, and the page offers
+  to pair again. A changed site key or runner address list is shown with one more tick. The password is sealed for
+  the address and port typed in the form, and goes out only after the button is pressed for it (an edit takes the
+  press back).
   [What first-contact trust does not protect against](docs/guides/infra-add-server.md#what-first-contact-trust-does-not-protect-against).
 - **The password stays sealed in the browser** to the site's runners for this server, its pinned key and this one run.
   It is used once and then discarded. The result and the audit (`sealedToRunners`) name the runner keys it was sealed to.
@@ -29,18 +34,25 @@ be restored, deleted or added again. Migration `0134_infra_audit_keeps_deleted`.
 - **A failure keeps the page.** A wrong password, an account without sudo, a refused or unreachable server, a timeout or an
   existing `yoda-ops` each get a plain reason and *try again*. Everything but the password is kept, and the address, port
   and account can be changed (a new address drops the old pin and reads the key again). After two wrong passwords
-  for an account in an hour, the page warns that another try could lock it. Leaving and coming back
+  for an account in an hour, the page warns that another try could lock it; after five, Yoda stops and says when the
+  next try is allowed. Loopback and link-local addresses are refused. Leaving and coming back
   (`/infra/add-server?asset=…`) resumes where it was.
 - **Servers that take keys only.** If the server does not take passwords for the account, the page says so and shows
   **one command** instead, in two forms: run it on the server, or from your own computer with your own SSH key and sudo.
-  It holds no secret, is safe to run twice and can be read first. Yoda tries the new login by itself for 15 minutes
-  and offers *try again* after that. Keyboard-interactive logins are answered only when they ask one plain password
+  It holds no secret, is safe to run twice and can be read first. Yoda checks the new login by itself for 15 minutes,
+  a minute after the command is shown and then every 2½ minutes (at most 4 in 10 minutes, so fail2ban does not ban the
+  runner), says when it checks next, has *I ran it, check now*, and offers *try again* after that. It needs the same
+  patient-data click and project rule as the password way. Keyboard-interactive logins are answered only when they ask one plain password
   question; any other question stops and is shown. Yoda never uploads or pastes a private key.
 - **Retired servers can be restored or deleted for good.** *Restore* brings the server back as it was. *Delete for good*
   needs the server's name typed in and the same rights as retiring. The audit history stays: `infra_audit` no longer
   needs the asset to exist. Adding a retired server's address offers *restore* or *start again*. Retire and delete can
-  also **remove `yoda-ops` and its key** from the server. The page then reports what was removed, or says plainly that the
-  server was unreachable and what is still there. This covers every kind of infra asset.
+  also **remove `yoda-ops` and its key** from the server (admins and infra operators only; anyone else is told whom to
+  ask). The page reports what was removed, says *being removed* while the account goes, and keeps a `yoda-ops` that
+  Yoda did not create (only its sudo file and the site key line go). A removal no runner took within an hour, or one
+  that could not reach the server, says what is still there and offers *try again*; admins and infra operators get a
+  security alert. Restoring the server or adding it again cancels a waiting removal. This covers every kind of infra
+  asset.
 - **Infra runners:** upgrade them to 1.119.0 for the login-method check, keyboard-interactive, the self-check and the
   removal of `yoda-ops`. An older runner (1.115.0 or newer) still does the password setup. The page cannot tell which login
   methods the server offers, so it offers both ways. A keyboard-interactive run is not given to an older runner

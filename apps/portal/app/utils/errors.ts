@@ -73,6 +73,8 @@ const REASONS: Record<string, string> = {
   owner_role_required: 'errors.ownerRoleRequired',
   owner_not_independent: 'errors.ownerNotIndependent',
   no_infra_gate: 'errors.noInfraGate',
+  // 1.119.0 (security review of #280, S2): a password job may still create yoda-ops on this server.
+  bootstrap_running: 'errors.bootstrapRunning',
   override_not_independent: 'errors.overrideNotIndependent',
   dev_profile_url: 'errors.devProfileUrl',
   not_tests_failing: 'errors.notTestsFailing',

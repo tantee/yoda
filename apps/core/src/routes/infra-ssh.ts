@@ -362,6 +362,15 @@ export function infraSshRoutes(app: FastifyInstance): void {
     return addServerState(db(), me, id)
   })
 
+  /** "I ran it, check now": one login check at once, within the 10-minute budget (security review of #280, S3). */
+  app.post('/infra/add-server/:id/key-wait/check', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => keyWaitTick(ctx, me, id, true))
+    return addServerState(db(), me, id)
+  })
+
   app.get('/infra/remove-ops/:id', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)

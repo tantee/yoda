@@ -11,8 +11,11 @@ type Report = Extract<ReportSshJobInput, { kind: 'remove_ops' }>
  * the key (the account stays until root removes it). Codes only are reported.
  */
 export async function runRemoveOps(deps: SshJobDeps, job: Job): Promise<Report> {
-  const base = { jobId: job.id, kind: 'remove_ops' as const, keyRemoved: false, sudoRemoved: false, accountRemoved: false }
+  const base = { jobId: job.id, kind: 'remove_ops' as const, keyRemoved: false, sudoRemoved: false, accountRemoved: false, accountRemoving: false }
   if (job.host.login.loginUser !== OPS_USER || job.host.login.kind !== 'ssh_key') return { ...base, ok: false, outcome: 'no_login', error: 'not the yoda-ops key' }
+  // The site key's base64 body: a `yoda-ops` Yoda did not make loses only that line (security review of #280, S5).
+  const blob = (job.host.login.publicKey ?? '').trim().split(/\s+/)[1] ?? ''
+  if (!/^[A-Za-z0-9+/=]{16,}$/.test(blob)) return { ...base, ok: false, outcome: 'no_login', error: 'no site key' }
   const opened = await connectHost(deps, job.host, 120)
   if (!opened.ok) {
     const outcome = opened.outcome === 'unreachable' || opened.outcome === 'auth_failed' || opened.outcome === 'host_key_changed' || opened.outcome === 'no_login' ? opened.outcome : 'failed'
@@ -20,16 +23,19 @@ export async function runRemoveOps(deps: SshJobDeps, job: Job): Promise<Report> 
   }
   const { session } = opened.c
   try {
-    const r =
-      job.host.sudoMode === 'nopasswd'
-        ? await session.exec(`sudo -n /bin/sh -c ${shQuote('exec /bin/sh -c "$0" yoda-remove </dev/null')} ${shQuote(REMOVE_OPS_SCRIPT)}`, { timeoutMs: 60_000 })
-        : await session.exec(REMOVE_OPS_KEY_ONLY, { timeoutMs: 30_000 })
+    const sudo = job.host.sudoMode === 'nopasswd'
+    const r = sudo
+      ? await session.exec(`sudo -n /bin/sh -c ${shQuote('exec /bin/sh -c "$0" yoda-remove "$1" </dev/null')} ${shQuote(REMOVE_OPS_SCRIPT)} ${shQuote(blob)}`, { timeoutMs: 60_000 })
+      : await session.exec(`/bin/sh -c ${shQuote(REMOVE_OPS_KEY_ONLY)} yoda-remove ${shQuote(blob)}`, { timeoutMs: 30_000 })
     const keyRemoved = r.stdout.includes('@@key_removed@@')
     const sudoRemoved = r.stdout.includes('@@sudo_removed@@')
-    const accountRemoved = r.stdout.includes('@@account_removing@@')
-    const ok = job.host.sudoMode === 'nopasswd' ? r.stdout.includes('@@ok@@') : keyRemoved
-    deps.log(`yoda-runner: ssh remove ${OPS_USER} on ${job.host.assetId}: ${ok ? (accountRemoved ? 'removed' : 'key removed') : 'did not finish'}`)
-    return { ...base, ok, outcome: ok ? (accountRemoved ? 'removed' : 'key_removed') : 'failed', keyRemoved, sudoRemoved, accountRemoved, ...(ok ? {} : { error: 'failed' }) }
+    // The account Yoda made goes a few seconds after this session ends: being removed, not removed (S5).
+    const accountRemoving = r.stdout.includes('@@account_removing@@')
+    const kept = r.stdout.includes('@@account_kept@@')
+    const ok = sudo ? r.stdout.includes('@@ok@@') : keyRemoved
+    const outcome = !ok ? 'failed' : accountRemoving ? 'removed' : kept ? 'account_kept' : 'key_removed'
+    deps.log(`yoda-runner: ssh remove ${OPS_USER} on ${job.host.assetId}: ${ok ? outcome : 'did not finish'}`)
+    return { ...base, ok, outcome, keyRemoved, sudoRemoved, accountRemoved: false, accountRemoving, ...(ok ? {} : { error: 'failed' }) }
   } finally {
     await session.close().catch(() => undefined)
     opened.c.secrets.length = 0

@@ -243,9 +243,26 @@ const prefer = (a: string) => {
 }
 
 /** What the runner's scan saw. A confirmed host whose pin is not among them is marked changed (never re-pinned). */
-export async function completeScan(ctx: WorkCtx, rc: RunnerCtx, jobId: string, hosts: { assetId: string; keys: ScannedHostKey[]; error?: string }[], wanted: string[]): Promise<void> {
+export async function completeScan(
+  ctx: WorkCtx,
+  rc: RunnerCtx,
+  jobId: string,
+  hosts: { assetId: string; keys: ScannedHostKey[]; error?: string }[],
+  wanted: string[],
+  asked: { assetId: string; address: string; port: number }[] = [],
+): Promise<void> {
   for (const h of hosts) {
     if (!wanted.includes(h.assetId)) continue
+    // Security review of #280, S1: a scan of the address the host had before (a retry moved it meanwhile) says nothing
+    // about the new one; storing it would pin the old machine's key for the new address.
+    const job = asked.find((x) => x.assetId === h.assetId)
+    if (job) {
+      const [now] = await ctx.tx.select({ address: infraSshHosts.address, port: infraSshHosts.port }).from(infraSshHosts).where(eq(infraSshHosts.assetId, h.assetId))
+      if (!now || now.address.toLowerCase() !== job.address.toLowerCase() || now.port !== job.port) {
+        await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, assetId: h.assetId, jobId, action: 'infra.hostkey.scan_ignored', summary: `ไม่ใช้ผลอ่านกุญแจของที่อยู่เดิม ${job.address}:${job.port}`, payload: { address: job.address, port: job.port } })
+        continue
+      }
+    }
     const keys: ScannedHostKey[] = []
     for (const k of h.keys) keys.push({ algorithm: k.algorithm, key: k.key, fingerprint: await keyFingerprint(k.key) })
     keys.sort((x, y) => prefer(x.algorithm) - prefer(y.algorithm))

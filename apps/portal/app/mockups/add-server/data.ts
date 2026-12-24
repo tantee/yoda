@@ -11,7 +11,7 @@ const SITE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGo9b8Xn2xH1n5vR7wqk0yZbQ4
 const RUNNER_PUB = 'm3Zp0Qk7yT1bXq9W2eR5uI8oP4aS6dF3gH1jK0lZxCv'
 const HOST_FP = 'SHA256:q8Vn0sL3kZ1mY7tW2bR5xC9dF4gH6jK0pA3eS8uI1oE'
 
-export const VIEWS = ['form', 'progress', 'done', 'failed', 'keyonly', 'patient'] as const
+export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'patient'] as const
 export type View = (typeof VIEWS)[number]
 
 const sites: InfraSite[] = [{ id: SITE, name: 'ศูนย์ข้อมูลรามา (DC-A)', note: '', fromAddresses: ['10.20.0.15'], runners: [{ runnerId: uuid(3), name: 'infra-dc-a', fingerprint: 'yr1:…', online: true }], hostCount: 12, createdAt: '2026-12-01T02:00:00.000Z' }]
@@ -47,6 +47,7 @@ export function stateFor(view: View): AddServerState {
     failure: null,
     failedAttempts: 0,
     lockWarning: false,
+    retryAt: null,
     runnerOld: false,
     factsJobId: null,
   }
@@ -59,8 +60,10 @@ export function stateFor(view: View): AddServerState {
       return { ...base, stage: 'done', bootstrap: boot('done'), sealedTo, factsJobId: uuid(21), checks: checks({ hostKey: 'ok', account: 'ok', sudo: 'ok', restricted: 'ok', newLogin: 'ok', facts: 'ok', passwordDiscarded: 'ok' }) }
     case 'failed':
       return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 2, lockWarning: true, checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
+    case 'locked':
+      return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 5, lockWarning: true, retryAt: new Date(Date.now() + 41 * 60_000).toISOString(), checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
     case 'keyonly':
-      return { ...base, stage: 'key_wait', authMethods: ['publickey'], keyWait: { until: new Date(Date.now() + 12 * 60_000).toISOString(), tries: 7, last: 'auth_failed', sudoMode: 'full' }, checks: checks({ hostKey: 'ok', passwordDiscarded: 'skipped' }) }
+      return { ...base, stage: 'key_wait', authMethods: ['publickey'], keyWait: { until: new Date(Date.now() + 12 * 60_000).toISOString(), tries: 2, last: 'auth_failed', sudoMode: 'full', nextAt: new Date(Date.now() + 2 * 60_000).toISOString() }, checks: checks({ hostKey: 'ok', passwordDiscarded: 'skipped' }) }
     case 'patient':
       return { ...base, stage: 'trust', holdsPatientData: true, hostKey: { ...base.hostKey, status: 'scanned', fingerprint: null, firstContact: false, pinnedByName: null, pinnedAt: null } }
     default:
@@ -85,9 +88,11 @@ export function mockApiFor(view: View) {
 
 /**
  * The server page of the same server, for retire, restore and delete for good (/_mockups/add-server-asset/<state>):
- * `active`, or `retired`. The removal of yoda-ops answers `unreachable` when `?removal=unreachable`, else removed.
+ * `active`, or `retired`. The removal of yoda-ops answers as `?removal=` says (removed when not given): `unreachable`,
+ * `expired` (no runner took it within the hour), `kept` (a yoda-ops made by hand), `not_allowed` (no right to remove).
  */
-export function assetMockApi(state: 'active' | 'retired', removal: 'removed' | 'unreachable') {
+export const REMOVALS = ['removed', 'unreachable', 'expired', 'kept', 'not_allowed'] as const
+export function assetMockApi(state: 'active' | 'retired', removal: (typeof REMOVALS)[number]) {
   const at = '2026-12-24T03:00:00.000Z'
   let current: InfraAsset = {
     id: ASSET, kind: 'host', name: 'lab-report-db', title: 'ฐานข้อมูลรายงานผลแล็บ', environment: 'prod', criticality: 'high', holdsPatientData: false, noAi: false, owners: [],
@@ -102,15 +107,21 @@ export function assetMockApi(state: 'active' | 'retired', removal: 'removed' | '
     if (path === `/infra/assets/${ASSET}`) return { ...current, links: [], history: [] } satisfies InfraAssetDetail
     if (path === `/infra/assets/${ASSET}/retire`) {
       current = { ...current, state: 'retired' }
-      return { ...current, removeJobId: uuid(40), removeReason: null }
+      return removal === 'not_allowed' ? { ...current, removeJobId: null, removeReason: 'not_allowed', removeBy: ['สมชาย ใจดี', 'วิไล ศรีสุข'] } : { ...current, removeJobId: uuid(40), removeReason: null, removeBy: [] }
+    }
+    if (path === `/infra/assets/${ASSET}/remove-ops`) {
+      polls = 0
+      removal = 'removed'
+      return { removeJobId: uuid(41), removeReason: null, removeBy: [] }
     }
     if (path === `/infra/assets/${ASSET}/restore`) return (current = { ...current, state: 'active' })
     if (path === `/infra/assets/${ASSET}/delete`) return { removeJobId: uuid(40), removeReason: null }
     if (path.startsWith('/infra/remove-ops/')) {
-      if (polls++ < 1) return { status: 'running', outcome: null, keyRemoved: false, sudoRemoved: false, accountRemoved: false }
-      return removal === 'removed'
-        ? { status: 'done', outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoved: true }
-        : { status: 'failed', outcome: 'unreachable', keyRemoved: false, sudoRemoved: false, accountRemoved: false }
+      const none = { keyRemoved: false, sudoRemoved: false, accountRemoved: false, accountRemoving: false }
+      if (polls++ < 1) return { status: removal === 'expired' ? 'queued' : 'running', outcome: null, ...none }
+      if (removal === 'removed') return { status: 'done', outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoved: false, accountRemoving: true }
+      if (removal === 'kept') return { status: 'done', outcome: 'account_kept', keyRemoved: true, sudoRemoved: true, accountRemoved: false, accountRemoving: false }
+      return { status: 'failed', outcome: removal === 'expired' ? 'expired' : 'unreachable', ...none }
     }
     if (path === '/infra/assets' || path === '/people') return []
     if (opts.method === 'POST') return {}

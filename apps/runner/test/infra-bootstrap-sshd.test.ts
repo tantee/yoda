@@ -454,15 +454,22 @@ exec /usr/sbin/sshd -D -e
       const f = (await runSshJob(deps, { id: ID(94), kind: 'facts', sets: ['system'], hosts: [login], skipped: [], selfCheck: true })) as Extract<ReportSshJobInput, { kind: 'facts' }>
       expect(f.hosts[0]).toMatchObject({ outcome: 'ok', selfCheck: { account: true, sudo: true, restricted: true } })
 
-      // Retire or delete: yoda-ops, its sudo and its key come off.
+      // Retire or delete: yoda-ops, its sudo and its key come off. A process still running as yoda-ops is stopped
+      // (security review of #280, S5), and the report says "being removed", not "removed", while it runs.
+      const uid = sh(`id -u ${OPS_USER}`).trim()
+      execFileSync('docker', ['exec', '-d', '-u', OPS_USER, NAME, 'sleep', '600'])
+      const procsOf = () => Number(sh(`n=0; for p in /proc/[0-9]*; do [ "$(stat -c %u $p 2>/dev/null)" = ${uid} ] && n=$((n+1)); done; echo $n`).trim())
+      expect(procsOf()).toBeGreaterThan(0)
       const rm = (await runSshJob(deps, { id: ID(95), kind: 'remove_ops', host: login })) as Extract<ReportSshJobInput, { kind: 'remove_ops' }>
-      expect(rm).toMatchObject({ ok: true, outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoved: true })
+      expect(rm).toMatchObject({ ok: true, outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoved: false, accountRemoving: true })
       let left = true
-      for (let i = 0; i < 20 && left; i++) {
+      for (let i = 0; i < 30 && left; i++) {
         execFileSync('sleep', ['1'])
         left = exists(OPS_USER)
       }
       expect(left).toBe(false)
+      expect(procsOf()).toBe(0)
+      expect(sh('ls /tmp').trim().split('\n').filter((f) => f.startsWith('yoda-ops-remove'))).toEqual([])
       expect(sh('ls /etc/sudoers.d')).not.toContain(OPS_USER)
       // Gone: a second removal cannot log in, and says so.
       expect(await runSshJob(deps, { id: ID(96), kind: 'remove_ops', host: login })).toMatchObject({ ok: false, outcome: 'auth_failed' })
@@ -470,6 +477,23 @@ exec /usr/sbin/sshd -D -e
       sshdReset()
     }
   }, 180_000)
+
+  it('a yoda-ops made by hand keeps its account and home; only the sudo file and the site key line come off (S5)', async () => {
+    sh(`${removeOps}; rm -rf ${STATE}; rm -f /etc/sudoers.d/yoda-ops`)
+    const own = keyOf('their-own')
+    // A password of its own (a locked account takes no key logins on Alpine's sshd).
+    sh(`${byHand} && echo 'yoda-ops:${password}-other' | chpasswd && echo 'yoda-ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/yoda-ops && chmod 440 /etc/sudoers.d/yoda-ops`)
+    execFileSync('docker', ['exec', '-u', OPS_USER, NAME, 'sh', '-c', `mkdir -m 700 -p ~/.ssh && printf '%s\\n%s\\n' '${own.line}' 'restrict,from="${client}" ${site.line}' > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && echo mine > ~/keep.txt`])
+    const login = { ...opsHost(), login: { ...opsHost().login, blob: await sealedSite() } }
+    const rm = (await runSshJob(deps, { id: ID(97), kind: 'remove_ops', host: login })) as Extract<ReportSshJobInput, { kind: 'remove_ops' }>
+    expect(rm).toMatchObject({ ok: true, outcome: 'account_kept', keyRemoved: true, sudoRemoved: true, accountRemoved: false, accountRemoving: false })
+    execFileSync('sleep', ['5'])
+    expect(exists(OPS_USER)).toBe(true)
+    expect(sh('cat /home/yoda-ops/keep.txt')).toBe('mine\n')
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys')).toBe(`${own.line}\n`)
+    expect(sh('ls /etc/sudoers.d')).not.toContain(OPS_USER)
+    sh(`${removeOps}`)
+  }, 120_000)
 
   it('key-only from the person\'s own computer: their own key, sudo asking for their password on the terminal', async () => {
     sh(`${removeOps}; rm -rf ${STATE}; rm -f /etc/sudoers.d/yoda-ops`)

@@ -77,3 +77,11 @@ describe('Add server (1.115.0)', () => {
     expect(BOOTSTRAP_UNDO_SCRIPT).toContain('@@fail nostate@@')
   })
 })
+
+describe('Add server 1.119.0: addresses a runner is never sent to (security review of #280, N1)', () => {
+  it('refuses loopback, link-local and unspecified addresses, and keeps private ones', async () => {
+    const { refusedServerAddress } = await import('../src/index.js')
+    for (const a of ['127.0.0.1', '127.1.2.3', 'localhost', 'LOCALHOST', 'db.localhost', '0.0.0.0', '169.254.169.254', '::', '::1', '[::1]', 'fe80::1', 'FE80::abcd', '::ffff:127.0.0.1', '::ffff:169.254.1.1']) expect(refusedServerAddress(a), a).toBe(true)
+    for (const a of ['10.20.1.9', '192.168.1.20', '172.16.0.4', '100.64.0.1', 'pacs-db.hospital.local', 'fd00::1', '2001:db8::1', '128.0.0.1']) expect(refusedServerAddress(a), a).toBe(false)
+  })
+})

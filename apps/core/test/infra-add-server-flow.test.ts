@@ -3,10 +3,10 @@ import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
 import { infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
-import { addServerKey, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
+import { addServerKey, cancelRemoveOps, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
 import { addServerState, keyWaitTick, removeOpsView, requestRemoveOps, retargetAddServer, startKeyWait } from '../src/infra/ssh/add-server-flow.js'
-import { claimSshJob, reportSshJob } from '../src/infra/ssh/jobs.js'
-import { deleteAssetForever, retireAsset } from '../src/infra/service.js'
+import { claimSshJob, reportSshJob, sweepSshJobs } from '../src/infra/ssh/jobs.js'
+import { deleteAssetForever, restoreAsset, retireAsset } from '../src/infra/service.js'
 import { confirmRunnerKey, createSite, registerRunnerKey, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import type { RunnerCtx } from '../src/runners/claims.js'
@@ -266,19 +266,31 @@ describe('Add server 1.119.0: key-only servers', () => {
     expect(w.fromComputer).toContain(`ssh -p 2233 'ubuntu@${ADDRESS}'`)
     expect(w.fromComputer).toContain('ssh -p 2233 -t')
     expect(`${w.onServer}${w.fromComputer}`).not.toMatch(/PRIVATE KEY|ys1\./)
-    expect(await state(assetId)).toMatchObject({ stage: 'key_wait', keyWait: { tries: 1, sudoMode: 'full' } })
+    // Security review of #280, S3: no login check before the person had a minute to run the command.
+    const waiting = await state(assetId)
+    expect(waiting).toMatchObject({ stage: 'key_wait', keyWait: { tries: 0, sudoMode: 'full' } })
+    expect(Date.parse(waiting.keyWait!.nextAt!) - Date.now()).toBeGreaterThan(50_000)
+    expect(await claimSshJob(deps, r)).toBeNull()
+    await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId))
+    expect(await claimSshJob(deps, r)).toBeNull()
 
-    // Not yet: the person has not run the command.
+    // "I ran it, check now": one check at once. Not in yet.
+    await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
     let check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
     expect(check.kind).toBe('test_login')
     await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'auth_failed', sets: [] }] })
     expect((await audit('infra.job.failed')).length).toBe(0)
-    expect(await state(assetId)).toMatchObject({ stage: 'key_wait', keyWait: { last: 'auth_failed' } })
-    // Too soon for another try; then it is time.
+    expect(await state(assetId)).toMatchObject({ stage: 'key_wait', keyWait: { tries: 1, last: 'auth_failed' } })
+    // Too soon for another regular try; two and a half minutes later it is time.
     await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId))
     expect(await claimSshJob(deps, r)).toBeNull()
-    await deps.db.update(infraSshJobs).set({ finishedAt: new Date(Date.now() - 60_000) }).where(eq(infraSshJobs.id, check.id))
-    await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId))
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 151_000)
+      await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId))
+    } finally {
+      vi.useRealTimers()
+    }
     check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
     expect(check.kind).toBe('test_login')
     await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'ok', sets: [] }] })
@@ -288,6 +300,23 @@ describe('Add server 1.119.0: key-only servers', () => {
     const s = await state(assetId)
     expect(s.stage).toBe('done')
     expect(Object.fromEntries(s.checks.map((c) => [c.key, c.state]))).toMatchObject({ newLogin: 'ok', restricted: 'failed', passwordDiscarded: 'skipped' })
+  })
+
+  it('checks the login at most four times in ten minutes, "check now" included (S3)', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await ready(r, siteId)
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    for (let i = 0; i < 4; i++) {
+      await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
+      const check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
+      expect(check.kind).toBe('test_login')
+      await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'auth_failed', sets: [] }] })
+    }
+    const { nextAt } = await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect(Date.parse(nextAt!) - Date.now()).toBeGreaterThan(9 * 60_000)
+    expect(await state(assetId)).toMatchObject({ keyWait: { tries: 4, nextAt } })
   })
 
   it('says when the wait is over', async () => {
@@ -361,7 +390,7 @@ describe('Add server 1.119.0: retired servers', () => {
     let job = (await claimSshJob(deps, r)) as SshJob
     while (job && job.kind !== 'remove_ops') job = (await claimSshJob(deps, r)) as SshJob
     expect(job).toMatchObject({ id: removeId, kind: 'remove_ops', host: { address: ADDRESS, hostKey: { fingerprint: FP }, sudoMode: 'nopasswd', login: { loginUser: 'yoda-ops', kind: 'ssh_key' } } })
-    await reportSshJob(deps, r, { jobId: removeId!, kind: 'remove_ops', ok: false, outcome: 'unreachable', keyRemoved: false, sudoRemoved: false, accountRemoved: false })
+    await reportSshJob(deps, r, { jobId: removeId!, kind: 'remove_ops', ok: false, outcome: 'unreachable', keyRemoved: false, sudoRemoved: false, accountRemoved: false, accountRemoving: false })
     expect(await removeOpsView(deps.db, operator, removeId!)).toMatchObject({ status: 'failed', outcome: 'unreachable', keyRemoved: false })
     expect((await audit('infra.remove_ops.failed'))[0]!.summary).toMatch(/ยังอยู่บนเครื่อง/)
     expect((await deps.db.select().from(notifications).where(eq(notifications.personId, operator.id))).some((n) => n.kind === 'security_alert')).toBe(true)
@@ -374,6 +403,207 @@ describe('Add server 1.119.0: retired servers', () => {
     await deps.db.update(infraSshHosts).set({ credentialId: (await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'generate_key')))[0]!.payload.credentialId as string }).where(eq(infraSshHosts.assetId, assetId))
     await deps.db.update(runners).set({ version: '1.118.0' })
     expect(await as(operator, (ctx) => requestRemoveOps(ctx, operator, assetId, 'retire'))).toEqual({ jobId: null, reason: 'runner_old' })
+  })
+})
+
+/** Security review of #280 (a202bdf5): each test failed on that commit. */
+describe('Add server 1.119.0: security review of #280', () => {
+  /** A server Yoda logs in to as yoda-ops, then retired with a removal queued (no runner took it yet). */
+  async function retiredWithRemoval(r: TestRunner, siteId: string) {
+    const assetId = await ready(r, siteId)
+    const jobId = await bootstrap(siteId, assetId)
+    await claimSshJob(deps, r)
+    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: true })
+    await factsWithCheck(r, assetId)
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+    const { jobId: removeId } = await as(operator, (ctx) => requestRemoveOps(ctx, operator, assetId, 'retire'))
+    expect(removeId).toBeTruthy()
+    return { assetId, removeId: removeId! }
+  }
+  const job = async (id: string) => (await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, id)))[0]!
+
+  it('M4: restore cancels a queued removal, so it never runs against the server in use', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId, removeId } = await retiredWithRemoval(r, siteId)
+    await as(operator, async (ctx) => {
+      await restoreAsset(ctx, operator, assetId)
+      await cancelRemoveOps(ctx, { assetId }, 'restored')
+    })
+    expect(await job(removeId)).toMatchObject({ status: 'cancelled', error: 'restored' })
+    expect(await claimSshJob(deps, r)).toBeNull()
+  })
+
+  it('M4: Add server with the restore choice, or deleting and adding again, cancels it too', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { removeId } = await retiredWithRemoval(r, siteId)
+    await start(operator, siteId, { retired: 'restore' })
+    expect(await job(removeId)).toMatchObject({ status: 'cancelled', error: 'restored' })
+
+
+    const assetId = (await job(removeId)).assetIds[0]!
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+    const again = await as(operator, (ctx) => requestRemoveOps(ctx, operator, assetId, 'delete'))
+    expect(again.jobId).toBeTruthy()
+    await as(operator, (ctx) => deleteAssetForever(ctx, operator, assetId))
+    await start(operator, siteId)
+    expect(await job(again.jobId!)).toMatchObject({ status: 'cancelled', error: 'added_again' })
+  })
+
+  it('M4: a removal still queued after an hour ends as expired, and admins and infra operators hear yoda-ops is still there (N5)', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { removeId } = await retiredWithRemoval(r, siteId)
+    await deps.db.update(infraSshJobs).set({ createdAt: new Date(Date.now() - 61 * 60_000) }).where(eq(infraSshJobs.id, removeId))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect(await job(removeId)).toMatchObject({ status: 'failed', error: 'expired' })
+    expect(await removeOpsView(deps.db, operator, removeId)).toMatchObject({ status: 'failed', outcome: 'expired' })
+    for (const p of [operator, admin]) {
+      expect((await deps.db.select().from(notifications).where(eq(notifications.personId, p.id))).some((n) => n.kind === 'security_alert')).toBe(true)
+    }
+  })
+
+  it('M4: a removal for an address that is in use again is dropped when a runner claims it', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId, removeId } = await retiredWithRemoval(r, siteId)
+    // Restored some other way than the two paths above (an older core, a direct fix): the claim still checks.
+    await deps.db.update(infraAssets).set({ state: 'active' }).where(eq(infraAssets.id, assetId))
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect(await job(removeId)).toMatchObject({ status: 'cancelled', error: 'in_use' })
+  })
+
+  it('M4: removals an older runner cannot do do not keep other work from it', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { removeId } = await retiredWithRemoval(r, siteId)
+    const tpl = await job(removeId)
+    await deps.db.insert(infraSshJobs).values(Array.from({ length: 25 }, () => ({ kind: tpl.kind, siteId, status: 'queued' as const, requestedBy: tpl.requestedBy, assetIds: tpl.assetIds, payload: tpl.payload })))
+    await deps.db.update(runners).set({ version: '1.118.0' }).where(eq(runners.id, r.runner.id))
+    r.runner.version = '1.118.0'
+    const other = await start(operator, siteId, { address: '10.20.1.77' })
+    expect(await claimSshJob(deps, r)).toMatchObject({ kind: 'scan_host_key', hosts: [{ assetId: other.assetId }] })
+  })
+
+  it('M5: only admins and infra operators may take yoda-ops off a server; others are told whom to ask', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await ready(r, siteId)
+    const jobId = await bootstrap(siteId, assetId)
+    await claimSshJob(deps, r)
+    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: true })
+    const dev = await person('dev')
+    await deps.db.insert(projectMembers).values({ projectId, personId: dev.id, roles: ['DEV'] })
+    await as(dev, (ctx) => retireAsset(ctx, dev, assetId))
+    expect(await as(dev, (ctx) => requestRemoveOps(ctx, dev, assetId, 'retire'))).toEqual({ jobId: null, reason: 'not_allowed', removeBy: ['admin', 'operator'] })
+    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'remove_ops')))).toHaveLength(0)
+  })
+
+  it('M6: key-wait needs the patient-data click, as the password way does', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(operator, siteId, { holdsPatientData: true })
+    await scan(r, { authMethods: ['publickey'] })
+    // Pinned on the server page, with no click on this server's key.
+    await deps.db.update(infraHostKeys).set({ status: 'confirmed', algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: FP, confirmedByManager: true, confirmedAt: new Date() }).where(eq(infraHostKeys.assetId, assetId))
+    await expect(as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))).rejects.toMatchObject({ body: { reason: 'compare_required' } })
+  })
+
+  it('M6: key-wait follows the project rule for an operator outside the project', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await ready(r, siteId)
+    const outside = await person('operator-2', { operator: true })
+    await expect(as(outside, (ctx) => startKeyWait(ctx, outside, assetId, { sudoMode: 'full', replace: false }))).rejects.toMatchObject({ body: { reason: 'not_operator' } })
+    // The person whose own run made the server: the check may run before the project rule is set up.
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
+    const check = (await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'test_login')))[0]!
+    expect(check.payload).toMatchObject({ keyWait: true, wizard: true })
+  })
+
+  it('M7: starting again keeps patient data and no AI, and never touches a server of another site', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(operator, siteId, { holdsPatientData: true, noAi: true })
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+
+    const siteB = await as(admin, (ctx) => createSite(ctx, { ...SITE, name: 'DC-B' }))
+    await pairedRunner('infra-b', siteB)
+    await expect(start(operator, siteB, { retired: 'fresh' })).rejects.toMatchObject({ body: { reason: 'other_site' } })
+    expect(await deps.db.select().from(infraAssets).where(eq(infraAssets.id, assetId))).toHaveLength(1)
+
+    const fresh = await start(operator, siteId, { retired: 'fresh', holdsPatientData: false, noAi: false })
+    expect((await deps.db.select().from(infraAssets).where(eq(infraAssets.id, fresh.assetId)))[0]).toMatchObject({ holdsPatientData: true, noAi: true })
+  })
+
+  it('S1: a late scan of the address before a retry is not stored for the new one', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(operator, siteId)
+    await as(operator, (ctx) => retargetAddServer(ctx, operator, assetId, { address: '10.20.1.10', port: 22 }))
+    const old = await scan(r)
+    expect(old.hosts[0]).toMatchObject({ address: ADDRESS })
+    expect((await deps.db.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId)))).toHaveLength(0)
+    expect(await audit('infra.hostkey.scan_ignored')).toHaveLength(1)
+    const fresh = await scan(r)
+    expect(fresh.hosts[0]).toMatchObject({ address: '10.20.1.10' })
+    expect((await deps.db.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId)))[0]).toMatchObject({ status: 'scanned' })
+  })
+
+  it('S2: no retry or start-again while a password job is live', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await ready(r, siteId)
+    await bootstrap(siteId, assetId)
+    await expect(as(operator, (ctx) => retargetAddServer(ctx, operator, assetId, { address: '10.20.1.10', port: 22 }))).rejects.toMatchObject({ statusCode: 409, body: { error: 'bootstrap_running' } })
+    await claimSshJob(deps, r)
+    await expect(as(operator, (ctx) => retargetAddServer(ctx, operator, assetId, { address: '10.20.1.10', port: 22 }))).rejects.toMatchObject({ statusCode: 409, body: { error: 'bootstrap_running' } })
+  })
+
+  it('S4: after 5 wrong passwords in an hour core refuses, says when to try again, and deleting does not reset it', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    let assetId = await ready(r, siteId)
+    for (let i = 0; i < 5; i++) {
+      const jobId = await bootstrap(siteId, assetId)
+      await claimSshJob(deps, r)
+      await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: false, outcome: 'wrong_password', step: 'login' })
+    }
+    const refusedErr = await bootstrap(siteId, assetId).catch((e: { statusCode: number; body: { error: string; retryAt?: string } }) => e)
+    expect(refusedErr).toMatchObject({ statusCode: 422, body: { reason: 'too_many_wrong_passwords' } })
+    const retryAt = Date.parse((refusedErr as { body: { retryAt: string } }).body.retryAt)
+    expect(retryAt - Date.now()).toBeGreaterThan(50 * 60_000)
+    expect(await state(assetId)).toMatchObject({ failedAttempts: 5, retryAt: expect.any(String) })
+
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+    await as(operator, (ctx) => deleteAssetForever(ctx, operator, assetId))
+    assetId = (await start(operator, siteId)).assetId
+    await scan(r, { authMethods: ['password'] })
+    await as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: FP, compared: false }))
+    await expect(bootstrap(siteId, assetId)).rejects.toMatchObject({ statusCode: 422, body: { reason: 'too_many_wrong_passwords' } })
+  })
+
+  it('N1: loopback and link-local addresses are refused; private ones are not', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await pairedRunner('infra-a', siteId)
+    for (const address of ['127.0.0.1', 'localhost', '169.254.169.254', '::1', 'fe80::1'])
+      await expect(start(operator, siteId, { address })).rejects.toMatchObject({ body: { reason: 'address_not_allowed' } })
+    const { assetId } = await start(operator, siteId, { address: '192.168.1.20' })
+    await expect(as(operator, (ctx) => retargetAddServer(ctx, operator, assetId, { address: '127.0.0.53', port: 22 }))).rejects.toMatchObject({ body: { reason: 'address_not_allowed' } })
+  })
+
+  it('N2: a one-time password no runner took is wiped at its expiry with no runner asking for work', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await ready(r, siteId)
+    const jobId = await bootstrap(siteId, assetId)
+    await deps.db.update(infraSshJobs).set({ createdAt: new Date(Date.now() - 20 * 60_000) }).where(eq(infraSshJobs.id, jobId))
+    await sweepSshJobs(deps)
+    const j = await job(jobId)
+    expect(j.status).not.toBe('queued')
+    expect(JSON.stringify(j.payload)).not.toMatch(/"blob"/)
   })
 })
 

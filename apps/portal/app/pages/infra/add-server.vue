@@ -14,8 +14,10 @@ import {
   type Project,
   type SealKey,
   type WizardSudoMode,
+  refusedServerAddress,
 } from '@yoda/shared'
-import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, shortFingerprint } from '~/utils/infraSsh'
+import { formatTime } from '~/utils/dates'
+import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, shortFingerprint, siteKeyChange } from '~/utils/infraSsh'
 
 /**
  * Servers → Add server on one page (1.119.0). Admins and infra operators only.
@@ -35,7 +37,7 @@ import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, ch
  * half-added server where it stands.
  */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.addServer.title' }] })
-const { t, te } = useI18n()
+const { t, te, locale } = useI18n()
 const api = useApi()
 const route = useRoute()
 const router = useRouter()
@@ -77,7 +79,10 @@ const envItems = computed(() => AssetEnvironment.options.map((v) => ({ value: v,
 const critItems = computed(() => AssetCriticality.options.map((v) => ({ value: v, title: t(`infra.addServer.criticality.${v}`) })))
 const sudoItems = computed(() => (['full', 'none'] as const).map((v) => ({ value: v, title: t(`infra.addServer.sudo.${v}`) })))
 const required = (label: string) => t('infra.addServer.required', { label })
-const addressOk = computed(() => /^[A-Za-z0-9.:-]{1,253}$/.test(form.address.trim()))
+const addressShape = computed(() => /^[A-Za-z0-9.:-]{1,253}$/.test(form.address.trim()))
+/** Never the runner itself or its link-local network (security review of #280, N1); private addresses are fine. */
+const addressRefused = computed(() => addressShape.value && refusedServerAddress(form.address.trim()))
+const addressOk = computed(() => addressShape.value && !addressRefused.value)
 const portOk = computed(() => Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535)
 const loginOk = computed(() => /^[a-z_][a-z0-9_.-]{0,31}$/i.test(form.loginUser.trim()) && form.loginUser.trim() !== OPS_USER)
 const needPassword = computed(() => !form.keysOnly)
@@ -92,7 +97,8 @@ const missing = computed(() => [
   ...(form.otherSudo && !form.keysOnly && !sudoPassword.value ? [t('infra.vault.import.sudoPassword')] : []),
   ...(form.projectId || assetId.value ? [] : [t('infra.addServer.project')]),
   ...(state.value?.credential && !form.replace ? [t('infra.addServer.missingReplace')] : []),
-  ...(keyGate.value.toCompare.length && !keysAck.value ? [t('infra.addServer.missingRunnerKeysAck')] : []),
+  ...(keyGate.value.toCompare.length && !keysAck.value && !form.keysOnly ? [t('infra.addServer.missingRunnerKeysAck')] : []),
+  ...(siteKeyMoved.value && !siteKeyAck.value && !form.keysOnly ? [t('infra.addServer.missingSiteKeyAck')] : []),
 ])
 
 // --- the server being added ----------------------------------------------------------------------------------------
@@ -107,6 +113,25 @@ const acting = ref(false)
 const keys = ref<SealKey[]>([])
 const keyGate = computed(() => (form.siteId ? addServerKeyGate(form.siteId, keys.value) : { changed: [], toCompare: [] }))
 const keysAck = ref(false)
+// N4: a tick for one site's keys never counts for another site or another list of keys.
+watch([() => form.siteId, () => keys.value.map((k) => `${k.runnerId}:${k.fingerprint}`).join(',')], () => (keysAck.value = false))
+/**
+ * N3: the site key or its from= list differs from what this browser sealed before for this site and rights: say so,
+ * and seal only after a tick (the runner still installs only a key it made itself).
+ */
+const siteKeyMoved = ref(false)
+const siteKeyAck = ref(false)
+watch([() => form.siteId, () => form.sudoMode], () => {
+  siteKeyMoved.value = false
+  siteKeyAck.value = false
+  siteKey.value = null
+})
+/**
+ * M1: the password goes out only after the button was pressed for it. Any edit of the address, port, account or
+ * password takes the press back, so a half-typed password, or one meant for another server, is never sent by itself.
+ */
+const armed = ref(false)
+watch([() => form.address, () => form.port, () => form.loginUser, password, sudoPassword], () => (armed.value = false))
 const keyMismatch = ref<string | null>(null)
 const siteKey = ref<AddServerKey | null>(null)
 const commands = ref<{ onServer: string | null; fromComputer: string | null; until: string } | null>(null)
@@ -164,6 +189,7 @@ async function refresh() {
 
 /** The one button: start, or retry on the same page (safe to repeat). */
 async function go() {
+  armed.value = !form.keysOnly && !!password.value
   await run(async () => {
     retiredHit.value = null
     const s = state.value
@@ -246,24 +272,41 @@ async function ensureSiteKey(): Promise<AddServerKey | null> {
 /** Login stage with a password in hand: seal it and hand it to the runner (once). */
 async function sendPassword() {
   const s = state.value
-  if (!s?.hostKey.fingerprint || !password.value || !loginOk.value) return
+  if (!armed.value || !s?.hostKey.fingerprint || !password.value || !loginOk.value) return
   if (keyMismatch.value || keyGate.value.changed.length || (keyGate.value.toCompare.length && !keysAck.value) || (s.credential && !form.replace)) return
+  // M3: sealed for the server typed here, never for an address core answers with.
+  const address = form.address.trim()
+  if (s.address.toLowerCase() !== address.toLowerCase() || s.port !== form.port) {
+    armed.value = false
+    error.value = t('infra.addServer.addressMoved', { typed: `${address}:${form.port}`, shown: `${s.address}:${s.port}` })
+    return
+  }
   const key = await ensureSiteKey()
-  if (!key?.fingerprint) return
+  // An edit while the key was fetched takes the press back (M1).
+  if (!key?.fingerprint || !armed.value || form.address.trim() !== address) return
+  if (siteKeyChange(form.siteId!, form.sudoMode, { fingerprint: key.fingerprint, from: key.fromAddresses }) === 'changed' && !siteKeyAck.value) {
+    siteKeyMoved.value = true
+    armed.value = false
+    return
+  }
   const methods = s.authMethods
   const authMethod = methods && !methods.includes('password') && methods.includes('keyboard-interactive') ? 'keyboard-interactive' : 'password'
   const decision = { sudoMode: form.sudoMode, siteKey: key.fingerprint, from: key.fromAddresses }
   const bootstrapId = crypto.randomUUID()
-  const target = { address: s.address, port: s.port, user: form.loginUser.trim(), hostKey: s.hostKey.fingerprint }
+  const target = { address, port: form.port, user: form.loginUser.trim(), hostKey: s.hostKey.fingerprint }
   const expiresAt = new Date(Date.now() + BOOTSTRAP_TTL_MINUTES * 60_000).toISOString()
   const seals = await bootstrapSeals(keys.value, bootstrapId, 'password', password.value, target, expiresAt, decision)
   const sudoSeals = form.otherSudo ? await bootstrapSeals(keys.value, bootstrapId, 'sudo', sudoPassword.value, target, expiresAt, decision) : []
   // Only the sealed copies leave this page; the fields are cleared at once.
   password.value = ''
   sudoPassword.value = ''
+  armed.value = false
   await api(`/infra/add-server/${s.assetId}/bootstrap`, { method: 'POST', body: { bootstrapId, loginUser: target.user, sudoMode: form.sudoMode, seals, sudoSeals, replace: form.replace, authMethod } })
   rememberRunnerKeys(form.siteId!, keys.value)
   rememberSiteKey(form.siteId!, decision.sudoMode, { fingerprint: decision.siteKey, from: decision.from })
+  siteKeyMoved.value = false
+  siteKeyAck.value = false
+  keysAck.value = false
   retry.value = false
   await refresh()
 }
@@ -279,6 +322,19 @@ async function startKeyWait() {
     await refresh()
   })
 }
+/** S3: "I ran it, check now" (one check at once; at most 4 in any 10 minutes, so a ban tool on the server is not tripped). */
+async function checkNow() {
+  const s = state.value
+  if (!s) return
+  await run(async () => {
+    state.value = await api<AddServerState>(`/infra/add-server/${s.assetId}/key-wait/check`, { method: 'POST' })
+  })
+}
+const nextCheck = computed(() => (state.value?.keyWait?.nextAt ? formatTime(state.value.keyWait.nextAt, locale.value) : ''))
+/** S4: 5 wrong passwords in an hour for this account: core refuses until `retryAt`. */
+const retryLocked = computed(() => !form.keysOnly && !!state.value?.retryAt && Date.parse(state.value.retryAt) > Date.now())
+const retryAtText = computed(() => (state.value?.retryAt ? formatTime(state.value.retryAt, locale.value) : ''))
+
 function useKeysOnly() {
   form.keysOnly = true
   password.value = ''
@@ -301,7 +357,7 @@ async function step() {
       }
       if (form.keysOnly) {
         if (!commands.value || s.stage === 'failed') await startKeyWait()
-      } else if (password.value) await run(sendPassword)
+      } else if (password.value && armed.value) await run(sendPassword)
     } else if (s.stage === 'key_wait') {
       state.value = await api<AddServerState>(`/infra/add-server/${s.assetId}/key-wait/tick`, { method: 'POST' }).catch(() => state.value)
       if (!commands.value) await startKeyWait()
@@ -387,7 +443,13 @@ async function run(fn: () => Promise<unknown>) {
       error.value = t('infra.vault.import.keyMismatch', { name: e.runnerName })
       return
     }
-    const reason = (e as { data?: { reason?: string } }).data?.reason
+    const data = (e as { data?: { reason?: string; retryAt?: string } }).data
+    const reason = data?.reason
+    if (reason === 'too_many_wrong_passwords') {
+      error.value = t('infra.addServer.reason.too_many_wrong_passwords', { at: data?.retryAt ? formatTime(data.retryAt, locale.value) : '' })
+      await refresh()
+      return
+    }
     error.value = reason ? t(`infra.addServer.reason.${reason}`, t(`infra.vault.reason.${reason}`, t(`infra.ssh.reason.${reason}`, t(errorKey(e))))) : t(errorKey(e))
   } finally {
     busy.value = false
@@ -467,6 +529,10 @@ async function run(fn: () => Promise<unknown>) {
           <p v-if="state.stage === 'key_wait'" class="mt-3 mb-0" data-testid="add-server-key-wait">
             <v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyWaiting', { min: KEY_WAIT_MINUTES, left: keyWaitLeft, tries: state.keyWait?.tries ?? 0 }) }}
           </p>
+          <div v-if="state.stage === 'key_wait'" class="btn-row mt-2">
+            <v-btn size="small" color="primary" variant="tonal" :loading="busy" data-testid="add-server-check-now" @click="checkNow">{{ t('infra.addServer.checkNow') }}</v-btn>
+            <span v-if="nextCheck" class="text-caption text-medium-emphasis" data-testid="add-server-next-check">{{ t('infra.addServer.nextCheck', { at: nextCheck }) }}</span>
+          </div>
         </div>
 
         <!-- The result -->
@@ -493,7 +559,8 @@ async function run(fn: () => Promise<unknown>) {
         <v-alert v-if="state.stage === 'failed'" type="error" variant="tonal" class="mt-3" data-testid="add-server-failed">
           <strong>{{ failText }}</strong>
           <p class="mb-0 mt-1">{{ t('infra.addServer.retryBelow') }}</p>
-          <p v-if="state.lockWarning" class="mb-0 mt-1" data-testid="add-server-lock-warning">{{ t('infra.addServer.lockWarning', { n: state.failedAttempts }) }}</p>
+          <p v-if="retryLocked" class="mb-0 mt-1" data-testid="add-server-retry-at">{{ t('infra.addServer.retryAt', { n: state.failedAttempts, at: retryAtText }) }}</p>
+          <p v-else-if="state.lockWarning" class="mb-0 mt-1" data-testid="add-server-lock-warning">{{ t('infra.addServer.lockWarning', { n: state.failedAttempts }) }}</p>
           <div v-if="passwordsOff || state.failure?.reason === 'key_wait_expired'" class="btn-row mt-2">
             <v-btn v-if="passwordsOff" color="primary" variant="flat" data-testid="add-server-use-keys" @click="useKeysOnly">{{ t('infra.addServer.useKeys') }}</v-btn>
             <v-btn v-else color="primary" variant="flat" data-testid="add-server-key-again" @click="startKeyWait">{{ t('infra.addServer.keyAgain') }}</v-btn>
@@ -512,7 +579,7 @@ async function run(fn: () => Promise<unknown>) {
         <v-select v-model="form.siteId" :items="siteItems" :label="required(t('infra.vault.site'))" :disabled="!!assetId" :hint="sitesLoaded && !sites.length ? t('infra.ssh.access.noSite') : ''" persistent-hint data-testid="add-server-site" />
         <v-alert v-if="site && !site.fromAddresses.length" type="warning" variant="tonal" density="compact" class="mt-3">{{ t('infra.addServer.noFrom') }}</v-alert>
         <div class="row">
-          <v-text-field v-model="form.address" :label="required(t('infra.addServer.address'))" :hint="t('infra.addServer.addressHint')" persistent-hint :error-messages="form.address.trim() && !addressOk ? [t('infra.addServer.addressBad')] : []" spellcheck="false" autocapitalize="off" data-testid="add-server-address" />
+          <v-text-field v-model="form.address" :label="required(t('infra.addServer.address'))" :hint="t('infra.addServer.addressHint')" persistent-hint :error-messages="addressRefused ? [t('infra.addServer.addressRefused')] : form.address.trim() && !addressOk ? [t('infra.addServer.addressBad')] : []" spellcheck="false" autocapitalize="off" data-testid="add-server-address" />
           <v-text-field v-model.number="form.port" type="number" :label="required(t('infra.addServer.port'))" :error-messages="portOk ? [] : [t('infra.addServer.portBad')]" data-testid="add-server-port" />
         </div>
         <div class="row2">
@@ -534,9 +601,13 @@ async function run(fn: () => Promise<unknown>) {
           v-model="keysAck"
           density="compact"
           hide-details
-          :label="t('infra.addServer.runnerKeyCompare', { list: keyGate.toCompare.map((k) => `${k.runnerName} ${shortFingerprint(k.fingerprint)}`).join(', ') })"
+          :label="t(keyGate.first ? 'infra.addServer.runnerKeysFirst' : 'infra.addServer.runnerKeysNew', { list: keyGate.toCompare.map((k) => `${k.runnerName} ${shortFingerprint(k.fingerprint)}`).join(', ') })"
           data-testid="add-server-keys-ack"
         />
+        <template v-if="siteKeyMoved && !form.keysOnly">
+          <v-alert type="warning" variant="tonal" density="compact" class="mt-3" data-testid="add-server-site-key-moved">{{ t('infra.addServer.siteKeyMoved', { fp: siteKey?.fingerprint ?? '-', from: (siteKey?.fromAddresses ?? []).join(', ') }) }}</v-alert>
+          <v-checkbox v-model="siteKeyAck" density="compact" hide-details :label="t('infra.addServer.siteKeyMovedAck')" data-testid="add-server-site-key-ack" />
+        </template>
 
         <v-expansion-panels v-model="moreOpen" variant="accordion" multiple class="mt-4" data-testid="add-server-more">
           <v-expansion-panel :title="t('infra.addServer.more')">
@@ -570,7 +641,7 @@ async function run(fn: () => Promise<unknown>) {
         <p class="text-caption text-medium-emphasis mt-4 mb-0">{{ t(form.keysOnly ? 'infra.addServer.keysNote' : 'infra.addServer.passwordNote', { min: BOOTSTRAP_TTL_MINUTES }) }}</p>
         <div class="next-row mt-4">
           <p v-if="missing.length" id="add-server-missing" class="next-row__why" data-testid="add-server-missing">{{ t('infra.addServer.missing', { items: missing.join(', ') }) }}</p>
-          <v-btn color="primary" size="large" :aria-describedby="missing.length ? 'add-server-missing' : undefined" :disabled="!!missing.length || (!!keyGate.changed.length && !form.keysOnly) || !!keyMismatch" :loading="busy || acting" data-testid="add-server-go" @click="go">
+          <v-btn color="primary" size="large" :aria-describedby="missing.length ? 'add-server-missing' : undefined" :disabled="!!missing.length || (!!keyGate.changed.length && !form.keysOnly) || !!keyMismatch || retryLocked" :loading="busy || acting" data-testid="add-server-go" @click="go">
             {{ t(assetId ? 'infra.addServer.tryAgain' : 'infra.addServer.add') }}
           </v-btn>
         </div>

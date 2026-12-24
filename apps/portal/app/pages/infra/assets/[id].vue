@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { AssetLinkKind, type InfraAsset, type InfraAssetDetail, type Person } from '@yoda/shared'
 import { KIND_ICONS } from '~/utils/infra'
+import { removalView, removalWhy, type RemoveView } from '~/utils/infraSsh'
 
 /**
  * One infrastructure asset (infra assets §10): facts, owners, links, secret references, source and times, drift,
@@ -71,11 +72,11 @@ const removeOps = ref(true)
 const restoreOpen = ref(false)
 const deleteOpen = ref(false)
 const deleteName = ref('')
-type RemoveView = { status: string; outcome: string | null; keyRemoved: boolean; sudoRemoved: boolean; accountRemoved: boolean }
-const removal = ref<{ jobId: string | null; reason: string | null; view: RemoveView | null } | null>(null)
+type RemoveAnswer = { removeJobId: string | null; removeReason: string | null; removeBy?: string[] }
+const removal = ref<{ jobId: string | null; reason: string | null; removeBy: string[]; view: RemoveView | null } | null>(null)
 let removalTimer: ReturnType<typeof setInterval> | null = null
-function watchRemoval(jobId: string | null, reason: string | null) {
-  removal.value = { jobId, reason, view: null }
+function watchRemoval(jobId: string | null, reason: string | null, removeBy: string[] = []) {
+  removal.value = { jobId, reason, removeBy, view: null }
   if (!jobId) return
   if (removalTimer) clearInterval(removalTimer)
   removalTimer = setInterval(async () => {
@@ -85,26 +86,15 @@ function watchRemoval(jobId: string | null, reason: string | null) {
   }, 3000)
 }
 onBeforeUnmount(() => removalTimer && clearInterval(removalTimer))
-/** A removal's outcome code as a key under infra.removeOps.why (an unknown code reads as `failed`). */
-const REMOVAL_WHY = ['unreachable', 'auth_failed', 'host_key_changed', 'no_login'] as const
-const removalOutcome = (o: string | null | undefined) => ((REMOVAL_WHY as readonly string[]).includes(o ?? '') ? o! : 'failed')
-/** What the removal came to, as an i18n key under infra.removeOps. */
-const removalText = computed(() => {
-  const r = removal.value
-  if (!r) return null
-  if (r.reason) return { key: r.reason, type: r.reason === 'no_ops' ? 'info' : 'warning' }
-  const v = r.view
-  if (!v || v.status === 'queued' || v.status === 'running') return { key: 'waiting', type: 'info' }
-  if (v.status === 'done') return { key: v.accountRemoved ? 'removed' : 'key_removed', type: v.accountRemoved ? 'success' : 'warning' }
-  return { key: 'failed', type: 'error', outcome: v.outcome ?? '' }
-})
+const removalText = computed(() => removalView(removal.value))
+const removalOutcome = removalWhy
 async function retire() {
   busy.value = true
   actionError.value = ''
   try {
-    const r = await api<InfraAsset & { removeJobId: string | null; removeReason: string | null }>(`/infra/assets/${id.value}/retire`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
+    const r = await api<InfraAsset & RemoveAnswer>(`/infra/assets/${id.value}/retire`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
     retireOpen.value = false
-    if (isServer.value && removeOps.value) watchRemoval(r.removeJobId, r.removeReason)
+    if (isServer.value && removeOps.value) watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
     await load()
   } catch (e) {
     actionError.value = t(errorKey(e))
@@ -112,15 +102,31 @@ async function retire() {
     busy.value = false
   }
 }
-const restore = () => act('restore', () => (restoreOpen.value = false))
+const restore = () => act('restore', () => {
+  restoreOpen.value = false
+  removal.value = null
+})
+/** Try the removal again (the last one ran out of time or could not reach the server). */
+async function retryRemoval() {
+  busy.value = true
+  actionError.value = ''
+  try {
+    const r = await api<RemoveAnswer>(`/infra/assets/${id.value}/remove-ops`, { method: 'POST' })
+    watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
+  } catch (e) {
+    actionError.value = t(errorKey(e))
+  } finally {
+    busy.value = false
+  }
+}
 async function deleteForever() {
   busy.value = true
   actionError.value = ''
   try {
-    const r = await api<{ removeJobId: string | null; removeReason: string | null }>(`/infra/assets/${id.value}/delete`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
+    const r = await api<RemoveAnswer>(`/infra/assets/${id.value}/delete`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
     deleteOpen.value = false
     if (isServer.value && removeOps.value && (r.removeJobId || (r.removeReason && r.removeReason !== 'no_ops'))) {
-      watchRemoval(r.removeJobId, r.removeReason)
+      watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
       deleted.value = true
     } else await router.push('/infra')
   } catch (e) {
@@ -235,8 +241,11 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
         </template>
       </PageHeader>
       <v-alert v-if="removalText" :type="removalText.type as 'info' | 'success' | 'warning' | 'error'" :icon="removalText.key === 'waiting' ? false : undefined" variant="tonal" class="mb-4" data-testid="infra-removal">
-        <v-progress-circular v-if="removalText.key === 'waiting'" indeterminate size="16" width="2" class="mr-2" />{{ t(`infra.removeOps.${removalText.key}`, { why: t(`infra.removeOps.why.${removalOutcome(removalText.outcome)}`) }) }}
-        <div v-if="deleted && removalText.key !== 'waiting'" class="mt-2"><v-btn variant="tonal" to="/infra">{{ t('nav.infra') }}</v-btn></div>
+        <v-progress-circular v-if="removalText.key === 'waiting'" indeterminate size="16" width="2" class="mr-2" />{{ t(`infra.removeOps.${removalText.key}`, { why: t(`infra.removeOps.why.${removalOutcome(removalText.outcome)}`), names: removal?.removeBy.join(', ') || t('infra.removeOps.anyManager') }) }}
+        <div v-if="(removalText.retry && !deleted) || (deleted && removalText.key !== 'waiting')" class="d-flex flex-wrap ga-2 mt-2">
+          <v-btn v-if="removalText.retry && !deleted" variant="tonal" :loading="busy" data-testid="infra-removal-retry" @click="retryRemoval">{{ t('infra.removeOps.tryAgain') }}</v-btn>
+          <v-btn v-if="deleted" variant="tonal" to="/infra">{{ t('nav.infra') }}</v-btn>
+        </div>
       </v-alert>
 
       <v-alert v-if="actionError" type="error" variant="tonal" class="mb-4">{{ actionError }}</v-alert>

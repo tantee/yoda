@@ -2920,12 +2920,23 @@ name, never the password), `infra.bootstrap.done` (`created: false` when the acc
 - **Plain failure codes:** `wrong_password`, `passwords_off`, `prompt_refused`, `refused`, `unreachable` and `timeout`
   are added to the earlier ones. Each failure keeps the form. **Retarget** (`POST /infra/add-server/:id/retarget`) changes
   the address, port or account before the server was reached. It drops the old pin, reads the key again and refuses an
-  address another server uses (`address_in_use`). After two wrong passwords for an account in an hour, the state
-  reports `lockWarning`.
+  address another server uses (`address_in_use`), and waits while a bootstrap is queued or running (`409
+  bootstrap_running`). After two wrong passwords for an account in an hour, the state reports `lockWarning`. After
+  `WRONG_PASSWORD_LIMIT` (5) for the same site, address, port and account in an hour (counted over bootstrap jobs, so
+  deleting and adding the server again does not reset it), `POST …/bootstrap` answers `422 {reason:
+  'too_many_wrong_passwords', retryAt}` and the state carries `retryAt`.
+- **Addresses refused:** start and retarget refuse loopback (`127/8`, `::1`, `localhost`, `*.localhost`), `0/8`,
+  `::`, link-local (`169.254/16`, `fe80::/10`) and their IPv4-mapped forms (`address_not_allowed`). Private ranges
+  stay allowed. A late scan report for an address the host no longer has is not stored (`infra.hostkey.scan_ignored`).
 - **The key-only way** (`POST /infra/add-server/:id/key-wait`) attaches the site key to the server and returns one
-  command in two forms. Then it queues `test_login` jobs: every 10 seconds for 2 minutes, then every 30, for
-  `KEY_WAIT_MINUTES` (15). Audit: `infra.add_server.key_wait`, then `infra.add_server.key_login_ok`. When the time is
-  up, the run fails `key_wait_expired`. The command holds no secret and is safe to run twice.
+  command in two forms. It follows the same rules as the password way: the patient-data click (`compare_required`),
+  and the project rule for anyone but the person whose own Add server run created the server (`not_operator`; only
+  that person's checks carry `wizard`). Then the page's tick queues `test_login` jobs: the first a minute after the
+  command is shown, then one every 2½ minutes, never more than `KEY_WAIT_TRIES_PER_10_MIN` (4) in any 10 minutes, so
+  fail2ban's sshd defaults (5 failures in 10 minutes) are not reached. `POST …/key-wait/check` ("I ran it, check now")
+  queues one at once within the same budget. The state shows `keyWait.nextAt`. It runs for `KEY_WAIT_MINUTES` (15).
+  Audit: `infra.add_server.key_wait`, then `infra.add_server.key_login_ok`. When the time is up, the run fails
+  `key_wait_expired`. The command holds no secret and is safe to run twice.
 - **Self-check:** the bootstrap reports `checks` (`newLogin`, `sudo`, `restricted`). The first fact run carries
   `selfCheck`: the runner reads `id -un`, the account's `authorized_keys` (one line, the site key, `restrict` and
   `from=`) and `sudo -n` as `yoda-ops`. `GET /infra/add-server/:id/state` shows the list. The audit
@@ -2933,23 +2944,43 @@ name, never the password), `infra.bootstrap.done` (`created: false` when the acc
 - **Retired servers:** `POST /infra/assets/:id/restore` (audited `restored`) and `POST /infra/assets/:id/delete` (retired
   assets only, the same rights as retiring, audited `deleted` with the name and kind). `infra_audit.asset_id` no
   longer has a foreign key, so the history stays (migration `0134`). Adding a retired server's address answers
-  `409 {reason: 'retired', assetId, name}`; the start then takes `retired: 'restore'` or `'fresh'`.
-- **Removing `yoda-ops`:** retire and delete take `{ removeOps: true }`. They queue a `remove_ops` job (a new job kind).
-  A runner logs in as `yoda-ops` against the pinned key. With sudo, it removes the sudoers file, locks the password,
-  empties `authorized_keys`, removes the setup record and deletes the account a few seconds after it logs out. Without
-  sudo, it removes only the key. It reports `removed`, `key_removed`, `unreachable`, `auth_failed`, `host_key_changed`,
-  `no_login` or `failed`, audits it, and notifies the security alert recipients when anything is left on the server.
-  `GET /infra/remove-ops/:id` shows the result.
+  `409 {reason: 'retired', assetId, name}`; the start then takes `retired: 'restore'` or `'fresh'`. A server of another
+  site is refused for both (`other_site`). `'fresh'` keeps *patient data* and *no AI* from the old record when it had
+  them. Retire, delete and start-again wait while a bootstrap is live (`409 bootstrap_running`).
+- **Removing `yoda-ops`:** retire and delete take `{ removeOps: true }`. Only admins and infra operators queue it (it
+  is a root step on the server); for anyone else the answer is `removeReason: 'not_allowed'` with `removeBy` (the
+  names of the admins and infra operators), and the retire or delete still happens. It queues a `remove_ops` job (a
+  new job kind). A runner logs in as `yoda-ops` against the pinned key. With sudo, and when the setup record shows Yoda
+  made the account, it removes the sudoers file, locks the password, empties `authorized_keys` and removes the record,
+  then a detached script stops what runs as `yoda-ops` and deletes the account a few seconds after the runner logs out
+  (reported `removed` with `accountRemoving`, shown as "being removed"). A `yoda-ops` made by hand keeps its account
+  and home: only the sudoers file and the site key line go (`account_kept`). Without sudo, it removes only the site
+  key line (`key_removed`). Other outcomes: `unreachable`, `auth_failed`, `host_key_changed`, `no_login`, `failed`.
+  A job no runner took within `REMOVE_OPS_TTL_MINUTES` (60) ends `expired`. A queued job is cancelled by a restore or
+  by adding the address again (`infra.remove_ops.cancelled`), and dropped at claim time when an active server has that
+  address and port. Runners older than 1.119.0 are not offered these jobs, so they never fill their claim window.
+  `POST /infra/assets/:id/remove-ops` tries again. Each outcome is audited; when anything is left on the server, the
+  person who asked and every admin and infra operator get a security alert. `GET /infra/remove-ops/:id` shows the
+  result.
+- **Expiry without a runner:** the job queue's runner-lease sweep (every minute) also expires queued one-time
+  passwords and removals, so sealed copies are wiped at their expiry even when no runner of the site asks for work.
 - **Runner versions:** a runner older than 1.119.0 (1.115.0 or newer) still does the password bootstrap, with no
   login-method check (`authMethods` stays null), no self-check lines, no keyboard-interactive (those jobs are refused
   `runner_old`) and no `remove_ops` (refused `runner_old`).
 
 **What first-contact trust does not protect against:** a machine that answers at the address and port on that first
-contact is pinned and gets the password. The password is sealed in the browser to the runner keys that core lists
-for the site. The portal is served by the same install as core, so a browser trusts core's pairing record either way.
-A key confirmed by an admin's pairing code is sealed to with no checkbox. A key the browser saw before with another
-fingerprint stops the setup. Prefer a temporary account, and compare the key shown in the result on servers that
-matter.
+contact is pinned and gets the password. Prefer a temporary account, and compare the key shown in the result on
+servers that matter.
+
+**Core never opens a sealed password, and the browser keeps it so.** The password is sealed in the browser to the
+runner keys core lists for the site. The browser remembers, per site, the runner keys it sealed to. Any key it has not
+seen (all of them the first time it seals to the site) needs one tick in the form, with the runner names and
+fingerprints, however core says the key was confirmed (`confirmed_via` is not trusted here). A key it saw before with
+another fingerprint stops the setup. It also remembers the site key and the `from=` list it sealed last for each site
+and sudo mode, and shows a change with one more tick. The seal names the address and port typed in the form; if core's
+state has another, nothing is sealed. The first tick for a site is the one point where the browser takes core's list
+as it is: a core that lists its own key at that moment, to a browser that never sealed to the site, would be sealed
+to. The tick names the runners so the person can see an unknown one.
 
 **Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it): for a runner in a container, an existing config, or a machine the installer does not cover.

@@ -1,9 +1,11 @@
 import {
+  ADD_SERVER_RUNNER_VERSION,
   BOOTSTRAP_TTL_MINUTES,
   FACT_SCHEMAS,
   INFRA_SSH_JOB_TIMEOUT_MINUTES,
   INFRA_SSH_RUNNER_VERSION,
   OPS_JOB_STALE_MINUTES,
+  REMOVE_OPS_TTL_MINUTES,
   type BundleHost,
   type FactRunInput,
   type FactSet,
@@ -18,7 +20,7 @@ import {
   olderVersion,
   targetAllowed,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, lt, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, lt, ne, notInArray, or, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraRunnerKeys, infraSites, infraSshHosts, infraSshJobs, people, runners } from '../../db/schema.js'
@@ -30,7 +32,7 @@ import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
 import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap, isAddServerKey } from './add-server.js'
-import { applyRemoveOpsReport, buildRemoveOpsJob, keyLoginChecked } from './add-server-flow.js'
+import { applyRemoveOpsReport, buildRemoveOpsJob, expireRemoveOps, keyLoginChecked } from './add-server-flow.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
@@ -114,6 +116,10 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
   const ttl = new Date(Date.now() - BOOTSTRAP_TTL_MINUTES * 60_000)
   const late = await ctx.tx.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), eq(infraSshJobs.status, 'queued'), lt(infraSshJobs.createdAt, ttl))).for('update', { skipLocked: true })
   for (const j of late) await dropBootstrap(ctx, j, 'expired')
+  // A removal of yoda-ops no runner took within its hour ends, and says yoda-ops is still there (security review of #280, M4).
+  const removeTtl = new Date(Date.now() - REMOVE_OPS_TTL_MINUTES * 60_000)
+  const oldRemovals = await ctx.tx.select().from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'remove_ops'), eq(infraSshJobs.status, 'queued'), lt(infraSshJobs.createdAt, removeTtl))).for('update', { skipLocked: true })
+  for (const j of oldRemovals) await expireRemoveOps(ctx, j)
   for (const j of stale) {
     if (j.kind === 'bootstrap') await discardBootstrapPassword(ctx, j, 'timed_out')
     if (isOpsKind(j.kind)) await opsJobEnded(ctx, j, 'timed_out')
@@ -207,16 +213,27 @@ async function personMe(tx: Conn, id: string | null): Promise<Me | null> {
   return p ? meFromPerson(p) : null
 }
 
+/**
+ * The same expiry, every minute from the job queue (security review of #280, N2): a one-time password no runner took
+ * is wiped from the database at its expiry even when no runner of the site asks for work.
+ */
+export async function sweepSshJobs(deps: WorkDeps): Promise<void> {
+  await runWork(deps, { id: null, kind: 'system' }, (ctx) => expireStale(ctx))
+}
+
 /** `infra_ssh_claim` (infra runners with `infra-ssh`): the oldest queued job of its site this runner can do. */
 export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob | null> {
   const me = await sshRunner(deps.db, rc)
   if (!me) return null
   return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     await expireStale(ctx)
+    // A runner older than 1.119.0 cannot remove yoda-ops: those jobs would fill its window of 20 and keep other work from
+    // it (security review of #280, M4).
+    const old = !rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)
     const queued = await ctx.tx
       .select()
       .from(infraSshJobs)
-      .where(and(eq(infraSshJobs.siteId, me.siteId), eq(infraSshJobs.status, 'queued')))
+      .where(and(eq(infraSshJobs.siteId, me.siteId), eq(infraSshJobs.status, 'queued'), old ? ne(infraSshJobs.kind, 'remove_ops') : sql`true`))
       .orderBy(asc(infraSshJobs.createdAt))
       .limit(20)
       .for('update', { skipLocked: true })
@@ -371,7 +388,7 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
           else await failGenerate(ctx, String(job.payload.credentialId))
           break
         case 'scan_host_key':
-          await completeScan(ctx, rc, job.id, input.hosts, job.assetIds)
+          await completeScan(ctx, rc, job.id, input.hosts, job.assetIds, (job.payload.hosts as { assetId: string; address: string; port: number }[] | undefined) ?? [])
           result = { hosts: input.hosts.map((h) => ({ assetId: h.assetId, keys: h.keys.length, error: h.error ?? null, authMethods: h.authMethods ?? null })) }
           if (input.hosts.length && input.hosts.every((h) => !h.keys.length)) status = 'failed'
           break

@@ -54,6 +54,7 @@ import { translateApprovalTexts } from '../runners/tool-approvals.js'
 import { runLightAgentTask } from '../agent-tasks/light.js'
 import { queueDueImports, runImport } from '../infra/collect.js'
 import { infraReminders } from '../infra/alerts.js'
+import { sweepSshJobs } from '../infra/ssh/jobs.js'
 import { prunePreviousFacts } from '../infra/ssh/facts.js'
 import { credentialReminders } from '../infra/ssh/reminders.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
@@ -236,6 +237,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     // Server operations phase 3 (1.107.0): runs waiting for their maintenance window whose time has come.
     const due = await startDueRuns(deps)
     if (due) console.info(`runner-lease-sweep: ${due} server run(s) reached their window`)
+    // Add server (security review of #280, N2): one-time passwords and removals past their time end without a runner.
+    await sweepSshJobs(deps)
   })
   await deps.jobs.work('weekly-summary', () => fanOutWeeklySummaries(deps))
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))

@@ -5,12 +5,14 @@ import {
   KEY_WAIT_MINUTES,
   LOCK_WARNING_AFTER,
   OPS_USER,
+  WRONG_PASSWORD_LIMIT,
   authorizedKeysLine,
   bootstrapSnippet,
   olderVersion,
   opsCommands,
   parsePublicKeyLine,
   publicKeyFingerprint,
+  refusedServerAddress,
   type AddServerBootstrap,
   type AddServerCheck,
   type AddServerKey,
@@ -79,6 +81,8 @@ export async function hostOf(db: Conn, assetId: string) {
 /** Step 1: find the server by its address and port, or add it; scan its host key unless a vault manager pinned one. */
 export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart): Promise<AddServerStarted> {
   await requireManager(ctx.tx, me)
+  // Security review of #280, N1: never point a runner at itself or its link-local network.
+  if (refusedServerAddress(input.address)) throw refused('address_not_allowed')
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
   // The new login's key is restricted by `from=`: the wizard never makes a key usable from anywhere.
@@ -93,17 +97,25 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   let created = false
   let need: { environment: string; holdsPatientData: boolean }
   let restored = false
+  // A server of another site is never restored, replaced or deleted from here (security review of #280, M7).
+  if (found && found.h.siteId !== site.id) throw refused('other_site')
+  // Starting again keeps what only an admin or an owner may turn off (M7): patient data and no AI carry over.
+  let carried = { holdsPatientData: input.holdsPatientData, noAi: input.noAi }
   if (found && found.a.state !== 'active') {
     // 1.119.0: an address of a retired server is offered back: restore it, or delete it for good and start again.
     if (!input.retired) throw new HttpError(409, { error: 'add_server_refused', reason: 'retired', assetId: found.a.id, name: found.a.name })
+    if (await bootstrapLive(ctx.tx, found.a.id)) throw new HttpError(409, { error: 'bootstrap_running' })
     if (input.retired === 'restore') {
-      if (found.h.siteId !== site.id) throw refused('other_site')
       await restoreAsset(ctx, me, found.a.id)
       restored = true
-    } else await deleteAssetForever(ctx, me, found.a.id)
+    } else {
+      carried = { holdsPatientData: input.holdsPatientData || found.a.holdsPatientData, noAi: input.noAi || found.a.noAi }
+      await deleteAssetForever(ctx, me, found.a.id)
+    }
   }
+  // A removal of yoda-ops still queued for this address would take the login off the server being added (M4).
+  await cancelRemoveOps(ctx, { address: input.address, port: input.port }, restored ? 'restored' : 'added_again')
   if (found && (restored || found.a.state === 'active')) {
-    if (found.h.siteId !== site.id) throw refused('other_site')
     assetId = found.a.id
     need = found.a
   } else {
@@ -113,8 +125,8 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
       title: null,
       environment: input.environment,
       criticality: input.criticality,
-      holdsPatientData: input.holdsPatientData,
-      noAi: input.noAi,
+      holdsPatientData: carried.holdsPatientData,
+      noAi: carried.noAi,
       owners: [],
       projects: [{ projectId: input.projectId, relation: 'owns' }],
       repos: [],
@@ -124,7 +136,7 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
     })
     created = true
     await setSshHost(ctx, me, assetId, { siteId: site.id, address: input.address, port: input.port, credentialId: null })
-    need = input
+    need = { environment: input.environment, holdsPatientData: carried.holdsPatientData }
   }
   const [k] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (k?.status === 'changed') throw refused('host_key_changed')
@@ -296,6 +308,9 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
     .from(infraSshJobs)
     .where(and(eq(infraSshJobs.kind, 'bootstrap'), inArray(infraSshJobs.status, ['queued', 'running']), sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`))
   if (live) throw new HttpError(409, { error: 'bootstrap_running' })
+  // Security review of #280, S4: core stops the tries for an account, not only the page.
+  const wrong = await wrongPasswords(ctx.tx, { siteId: h.siteId, address: h.address, port: h.port, loginUser: input.loginUser, assetId })
+  if (wrong.retryAt) throw new HttpError(422, { error: 'add_server_refused', reason: 'too_many_wrong_passwords', retryAt: wrong.retryAt })
   const [used] = await ctx.tx.select({ id: infraSshJobs.id }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'bootstrap'), sql`${infraSshJobs.payload}->>'bootstrapId' = ${input.bootstrapId}`))
   if (used) throw refused('already_used')
   const c = await siteKey(ctx, me, h.siteId, input.sudoMode)
@@ -309,7 +324,7 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
     siteId: h.siteId,
     requestedBy: me.id,
     assetIds: [assetId],
-    payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replaces: other?.id ?? null, authMethod: input.authMethod ?? 'password' },
+    payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replaces: other?.id ?? null, authMethod: input.authMethod ?? 'password', address: h.address, port: h.port },
   })
   // The runner keys the password was sealed to, by name, so they can be checked afterwards (1.119.0).
   const sealedTo = await sealedToNames(ctx.tx, input.seals.map((x) => x.fingerprint))
@@ -531,4 +546,63 @@ export async function sealedToNames(db: Conn, fingerprints: string[]): Promise<{
   if (!fingerprints.length) return []
   const rows = await db.select({ fingerprint: infraRunnerKeys.fingerprint, name: runners.name }).from(infraRunnerKeys).innerJoin(runners, eq(runners.id, infraRunnerKeys.runnerId)).where(inArray(infraRunnerKeys.fingerprint, fingerprints))
   return fingerprints.map((fp) => ({ fingerprint: fp, runnerName: rows.find((r) => r.fingerprint === fp)?.name ?? null }))
+}
+
+/** A password job for the server is queued or running (it may still create `yoda-ops`). */
+export async function bootstrapLive(db: Conn, assetId: string): Promise<boolean> {
+  const [j] = await db
+    .select({ id: infraSshJobs.id })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'bootstrap'), inArray(infraSshJobs.status, ['queued', 'running']), sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`))
+    .limit(1)
+  return !!j
+}
+
+const WRONG = sql`${infraSshJobs.result}->>'outcome' in ('wrong_password', 'auth_failed')`
+
+/**
+ * Wrong passwords in the last hour for one account at one address and port of a site, whatever server record they were
+ * tried through (security review of #280, S4: deleting and adding again does not reset it). `retryAt`: when another try
+ * is allowed, once `WRONG_PASSWORD_LIMIT` is reached.
+ */
+export async function wrongPasswords(db: Conn, t: { siteId: string; address: string; port: number; loginUser: string; assetId: string }): Promise<{ count: number; retryAt: string | null }> {
+  const hour = new Date(Date.now() - 3600_000)
+  const rows = await db
+    .select({ createdAt: infraSshJobs.createdAt })
+    .from(infraSshJobs)
+    .where(
+      and(
+        eq(infraSshJobs.kind, 'bootstrap'),
+        eq(infraSshJobs.siteId, t.siteId),
+        gte(infraSshJobs.createdAt, hour),
+        sql`${infraSshJobs.payload}->>'loginUser' = ${t.loginUser}`,
+        WRONG,
+        // Jobs from before 1.119.0 have no address: they count for their own server.
+        sql`((lower(${infraSshJobs.payload}->>'address') = ${t.address.toLowerCase()} and ${infraSshJobs.payload}->>'port' = ${String(t.port)}) or (${infraSshJobs.payload}->>'address' is null and ${t.assetId}::uuid = any(${infraSshJobs.assetIds})))`,
+      ),
+    )
+    .orderBy(desc(infraSshJobs.createdAt))
+  const count = rows.length
+  const oldestCounted = rows[WRONG_PASSWORD_LIMIT - 1]
+  return { count, retryAt: count >= WRONG_PASSWORD_LIMIT && oldestCounted ? new Date(oldestCounted.createdAt.getTime() + 3600_000).toISOString() : null }
+}
+
+/**
+ * Cancel the queued removals of `yoda-ops` for a server (security review of #280, M4): by its record (restored), or by
+ * its address and port (added again, whatever record the removal was for). A removal a runner already runs goes on.
+ */
+export async function cancelRemoveOps(ctx: WorkCtx, by: { assetId: string } | { address: string; port: number }, reason: string): Promise<number> {
+  const match =
+    'assetId' in by
+      ? sql`${by.assetId}::uuid = any(${infraSshJobs.assetIds})`
+      : sql`lower(${infraSshJobs.payload}->>'address') = ${by.address.toLowerCase()} and ${infraSshJobs.payload}->>'port' = ${String(by.port)}`
+  const hit = await ctx.tx
+    .update(infraSshJobs)
+    .set({ status: 'cancelled', error: reason, finishedAt: new Date() })
+    .where(and(eq(infraSshJobs.kind, 'remove_ops'), eq(infraSshJobs.status, 'queued'), match))
+    .returning({ id: infraSshJobs.id, siteId: infraSshJobs.siteId, assetIds: infraSshJobs.assetIds })
+  for (const j of hit) {
+    await opsAudit(ctx.tx, { ...actor(ctx), siteId: j.siteId, assetId: j.assetIds[0] ?? null, jobId: j.id, action: 'infra.remove_ops.cancelled', summary: `ยกเลิกการเอา ${OPS_USER} ออกจากเครื่อง (${reason})`, payload: { reason } })
+  }
+  return hit.length
 }
