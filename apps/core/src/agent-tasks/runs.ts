@@ -51,7 +51,7 @@ import { ownerMayWrite, recordWriteRefused, writeAllowed, writeRunner } from './
 import { infraChangeBrief, infraPlanSubmitted } from '../infra/changes.js'
 import { reviewSubmitted } from '../coordinator/review.js'
 import { RESOLVE_RUNNER_VERSION, resolutionSubmitted, resolvePackInfo } from '../conflicts/service.js'
-import { applySkipReason, floorApprovalKeys, runnableDevProfile, renderStepFiles, type Me, type StepFile, type StepFileLeftOut } from '@yoda/shared'
+import { applySkipReason, findTemplateTask, floorApprovalKeys, runnableDevProfile, renderStepFiles, type Me, type StepFile, type StepFileLeftOut, type WorkflowTemplateDef } from '@yoda/shared'
 
 /** May this runner plan infra changes (its agent gets `propose_infra_change`, runner 1.29+)? */
 const infraPlanRunner = (runner: { version: string | null }): boolean => !!runner.version && !olderVersion(runner.version, INFRA_CHANGE_RUNNER_VERSION)
@@ -566,8 +566,7 @@ export async function agentBrief(
           .from(tasks)
           .innerJoin(workflowTemplates, eq(workflowTemplates.id, item.templateId))
           .where(eq(tasks.id, a.taskId))
-        const def = t?.definition as { steps: { key: string; tasks: { key: string; title: { en: string }; instructions: { en: string } }[] }[] } | undefined
-        const tt = def?.steps.find((s) => s.key === t?.stepKey)?.tasks.find((x) => x.key === t?.templateTaskKey)
+        const tt = t && findTemplateTask(t.definition as WorkflowTemplateDef, t.stepKey, t.templateTaskKey)
         if (tt) {
           lines.push(`## The task this is about: ${tt.title.en}`, '', tt.instructions.en, '')
           const text = hidden.has(item.id) ? '' : (t?.result as { text?: string } | null)?.text?.trim()

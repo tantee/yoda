@@ -1,5 +1,5 @@
 import type { GuardReason, TaskExecutor, TemplateTask } from '@yoda/shared'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
 import { projectMembers, projects, tasks, workItems } from '../db/schema.js'
 import { notifyTaskAssigned, notifyTaskProposed } from '../notifications/service.js'
@@ -14,19 +14,21 @@ import { queueWorkflowAgentTask } from '../agent-tasks/workflow.js'
 import { setHomeRunner } from '../runners/sessions.js'
 import { decideReposBeforeCode } from './phases.js'
 
-export async function createTaskAttempt(
-  ctx: WorkCtx,
-  input: {
-    workItemId: string
-    projectId: string
-    stepKey: string
-    task: TemplateTask
-    attempt: number
-    feedback: string | null
-    assigneeHint: string | null
-    executor: TaskExecutor
-  },
-): Promise<string> {
+type AttemptInput = {
+  workItemId: string
+  projectId: string
+  stepKey: string
+  task: TemplateTask
+  attempt: number
+  feedback: string | null
+  assigneeHint: string | null
+  executor: TaskExecutor
+}
+
+/** Who gets a new or handed-over task: assigned, or proposed to the PM (with the guard rail that asked), or nobody. */
+type Chosen = { state: 'open' | 'proposed'; assigneeId: string | null; proposedAssigneeId: string | null; noCandidate: boolean; guard: GuardReason | null; auto: boolean }
+
+async function chooseAssignee(ctx: WorkCtx, input: AttemptInput): Promise<Chosen> {
   const { tx } = ctx
   let state: 'open' | 'proposed' = 'open'
   let assigneeId: string | null = null
@@ -92,28 +94,13 @@ export async function createTaskAttempt(
       }
     }
   }
+  return { state, assigneeId, proposedAssigneeId, noCandidate, guard, auto }
+}
 
-  const [row] = await tx
-    .insert(tasks)
-    .values({
-      workItemId: input.workItemId,
-      projectId: input.projectId,
-      stepKey: input.stepKey,
-      templateTaskKey: input.task.key,
-      attempt: input.attempt,
-      type: input.task.type,
-      role: input.task.role,
-      executor: input.executor,
-      feedback: input.feedback,
-      state,
-      assigneeId,
-      proposedAssigneeId,
-    })
-    .returning({ id: tasks.id })
-  const taskId = row!.id
+/** Records and tells who got the task. */
+async function announceAssignee(ctx: WorkCtx, input: AttemptInput, taskId: string, { assigneeId, proposedAssigneeId, guard, auto }: Chosen): Promise<void> {
+  const { tx } = ctx
   const base = { projectId: input.projectId, workItemId: input.workItemId, taskId }
-
-  await recordEvent(ctx, { type: 'task.created', ...base, reason: guard ?? (noCandidate ? 'no_candidate' : null) })
   if (assigneeId) {
     await recordEvent(ctx, { type: 'task.assigned', ...base, payload: auto ? { assigneeId, auto: true } : { assigneeId } })
     // A gate is Yoda's to complete: its assignee is not asked to act (it stays on their list in case it stalls).
@@ -132,6 +119,61 @@ export async function createTaskAttempt(
     // A guard rail handed this assignment back: the PMs hear why (plain proposals show up in their to-do).
     if (guard) await notifyTaskProposed(ctx, { ...base, taskTitle: input.task.title.th, reason: guardText({ reason: guard }) })
   }
+}
+
+/**
+ * A check neither the deep AI nor a runner can do (work/auto-check.ts; the task is locked and waits for the AI) becomes a
+ * person's: handed out by its role as any person's task is.
+ */
+export async function handToPerson(ctx: WorkCtx, task: typeof tasks.$inferSelect, tt: TemplateTask): Promise<void> {
+  const input: AttemptInput = { workItemId: task.workItemId, projectId: task.projectId, stepKey: task.stepKey, task: tt, attempt: task.attempt, feedback: task.feedback, assigneeHint: null, executor: 'human' }
+  const chosen = await chooseAssignee(ctx, input)
+  await ctx.tx
+    .update(tasks)
+    .set({ executor: 'human', state: chosen.state, assigneeId: chosen.assigneeId, proposedAssigneeId: chosen.proposedAssigneeId, updatedAt: sql`now()` })
+    .where(eq(tasks.id, task.id))
+  await announceAssignee(ctx, input, task.id, chosen)
+}
+
+async function noAiProject(tx: Tx, projectId: string): Promise<boolean> {
+  const [p] = await tx.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, projectId))
+  return !!p?.noAi
+}
+
+export async function createTaskAttempt(
+  ctx: WorkCtx,
+  input: AttemptInput,
+): Promise<string> {
+  const { tx } = ctx
+  // A check that runs by itself (work/auto-check.ts) starts by itself on every new attempt, whoever did the last one; in
+  // a "no AI" project a person does it, and the task says why.
+  const check = !!input.task.runBy
+  const byHand = check && (await noAiProject(tx, input.projectId))
+  if (check) input = { ...input, executor: byHand ? 'human' : 'ai' }
+  const chosen = await chooseAssignee(ctx, input)
+  const [row] = await tx
+    .insert(tasks)
+    .values({
+      workItemId: input.workItemId,
+      projectId: input.projectId,
+      stepKey: input.stepKey,
+      templateTaskKey: input.task.key,
+      attempt: input.attempt,
+      type: input.task.type,
+      role: input.task.role,
+      executor: input.executor,
+      feedback: input.feedback,
+      state: chosen.state,
+      assigneeId: chosen.assigneeId,
+      proposedAssigneeId: chosen.proposedAssigneeId,
+    })
+    .returning({ id: tasks.id })
+  const taskId = row!.id
+  const base = { projectId: input.projectId, workItemId: input.workItemId, taskId }
+
+  await recordEvent(ctx, { type: 'task.created', ...base, reason: chosen.guard ?? (chosen.noCandidate ? 'no_candidate' : null) })
+  if (byHand) await recordEvent(ctx, { type: 'ai.failed', ...base, reason: 'no_ai' })
+  await announceAssignee(ctx, input, taskId, chosen)
 
   // D8: a follow-up on a code task goes first to the runner that holds its agent session.
   if (input.executor === 'ai') await setHomeRunner(tx, taskId, input.workItemId, input.task.key)

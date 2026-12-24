@@ -98,6 +98,7 @@ import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { blockingDefectCount, foundDefects } from '../test-env/defects.js'
 import { getTestEnvironment, NO_TEST_ENVIRONMENT_RESULT } from '../test-env/service.js'
 import { agentTaskSkipped, queueWorkflowAgentTask, skippedResult } from '../agent-tasks/workflow.js'
+import { liveCheckRun } from './auto-check.js'
 import { blockingRepos } from './repo-plan.js'
 import { queueCleanup, stopItemRuns } from './cleanup.js'
 import { cancelPhases, finishPhaseItem, maybeDecideRepos, maybeStartPlanning, phasedStepComplete, phaseItemPassed, phaseTurn, redoPhases } from './phases.js'
@@ -122,7 +123,7 @@ export async function lockItem(tx: Tx, workItemId: string): Promise<WorkItemRow>
 }
 
 /** Locks the task's work item, then the task itself; both rows are re-read under the lock. */
-async function lockTask(tx: Tx, taskId: string): Promise<{ item: WorkItemRow; task: TaskRow }> {
+export async function lockTask(tx: Tx, taskId: string): Promise<{ item: WorkItemRow; task: TaskRow }> {
   // work_item_id never changes, so an unlocked read is enough to find which item to lock.
   const [ref] = await tx.select({ workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, taskId))
   if (!ref) throw notFound()
@@ -1362,7 +1363,9 @@ async function workspaceResult(tx: Tx, item: WorkItemRow, task: TaskRow, result:
 async function withViewText(tx: Tx, item: WorkItemRow, task: TaskRow, result: TaskResult, lang: ViewLang, previous: TaskViewData | null): Promise<TaskResult> {
   const data = result.data!
   const def = task.templateId ? await templateById(tx, task.templateId) : await definitionOf(tx, item)
-  const tt = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
+  const found = def ? findTemplateTask(def, task.stepKey, task.templateTaskKey) : undefined
+  // A task keeps the type it was opened with, also when its library step has changed since.
+  const tt = found && { ...found, type: task.type as TemplateTask['type'] }
   if (!tt || viewMisfit(tt, data.view)) throw new HttpError(422, { error: 'view_mismatch' })
   // Evidence only from this result's files and the defects found testing this item (task views phase C).
   const wantsDefects = data.view === 'verify' && data.cases.some((c) => c.defects?.length)
@@ -1864,7 +1867,7 @@ export async function patchWorkItem(ctx: WorkCtx, me: Me, workItemId: string, pa
 }
 
 /** The AI runner may still act on the task: open, unassigned and executed by the AI. */
-const awaitingAi = (task: TaskRow) => task.state === 'open' && task.assigneeId === null && task.executor === 'ai'
+export const awaitingAi = (task: TaskRow) => task.state === 'open' && task.assigneeId === null && task.executor === 'ai'
 
 /**
  * Stores an AI draft as the task's result (actor kind `ai`). No-op when the task was taken over, cancelled or
@@ -2066,6 +2069,8 @@ export async function retryAiTask(ctx: WorkCtx, me: Me, taskId: string): Promise
     .orderBy(desc(events.seq))
     .limit(1)
   if (drafted ? last && last.type !== 'ai.failed' : last?.type !== 'ai.failed') throw invalidState()
+  // A runner is doing the check (work/auto-check.ts): nothing to retry yet.
+  if (templateTask.runBy && (await liveCheckRun(tx, [taskId])).size) throw invalidState()
   await recordEvent(ctx, { type: 'ai.retried', projectId: task.projectId, workItemId: task.workItemId, taskId })
   if (drafted) ctx.jobs.push({ name: 'draft-task', id: taskId })
   // An agent step task gets a new agent task (the last one was discarded, failed or expired).

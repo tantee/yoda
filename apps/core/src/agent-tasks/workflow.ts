@@ -1,10 +1,12 @@
 import type { AgentResult, TaskResult, TemplateTask } from '@yoda/shared'
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type { Tx } from '../db/client.js'
-import { events, people, projectMembers, projects, runners } from '../db/schema.js'
+import { events, people, projectMembers, projects, runners, tasks } from '../db/schema.js'
 import { recordEvent, type WorkCtx } from '../work/context.js'
-import { failAiTask, submitAiResult } from '../work/engine.js'
+import { autoCheckOf } from '../work/auto-check.js'
+import { awaitingAi, failAiTask, submitAiResult } from '../work/engine.js'
 import { presetByKey } from './presets.js'
+import { minutesUse, overBudget } from './budget.js'
 import { insertAgentTask, taskRepos, type AgentTaskRow } from './service.js'
 import { stepAttachmentIds } from '../runners/step-files.js'
 
@@ -41,18 +43,24 @@ async function hasAgentRunner(tx: Tx, projectId: string): Promise<boolean> {
  * (no starter, D8). Nothing in a "do not send to AI" project (the task waits for a person, as drafts do). When the
  * task needs the code and the project has no linked repository or no agent runner, or the preset is unknown, it is
  * recorded `agent_task.skipped`: the work item's progress then completes the step task with a note.
+ *
+ * 1.117.24, a `runBy` check without a deep model (work/auto-check.ts) queues the same way, but nothing is recorded when
+ * it cannot: the reason is returned and a person does the check. It also needs runner minutes left this month.
  */
 export async function queueWorkflowAgentTask(
   ctx: WorkCtx,
   input: { taskId: string; workItemId: string; projectId: string; task: TemplateTask; feedback: string | null },
-): Promise<void> {
+): Promise<string | null> {
   const { tx } = ctx
   const spec = input.task.agent
-  if (!spec) return
+  if (!spec) return 'unknown_preset'
   const [project] = await tx.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, input.projectId))
-  if (!project || project.noAi) return
-  const skip = (reason: string) =>
-    recordEvent(ctx, { type: 'agent_task.skipped', projectId: input.projectId, workItemId: input.workItemId, taskId: input.taskId, reason })
+  if (!project || project.noAi) return 'no_ai'
+  const check = !!input.task.runBy
+  const skip = async (reason: string) => {
+    if (!check) await recordEvent(ctx, { type: 'agent_task.skipped', projectId: input.projectId, workItemId: input.workItemId, taskId: input.taskId, reason })
+    return reason
+  }
   if (project.status !== 'active') return skip('project_archived')
   const preset = await presetByKey(tx, input.projectId, spec.preset)
   if (!preset || !preset.startableBy.includes('workflow')) return skip('unknown_preset')
@@ -61,6 +69,7 @@ export async function queueWorkflowAgentTask(
   if (preset.repos && !repoIds.length && preset.presetKey !== 'ui-mockup') return skip('no_repo')
   const light = !repoIds.length && !preset.exec && !preset.needs.length
   if (!light && !(await hasAgentRunner(tx, input.projectId))) return skip('no_agent_runner')
+  if (check && overBudget(await minutesUse(tx, input.projectId))) return skip('runner_minutes')
   const goal = input.feedback ? `${spec.goal.th}\n\nคำแนะนำจากรอบก่อน: ${input.feedback}` : spec.goal.th
   await insertAgentTask(ctx, {
     projectId: input.projectId,
@@ -76,6 +85,7 @@ export async function queueWorkflowAgentTask(
     attachmentIds: await stepAttachmentIds(tx, input.taskId),
     fileTemplateKey: input.task.fileTemplate ?? null,
   })
+  return null
 }
 
 /** Was the step task's latest agent task skipped (not queued since, e.g. by a retry)? Its reason, or null. */
@@ -94,6 +104,16 @@ export function resultText(r: AgentResult): string {
   const parts = [r.summary.trim(), r.report.trim()]
   if (r.patch && !r.report.includes(r.patch.trim())) parts.push(`\`\`\`diff\n${r.patch.trim()}\n\`\`\``)
   return parts.filter(Boolean).join('\n\n')
+}
+
+/**
+ * 1.117.24: a runner handed back a `runBy` check. It only reports, so its result is kept at once and shows on the step
+ * task; when a person took the task over meanwhile, it stays a draft on the item for them.
+ */
+export async function keepsItself(tx: Tx, row: AgentTaskRow): Promise<boolean> {
+  if (row.origin !== 'workflow' || !row.taskId) return false
+  const [task] = await tx.select().from(tasks).where(eq(tasks.id, row.taskId))
+  return !!task && awaitingAi(task) && !!(await autoCheckOf(tx, task))
 }
 
 /** A person kept a workflow step's agent result: its step task is done (as an AI draft is), and the work item moves on. */

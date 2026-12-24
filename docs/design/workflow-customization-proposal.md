@@ -458,6 +458,26 @@ e.g. a security review when a change touches sign-in). The same mode rules apply
   notifies the PM.
 - `quick-change` escalation (§5.2) is an "add steps" suggestion: a switch to `software-change` that keeps the work.
 
+**A library step that runs by itself (1.117.24).** The data impact check (`data-check`) is one `draft-text` AI task with
+`runBy: "deep-or-runner"` and an `agent` block (preset `explore`, no web). `ai/drafter.ts` picks who does it;
+`work/auto-check.ts` holds the runner and the person part:
+
+1. The deep model, when the project has one that is set and usable (`AiGateway.hasDeepModel`: its own, else the
+   department's). The deep job's silent fall back to the draft model does not count, and a project model whose provider is
+   gone never moves to the department's. It drafts as any AI task does, on the deep job, with the agent goal as its rules.
+2. A runner, when there is no deep model or the deep model failed for good (no budget, provider down after the retries).
+   One `workflow` agent task per attempt, read-only by its preset. It needs a linked repository, a runner that takes agent
+   tasks and runner minutes left. The result is only a report, so it is kept by itself and becomes the task's result; if a
+   person took the task over meanwhile, it stays a draft beside it.
+3. A person of the task's role (QC), with the reason on the task (`Task.byHandReason`): neither is possible, a "do not
+   send to AI" project, or a sensitive defect. When a deep model exists but failed and no runner can help, the task is
+   failed instead, so the PM can retry.
+
+The task reads the results of every earlier step (`taskInputKeys`). A low-confidence result (something to fix, no
+rollback plan, or no conclusion) trips guard G3, so auto-assign asks the PM. Added steps run as the library has them now
+(`adaptDefinition`), so items that got the step earlier follow; `secretary-sweep` turns a check still waiting for QC,
+which nobody began, into the automatic one. A task keeps the type it was opened with.
+
 ## 9. Learning and reporting
 
 ### 9.1 What Yoda records

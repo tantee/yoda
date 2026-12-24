@@ -480,6 +480,15 @@ export class AiGateway {
     await this.tracked({ feature }, job, projectId, async () => undefined)
   }
 
+  /**
+   * Has the project a deep model of its own making (1.117.24): the project's (`projects.ai_model_deep`) or the
+   * department's (`AI_MODEL_DEEP`), set and usable. False when the deep job would only fall back to the draft model.
+   */
+  async hasDeepModel(projectId: string): Promise<boolean> {
+    const { models, unusable } = await this.modelsFor('deep', projectId)
+    return !unusable && !models.deepFallback && !!models.deep && !!models.ids.deep
+  }
+
   /** The job has a usable model (its provider key is set); calls for it fail with `not_configured` otherwise. */
   available(job: ModelJob): boolean {
     return !!this.base.ids[job] && !!this.base[job]
