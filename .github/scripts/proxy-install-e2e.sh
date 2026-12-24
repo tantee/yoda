@@ -14,16 +14,19 @@
 #
 # with UBUNTU_IMAGE (ubuntu:24.04, pinned by digest) and YODA_RELEASE_PUBKEY (the dry run's throwaway public key).
 # The release directory is served from a local HTTP server, laid out like GitHub's (as one-line-install-e2e.sh
-# does). A privileged container of that image, on the host network, starts as an Ubuntu server does (curl,
+# does). A privileged container of that image, on its own network, starts as an Ubuntu server does (curl,
 # ca-certificates, sudo, a user `deploy` with sudo); run 1 of the one-liner installs minisign and Docker and stops
-# at the daemon (no systemd in a container), dockerd is started by hand, and run 2 installs and deploys. Ports 80
-# and 443 of the runner must be free. Needs docker and python3 on the runner.
+# at the daemon (no systemd in a container), dockerd is started by hand, and run 2 installs and deploys. Its
+# ports 80 and 443 are its own: some GitHub runners listen on 443 (host-ports.py). Needs docker, python3 and sudo on
+# the runner.
 set -eu
 
 [ $# -eq 3 ] || { echo 'usage: proxy-install-e2e.sh <version> <release dir> <image prefix>' >&2; exit 2; }
 version=$1
 rel=$2
 prefix=$3
+registry_port=${prefix#localhost:}
+registry_port=${registry_port%%/*}
 image=${UBUNTU_IMAGE:?UBUNTU_IMAGE (ubuntu:24.04@sha256:...) is required}
 : "${YODA_RELEASE_PUBKEY:?YODA_RELEASE_PUBKEY (the dry run public key) is required}"
 export YODA_RELEASE_PUBKEY
@@ -98,8 +101,10 @@ done
 origin="http://localhost:$(cat "$work/port")"
 
 # --- a fresh Ubuntu server ------------------------------------------------------------------------------------
-say "a fresh $image on the host network: curl, ca-certificates, sudo, openssl (the checks) and the user deploy"
-docker run -d --privileged --network host -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+say "a fresh $image: curl, ca-certificates, sudo, openssl (the checks) and the user deploy"
+docker run -d --privileged -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+sudo python3 -I "$(dirname "$0")/host-ports.py" "$(docker inspect -f '{{.State.Pid}}' "$name")" "${origin##*:}" "$registry_port" ||
+  fail 'the container cannot reach the ports of the runner'
 in_box 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates sudo openssl > /dev/null' ||
   fail 'cannot prepare the container'
 in_box 'useradd -m -s /bin/bash deploy && echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy'
@@ -112,7 +117,6 @@ as_deploy "$oneliner" > "$work/run1.log" 2>&1 || rc=$?
 grep -E '^(install:|deploy:)' "$work/run1.log" || true
 [ "$rc" -ne 0 ] || fail 'run 1 succeeded without a Docker daemon'
 expect "$work/run1.log" 'install: cannot talk to the Docker daemon'
-! grep -qF 'port 80 is already in use' "$work/run1.log" || fail 'port 80 of the runner is taken'
 
 say 'start dockerd inside the container (no systemd)'
 docker exec -d "$name" sh -c 'dockerd > /tmp/dockerd.log 2>&1'

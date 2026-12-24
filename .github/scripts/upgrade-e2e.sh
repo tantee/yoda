@@ -18,14 +18,16 @@
 # ops/deploy/deploy.sh, ...); <old label> is the version the old install pins, older than <version> (a dry run's
 # version is 0.0.0-dryrun.<n>, so the old images are copied to <image prefix>/<name>:<old label> by the job). As in
 # proxy-install-e2e.sh, the release directory is served from a local HTTP server laid out like GitHub's, the
-# container runs on the host network (ports 80 and 443 of the runner must be free), and its dockerd is started by
-# hand after the one-liner installed Docker. Needs docker and python3 on the runner.
+# container has its own network (its ports 80 and 443 are not the runner's: host-ports.py), and its dockerd is started by
+# hand after the one-liner installed Docker. Needs docker, python3 and sudo on the runner.
 set -eu
 
 [ $# -eq 5 ] || { echo 'usage: upgrade-e2e.sh <version> <release dir> <image prefix> <old files dir> <old label>' >&2; exit 2; }
 version=$1
 rel=$2
 prefix=$3
+registry_port=${prefix#localhost:}
+registry_port=${registry_port%%/*}
 old=$4
 label=$5
 image=${UBUNTU_IMAGE:?UBUNTU_IMAGE (ubuntu:24.04@sha256:...) is required}
@@ -107,8 +109,10 @@ origin="http://localhost:$(cat "$work/port")"
 oneliner="curl -fsSL $origin/releases/latest/download/install.sh | sh -s -- --yes --no-login --base-url '$origin/releases/{version}/' --dir /srv/yoda"
 
 # --- a server with Docker ---------------------------------------------------------------------------------------
-say "a fresh $image on the host network, the user deploy, and Docker (installed by the one-liner)"
-docker run -d --privileged --network host -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+say "a fresh $image, the user deploy, and Docker (installed by the one-liner)"
+docker run -d --privileged -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+sudo python3 -I "$(dirname "$0")/host-ports.py" "$(docker inspect -f '{{.State.Pid}}' "$name")" "${origin##*:}" "$registry_port" ||
+  fail 'the container cannot reach the ports of the runner'
 in_box 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates sudo openssl > /dev/null' ||
   fail 'cannot prepare the container'
 in_box 'useradd -m -s /bin/bash deploy && echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy'

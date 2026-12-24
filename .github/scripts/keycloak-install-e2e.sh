@@ -21,9 +21,9 @@
 #   sh .github/scripts/keycloak-install-e2e.sh <version> <release dir> <image prefix>
 #
 # with UBUNTU_IMAGE (ubuntu:24.04, pinned by digest) and YODA_RELEASE_PUBKEY (the dry run's throwaway public key), as
-# proxy-install-e2e.sh. A privileged container of that image on the host network starts as an Ubuntu server does;
+# proxy-install-e2e.sh. A privileged container of that image, on its own network, starts as an Ubuntu server does;
 # run 1 installs the dependencies and stops at the daemon, dockerd is started by hand, run 2 installs and deploys.
-# Ports 80 and 443 of the runner must be free; the runner needs docker and python3. Placeholder names only
+# Its ports 80 and 443 are not the runner's (host-ports.py); the runner needs docker, python3 and sudo. Placeholder names only
 # (portal.example.org); every password is generated here and never printed.
 set -eu
 
@@ -31,6 +31,8 @@ set -eu
 version=$1
 rel=$2
 prefix=$3
+registry_port=${prefix#localhost:}
+registry_port=${registry_port%%/*}
 image=${UBUNTU_IMAGE:?UBUNTU_IMAGE (ubuntu:24.04@sha256:...) is required}
 : "${YODA_RELEASE_PUBKEY:?YODA_RELEASE_PUBKEY (the dry run public key) is required}"
 export YODA_RELEASE_PUBKEY
@@ -106,8 +108,10 @@ done
 origin="http://localhost:$(cat "$work/port")"
 
 # --- a fresh Ubuntu server ----------------------------------------------------------------------------------------
-say "a fresh $image on the host network: curl, ca-certificates, sudo and the user deploy"
-docker run -d --privileged --network host -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+say "a fresh $image: curl, ca-certificates, sudo and the user deploy"
+docker run -d --privileged -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+sudo python3 -I "$here/host-ports.py" "$(docker inspect -f '{{.State.Pid}}' "$name")" "${origin##*:}" "$registry_port" ||
+  fail 'the container cannot reach the ports of the runner'
 in_box 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates sudo openssl > /dev/null' ||
   fail 'cannot prepare the container'
 in_box 'useradd -m -s /bin/bash deploy && echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy'
@@ -213,21 +217,21 @@ check_theme() {
   rev=$(in_box 'sed -n "s/^YODA_KEYCLOAK_THEME_REV=//p" /srv/yoda/release.env | tail -n 1')
   [ -n "$rev" ] || fail 'release.env pins no YODA_KEYCLOAK_THEME_REV'
   q='client_id=yoda-portal&response_type=code&scope=openid&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
-  code=$(curl -sS -o "$work/login.html" -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h/auth/realms/yoda/protocol/openid-connect/auth?$q&redirect_uri=https%3A%2F%2F$h%2F")
+  code=$(curl -sS -o "$work/login.html" -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:$addr" "https://$h/auth/realms/yoda/protocol/openid-connect/auth?$q&redirect_uri=https%3A%2F%2F$h%2F")
   [ "$code" = 200 ] || fail "the sign-in page answered $code"
   grep -q 'class="yoda-html" lang="th"' "$work/login.html" || fail 'the sign-in page is not the Yoda theme in Thai'
   grep -q 'id="yoda-tagline"' "$work/login.html" || fail 'the sign-in page has no Yoda brand panel'
   css=$(grep -o 'href="/auth/resources/[^"]*/login/yoda/css/yoda\.css?v=[^"]*"' "$work/login.html" | head -n 1 | sed 's/^href="//; s/"$//')
   [ -n "$css" ] || fail 'the sign-in page links no Yoda CSS'
   case "$css" in *"?v=$rev") ;; *) fail "the Yoda CSS link does not carry the pinned theme revision $rev: $css" ;; esac
-  code=$(curl -sS -o "$work/yoda.css" -w '%{http_code} %{content_type}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h$css")
+  code=$(curl -sS -o "$work/yoda.css" -w '%{http_code} %{content_type}' --cacert "$work/root.crt" --resolve "$h:443:$addr" "https://$h$css")
   case "$code" in '200 text/css'*) ;; *) fail "the Yoda CSS answered $code" ;; esac
   grep -q 'Yoda login theme' "$work/yoda.css" && grep -q -- '--yoda-nav: #0B2545' "$work/yoda.css" || fail 'the CSS served is not the Yoda theme'
-  code=$(curl -sS -o "$work/account.html" -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h/auth/realms/yoda/account/")
+  code=$(curl -sS -o "$work/account.html" -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:$addr" "https://$h/auth/realms/yoda/account/")
   [ "$code" = 200 ] || fail "the account console answered $code"
   acss=$(grep -o 'href="[^"]*/account/yoda/css/account\.css?v=[^"]*"' "$work/account.html" | head -n 1 | sed 's/^href="//; s/"$//')
   [ -n "$acss" ] || fail 'the account console does not link the Yoda CSS'
-  code=$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:127.0.0.1" "https://$h${acss#https://$h}")
+  code=$(curl -sS -o /dev/null -w '%{http_code}' --cacert "$work/root.crt" --resolve "$h:443:$addr" "https://$h${acss#https://$h}")
   [ "$code" = 200 ] || fail "the account console's Yoda CSS answered $code"
   echo "ok: https://$h/auth serves the Yoda sign-in page (th), its CSS ($css) and the account console's"
 }
@@ -240,14 +244,14 @@ in_box "$dc exec -T keycloak sh -c '/opt/keycloak/bin/kcadm.sh config credential
 issuer=https://portal.example.org/auth/realms/yoda
 login() { # user password-file host
   py "$here/oidc-login.py" --issuer "https://$3/auth/realms/yoda" --client-id yoda-portal --redirect-uri "https://$3/" \
-    --username "$1" --password-file "$2" --cacert "$work/root.crt" --resolve "$3:127.0.0.1"
+    --username "$1" --password-file "$2" --cacert "$work/root.crt" --resolve "$3:$addr"
 }
 login nurse1 "$work/nurse-pw" portal.example.org > "$work/nurse.json" || fail 'nurse1 could not sign in through Keycloak'
 py "$here/keycloak-setup-e2e.py" claims --token-file "$work/nurse.json" --issuer "$issuer" --group /yoda-staff || fail 'the token claims are wrong'
-py "$here/keycloak-setup-e2e.py" api --url https://portal.example.org/api/me --token-file "$work/nurse.json" --cacert "$work/root.crt" --resolve portal.example.org:127.0.0.1 ||
+py "$here/keycloak-setup-e2e.py" api --url https://portal.example.org/api/me --token-file "$work/nurse.json" --cacert "$work/root.crt" --resolve "portal.example.org:$addr" ||
   fail 'the Yoda API does not accept nurse1'
 login somchai "$work/admin-pw" portal.example.org > "$work/admin.json" || fail 'the first administrator could not sign in'
-py "$here/keycloak-setup-e2e.py" api --url https://portal.example.org/api/me --token-file "$work/admin.json" --cacert "$work/root.crt" --resolve portal.example.org:127.0.0.1 --expect-admin ||
+py "$here/keycloak-setup-e2e.py" api --url https://portal.example.org/api/me --token-file "$work/admin.json" --cacert "$work/root.crt" --resolve "portal.example.org:$addr" --expect-admin ||
   fail 'the first administrator is not a Yoda admin'
 
 say 'the daily backup dumps the Keycloak database too'
@@ -256,7 +260,7 @@ expect "$work/backup.log" 'backup: keycloak database dumped'
 in_box "$dc run --rm --entrypoint sh backup -c 'ls /backups'" | grep -q '^keycloak-[0-9]\{8\}-[0-9]\{4\}\.dump$' || fail 'no keycloak-<stamp>.dump in the backups'
 
 say 'a new public name: Keycloak follows by itself'
-py "$here/keycloak-setup-e2e.py" api --url https://portal.example.org/api/me --token-file "$work/admin.json" --cacert "$work/root.crt" --resolve portal.example.org:127.0.0.1 --resolve portal2.example.org:127.0.0.1 --apply-domain portal2.example.org ||
+py "$here/keycloak-setup-e2e.py" api --url https://portal.example.org/api/me --token-file "$work/admin.json" --cacert "$work/root.crt" --resolve "portal.example.org:$addr" --resolve "portal2.example.org:$addr" --apply-domain portal2.example.org ||
   fail 'the new public name was not applied'
 i=0
 until login nurse1 "$work/nurse-pw" portal2.example.org > "$work/nurse2.json" 2> "$work/login2.err"; do
@@ -266,13 +270,13 @@ until login nurse1 "$work/nurse-pw" portal2.example.org > "$work/nurse2.json" 2>
 done
 py "$here/keycloak-setup-e2e.py" claims --token-file "$work/nurse2.json" --issuer https://portal2.example.org/auth/realms/yoda --group /yoda-staff || fail 'the token on the new name is wrong'
 i=0
-until py "$here/keycloak-setup-e2e.py" api --url https://portal2.example.org/api/me --token-file "$work/nurse2.json" --cacert "$work/root.crt" --resolve portal2.example.org:127.0.0.1 > /dev/null 2>&1; do
+until py "$here/keycloak-setup-e2e.py" api --url https://portal2.example.org/api/me --token-file "$work/nurse2.json" --cacert "$work/root.crt" --resolve "portal2.example.org:$addr" > /dev/null 2>&1; do
   i=$((i + 1))
   [ "$i" -le 12 ] || fail 'the Yoda API does not accept a token of the new name'
   sleep 5
 done
 echo 'ok: the Yoda API accepts a token of portal2.example.org'
-! py "$here/keycloak-setup-e2e.py" api --url https://portal2.example.org/api/me --token-file "$work/nurse.json" --cacert "$work/root.crt" --resolve portal2.example.org:127.0.0.1 > /dev/null 2>&1 ||
+! py "$here/keycloak-setup-e2e.py" api --url https://portal2.example.org/api/me --token-file "$work/nurse.json" --cacert "$work/root.crt" --resolve "portal2.example.org:$addr" > /dev/null 2>&1 ||
   fail 'a token of the old name is still accepted'
 echo 'ok: a token of the old name is refused'
 
