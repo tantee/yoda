@@ -48,7 +48,7 @@ onMounted(load)
 </script>
 
 <template>
-  <v-card v-if="list && list.tasks.length" class="mb-4" data-testid="knowledge-refresh">
+  <v-card v-if="list && list.tasks.length" data-testid="knowledge-refresh">
     <div class="card-head">
       <h2 class="d-flex align-center ga-2"><v-icon icon="mdi-robot-outline" size="18" aria-hidden="true" />{{ t('knowledge.refresh.title') }}</h2>
       <span class="text-caption text-medium-emphasis tabular-nums">

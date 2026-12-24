@@ -25,6 +25,14 @@ linked, and each draft was confirmed alone. Migration `0134_knowledge_reads`. De
   draft can now be discarded from its page.
 - **Fixed: duplicates.** Reading a repository again no longer drafts entries that Yoda already has.
 
+## 1.117.36 — 2026-12-24
+
+**Cards on the project page keep one gap between them.** On โค้ดและระบบ › Repository, *นำเข้า issue จาก GitLab* and *สร้างงานจาก
+merge request* touched each other. Each card carried its own margin and one had none. No migration.
+
+- **The stack holds the gap.** The cards sit in a shared stack with 16px between them, so the gap is the same whichever cards are hidden.
+- **Three more places used it unevenly and now match:** Relations (8px between its cards), Overview (24px under the *why at risk* box) and Knowledge (24px above *Attachments*).
+
 ## 1.117.35 — 2026-12-24
 
 **The project board can show done and cancelled items too.** งาน → บอร์ด / Work → Board only had active items; closed ones were only

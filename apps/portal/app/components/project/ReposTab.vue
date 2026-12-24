@@ -165,9 +165,9 @@ onMounted(() => {
 </script>
 
 <template>
-  <div data-testid="repos-tab">
-    <v-alert v-if="error" type="error" variant="tonal" class="mb-4" data-testid="repos-error">{{ error }}</v-alert>
-    <v-card class="mb-4">
+  <div class="card-stack" data-testid="repos-tab">
+    <v-alert v-if="error" type="error" variant="tonal" data-testid="repos-error">{{ error }}</v-alert>
+    <v-card>
       <div class="card-head">
         <h2>{{ t('gitlab.repos.title') }} <span class="count-pill ml-1">{{ repos.length }}</span></h2>
       </div>

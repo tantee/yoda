@@ -121,8 +121,7 @@ describe('stacked fields keep a gap (no label on the field above)', () => {
       if (!/<v-(text-field|select|autocomplete|combobox|textarea)/.test(src)) return []
       return [...src.matchAll(/^\s*(\.[\w-]+)[^{\n]*\{[^}]*display:\s*grid[^}]*\bgap:\s*0(px)?\s+\d+px/gm)].map((m) => `${relative(APP, f)} ${m[1]}`)
     })
-    // Layout grids of whole cards (no fields side by side) may keep a zero row gap.
-    expect(zero.filter((z) => !z.endsWith('.status-grid'))).toEqual([])
+    expect(zero).toEqual([])
   })
 })
 

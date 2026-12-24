@@ -129,9 +129,9 @@ const questionSent = ref('')
     <v-alert v-if="actionError" type="error" variant="tonal" density="compact" closable class="mb-3" data-testid="xp-error" @click:close="actionError = ''">{{ actionError }}</v-alert>
     <ErrorState v-if="error && !data" @retry="load" />
     <SkeletonDetail v-else-if="!data" quiet />
-    <template v-else>
+    <div v-else class="card-stack">
       <!-- Yoda's suggestions: the PM confirms or dismisses each one. -->
-      <v-card v-if="data.suggestions.length" class="mb-4 xp-suggest" data-testid="xp-suggestions">
+      <v-card v-if="data.suggestions.length" class="xp-suggest" data-testid="xp-suggestions">
         <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
           <v-icon icon="mdi-lightbulb-on-outline" color="primary" size="20" aria-hidden="true" />{{ t('xp.suggestions', { n: data.suggestions.length }) }}
         </v-card-title>
@@ -161,8 +161,8 @@ const questionSent = ref('')
         </v-list>
       </v-card>
 
-      <v-row dense>
-        <v-col v-for="section in (['uses', 'usedBy', 'related'] as const)" :key="section" cols="12" :md="section === 'related' ? 12 : 6">
+      <div class="xp-sections">
+        <div v-for="section in (['uses', 'usedBy', 'related'] as const)" :key="section" :class="{ 'xp-sections__wide': section === 'related' }">
           <v-card class="h-100" :data-testid="`xp-${section}`">
             <v-card-title class="text-subtitle-1">{{ t(`xp.section.${section}`) }}</v-card-title>
             <v-card-subtitle class="xp-wrap">{{ t(`xp.section.${section}Hint`) }}</v-card-subtitle>
@@ -232,11 +232,11 @@ const questionSent = ref('')
               </v-list-item>
             </v-list>
           </v-card>
-        </v-col>
-      </v-row>
+        </div>
+      </div>
 
       <!-- What this project publishes for other projects (its surface). -->
-      <v-card class="mt-4" data-testid="xp-surface">
+      <v-card data-testid="xp-surface">
         <v-card-title class="text-subtitle-1 d-flex align-center ga-2">
           {{ t('xp.surface.title') }}
           <v-chip v-if="data.surface.openToConsumers" size="x-small" color="primary" variant="tonal">{{ t('xp.surface.open') }}</v-chip>
@@ -271,7 +271,7 @@ const questionSent = ref('')
           </dl>
         </v-card-text>
       </v-card>
-    </template>
+    </div>
 
     <AppDialog v-model="declareOpen" :title="t('xp.declare')" :busy="busy === 'declare'" data-testid="xp-declare-dialog">
       <p class="text-body-2 text-medium-emphasis mb-3">{{ t('xp.declareHint') }}</p>
@@ -323,6 +323,9 @@ const questionSent = ref('')
 .xp-wrap { white-space: normal; overflow-wrap: anywhere; -webkit-line-clamp: unset; line-clamp: unset; }
 .xp-evidence { font-size: 12px; margin-left: 4px; padding: 0 4px; border-radius: 4px; background: rgba(var(--v-theme-on-surface), .06); }
 .xp-suggest { border-left: 3px solid rgb(var(--v-theme-primary)); }
+.xp-sections { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--card-gap); }
+.xp-sections__wide { grid-column: 1 / -1; }
+@media (max-width: 959px) { .xp-sections { grid-template-columns: minmax(0, 1fr); } }
 .xp-facts { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
 .xp-facts dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); font-size: 14px; }
 .xp-facts dd { margin: 0; font-size: 14px; }
