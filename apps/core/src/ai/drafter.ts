@@ -4,6 +4,7 @@ import type { AppDeps } from '../app.js'
 import { agentTasks, aiStepRuns, tasks, workItems } from '../db/schema.js'
 import { buildContextPack, renderContextPack } from '../knowledge/context-pack.js'
 import { runWork } from '../work/context.js'
+import { autoCheckOf, checkBlocked, checkWithoutDeepAi, liveCheckRun } from '../work/auto-check.js'
 import { draftView, draftViewData, failAiTask, submitAiResult, taskDefinition } from '../work/engine.js'
 import { AiFailed, AiRefused, errorSummary } from './gateway.js'
 import type { ChatJob } from './models.js'
@@ -76,6 +77,14 @@ export async function runDraft(
   if (waiting) return
   // 1.92.0: the design's first draft is made in the design workspace (an AI turn there), not as text.
   if (await isDesignDraft(deps, task)) return runDesignDraft(deps, task, run)
+  const check = await autoCheckOf(deps.db, task)
+  if (check) {
+    // 1.117.24: the deep model does the check, else a runner, else a person (work/auto-check.ts).
+    if ((await liveCheckRun(deps.db, [taskId])).size) return
+    const blocked = await checkBlocked(deps.db, task)
+    const why = blocked ?? ((await deps.ai.hasDeepModel(task.projectId)) ? null : 'no_deep_ai')
+    if (why) return checkWithoutDeepAi(deps, taskId, why)
+  }
   try {
     const billing = { projectId: task.projectId }
     const start = await decideStep(deps, 'draft', task.projectId, billing, await draftJob(deps, task))
@@ -87,16 +96,19 @@ export async function runDraft(
     }
     await oneCallDraft(deps, task, run)
   } catch (err) {
-    await failed(deps, taskId, err, run)
+    await failed(deps, task, err, run)
   }
 }
 
-async function failed(deps: DrafterDeps, taskId: string, err: unknown, run: { isFinalAttempt: boolean }): Promise<void> {
+async function failed(deps: DrafterDeps, task: TaskRow, err: unknown, run: { isFinalAttempt: boolean }): Promise<void> {
+  const taskId = task.id
   const reason = permanentReason(err)
-  if (reason) return fail(deps, taskId, reason)
+  // A check the deep model could not do goes to a runner when one can (1.117.24).
+  const giveUp = async (why: string) => ((await autoCheckOf(deps.db, task)) ? checkWithoutDeepAi(deps, taskId, why) : fail(deps, taskId, why))
+  if (reason) return giveUp(reason)
   if (!run.isFinalAttempt) throw err
   console.warn(`draft-task ${taskId}: giving up after the final attempt: ${errorSummary(err)}`)
-  await fail(deps, taskId, 'ai_failed')
+  await giveUp('ai_failed')
 }
 
 /** A template task that produces (or is shown as) a system design: drafted on the deep model (1.91.0). */
@@ -104,12 +116,13 @@ const producesDesign = (own: Pick<TemplateTask, 'produces' | 'view'> | undefined
 
 /**
  * The model tier a task's draft runs on (1.91.0): deep for a system design (the heavy one-shot document of the SA
- * step, `draft-design`), draft for every other draft.
+ * step, `draft-design`) and for a check that runs by itself (`runBy`, 1.117.24), draft for every other draft.
  */
 export async function draftJob(deps: Pick<DrafterDeps, 'db'>, task: TaskRow): Promise<ChatJob> {
   const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, task.workItemId))
   const def = item ? await taskDefinition(deps.db, task, item) : null
-  return producesDesign(def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)) ? 'deep' : 'draft'
+  const own = def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
+  return producesDesign(own) || own?.runBy ? 'deep' : 'draft'
 }
 
 const awaitsAi = (task: TaskRow | undefined): task is TaskRow => !!task && task.state === 'open' && task.executor === 'ai' && task.assigneeId === null
@@ -117,6 +130,7 @@ const awaitsAi = (task: TaskRow | undefined): task is TaskRow => !!task && task.
 /** The draft as one call (the path before 1.63.0, and the fallback of the loop). */
 async function oneCallDraft(deps: DrafterDeps, task: TaskRow, run: { signal?: AbortSignal }): Promise<void> {
   const view = await producedView(deps, task)
+  const check = await autoCheckOf(deps.db, task)
   const { pack, overBudget } = await buildContextPack(deps, task.id)
   const langs = await projectLanguages(deps.db, deps.config, task.projectId)
   const { text: raw, model } = await deps.ai.generateText({
@@ -124,7 +138,7 @@ async function oneCallDraft(deps: DrafterDeps, task: TaskRow, run: { signal?: Ab
     job: await draftJob(deps, task),
     projectId: task.projectId,
     taskId: task.id,
-    system: view ? draftSystemPrompt(langs) + viewPrompt(view, langs) : draftSystemPrompt(langs),
+    system: draftSystemPrompt(langs) + (view ? viewPrompt(view, langs) : '') + (check ? checkRules(check) : ''),
     prompt: renderContextPack(pack),
     maxOutputTokens: DRAFT_MAX_OUTPUT_TOKENS,
     signal: run.signal,
@@ -233,6 +247,9 @@ export function checkDraft(raw: string, opts: { def: WorkflowTemplateDef | null;
 const DESIGN_REPOS_RULE =
   'When the project links several repositories, say in the design which ones this change touches, what changes in each, and in what order: a repository that consumes another one\'s contract comes after it (for example a web UI that regenerates its GraphQL types with codegen from a backend\'s updated schema comes after the backend change, and says which codegen command it runs). Name a repository that needs no change and why.'
 
+/** What a check that runs by itself must cover: the same goal a runner gets (`TemplateTask.agent`). */
+const checkRules = (tt: Pick<TemplateTask, 'agent'>): string => (tt.agent ? `\n\nThis task is a read-only check. Do it as follows:\n${tt.agent.goal.en}` : '')
+
 /** The draft step's profile: its prompt, tools, checks and runner offer. */
 export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ profile: StepProfile<DraftValue>; overBudget: boolean }> {
   const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, task.workItemId))
@@ -253,7 +270,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
       workItemId: task.workItemId,
       billing: { projectId: task.projectId },
       feature: 'drafter',
-      system: [draftSystemPrompt(langs), view ? viewPrompt(view, langs) : '', ...LOOP_DRAFT_RULES, doneRules(checklist), design ? DESIGN_REPOS_RULE : ''].filter(Boolean).join('\n'),
+      system: [draftSystemPrompt(langs), view ? viewPrompt(view, langs) : '', ...LOOP_DRAFT_RULES, doneRules(checklist), design ? DESIGN_REPOS_RULE : '', own?.runBy ? checkRules(own) : ''].filter(Boolean).join('\n'),
       prompt: renderContextPack(pack),
       requesterFacing: facing,
       maxOutputTokens: DRAFT_MAX_OUTPUT_TOKENS,
@@ -261,7 +278,7 @@ export async function draftProfile(deps: DrafterDeps, task: TaskRow): Promise<{ 
       question: true,
       runner: facing ? null : { workItemId: task.workItemId, taskId: task.id, design },
       checkLabel: 'ตรวจกับเกณฑ์งานเสร็จ',
-      job: design ? 'deep' : 'draft',
+      job: design || own?.runBy ? 'deep' : 'draft',
     },
   }
 }
@@ -326,6 +343,6 @@ export async function resumeDraft(deps: DrafterDeps, row: typeof aiStepRuns.$inf
     if (await settle(deps, task.id, end, p.overBudget)) return
     await oneCallDraft(deps, task, run)
   } catch (err) {
-    await failed(deps, task.id, err, run)
+    await failed(deps, task, err, run)
   }
 }

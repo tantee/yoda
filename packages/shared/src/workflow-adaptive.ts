@@ -31,7 +31,40 @@ const task = (slug: string, type: 'human' | 'review', role: TemplateTask['role']
   dependsOn,
 })
 
-/** Steps the AI may add: people's tasks and reviews, nothing that changes the system or counts for a floor. */
+/** What the data impact check covers, asked of the deep model and of the runner alike (the runner's goal). */
+const DATA_CHECK_GOAL = text(
+  [
+    'ตรวจผลกระทบของงานนี้ต่อข้อมูลที่มีอยู่แล้ว แบบอ่านอย่างเดียว: ห้ามแก้ไฟล์ ห้ามรัน migration และห้ามเขียนข้อมูลใด ๆ',
+    'ใช้รายละเอียดงาน ข้อกำหนด แบบระบบ ผลของขั้นก่อนหน้า และโค้ดจริง (schema, migration, query, รายงาน, API, งานตามเวลา) อ้างหลักฐานทุกข้อ เช่น repo/path:line หรือชื่อเอกสาร',
+    'เขียนรายงานตามหัวข้อนี้:',
+    '1. สรุปผล: ไม่พบผลกระทบ / มีเรื่องต้องแก้ก่อนทำต่อ / ยังสรุปไม่ได้ พร้อมเหตุผลสั้น ๆ',
+    '2. ข้อมูลเดิมที่กระทบ: ตาราง คอลัมน์ ค่า เอกสาร และไฟล์ที่เก็บไว้ เปลี่ยนอย่างไร',
+    '3. ข้อมูลเดิมยังถูกต้องหรือไม่หลังเปลี่ยน: ค่าว่าง ค่าเริ่มต้น ค่าซ้ำ ชนิดข้อมูล ความสัมพันธ์ และข้อมูลที่ต้องแปลงย้อนหลัง',
+    '4. แผนสำรองและย้อนกลับ: มีแล้วหรือยัง ขาดอะไร และขั้นตอนที่เสนอ',
+    '5. รายงาน query หน้าจอ และระบบอื่นที่ใช้ข้อมูลนี้และอาจเสีย',
+    '6. สิ่งที่ต้องแก้: เรียงตามความเสี่ยง บอกจุดที่แก้และวิธีตรวจว่าแก้แล้ว',
+    'แยกสิ่งที่ตรวจพบจริงออกจากสิ่งที่สันนิษฐาน และบอกสิ่งที่ตรวจไม่ได้ อย่าคัดลอกข้อมูลส่วนบุคคลหรือข้อมูลผู้ป่วยลงในรายงาน',
+    'ถ้ามีเรื่องต้องแก้ ไม่มีแผนย้อนกลับ หรือยังสรุปไม่ได้ ให้ตั้ง confidence ในบันทึกท้ายผลเป็น low เพื่อให้คนดูก่อนทำต่อ',
+  ].join('\n'),
+  [
+    'Check the impact of this work on the data that already exists. Read only: change no file, run no migration, write no data.',
+    'Use the work item, the requirements, the design, the results of the earlier steps and the real code (schema, migrations, queries, reports, APIs, scheduled jobs). Cite evidence for every point, such as repo/path:line or the document name.',
+    'Write the report under these headings:',
+    '1. Verdict: no impact found / something must be fixed before going on / cannot tell yet, with a short reason.',
+    '2. Existing data affected: tables, columns, values, documents and stored files, and how each changes.',
+    '3. Whether existing data stays correct after the change: empty values, defaults, duplicates, types, relations, and data that must be converted.',
+    '4. Backup and rollback plan: whether there is one, what is missing, and the steps you propose.',
+    '5. Reports, queries, screens and other systems that use this data and may break.',
+    '6. What to fix, by risk: where, and how to check that it is fixed.',
+    'Keep what you found apart from what you assume, and say what you could not check. Never copy personal or patient data into the report.',
+    'If something must be fixed, there is no rollback plan, or you cannot tell yet, set confidence to low in the note at the end, so a person looks before the work goes on.',
+  ].join('\n'),
+)
+
+/**
+ * Steps the AI may add: people's tasks and reviews, and (1.117.24) the data impact check, which the deep AI model or a
+ * runner does read-only. Nothing that changes the system or counts for a floor.
+ */
 export const STEP_LIBRARY: { key: string; name: LocalizedText; description: LocalizedText; tasks: LibTask[] }[] = [
   {
     key: 'security-review',
@@ -52,10 +85,26 @@ export const STEP_LIBRARY: { key: string; name: LocalizedText; description: Loca
     name: text('ตรวจผลกระทบต่อข้อมูล', 'Data impact check'),
     description: text('เมื่องานเปลี่ยนโครงสร้างหรือค่าของข้อมูลที่มีอยู่', 'When the work changes the structure or values of existing data'),
     tasks: [
-      task('check', 'review', 'QC', text('ตรวจผลกระทบต่อข้อมูล', 'Check the data impact'), text(
-        'ตรวจว่าข้อมูลเดิมยังถูกต้อง มีแผนสำรองและย้อนกลับ และรายงานที่ใช้ข้อมูลนี้ไม่เสีย',
-        'Check that existing data stays right, there is a backup and rollback plan, and reports using it still work',
-      )),
+      {
+        slug: 'check',
+        type: 'ai',
+        role: 'QC',
+        title: text('ตรวจผลกระทบต่อข้อมูล', 'Check the data impact'),
+        instructions: text(
+          'ตรวจว่าข้อมูลเดิมยังถูกต้อง มีแผนสำรองและย้อนกลับ และรายงานที่ใช้ข้อมูลนี้ไม่เสีย พร้อมบอกสิ่งที่ต้องแก้',
+          'Check that existing data stays right, there is a backup and rollback plan, and reports using it still work; say what to fix',
+        ),
+        dependsOn: [],
+        checklist: [
+          text('ระบุข้อมูลเดิมที่กระทบ (ตาราง คอลัมน์ ค่า เอกสาร ไฟล์)', 'Names the existing data affected (tables, columns, values, documents, files)'),
+          text('บอกว่าข้อมูลเดิมยังถูกต้องหรือไม่หลังเปลี่ยน', 'Says whether existing data stays correct after the change'),
+          text('มีแผนสำรองและย้อนกลับ', 'Covers the backup and rollback plan'),
+          text('บอกรายงาน query และหน้าจอที่อาจเสีย และสิ่งที่ต้องแก้', 'Names the reports, queries and screens that may break, and what to fix'),
+        ],
+        capability: 'draft-text',
+        runBy: 'deep-or-runner',
+        agent: { preset: 'explore', goal: DATA_CHECK_GOAL, web: false },
+      },
     ],
   },
   {
@@ -123,7 +172,10 @@ export const NO_ADAPTATIONS: ItemAdaptations = { added: [], skipped: [], autoSki
 /** Steps already agreed to be skipped, by a PM or by auto-assign. */
 export const skipAgreed = (a: ItemAdaptations): string[] => [...a.skipped, ...a.autoSkipped]
 
-/** The definition an item runs: its workflow version with the steps added to it, each right after its anchor. */
+/**
+ * The definition an item runs: its workflow version with the steps added to it, each right after its anchor. An added
+ * step runs as the library has it now, not as it was stored (1.117.24: a data impact check added earlier is automatic too).
+ */
 export function adaptDefinition(def: WorkflowTemplateDef, a: ItemAdaptations | null | undefined): WorkflowTemplateDef {
   if (!a?.added.length) return def
   const steps = [...def.steps]
@@ -131,7 +183,7 @@ export function adaptDefinition(def: WorkflowTemplateDef, a: ItemAdaptations | n
     if (steps.some((s) => s.key === add.step.key)) continue
     const at = steps.findIndex((s) => s.key === add.after)
     if (at < 0 || at === steps.length - 1) continue
-    steps.splice(at + 1, 0, add.step)
+    steps.splice(at + 1, 0, libraryStep(add.library) ?? add.step)
   }
   return { ...def, steps }
 }

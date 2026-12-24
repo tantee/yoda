@@ -439,7 +439,15 @@ into the department (admins) or into a project (that project's PMs and admins), 
 - **The AI adjusts an item's steps.** As an item enters a step, the AI may suggest one change to the steps ahead:
   skipping an **optional** step the work does not need, or **adding** a step from a short library (security review,
   data impact check, requester preview, documentation). It never touches policy approvals: a step holding one is
-  never offered for skipping, and added steps hold only people's tasks and reviews.
+  never offered for skipping, and added steps hold only people's tasks and reviews, and the automatic data impact check.
+  - **The data impact check runs by itself (1.117.24).** When the item reaches it, the project's **deep** AI model does
+    the check; a project without one has a **runner** do it, read-only, with the linked repositories. The result shows on
+    the task at once: the existing data affected, whether it stays correct, the backup and rollback plan, the reports and
+    screens that may break, and what to fix. It decides nothing: in a project that confirms each step the PM still does,
+    and when the check found something to fix or could not tell, an auto-assign project asks the PM too. A check that
+    failed can be retried or handed to a person. QC checks by hand, and the task says why, when there is neither a deep
+    model nor a usable runner, in a "do not send to AI" project, and for a sensitive defect. A check already waiting for
+    QC becomes automatic within 15 minutes, unless someone has started it.
   - **Adding** applies at once (it only makes the process more careful); the PMs get a notice and the timeline shows
     *The AI added a step*. The step appears in the item's step list right after the one it was suggested in.
   - **Skipping** needs a PM: it shows on **To-do** as *Change steps* with the AI's reason (**Skip the step** /

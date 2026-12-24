@@ -7,6 +7,7 @@ import { events, projects, tasks, workItemRepos, workItems } from '../db/schema.
 import { notify, projectPms } from '../notifications/service.js'
 import { bangkokDate } from '../status/health.js'
 import { runWork } from '../work/context.js'
+import { adoptWaitingChecks } from '../work/auto-check.js'
 import { definitionOf } from '../work/engine.js'
 import { templateById } from '../workflow/seed.js'
 
@@ -117,9 +118,10 @@ async function reconcileCode(deps: SweepDeps): Promise<void> {
   }
 }
 
-/** `secretary-sweep` job (every 15 minutes): stuck work, orphaned AI drafts and lost GitLab MR updates. */
+/** `secretary-sweep` job (every 15 minutes): stuck work, data impact checks still waiting as reviews, orphaned AI drafts and lost GitLab MR updates. */
 export async function secretarySweep(deps: SweepDeps): Promise<void> {
   await flagStuck(deps)
+  await adoptWaitingChecks(deps)
   await requeueOrphans(deps)
   await reconcileCode(deps)
 }

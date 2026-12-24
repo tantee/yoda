@@ -637,6 +637,10 @@ useLiveEvents((e) => {
 
           <v-alert v-if="error" type="error" class="mb-4" closable data-testid="action-error" @click:close="error = ''">{{ error }}</v-alert>
 
+          <v-alert v-if="staff && active && task.byHandReason" type="info" variant="tonal" density="compact" class="mb-4" data-testid="by-hand">
+            {{ t('task.byHand', { reason: te(`events.reason.${task.byHandReason}`) ? t(`events.reason.${task.byHandReason}`) : task.byHandReason }) }}
+          </v-alert>
+
           <PanelBoundary v-if="staff && (task.aiStatus || task.run || waitingFor(task) === 'runner')" :title="t('task.panelError.status')">
           <div class="task-status mb-4">
             <div v-if="task.aiStatus" data-testid="ai-status">

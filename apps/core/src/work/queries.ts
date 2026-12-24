@@ -43,6 +43,7 @@ import { phaseRef } from './phases.js'
 import { giveBackView } from '../runners/give-back.js'
 import { alias } from 'drizzle-orm/pg-core'
 import { forbidden, notFound } from '../auth/plugin.js'
+import { liveCheckRun } from './auto-check.js'
 import { attachmentsByTask } from '../attachments/service.js'
 import { requestSharesFor } from '../agent-tasks/shares.js'
 import type { Db, Tx } from '../db/client.js'
@@ -136,10 +137,11 @@ async function names(db: Conn, ids: (string | null)[]): Promise<Map<string, stri
 function templateTask(def: WorkflowTemplateDef | undefined, row: TaskRow): TemplateTask {
   const t = findTemplateTask(def, row.stepKey, row.templateTaskKey)
   if (!t) throw new Error(`template task ${row.stepKey}/${row.templateTaskKey} missing`)
-  return t
+  // A task keeps the type it was opened with, also when its library step has changed since (1.117.24).
+  return t.type === row.type ? t : { ...t, type: row.type as TemplateTask['type'] }
 }
 
-type AiState = { status: 'drafting' | 'failed'; reason: string | null; tests?: { tests: RunTests; text: string } }
+type AiState = { status: 'drafting' | 'failed' | null; reason: string | null; runner?: boolean; byHand?: string; tests?: { tests: RunTests; text: string } }
 
 /**
  * AI status of the tasks that still await the AI (open, unassigned, `ai` executor, project not noAi), from the
@@ -147,8 +149,9 @@ type AiState = { status: 'drafting' | 'failed'; reason: string | null; tests?: {
  * runner tasks are 'failed' after the runners gave up (three strikes), else null (waiting for a runner).
  */
 async function aiStates(db: Conn, items: { row: TaskRow; def: WorkflowTemplateDef | undefined }[]): Promise<Map<string, AiState>> {
-  const waiting = items.filter(({ row }) => row.state === 'open' && row.executor === 'ai' && !row.assigneeId)
   const out = new Map<string, AiState>()
+  await byHandReasons(db, items, out)
+  const waiting = items.filter(({ row }) => row.state === 'open' && row.executor === 'ai' && !row.assigneeId)
   if (!waiting.length) return out
   const noAi = new Set(
     (
@@ -167,7 +170,13 @@ async function aiStates(db: Conn, items: { row: TaskRow; def: WorkflowTemplateDe
     .orderBy(asc(events.seq))
   const latest = new Map<string, { type: string; reason: string | null; payload: unknown }>()
   for (const e of evs) latest.set(e.taskId!, e)
+  const checked = await liveCheckRun(db, live.filter(({ row, def }) => templateTask(def, row).runBy).map(({ row }) => row.id))
   for (const { row, def } of live) {
+    // A check a runner does shows as any runner task: waiting for one, or its run.
+    if (checked.has(row.id)) {
+      out.set(row.id, { status: null, reason: null, runner: true })
+      continue
+    }
     const e = latest.get(row.id)
     if (e?.type === 'ai.failed') {
       const p = e.payload as { tests?: unknown; text?: unknown }
@@ -177,6 +186,21 @@ async function aiStates(db: Conn, items: { row: TaskRow; def: WorkflowTemplateDe
     else if (templateTask(def, row).capability === 'draft-text') out.set(row.id, { status: 'drafting', reason: null })
   }
   return out
+}
+
+/** Checks that run by themselves (`runBy`) and a person does now: why neither the deep AI nor a runner did (1.117.24). */
+async function byHandReasons(db: Conn, items: { row: TaskRow; def: WorkflowTemplateDef | undefined }[], out: Map<string, AiState>): Promise<void> {
+  const ids = items.filter(({ row, def }) => row.executor === 'human' && (ACTIVE as readonly string[]).includes(row.state) && templateTask(def, row).runBy).map(({ row }) => row.id)
+  if (!ids.length) return
+  const evs = await db
+    .select({ taskId: events.taskId, type: events.type, reason: events.reason })
+    .from(events)
+    .where(and(inArray(events.taskId, ids), inArray(events.type, ['ai.failed', 'ai.retried'])))
+    .orderBy(asc(events.seq))
+  for (const e of evs) {
+    if (e.type === 'ai.failed' && e.reason) out.set(e.taskId!, { status: null, reason: null, byHand: e.reason })
+    else out.delete(e.taskId!)
+  }
 }
 
 type ParkedOn = NonNullable<Task['parkedOn']>
@@ -324,7 +348,8 @@ function toTask(row: TaskRow, def: WorkflowTemplateDef | undefined, who: Map<str
     aiStatus: ai.get(row.id)?.status ?? null,
     aiFailReason: ai.get(row.id)?.reason ?? null,
     aiFailTests: ai.get(row.id)?.tests ?? null,
-    capability: tt.capability ?? null,
+    ...(ai.get(row.id)?.byHand ? { byHandReason: ai.get(row.id)!.byHand } : {}),
+    capability: ai.get(row.id)?.runner ? 'agent' : (tt.capability ?? null),
     gate: tt.gate ?? null,
     view: inferTaskView(tt),
     checklist: tt.checklist ?? [],
@@ -353,14 +378,23 @@ export async function tasksWithContext(
   viewer?: Me,
 ): Promise<TaskWithContext[]> {
   const rows = await db
-    .select({ t: tasks, templateId: workItems.templateId, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, itemState: workItems.state, currentStepKey: workItems.currentStepKey, projectName: projects.name })
+    .select({ t: tasks, templateId: workItems.templateId, adaptations: workItems.adaptations, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, itemState: workItems.state, currentStepKey: workItems.currentStepKey, projectName: projects.name })
     .from(tasks)
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .innerJoin(projects, eq(projects.id, tasks.projectId))
     .where(where)
     .orderBy(...orderBy)
   const defs = await definitions(db, rows.flatMap((r) => [r.templateId, r.t.templateId ?? r.templateId]))
-  const defOf = (r: (typeof rows)[number]) => defs.get(r.t.templateId ?? r.templateId)
+  // The item's own definition, with the steps added to it: an added step's task reads the steps before it.
+  const adapted = new Map<string, WorkflowTemplateDef | undefined>()
+  const defOf = (r: (typeof rows)[number]): WorkflowTemplateDef | undefined => {
+    if (r.t.templateId || !r.adaptations?.added?.length) return defs.get(r.t.templateId ?? r.templateId)
+    if (!adapted.has(r.t.workItemId)) {
+      const def = defs.get(r.templateId)
+      adapted.set(r.t.workItemId, def && adaptDefinition(def, r.adaptations))
+    }
+    return adapted.get(r.t.workItemId)
+  }
   const who = await names(db, rows.flatMap((r) => [r.t.assigneeId, r.t.proposedAssigneeId]))
   const ai = await aiStates(db, rows.map((r) => ({ row: r.t, def: defOf(r) })))
 

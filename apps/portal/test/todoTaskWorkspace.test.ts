@@ -175,6 +175,14 @@ describe('the task page with the AI draft’s requirements as input', () => {
     expect((initialViewData(designing, false) as { diagram: unknown }).diagram).toEqual(design.diagram)
   })
 
+  it('1.117.24: a check a person does by hand says why neither the deep AI nor a runner did it', async () => {
+    const { w, errors } = await mountPage(clarifyTask({ byHandReason: 'no_deep_ai_no_repo' } as never))
+    expect(w.find('[data-testid="by-hand"]').text()).toContain('no_deep_ai_no_repo')
+    expect(errors).toEqual([])
+    const plain = await mountPage(clarifyTask())
+    expect(plain.w.find('[data-testid="by-hand"]').exists()).toBe(false)
+  })
+
   it('1.117.11: a submit refused because a file reached the draft shows that file; only the next one sends it', async () => {
     const f = (id: string) => ({ id, fileName: `${id}.txt` })
     const sent: unknown[] = []

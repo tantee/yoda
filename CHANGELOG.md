@@ -4,6 +4,18 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.24 — 2026-12-24
+
+**The data impact check runs by itself.** The step *ตรวจผลกระทบต่อข้อมูล* that Yoda adds to an item used to wait for QC to
+do it by hand. No migration.
+
+- **The deep AI does it, else a runner.** When the item reaches the step, the project's or the department's deep model checks it, with the request and the results of every earlier step. Without a deep model, or when it fails or the AI budget is used up, a runner does the same check with the linked repositories, read-only. The drafting model never stands in for the deep one.
+- **The result shows on the task at once.** It covers the existing data affected, whether it stays correct, the backup and rollback plan, the reports, queries and screens that may break, and what to fix. A runner's result no longer waits for someone to keep it.
+- **It decides nothing for people.** The step still advances as the project has it. A check that found something to fix, or could not tell, is marked low confidence, so an auto-assign project asks the PM first.
+- **A person when neither can.** Without a deep model and a usable runner (no repository, no runner, no minutes left), in a "do not send to AI" project and for a sensitive defect, QC gets the task as before, and it says why. A failed check can be retried or handed over.
+- **Checks added earlier follow.** One that still waits for QC becomes automatic within 15 minutes, unless someone has started it.
+- **Fixed on the way.** A task in a step added to an item now reads the earlier steps' results, on its page and in a runner's brief.
+
 ## 1.117.23 — 2026-12-24
 
 **ถาม AI no longer cuts off its text in the side column.** On a task page, one long source title made every question and answer

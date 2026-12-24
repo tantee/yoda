@@ -34,7 +34,7 @@ import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/conte
 import { monthMinutes, runMinutes } from './budget.js'
 import { canSeeProject } from '../work/queries.js'
 import { postMessage } from '../chat/service.js'
-import { workflowAgentDropped, workflowAgentKept } from './workflow.js'
+import { keepsItself, workflowAgentDropped, workflowAgentKept } from './workflow.js'
 import { commentCounts, liveRevisions, requireNoLiveRevision, revisionEnded, settleEarlierRounds } from './mockups.js'
 import { builtIn, personMayStart, presetById, rolesOf, type ResolvedPreset } from './presets.js'
 import { agentTaskFiles, filesState, templateByKey } from '../runners/step-files.js'
@@ -747,6 +747,11 @@ export async function recordAgentEvent(
   }
   if (row.origin === 'workflow' && row.taskId) {
     if (type === 'agent_task.accepted') await workflowAgentKept(ctx, row)
+    else if (type === 'agent_task.submitted') {
+      // Re-read: the caller's row may be from before the result was stored.
+      const [now] = await ctx.tx.select().from(agentTasks).where(eq(agentTasks.id, row.id))
+      if (now?.state === 'submitted' && (await keepsItself(ctx.tx, now))) await keepAgentResult(ctx, null, now)
+    }
     else if (earlierStays) {
       // The earlier round is still shown: the step keeps waiting for a person to keep, discard or revise it.
     } else if (type === 'agent_task.discarded' || type === 'agent_task.cancelled' || type === 'agent_task.failed' || type === 'agent_task.expired') {

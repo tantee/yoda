@@ -134,6 +134,12 @@ export const TemplateTask = z.object({
     })
     .optional(),
   /**
+   * 1.117.24, a read-only check on a `draft-text` task: the project's own deep AI model does it when one is set and
+   * usable, else a runner does the task's `agent` block (its result is kept by itself), else a person. Its result shows
+   * on the task at once. It reads the results of every earlier step (`taskInputKeys`).
+   */
+  runBy: z.literal('deep-or-runner').optional(),
+  /**
    * A gate Yoda completes itself (human tasks only): `test-deployment` is accepted by the system once the work
    * item's merged change is deployed to the project's test environment, or at once when the project has none.
    * A person may still complete it by hand (tested elsewhere).
@@ -481,7 +487,8 @@ export function workflowProblems(
       if (task.type === 'ai' && !task.capability) err('ai_needs_capability', `ai task ${task.key} must declare a capability`, at)
       if (task.type !== 'ai' && task.capability) err('capability_not_ai', `task ${task.key} must not declare a capability (only ai tasks may)`, at)
       if (task.capability === 'agent' && !task.agent) err('agent_needs_block', `agent task ${task.key} must name its agent preset and goal`, at)
-      if (task.agent && task.capability !== 'agent') err('agent_block_not_agent', `task ${task.key}: only agent tasks may have an agent block`, at)
+      if (task.runBy && (task.capability !== 'draft-text' || !task.agent || task.workspace)) err('run_by_not_draft', `task ${task.key}: only an ai draft-text task with an agent block may run on the deep model or a runner`, at)
+      if (task.agent && task.capability !== 'agent' && !task.runBy) err('agent_block_not_agent', `task ${task.key}: only agent tasks may have an agent block`, at)
       if (task.gate && (task.type !== 'human' || task.role === 'REQUESTER')) err('gate_not_staff_human', `gate task ${task.key} must be a staff human task`, at)
       if (task.sla && task.role === 'REQUESTER') err('requester_no_sla', `task ${task.key}: requester tasks have no SLA`, at)
       if (task.heldByBlockingDefects && task.type !== 'approval') err('held_not_approval', `task ${task.key}: only approval tasks may be held by blocking defects`, at)
@@ -558,6 +565,7 @@ export function taskOutput(def: WorkflowTemplateDef, task: TemplateTask): TaskOu
  * `inputs`. An AI task with neither (custom workflows, versions from before inputs) falls back to the key outputs of
  * the earlier steps: the requirements and the design, and for a code change the test cases too (the same step's
  * included). Approvals and reviews carry no result of their own, so a key output is read from the task that wrote it.
+ * A `runBy` check reads what every earlier step wrote.
  */
 export function taskInputKeys(def: WorkflowTemplateDef | null | undefined, stepKey: string, taskKey: string): string[] {
   if (!def) return []
@@ -565,6 +573,11 @@ export function taskInputKeys(def: WorkflowTemplateDef | null | undefined, stepK
   const task = def.steps[si]?.tasks.find((t) => t.key === taskKey)
   if (!task) return []
   const own = [...new Set([...task.dependsOn, ...(task.inputs ?? [])])]
+  if (task.runBy) {
+    // A check of the whole work so far: everything the earlier steps wrote (approvals and reviews carry no result).
+    const earlier = def.steps.slice(0, si).flatMap((s) => s.tasks.filter((t) => (t.type === 'ai' || t.type === 'human') && !t.gate).map((t) => t.key))
+    return [...new Set([...own, ...earlier])]
+  }
   if (own.length || task.type !== 'ai') return own
   const wanted = new Set<TaskOutput>(['requirements', 'design', ...(task.capability === 'code-change' ? (['test-cases'] as const) : [])])
   const out: string[] = []
@@ -651,6 +664,8 @@ export const Task = z.object({
   /** 'drafting' while an AI draft is pending, 'failed' (see aiFailReason) when it needs a person; null otherwise. */
   aiStatus: z.enum(['drafting', 'failed']).nullable(),
   aiFailReason: z.string().nullable(),
+  /** 1.117.24: a check the AI or a runner does by itself (`TemplateTask.runBy`) that a person does instead, and why (an `events.reason` key). */
+  byHandReason: z.string().optional(),
   /**
    * D12: when the runner's checks failed (`aiFailReason: tests_failing`), what they found and the runner's result text,
    * so a DEV or PM can decide (accept anyway with a reason, send it to the AI again, or take it over).
