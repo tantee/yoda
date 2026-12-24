@@ -228,7 +228,7 @@ describe('knowledge refresh', () => {
     expect(pack.text).toContain('started by the knowledge-refresh schedule')
     expect(pack.text).toContain(`\`${a}\` Report columns`)
 
-    const stale = await agentListStale(deps, rc, { runId })
+    const { entries: stale } = await agentListStale(deps, rc, { runId })
     expect(stale.map((e) => e.id)).toEqual([a, b, c])
     expect(stale[0]).toMatchObject({ due: 'review_period', sources: [{ repo: 'lab/report', path: 'src/report.ts' }] })
 
@@ -315,7 +315,7 @@ describe('asking the AI to update one entry (knowledge reader)', () => {
     expect(task).toMatchObject({ presetKey: 'refresh', createdBy: dev.id, origin: 'person', knowledgeIds: [fresh], repoIds: [repoId], state: 'queued', outputs: ['report', 'knowledge'] })
     // The run lists it although it is not due.
     const { runId } = await claimAgentTask(deps, rc, taskId)
-    expect((await agentListStale(deps, rc, { runId })).map((e) => e.id)).toEqual([fresh])
+    expect((await agentListStale(deps, rc, { runId })).entries.map((e) => e.id)).toEqual([fresh])
     // Once at a time per entry.
     await refused(ask(pm, fresh), 'refresh_running')
   })

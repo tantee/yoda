@@ -110,6 +110,12 @@ export const KnowledgeEntry = z.object({
   sources: KnowledgeSources.default([]),
   /** A proposed new version: the current entry this draft would replace once a person accepts it. */
   supersedesId: uuid.nullable().default(null),
+  /** 1.118.0: `retire`: the proposal is that the entry it points at is no longer true (accepting it takes the entry out of use). */
+  proposes: z.literal('retire').nullable().default(null),
+  /** 1.118.0: why the AI proposes it, in the team language. */
+  proposalReason: z.string().nullable().default(null),
+  /** 1.118.0: `design`: the project's one design document (`splitDesignDoc` reads its tokens). */
+  topic: z.literal('design').nullable().default(null),
   /** Confirmed and due for review ("may be out of date"), and why; null when not due. */
   due: KnowledgeDueReason.nullable().default(null),
   /** Decision records (1.58): the topic it records, its standing, and the entry that replaced it. */

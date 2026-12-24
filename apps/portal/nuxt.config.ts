@@ -123,6 +123,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/project-tabs/ProjectTabsMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // docs/design/knowledge-refresh.md: the real Knowledge tab with proposals to decide on and a design document.
+        pages.push({
+          name: 'mockup-knowledge',
+          path: '/_mockups/knowledge/:view?',
+          file: fileURLToPath(new URL('./app/mockups/knowledge/KnowledgeMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-project-bots',
           path: '/_mockups/project-bots/:view?',

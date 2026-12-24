@@ -651,7 +651,9 @@ item, reading every repository of the project. Its outputs include `knowledge`, 
 `disallowedTools`): `list_stale_knowledge` returns the entries to review with their `sources`;
 `mark_knowledge_checked({ knowledgeId, commit })` says one is still correct; `write_knowledge` with `supersedes`
 (the entry id) and `sources` (`{ repo, path, commit }`, `{ url }`, `{ knowledgeId }`) proposes a new version that
-people compare side by side and confirm. Tasks without a work item are listed only to runners that send
+people compare side by side and confirm. Since 1.118.0 it also takes `reason`, `noLongerTrue: true` (proposes to take the
+entry out of use) and `design` ([typed design values](design/design-system-structure.md), reads of the code only), and
+`list_stale_knowledge` pages with `offset` and returns `total`. Tasks without a work item are listed only to runners that send
 `agent: { repos, unanchored: true }` (1.21.0 and later). Workflow runs may pass `sources` (and `supersedes`, an
 entry of the run's project) to `write_knowledge` too. A runner-minutes budget per project and for the department
 (operations guide, section 8) stops claims and running runs once spent (`budget_exceeded`). When the task allows commands (Investigate does by default), the agent may also

@@ -42,6 +42,9 @@ import { recordAgentEvent, type AgentTaskRow } from './service.js'
 import { minutesUse, overBudget, warnMinutes } from './budget.js'
 import { webPolicy } from '../web/policy.js'
 import { refreshList } from './knowledge.js'
+import { markReposRead } from './onboarding.js'
+import { readBrief, recordReadCommits } from './read-brief.js'
+import type { CodeHostDeps } from '../code-hosts/connections.js'
 import { WEB_RULES } from '../web/tools.js'
 import { personAsMe } from '../proposals/service.js'
 import { inputFiles, meetingText } from './artifacts.js'
@@ -426,6 +429,7 @@ export async function getAgentContextPack(
   if (!(await canSeeProject(deps.db, rc.owner, a.projectId))) throw notFound()
   const brief = await agentBrief(deps, a, { light: false, owner: rc.owner, runId })
   runPackBuilt(runId, brief.foreign)
+  if (a.presetKey === 'codebase-onboarding') await recordReadCommits({ ...deps, gitlab: (deps as Partial<CodeHostDeps>).gitlab ?? null } as CodeHostDeps, a.id, runId)
   const repos = await reposOf(deps.db, a.repoIds)
   const inputs = await inputFiles(deps.db, a)
   const stepFiles = await agentTaskFiles(deps.db, a)
@@ -636,6 +640,7 @@ export async function agentBrief(
     if (!entries.length) lines.push('Nothing is left to review: report that and submit.')
     lines.push('')
   }
+  if (a.presetKey === 'codebase-onboarding') lines.push(await readBrief(deps.db, a))
   // What earlier runs of this task did, so this one continues and does not repeat side effects.
   const handover = opts.runId ? await previousAttempts(deps.db, { kind: 'agent', taskId: a.id, currentRunId: opts.runId, code: false }) : ''
   if (handover) lines.push(handover)
@@ -850,6 +855,7 @@ export async function agentSubmit(deps: RunnerDeps, rc: RunnerCtx, input: Submit
     await recordAgentEvent(ctx, task, 'agent_task.submitted', {
       payload: { runId: run.id, confidence: result.confidence, partial: !!result.partial, ...(task.mergeRequest ? { mergeRequest: task.mergeRequest.url } : {}) },
     })
+    if (task.presetKey === 'codebase-onboarding') await markReposRead(ctx.tx, task.id, now)
     // An infra change's plan run (infra assets §6.1): its plan goes to the dry run or to approval.
     await infraPlanSubmitted(ctx, task)
     // A conflict resolution's run (phase D): its commits, files and checks go on the resolution.

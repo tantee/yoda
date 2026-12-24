@@ -2,6 +2,7 @@
 import type { Attachment, KnowledgeEntry, KnowledgeSearchHit, KnowledgeType, Repo } from '@yoda/shared'
 import KnowledgeCard from '~/components/knowledge/Card.vue'
 import KnowledgePanel from '~/components/knowledge/Panel.vue'
+import KnowledgeReviewList from '~/components/knowledge/ReviewList.vue'
 import {
   authorOf,
   facetsOf,
@@ -151,7 +152,12 @@ const anyFilter = computed(() => !!(type.value || status.value || repo.value || 
 const isProgressDraft = (e: KnowledgeEntry) => e.type === 'progress' && e.status === 'draft'
 /** AI drafts, proposed new versions and entries due for review (not the automatic progress notes). */
 const toReview = computed(() => sortEntries(all.value.filter(e => needsReview(e) && !isProgressDraft(e)), 'recent'))
-const review = computed(() => (anyFilter.value || sort.value === 'review' ? [] : toReview.value))
+/** Drafts (1.118.0): decided in their own list, which follows the page's search and filters. */
+const drafts = computed(() => {
+  const found = hits.value && new Set(hits.value.map(h => h.id))
+  return toReview.value.filter(e => e.status === 'draft' && matchesFilters(e, filters.value) && (!found || found.has(e.id)))
+})
+const review = computed(() => (anyFilter.value || sort.value === 'review' ? [] : toReview.value.filter(e => e.status !== 'draft')))
 /** Automatic progress drafts fold away unless asked for (or filtered for). */
 const hiddenProgressDrafts = computed(() => (anyFilter.value || showProgressDrafts.value ? 0 : filtered.value.filter(isProgressDraft).length))
 const listed = computed(() => (hiddenProgressDrafts.value ? filtered.value.filter(e => !isProgressDraft(e)) : filtered.value))
@@ -163,7 +169,7 @@ const groups = computed(() => {
 /** ← / → in the panel follow what is on screen: review cards first, then the list. */
 const order = computed(() => {
   const seen = new Set<string>()
-  return [...review.value.slice(0, REVIEW_SHOWN), ...groups.value.flatMap(g => g.entries)].filter(e => (seen.has(e.id) ? false : (seen.add(e.id), true)))
+  return [...drafts.value, ...review.value.slice(0, REVIEW_SHOWN), ...groups.value.flatMap(g => g.entries)].filter(e => (seen.has(e.id) ? false : (seen.add(e.id), true)))
 })
 const partial = computed(() => total.value > all.value.length)
 
@@ -357,7 +363,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
           <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details class="kb__filter" data-testid="knowledge-group-by" />
         </div>
 
-        <ProjectKnowledgeOnboarding ref="onboarding" :project-id="projectId" :can-start="!!(isMember || canManage)" :can-manage="canManage ?? false" @changed="onChanged" />
+        <ProjectKnowledgeOnboarding ref="onboarding" :project-id="projectId" :can-start="!!(isMember || canManage)" :can-manage="canManage ?? false" @changed="onChanged" @open="open" />
         <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="onChanged" />
 
         <ErrorState v-if="loadFailure && !all.length" :error="loadFailure" class="mb-4" data-testid="knowledge-load-error" @retry="loadEntries" />
@@ -366,13 +372,20 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
           <v-btn color="primary" prepend-icon="mdi-plus" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
         </EmptyState>
         <template v-else>
-          <!-- Needs a person: AI drafts, proposed versions, entries that may be out of date. -->
+          <section v-if="drafts.length" class="kb__review" data-testid="knowledge-drafts">
+            <div class="kb__section-head">
+              <h2><v-icon icon="mdi-clipboard-check-outline" size="18" color="warning" aria-hidden="true" /> {{ t('knowledge.bulk.title') }} <span class="count-pill ml-1">{{ drafts.length }}</span></h2>
+            </div>
+            <p class="kb__section-hint">{{ t('knowledge.bulk.hint') }}</p>
+            <KnowledgeReviewList :project-id="projectId" :entries="drafts" :all="all" :repos="repos" :can-decide="!!(isMember || canManage)" @open="open" @changed="onChanged" />
+          </section>
+          <!-- Entries in force that may be out of date. -->
           <section v-if="review.length" class="kb__review" data-testid="knowledge-review">
             <div class="kb__section-head">
-              <h2><v-icon icon="mdi-clipboard-check-outline" size="18" color="warning" aria-hidden="true" /> {{ t('knowledge.list.needsReview') }} <span class="count-pill ml-1">{{ review.length }}</span></h2>
+              <h2><v-icon icon="mdi-clipboard-check-outline" size="18" color="warning" aria-hidden="true" /> {{ t('knowledge.list.mayBeStale') }} <span class="count-pill ml-1">{{ review.length }}</span></h2>
               <v-btn v-if="review.length > REVIEW_SHOWN" variant="text" color="primary" size="small" data-testid="review-all" @click="showReview">{{ t('knowledge.list.showAll') }}</v-btn>
             </div>
-            <p class="kb__section-hint">{{ t('knowledge.list.needsReviewHint') }}</p>
+            <p class="kb__section-hint">{{ t('knowledge.list.mayBeStaleHint') }}</p>
             <div class="kb__cards">
               <KnowledgeCard v-for="e in review.slice(0, REVIEW_SHOWN)" :key="e.id" :entry="e" :href="href(e.id)" show-type @open="open" />
             </div>

@@ -140,7 +140,7 @@ export function buildAgentPrompt(pack: { text: string; code: RunCode; language?:
     `3. Use the \`yoda\` MCP tools with runId "${runId}": project_context and search_knowledge to look things up, post_progress with a short note now and then (it shows on the task card).${opts.web ? ' For outside facts use web_search and fetch_url (public terms only in queries: no patient data, people, internal names or hosts); cite each web page you use as evidence by its URL. Never use your own web tools.' : ' The web is not allowed for this task.'}`,
     ...(opts.knowledge
       ? [
-          '3a. This task hands back knowledge: list_stale_knowledge gives the entries to review. For each one, mark_knowledge_checked (with the commit you checked) when it is still correct, or write_knowledge with supersedes set to its id and the full corrected text, plus sources ({repo, path, commit} or {url}) for what you relied on. Never edit files to do this.',
+          '3a. This task hands back knowledge: list_stale_knowledge gives the entries to review. For each one, mark_knowledge_checked (with the commit you checked) when it is still correct, or write_knowledge with supersedes set to its id and the full corrected text, plus sources ({repo, path, commit} or {url}) for what you relied on and a one-line reason (noLongerTrue: true when nothing replaces it). New knowledge the task asks for is write_knowledge without supersedes. Never edit files to do this.',
         ]
       : []),
     ...(opts.mockup

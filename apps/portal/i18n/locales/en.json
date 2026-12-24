@@ -1128,7 +1128,10 @@
       "updated": "Knowledge updated",
       "confirmed": "Knowledge confirmed",
       "checked": "Knowledge checked: still correct",
-      "shared": "Knowledge sharing changed"
+      "shared": "Knowledge sharing changed",
+      "discarded": "Discarded a knowledge draft",
+      "retired": "Took knowledge out of use",
+      "restored": "Restored knowledge"
     },
     "run": {
       "claimed": "AI runner started the task",
@@ -1487,13 +1490,13 @@
     },
     "onboarding": {
       "title": "Knowledge from code",
-      "intro": "When repositories are linked to this project, a runner agent reads them (read-only, no web) and drafts project knowledge: what the system is, its modules and flows, conventions, and build and test commands. Every entry stays a draft until a person confirms it; at most one onboarding task runs per project, and a new repository or changed default branch is queued on its own.",
-      "start": "Initialize knowledge from code",
-      "rerun": "Re-run onboarding from code",
+      "intro": "A read-only runner agent reads the linked repositories and drafts knowledge. New repositories are read on their own. Nothing changes until a person confirms it.",
+      "start": "Read the code",
+      "rerun": "Read the code again",
       "running": "Reading the repositories…",
-      "queued": "Onboarding queued: the runner agent reads the linked repositories and drafts knowledge for the team to confirm.",
-      "readyHint": "The onboarding result is ready. Its drafts await confirmation under Needs review below; open each one to confirm, edit or discard it.",
-      "doneHint": "Onboarding from code has run. Drafts it wrote still await a person under Needs review until confirmed."
+      "queued": "Queued. The drafts appear below when the read ends.",
+      "readyHint": "The read is done. Decide on its drafts below.",
+      "doneHint": "The code was read. Drafts nobody decided on wait below."
     },
     "list": {
       "browse": "Browse knowledge",
@@ -1523,7 +1526,9 @@
       "more": "Show {n} more ({left} left)",
       "showProgressDrafts": "Show {n} automatic progress drafts",
       "partial": "Showing the newest {n} of {total} entries. Search to find older ones.",
-      "updated": "Updated {date}"
+      "updated": "Updated {date}",
+      "mayBeStale": "May be out of date",
+      "mayBeStaleHint": "Entries in force that nobody checked for a while, or whose source file changed."
     },
     "reader": {
       "panel": "Knowledge entry",
@@ -1565,6 +1570,115 @@
       "discardText": "What you typed will be lost.",
       "discard": "Discard",
       "keepEditing": "Keep editing"
+    },
+    "bulk": {
+      "title": "Waiting for a decision",
+      "hint": "Nothing here is in force until a person confirms it. Filters and search above narrow this list.",
+      "kind": "Kind of proposal",
+      "all": "All",
+      "kinds": {
+        "new": "New",
+        "changed": "Changed",
+        "retired": "No longer true"
+      },
+      "selectAll": "Select all {n}",
+      "selected": "{n} of {total} selected",
+      "pick": "Select {title}",
+      "discard": "Discard",
+      "read": "Read",
+      "compare": "Compare",
+      "hide": "Hide",
+      "reason": "Why:",
+      "conflict": "The entry was edited after this was proposed. Open it to compare with the current text.",
+      "unnamed": "An entry",
+      "confirmTitle": "Confirm the selected entries?",
+      "confirmText": "{n} new entries become the project's knowledge.",
+      "confirmN": "Confirm {n}",
+      "withChanged": "Also accept {n} changed: the proposed text replaces the confirmed text",
+      "withRetired": "Also take {n} no longer true out of use",
+      "discardTitle": "Discard {n} proposals?",
+      "discardText": "Drafts are dropped. Entries already in force stay as they are.",
+      "discardN": "Discard {n}",
+      "done": {
+        "confirm": "Confirmed {n}.",
+        "discard": "Discarded {n}."
+      },
+      "skipped": "Left {n} as they are:",
+      "skip": {
+        "already": "already decided",
+        "changed": "rewritten since you saw it",
+        "conflict": "the entry was edited meanwhile; open it to decide",
+        "not_chosen": "needs its own choice",
+        "not_allowed": "you may not decide this one",
+        "not_found": "no longer here",
+        "refused": "could not be saved; open it to see why"
+      },
+      "takeOut": "Take out of use",
+      "retireIntro": "The AI found that this entry is no longer true. Take it out of use, or keep it as it is. It can be restored later.",
+      "retiredNote": "This entry was taken out of use: it is not listed, searched or sent to AI.",
+      "discardedNote": "This draft was discarded.",
+      "restore": "Restore",
+      "confirmPick": "Choose what to accept:"
+    },
+    "read": {
+      "title": "Read the code",
+      "repos": "Repositories",
+      "allRepos": "All ({n})",
+      "maxRepos": "One read takes at most {n} repositories.",
+      "what": "What to do",
+      "review": "Check existing knowledge",
+      "reviewHint": "Compare what Yoda has with the code now and propose what changed or is no longer true.",
+      "topic": {
+        "overview": "Overview",
+        "design": "Design system (DESIGN.md)",
+        "api": "API",
+        "data": "Data model",
+        "conventions": "Conventions"
+      },
+      "topicHint": {
+        "overview": "What the system does, its modules and flows, how to build and test it.",
+        "design": "Colours, type, spacing, components, layouts and wording, as one document.",
+        "api": "Endpoints and outside systems, sign-in, errors.",
+        "data": "Tables, relations, states and constraints.",
+        "conventions": "Structure, naming, tests and the rules a change follows."
+      },
+      "note": "Note for the AI (optional)",
+      "notePlaceholder": "For example: focus on the appointment module",
+      "limits": "Limits: {minutes} minutes, ${cost}. Read-only.",
+      "start": "Start reading",
+      "addToQueued": "Add to the waiting read",
+      "reading": "In a read",
+      "last": "Last read {when}",
+      "state": {
+        "never": "Not read yet",
+        "current": "Up to date",
+        "moved": "Code changed since",
+        "unknown": "Cannot tell if changed"
+      }
+    },
+    "design": {
+      "title": "Design system",
+      "open": "Open",
+      "proposal": "New version proposed",
+      "values": "Design values",
+      "hint": "Read from the code, each with its source. Correct anything that is wrong; other features use these values.",
+      "correct": "Correct values",
+      "guess": "Guess",
+      "primary": "Main app",
+      "primaryPick": "Main app",
+      "invalid": "The design values cannot be read: {detail}",
+      "mode": {
+        "light": "light",
+        "dark": "dark"
+      },
+      "section": {
+        "colors": "Colours",
+        "typography": "Typography",
+        "spacing": "Spacing",
+        "radius": "Radius",
+        "shadow": "Shadow",
+        "kit": "Controls and shell"
+      }
     }
   },
   "ai": {
@@ -5306,7 +5420,11 @@
       "spec_already_saved": "This mockup was already saved as the screen spec.",
       "waiting_for_home_runner": "Waiting for the runner that made the earlier round.",
       "revised": "Revised: a newer round replaces it.",
-      "step_stopped": "Stopped: someone stopped the AI draft that asked for it"
+      "step_stopped": "Stopped: someone stopped the AI draft that asked for it",
+      "knowledge_read_running": "A read of the code is running. Start another when it ends.",
+      "too_many_repos": "One read takes at most 10 repositories.",
+      "unknown_repo": "A repository is no longer linked to this project.",
+      "target_retired": "The entry was taken out of use meanwhile. Discard the proposal, or restore the entry first."
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {

@@ -939,6 +939,13 @@
       "when": 1798097565107,
       "tag": "0133_project_bulletins",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "7",
+      "when": 1798110901282,
+      "tag": "0134_knowledge_reads",
+      "breakpoints": true
     }
   ]
 }

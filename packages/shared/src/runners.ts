@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { KnowledgeDueReason, KnowledgeSources, KnowledgeType } from './knowledge.js'
+import { KnowledgeDueReason, KnowledgeSources, KnowledgeStatus, KnowledgeType } from './knowledge.js'
 import { AgentResult, ArtifactFormat, RunnerToolTag } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
 import { RunSessionReport } from './work-sessions.js'
@@ -464,14 +464,25 @@ export type WebSearchInput = z.infer<typeof WebSearchInput>
 export const FetchUrlInput = RunRef.extend({ url: z.string().trim().url().max(2000) })
 export type FetchUrlInput = z.infer<typeof FetchUrlInput>
 
+/** The longest text of an entry a run writes, and of the project's design document (1.118.0). */
+export const KNOWLEDGE_BODY_CHARS = 20_000
+export const DESIGN_BODY_CHARS = 60_000
+
 export const WriteKnowledgeInput = RunRef.extend({
   type: KnowledgeType.extract(['fact', 'memory', 'document', 'progress']),
   title: z.string().min(1).max(200),
-  body: z.string().min(1).max(20000),
+  /** At most 20,000 characters; a design document (`design`) 60,000. */
+  body: z.string().min(1).max(DESIGN_BODY_CHARS),
   /** What the text rests on: repo files (at a commit), web pages, other entries. */
   sources: KnowledgeSources.optional(),
   /** A confirmed entry this draft would replace: people see both side by side and confirm the new version. */
   supersedes: uuid.optional(),
+  /** 1.118.0: why the entry changed or is no longer true, one or two sentences people read beside the two texts. */
+  reason: z.string().trim().max(1000).optional(),
+  /** 1.118.0, with `supersedes`: the entry is no longer true and nothing replaces it (a proposal; people decide). */
+  noLongerTrue: z.boolean().optional(),
+  /** 1.118.0: the typed tokens of the project's design document (`DesignSystem`); checked by core, which answers what is wrong. */
+  design: z.record(z.string(), z.unknown()).optional(),
   /**
    * 1.83.0 (agent baseline, shared memory): where a `memory` entry belongs. `project` and `org` entries are shared
    * with every runner's agent once a person confirms them; the default stays the run's work item. Only for `memory`.
@@ -539,13 +550,19 @@ export function codegenConvention(repoPath: string, cg: Pick<RecordConventionInp
 }
 
 /** `list_stale_knowledge`: the entries a refresh run reviews (agent runs whose task outputs knowledge). */
-export const ListStaleInput = RunRef.extend({ limit: z.number().int().min(1).max(20).optional() })
+export const ListStaleInput = RunRef.extend({
+  limit: z.number().int().min(1).max(20).optional(),
+  /** 1.118.0: skip this many (a read of the code may review more than one page). */
+  offset: z.number().int().min(0).max(1000).optional(),
+})
 export type ListStaleInput = z.infer<typeof ListStaleInput>
 
 /** One entry due for review, as `list_stale_knowledge` returns it. */
 export const StaleKnowledge = z.object({
   id: uuid,
   type: KnowledgeType,
+  /** 1.118.0: `draft`: an AI draft nobody confirmed yet, which a read may rewrite in place. */
+  status: KnowledgeStatus.default('confirmed'),
   title: z.string(),
   body: z.string(),
   sources: KnowledgeSources,

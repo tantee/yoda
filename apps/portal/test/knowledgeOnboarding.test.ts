@@ -8,6 +8,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
+import ReadDialog from '../app/components/knowledge/ReadDialog.vue'
+import { setApiResponder } from './support/imports'
 import KnowledgeOnboarding from '../app/components/project/KnowledgeOnboarding.vue'
 
 /** 1.117.13: knowledge from code — the project Knowledge tab's onboarding card and action. */
@@ -17,6 +19,7 @@ globalThis.ResizeObserver ??= class {
   unobserve() {}
   disconnect() {}
 } as never
+globalThis.visualViewport ??= new EventTarget() as never
 
 const task = (state: string, over: Record<string, unknown> = {}) => ({
   id: `t-${state}`,
@@ -31,7 +34,11 @@ const task = (state: string, over: Record<string, unknown> = {}) => ({
   ...over,
 })
 
-function mountWith(opts: { canStart: boolean; canManage?: boolean; lists: unknown[][]; failStart?: boolean }) {
+const repo = (n: string, state: string, over: Record<string, unknown> = {}) => ({
+  repoId: `r-${n}`, path: `lab/${n}`, webUrl: `https://git.example/lab/${n}`, branch: 'main', state, readAt: state === 'never' ? null : '2026-12-20T00:00:00Z', readCommit: state === 'never' ? null : 'a1b2c3d4e5', headCommit: 'f6a7b8c9d0', topics: ['overview'], live: false, ...over,
+})
+
+function mountWith(opts: { canStart: boolean; canManage?: boolean; lists: unknown[][]; failStart?: boolean; repos?: unknown[]; design?: unknown }) {
   const lists = [...opts.lists]
   const api = vi.fn(async (url: string, init?: { method?: string }) => {
     if (init?.method === 'POST' && url === '/projects/p1/knowledge/onboarding') {
@@ -42,12 +49,19 @@ function mountWith(opts: { canStart: boolean; canManage?: boolean; lists: unknow
       const next = lists.length > 1 ? lists.shift()! : lists[0]!
       return { tasks: next, monthMinutes: 12, monthBudget: 600, projectMonthMinutes: 12, projectMonthBudget: 600 }
     }
+    if (url === '/projects/p1/knowledge/repos') return opts.repos ?? []
+    if (url === '/projects/p1/design-system') {
+      if (opts.design) return opts.design
+      throw { statusCode: 404 }
+    }
     if (/^\/agent-tasks\/.*\/(accept|discard|cancel)$/.test(url)) return undefined
     throw new Error(`unexpected ${init?.method ?? 'GET'} ${url}`)
   })
   vi.stubGlobal('useApi', () => api)
+  setApiResponder(api as never)
   vi.stubGlobal('useMe', () => ({ me: ref({ id: 'p1', isStaff: true }) }))
   vi.stubGlobal('useI18n', () => ({ t: (k: string) => k, te: () => true }))
+  vi.stubGlobal('useDateFormat', () => ({ relative: (v: string) => v }))
   vi.stubGlobal('errorKey', () => 'errors.generic')
   vi.stubGlobal('agentErrorText', () => 'errors.noAi')
   vi.stubGlobal('isLiveAgentTask', (x: { state: string }) => x.state === 'queued' || x.state === 'running')
@@ -65,6 +79,7 @@ function mountWith(opts: { canStart: boolean; canManage?: boolean; lists: unknow
 }
 
 afterEach(() => {
+  setApiResponder(null)
   vi.unstubAllGlobals()
   document.body.innerHTML = ''
 })
@@ -78,23 +93,47 @@ describe('KnowledgeOnboarding', () => {
     w.unmount()
   })
 
-  it('starts onboarding, shows the queued notice and running state, and does not post again while live', async () => {
-    const { w, api } = mountWith({ canStart: true, lists: [[], [task('queued', { origin: 'person' })]] })
+  it('starts a read of the chosen repositories and topics; a waiting read takes more, a running one does not', async () => {
+    const { w, api } = mountWith({ canStart: true, repos: [repo('app', 'moved'), repo('api', 'current')], lists: [[], [task('queued', { origin: 'person' })]] })
     await flushPromises()
     const start = w.get('[data-testid="knowledge-onboard"]')
     expect(start.text()).toContain('knowledge.onboarding.start')
     await start.trigger('click')
     await flushPromises()
-    expect(api).toHaveBeenCalledWith('/projects/p1/knowledge/onboarding', { method: 'POST', body: {} })
+    const dialog = w.getComponent(ReadDialog)
+    const pick = (id: string) => dialog.findComponent(`[data-testid="${id}"]`) as ReturnType<typeof dialog.findComponent>
+    // Only the repository whose code moved is picked to begin with.
+    ;(pick('read-topic-design') as any).vm.$emit('update:modelValue', ['overview', 'design'])
+    ;(pick('read-note') as any).vm.$emit('update:modelValue', ' the forms ')
+    await flushPromises()
+    expect(document.querySelector('[data-testid="read-limits"]')).toBeTruthy()
+    document.querySelector<HTMLElement>('[data-testid="read-start"]')!.click()
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/projects/p1/knowledge/onboarding', { method: 'POST', body: { repoIds: ['r-app'], topics: ['overview', 'design'], review: true, note: 'the forms' } })
     expect(w.get('[data-testid="onboarding-notice"]').text()).toContain('knowledge.onboarding.queued')
     expect(w.get('[data-testid="task-card"]').text()).toBe('t-queued')
-    const live = w.get('[data-testid="knowledge-onboard"]')
-    expect(live.text()).toContain('knowledge.onboarding.running')
-    expect(live.attributes('disabled')).toBeDefined()
-    await live.trigger('click')
-    await flushPromises()
-    expect(api.mock.calls.filter(([url, init]) => url === '/projects/p1/knowledge/onboarding' && init?.method === 'POST')).toHaveLength(1)
+    expect(w.get('[data-testid="knowledge-onboard"]').text()).toContain('knowledge.read.addToQueued')
+    expect(w.get('[data-testid="knowledge-onboard"]').attributes('disabled')).toBeUndefined()
     expect(w.emitted('changed')).toHaveLength(1)
+    w.unmount()
+
+    const busy = mountWith({ canStart: true, lists: [[task('running')]] })
+    await flushPromises()
+    expect(busy.w.get('[data-testid="knowledge-onboard"]').text()).toContain('knowledge.onboarding.running')
+    expect(busy.w.get('[data-testid="knowledge-onboard"]').attributes('disabled')).toBeDefined()
+    busy.w.unmount()
+  })
+
+  it('shows per repository when and at which commit it was read and whether the code moved, and the design document', async () => {
+    const { w } = mountWith({ canStart: true, lists: [[]], repos: [repo('app', 'moved'), repo('api', 'never', { live: true })], design: { entryId: 'd1', proposalId: 'd2', status: 'confirmed', markdown: '# D' } })
+    await flushPromises()
+    const rows = w.findAll('[data-testid="read-repo-row"]')
+    expect(rows[0]!.text()).toContain('knowledge.read.state.moved')
+    expect(rows[0]!.text()).toContain('a1b2c3d4')
+    expect(rows[0]!.text()).toContain('f6a7b8c9')
+    expect(rows[1]!.text()).toContain('knowledge.read.reading')
+    await w.get('[data-testid="design-open"]').trigger('click')
+    expect(w.emitted('open')).toEqual([['d2']])
     w.unmount()
   })
 
@@ -114,11 +153,13 @@ describe('KnowledgeOnboarding', () => {
   })
 
   it('shows a refusal in words (no-AI project) and stays startable', async () => {
-    const { w } = mountWith({ canStart: true, lists: [[]], failStart: true })
+    const { w } = mountWith({ canStart: true, lists: [[]], repos: [repo('app', 'never')], failStart: true })
     await flushPromises()
     await w.get('[data-testid="knowledge-onboard"]').trigger('click')
     await flushPromises()
-    expect(w.get('[data-testid="onboarding-error"]').text()).toBe('agentTasks.reason.no_ai')
+    document.querySelector<HTMLElement>('[data-testid="read-start"]')!.click()
+    await flushPromises()
+    expect(document.querySelector('[data-testid="read-error"]')!.textContent).toContain('agentTasks.reason.no_ai')
     expect(w.get('[data-testid="knowledge-onboard"]').attributes('disabled')).toBeUndefined()
     w.unmount()
   })

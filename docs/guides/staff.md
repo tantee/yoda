@@ -329,6 +329,14 @@ narrows it to your own items or one person's. Done and cancelled items are under
   **Needs review** until a person confirms, edits or discards it. The **ความรู้จากโค้ด** card at the top of the
   Knowledge tab shows the runs and, for staff who see the project, starts or re-runs onboarding; secrets and
   personal data are refused.
+- **Reading the code again** (1.118.0): the same card shows when each repository was last read and whether its code changed
+  since. **Read the code** lets you pick repositories, what to look for (overview, design system, API, data model,
+  conventions), whether to check existing knowledge, and add a note.
+- **Waiting for a decision** (1.118.0) lists the results: *new*, *changed* and *no longer true*, each with its reason. Tick
+  entries, or **Select all** for everything your filters show, then **Confirm** or **Discard**. Replacing confirmed text and
+  taking entries out of use need their own tick in the dialog. An entry taken out of use can be restored from its page.
+- **Design system** (1.118.0): one document per project, read from the code or its DESIGN.md. Check the values on its page,
+  use **Correct values** to fix them, confirm it, and download it as `DESIGN.md`. Yoda does not commit it to the repository.
 - **Reading knowledge** (1.39): the Knowledge tab reads like a wiki. The sidebar lists the types with their
   counts, **Needs review**, the repositories entries cite and who wrote them (AI or people); the search and the
   filters narrow by type, status (draft, confirmed, may be out of date), repository and author, and you can sort

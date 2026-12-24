@@ -44,6 +44,8 @@ import {
   ToolApprovalStatusInput,
   ReportToolDecisionsInput,
   codegenByMatches,
+  DESIGN_BODY_CHARS,
+  KNOWLEDGE_BODY_CHARS,
   GetBaselineInput,
   ReportSetupScanInput,
   splitAgentResult,
@@ -235,16 +237,18 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     write_knowledge: tool({
       description:
-        'Save a fact, memory, document or progress note on the run\'s work item (or project), as a draft for people to confirm. Give sources for what it rests on: { repo, path, commit } for files of a linked repository, { url } for web pages, { knowledgeId } for other entries; a push that changes a cited file marks it for review. With supersedes (the id of a current entry) it is a proposed new version of that entry: the full corrected text, which people compare side by side and confirm. Agent tasks may write only when they hand back knowledge (refresh). Returns { entryId }.',
+        'Save a fact, memory, document or progress note on the run\'s work item (or project), as a draft for people to confirm. Give sources for what it rests on: { repo, path, commit } for files of a linked repository, { url } for web pages, { knowledgeId } for other entries; a push that changes a cited file marks it for review. With supersedes (the id of a current entry) it is a proposed new version of that entry: the full corrected text, which people compare side by side and confirm. With supersedes, reason says why it changed; noLongerTrue: true instead proposes that the entry is no longer true (title and body are then ignored). design holds the typed tokens of the design document, when the task asks for one. Agent tasks may write only when they hand back knowledge. Returns { entryId }.',
       input: WriteKnowledgeInput,
       // 1.84.0: knowledge is stored in the team language (docs/design/language-settings.md §4).
       run: async (raw) => {
         const place = await textPlace(raw.runId)
-        const [title, body] = await Promise.all([
+        if (!raw.design && raw.body.length > KNOWLEDGE_BODY_CHARS) throw new HttpError(400, { error: 'bad_request', reason: `body: at most ${KNOWLEDGE_BODY_CHARS} characters` })
+        const [title, body, reason] = await Promise.all([
           teamText(place, raw.title, 'knowledge', { max: 200, keepOriginal: false }),
-          teamText(place, raw.body, 'knowledge', { max: 20000 }),
+          raw.noLongerTrue ? raw.body : teamText(place, raw.body, 'knowledge', { max: raw.design ? DESIGN_BODY_CHARS : KNOWLEDGE_BODY_CHARS }),
+          raw.reason ? teamText(place, raw.reason, 'knowledge', { max: 1000, keepOriginal: false }) : undefined,
         ])
-        const i = { ...raw, title, body }
+        const i = { ...raw, title, body, reason }
         return { entryId: await byRun(i.runId, () => agentWriteKnowledge(deps, rc, i), () => writeKnowledge(deps, rc, i)) }
       },
     }),
@@ -261,9 +265,9 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     list_stale_knowledge: tool({
       description:
-        'The knowledge entries this refresh run reviews (agent tasks that hand back knowledge): id, type, title, full body, sources, why it is due (review_period or source_changed) and when it was last checked. Returns { entries }.',
+        'The knowledge entries this refresh run reviews (agent tasks that hand back knowledge): id, type, title, full body, sources, why it is due (review_period or source_changed) and when it was last checked; at most 20 at a time (offset for the next page). Returns { entries, total }.',
       input: ListStaleInput,
-      run: async (i) => ({ entries: await agentListStale(deps, rc, i) }),
+      run: (i) => agentListStale(deps, rc, i),
     }),
     mark_knowledge_checked: tool({
       description:
@@ -546,7 +550,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.117.33' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.118.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

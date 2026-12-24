@@ -37,7 +37,7 @@ function onClick(e: MouseEvent) {
     <span class="kb-card__meta">
       <span v-if="showType" class="kb-card__type">{{ t(`knowledge.types.${entry.type}`) }}</span>
       <StatusChip kind="knowledge" :value="entry.status" :label="t(`knowledge.statuses.${entry.status}`)" size="x-small" data-testid="status-chip" />
-      <v-chip v-if="proposal" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t('knowledge.review.proposalChip') }}</v-chip>
+      <v-chip v-if="proposal" size="x-small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="proposal-chip">{{ t(entry.proposes === 'retire' ? 'knowledge.bulk.kinds.retired' : 'knowledge.review.proposalChip') }}</v-chip>
       <v-chip v-if="captured && entry.status === 'draft'" size="x-small" variant="tonal" prepend-icon="mdi-clipboard-text-outline" data-testid="captured-chip">{{ t('capture.fromWork') }}</v-chip>
       <v-chip v-if="entry.due" size="x-small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="due-chip">{{ t('knowledge.review.due') }}</v-chip>
       <v-chip v-if="entry.noAi" size="x-small" color="warning" data-testid="no-ai-chip">{{ t('knowledge.noAi') }}</v-chip>
