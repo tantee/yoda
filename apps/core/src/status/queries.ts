@@ -1,4 +1,5 @@
 import {
+  ClosedBoardPage,
   DepartmentStatus,
   DiscussionSummary,
   PersonLoad,
@@ -8,11 +9,13 @@ import {
   WeeklySummary,
   libraryStep,
   type BoardColumn,
+  type ClosedBoardQuery,
   type LocalizedText,
   type Me,
   type WorkflowTemplateDef,
 } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, like, lt, or, sql, type SQL } from 'drizzle-orm'
+import type { z } from 'zod'
 import { forbidden, notFound } from '../auth/plugin.js'
 import { departmentMonthUsage, monthUsage, projectsMonthSpend } from '../ai/gateway.js'
 import type { Db } from '../db/client.js'
@@ -276,6 +279,57 @@ async function projectBoard(db: Db, projectId: string): Promise<BoardColumn[]> {
   return buildBoard(rows, new Map(defs.map((d) => [d.id, d.definition as WorkflowTemplateDef])))
 }
 
+/** When the item closed, in microseconds: its last done or cancelled event (its last change, for an item without one). */
+const CLOSED_AT = sql`(extract(epoch from coalesce((select max(e.created_at) from events e where e.work_item_id = ${workItems.id} and e.type = 'work_item.' || ${workItems.state}), ${workItems.updatedAt})) * 1000000)::bigint`
+
+/**
+ * One page of the project's done or cancelled items, newest closed first. Loaded only when the board's status filter asks
+ * for them: a project keeps every item it ever closed. For those who may read the project's status.
+ */
+export async function getClosedItems(db: Db, me: Me, projectId: string, query: z.infer<typeof ClosedBoardQuery>): Promise<ClosedBoardPage> {
+  await requireStatusReader(db, me, projectId)
+  const inState = and(eq(workItems.projectId, projectId), eq(workItems.state, query.state))
+  const [at, afterId] = query.after?.split('.') ?? []
+  const [rows, owners] = await Promise.all([
+    db
+      .select({
+        id: workItems.id,
+        title: workItems.title,
+        priority: workItems.priority,
+        state: workItems.state,
+        ownerId: workItems.ownerId,
+        ownerName: people.displayName,
+        closed: sql<string>`${CLOSED_AT}::text`,
+      })
+      .from(workItems)
+      .innerJoin(people, eq(people.id, workItems.ownerId))
+      .where(
+        and(
+          inState,
+          query.owner ? eq(workItems.ownerId, query.owner) : undefined,
+          at && afterId ? sql`(${CLOSED_AT}, ${workItems.id}) < (${at}::bigint, ${afterId}::uuid)` : undefined,
+        ),
+      )
+      .orderBy(desc(CLOSED_AT), desc(workItems.id))
+      .limit(query.limit + 1),
+    db
+      .select({ id: people.id, name: people.displayName, n: sql<number>`count(*)::int` })
+      .from(workItems)
+      .innerJoin(people, eq(people.id, workItems.ownerId))
+      .where(inState)
+      .groupBy(people.id, people.displayName)
+      .orderBy(asc(people.displayName), asc(people.id)),
+  ])
+  const page = rows.slice(0, query.limit)
+  const last = page.at(-1)
+  return ClosedBoardPage.parse({
+    items: page.map(({ closed, ...r }) => ({ ...r, closedAt: new Date(Number(closed) / 1000).toISOString() })),
+    total: owners.reduce((n, o) => n + (!query.owner || o.id === query.owner ? o.n : 0), 0),
+    next: rows.length > page.length && last ? `${last.closed}.${last.id}` : null,
+    owners,
+  })
+}
+
 /** Members with their roles and load across all projects (staff work only, as automatic assignment counts it). */
 async function peopleLoad(db: Db, projectId: string): Promise<PersonLoad[]> {
   const rows = await db.execute<{
@@ -389,15 +443,20 @@ export async function weeklySummaries(
 }
 
 /** Staff who can see the project (403 for requesters, 404 for non-members and unknown ids). */
+async function requireStatusReader(db: Db, me: Me, projectId: string): Promise<ProjectRow> {
+  if (!me.isStaff) throw forbidden()
+  const [project] = await db.select(projectCols).from(projects).where(eq(projects.id, projectId))
+  if (!project || !(await canSeeProject(db, me, projectId))) throw notFound()
+  return project
+}
+
 export async function getProjectStatus(
   db: Db,
   me: Me,
   projectId: string,
   opts: { aiConfigured: boolean; now?: Date },
 ): Promise<ProjectStatus> {
-  if (!me.isStaff) throw forbidden()
-  const [project] = await db.select(projectCols).from(projects).where(eq(projects.id, projectId))
-  if (!project || !(await canSeeProject(db, me, projectId))) throw notFound()
+  const project = await requireStatusReader(db, me, projectId)
   const usage = await monthUsage(db, projectId)
   const currentWeek = isoWeek(opts.now ?? new Date())
   const { summaries, discussions: ds } = await summarize(db, [project], new Map([[projectId, usage.costUsd]]))

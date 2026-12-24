@@ -7,14 +7,15 @@ import { localized } from '~/utils/localized'
  * The project board (proposal §4.2, §6.5): one column per step, `minmax(176px, 1fr)` so six fit at 1,440 px, scrolling
  * with snap inside its own container on narrow screens. Cards: title, priority glyph + due date, flags (overdue in
  * red with the date, idle days) with a red left edge, owner. Chips say what an item waits for.
+ * `extra` columns come after the steps, in the slot (the closed items).
  */
-defineProps<{ columns: BoardColumn[] }>()
+defineProps<{ columns: BoardColumn[]; extra?: number }>()
 const { t, locale } = useI18n()
 const { date, dateShort } = useDateFormat()
 </script>
 
 <template>
-  <div class="status-board" :style="{ '--board-cols': columns.length }" data-testid="board">
+  <div class="status-board" :style="{ '--board-cols': columns.length + (extra ?? 0) }" data-testid="board">
     <section v-for="col in columns" :key="`${col.stepKey}:${col.stepName.th}`" class="status-board__col" :data-step="col.stepKey ?? ''" data-testid="board-column">
       <header class="status-board__head">
         <h3 class="text-body-2 font-weight-medium text-truncate" :title="localized(col.stepName, locale)">{{ localized(col.stepName, locale) }}</h3>
@@ -55,6 +56,7 @@ const { date, dateShort } = useDateFormat()
       </NuxtLink>
       <p v-if="!col.items.length" class="status-board__empty text-caption">{{ t('status.columnEmpty') }}</p>
     </section>
+    <slot />
   </div>
 </template>
 
@@ -65,7 +67,7 @@ const { date, dateShort } = useDateFormat()
 }
 @media (max-width: 1279px) {
   .status-board { scroll-snap-type: x mandatory; grid-template-columns: repeat(var(--board-cols), minmax(220px, 1fr)); }
-  .status-board__col { scroll-snap-align: start; }
+  .status-board > * { scroll-snap-align: start; }
 }
 @media (max-width: 599px) {
   .status-board { grid-template-columns: repeat(var(--board-cols), 78%); }

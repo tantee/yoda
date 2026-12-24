@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.35 — 2026-12-24
+
+**The project board can show done and cancelled items too.** งาน → บอร์ด / Work → Board only had active items; closed ones were only
+in the list. No migration.
+
+- **A status filter beside the owner filter:** open (the default, as before), done, cancelled or all. The two combine and the count follows both. Both are kept in the address (`state`, `owner`), so a link or a reload shows the same view; older links work as before.
+- **Closed items have their own columns after the steps,** with the day each one closed and no waiting, due or idle marks. Health, the KPIs and the tab's count still cover what they did.
+- **They load only when asked for:** newest closed first, 20 at a time, with the total and a *show more* button. The new `GET /projects/:id/board/closed` has the same read permission as the project's status.
+
 ## 1.117.33 — 2026-12-24
 
 **A runner's owner can allow setup scans with one command, and the import page says how.** *นำเข้าจากเครื่อง runner* only said

@@ -11,9 +11,11 @@ import PriorityMark from '../app/components/PriorityMark.vue'
 import SubNav from '../app/components/project/SubNav.vue'
 import Board from '../app/components/status/Board.vue'
 import BoardSection from '../app/components/status/BoardSection.vue'
+import ClosedColumn from '../app/components/status/ClosedColumn.vue'
+import { useBoardFilters } from '../app/composables/useBoardFilters'
 import { useProjectTabs } from '../app/composables/useProjectTabs'
 import ProjectPage from '../app/pages/projects/[id]/index.vue'
-import { resetStates, translate, useI18n, useState } from './support/imports'
+import { apiCalls, resetStates, setApiResponder, translate, useI18n, useState } from './support/imports'
 
 /** The real project page: its tabs, the board under งาน and the bulletin count. The other tabs' contents are stubs. */
 
@@ -24,10 +26,12 @@ globalThis.ResizeObserver ??= class {
 } as never
 globalThis.visualViewport ??= new EventTarget() as never
 
+const ME = '00000000-0000-4000-8000-000000000001'
+const P2 = '00000000-0000-4000-8000-000000000002'
 const card = (id: string, ownerId: string, ownerName: string) => ({ id, title: id, priority: 'normal', targetDate: null, overdue: false, ownerId, ownerName, stuckDays: null, waiting: [] })
 const BOARD = [
-  { stepKey: 'dev', stepName: { th: 'พัฒนา', en: 'Develop' }, items: [card('a', 'me', 'วิภา'), card('b', 'p2', 'สมชาย')] },
-  { stepKey: 'added-data-check', stepName: { th: 'ตรวจข้อมูล', en: 'Data check' }, items: [card('c', 'me', 'วิภา')] },
+  { stepKey: 'dev', stepName: { th: 'พัฒนา', en: 'Develop' }, items: [card('a', ME, 'วิภา'), card('b', P2, 'สมชาย')] },
+  { stepKey: 'added-data-check', stepName: { th: 'ตรวจข้อมูล', en: 'Data check' }, items: [card('c', ME, 'วิภา')] },
 ] as BoardColumn[]
 
 let calls: string[]
@@ -43,12 +47,12 @@ const api = async (url: string) => {
   calls.push(url)
   switch (url) {
     case '/projects/p1':
-      return { id: 'p1', name: 'ระบบแล็บ', kind: 'project', status: 'active', autonomy: 'propose', noAi: false, ownerUnit: null, members: [{ personId: 'me', displayName: 'วิภา', roles: ['DEV'] }] }
+      return { id: 'p1', name: 'ระบบแล็บ', kind: 'project', status: 'active', autonomy: 'propose', noAi: false, ownerUnit: null, members: [{ personId: ME, displayName: 'วิภา', roles: ['DEV'] }] }
     case '/projects/p1/status':
       if (statusFails) throw new Error('down')
       return { health: 'on_track', repos: [], board: BOARD }
     case '/projects/p1/work-items':
-      return ['a', 'b', 'c'].map(id => ({ id, state: 'active', ownerId: 'me' })).concat({ id: 'd', state: 'done', ownerId: 'me' })
+      return ['a', 'b', 'c'].map(id => ({ id, state: 'active', ownerId: ME })).concat({ id: 'd', state: 'done', ownerId: ME })
     case '/projects/p1/bulletins/summary':
       return { total: 4, unacked }
     case '/projects/p1/requests':
@@ -77,7 +81,7 @@ async function open(query = '') {
   w = mount({ template: '<RouterView />' }, {
     global: {
       plugins: [router, createVuetify({ components, directives })],
-      components: { NuxtLink: RouterLink, PageHeader: Slots, ProjectSubNav: SubNav, StatusProjectTab: StatusTab, StatusBoardSection: BoardSection, StatusBoard: Board, PriorityMark },
+      components: { NuxtLink: RouterLink, PageHeader: Slots, ProjectSubNav: SubNav, StatusProjectTab: StatusTab, StatusBoardSection: BoardSection, StatusBoard: Board, StatusClosedColumn: ClosedColumn, PriorityMark },
       stubs: { WorkItemCreateDialog: true, AppDialog: true, transition: true },
       config: { warnHandler: () => {} },
     },
@@ -98,10 +102,12 @@ beforeEach(() => {
   statusFails = false
   panel = { onLive: vi.fn(), reloadBulletins: vi.fn() }
   resetStates()
-  useState('me').value = { id: 'me', isStaff: true, isAdmin: false }
+  apiCalls.length = 0
+  setApiResponder(null)
+  useState('me').value = { id: ME, isStaff: true, isAdmin: false }
   const { ref, computed, watch, onMounted, onBeforeUnmount } = vue
   const globals = {
-    ref, computed, watch, onMounted, onBeforeUnmount, useI18n, useRoute, useRouter, useProjectTabs,
+    ref, computed, watch, onMounted, onBeforeUnmount, useI18n, useRoute, useRouter, useProjectTabs, useBoardFilters,
     useMe: () => ({ me: useState('me') }),
     useApi: () => api,
     useBreadcrumb: () => {},
@@ -129,12 +135,42 @@ describe('the board under งาน', () => {
     expect(byId('tab-items').attributes('aria-current')).toBe('page')
   })
 
-  it('its owner filter works there', async () => {
-    await open('?tab=board')
-    w.findComponent(components.VSelect).vm.$emit('update:modelValue', 'mine')
+  const shownIds = () => w.findAll('[data-testid="board-card"], [data-testid="board-closed-card"]').map(c => c.attributes('data-item'))
+  const choose = async (id: string, value: string) => {
+    w.findAllComponents(components.VSelect).find(s => s.attributes('data-testid') === id || s.find(`[data-testid="${id}"]`).exists())!.vm.$emit('update:modelValue', value)
+    await vi.waitFor(() => expect(router.currentRoute.value.query).not.toEqual({ tab: 'board' }))
     await flushPromises()
-    expect(w.findAll('[data-testid="board-card"]').map(c => c.attributes('data-item'))).toEqual(['a', 'c'])
+  }
+
+  it('its filters are held by the address and combine; leaving the board drops them', async () => {
+    setApiResponder((_url, opts) => {
+      const q = (opts as { query: { state: string; owner?: string } }).query
+      return { items: [{ ...card(`${q.state}-1`, ME, 'วิภา'), state: q.state, closedAt: '2026-12-20T03:00:00.000Z' }], total: 7, next: null, owners: [{ id: ME, name: 'วิภา' }] }
+    })
+    await open('?tab=board')
+    expect(apiCalls.filter(c => c.url.endsWith('/board/closed'))).toEqual([])
+    await choose('board-filter-owner', 'mine')
+    expect(router.currentRoute.value.query).toEqual({ tab: 'board', owner: ME })
+    expect(shownIds()).toEqual(['a', 'c'])
     expect(byId('board-count').text()).toBe('2')
+    await choose('board-filter-state', 'all')
+    await vi.waitFor(() => expect(router.currentRoute.value.query).toEqual({ tab: 'board', owner: ME, state: 'all' }))
+    await flushPromises()
+    expect(shownIds()).toEqual(['a', 'c', 'done-1', 'cancelled-1'])
+    expect(byId('board-count').text()).toBe('16')
+    // The count on the tab is about active work, whatever the board shows.
+    expect(byId('section-work-count').text()).toBe('3')
+    await clickTab('tab-items', 'items')
+  })
+
+  it('a link opens the same view, and unknown values open the default one', async () => {
+    setApiResponder(() => ({ items: [], total: 0, next: null, owners: [] }))
+    await open(`?tab=board&state=done&owner=${P2}`)
+    expect(apiCalls.at(-1)).toEqual({ url: '/projects/p1/board/closed', opts: { query: { state: 'done', limit: 20, owner: P2 } } })
+    expect(byId('board').exists()).toBe(false)
+    w.unmount()
+    await open('?tab=board&state=nope&owner=x')
+    expect(shownIds()).toEqual(['a', 'b', 'c'])
   })
 
   it('an old ?tab=items link opens the list, with the sub-tabs beside it', async () => {
