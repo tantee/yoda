@@ -5,11 +5,12 @@ A Yoda runner starts one coding agent for its work: `"executor": "claude"` (Clau
 unless `allowExperimentalCodex`) and OpenCode did not exist. 1.117.0 makes both full executors: every kind of runner
 work, under the same guards. This page is the parity matrix and how each guard is kept.
 
-Checked against **codex-cli 0.179.0** and **opencode 1.2.26** (the versions the installer and the runner image pin),
+Checked against **codex-cli 0.179.0** and **opencode 2.6.7** (the versions the installer and the runner image pin;
+1.117.19, before that opencode 1.2.26, which still works: section 5),
 offline: each CLI was run against a scripted model on 127.0.0.1 with the network shut (`sandbox-exec`, outbound
 traffic denied but localhost), and `apps/runner/test/agents-e2e.test.ts` repeats the main checks with the real
 binaries (opt-in: `YODA_E2E_AGENTS=1`). CI runs the same executors against fake binaries that behave like these
-versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
+versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`, `fake-opencode2.mjs`).
 
 ## 1. The matrix
 
@@ -35,7 +36,7 @@ versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
 | Masked `.env` reads | done | done | done | The supervisor's `pre` answer rewrites a read onto the masked copy; `Read(//**/.env)` stays denied. For Codex and OpenCode the gate also refuses, in every mode, a read of a `.env` file, a grep through a folder holding one (unless its include glob cannot match one) and a write to one (review of #236, B2). Paths are resolved through every link first: a link to a `.env`, or a search root that is or passes through a link to a folder holding or reaching one, counts as the `.env` itself, and a link that leads out of the run's folders is refused (re-review, B2-R). A hard link to a `.env` of the run's folders (same device and inode) is the `.env` too (re-review 2). |
 | Runner's own folder and secrets out of reach | done | done | done | Same `RUNNER_SECRET_DENIALS`, plus the agents' own sign-ins (`codexHome`, `~/.codex`, OpenCode's data folder); the token, provider keys and Codex's home removed from the commands' environment; none of the host's `OPENCODE_*` / `CODEX_*` settings reach the agent. |
 | Agent's own sandbox as an extra wall | — | done | not possible | Codex: `workspace-write` (or `read-only`). A call asking to leave it is never allowed by the gate or the runner's policy: it goes to Yoda's AI and a person as a call leaving the sandbox, and is refused in a run without a supervisor (review of #236, M3). OpenCode has no OS sandbox; the gate is the wall (as with Claude Code). |
-| Fail closed if the agent's hook or plugin does not load | done | done | done | Codex: a hook that fails, cannot start or cannot reach the gate blocks the call (exit 2); a run with one more command, patch or MCP item than hook calls is stopped (after the fact: that item may have run). OpenCode: its own permissions are `"*": "deny"` until the runner's plugin loads. Codex blocks on exit 2 only with a reason on stderr, so the hook's command line ends `|| { echo …>&2; exit 2; }` (re-review, M1-R). |
+| Fail closed if the agent's hook or plugin does not load | done | done | done | Codex: a hook that fails, cannot start or cannot reach the gate blocks the call (exit 2); a run with one more command, patch or MCP item than hook calls is stopped (after the fact: that item may have run). OpenCode 2.x: its own permissions are `ask` for everything, which a run without a terminal refuses, and only the runner's plugin turns that into a yes; the plugin reports to the gate before the model is asked, and a run whose first step starts without that report is stopped. OpenCode 1.x: `"*": "deny"` until the plugin loads. Codex blocks on exit 2 only with a reason on stderr, so the hook's command line ends `|| { echo …>&2; exit 2; }` (re-review, M1-R). |
 | **Yoda tools** | | | | |
 | Yoda MCP tools (yoda, file, knowledge, web, infra-change) per task | done | done | done | Codex: `enabled_tools` plus the gate (its hook sees `mcp__yoda__<tool>`). OpenCode: remote MCP server plus the gate (`yoda_<tool>`). |
 | Web lookup only through Yoda (`web_search`, `fetch_url`) | done | done | done | Codex `web_search="disabled"`; OpenCode `webfetch`/`websearch` refused unless a rule allows them. |
@@ -52,14 +53,14 @@ versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
 | Agents (subagents) | done | done (Codex roles) | done (config `agents/`, `mode: subagent`) | |
 | Plugin commands (slash commands) | done | gap | gap | Headless runs do not type commands; skills cover the same text. |
 | Baseline hooks and MCP servers | not carried (cleaned) | not carried | not carried | Dropped by the baseline's cleaning for every agent. |
-| Agent's own extras off (its bundled skills, memories, formatters, LSP, snapshots, auto-update, sharing) | done | done | done | Codex: `skills.bundled.enabled=false`, memories off, analytics off. OpenCode: `formatter`, `lsp`, `snapshot` false, `share` disabled, `autoupdate` false (formatters and LSP servers would run project programs outside the gate). |
+| Agent's own extras off (its bundled skills, memories, formatters, LSP, snapshots, auto-update, sharing) | done | done | done | Codex: `skills.bundled.enabled=false`, memories off, analytics off. OpenCode: `formatter`, `lsp`, `snapshots` (1.x `snapshot`) false, `share` disabled, `update` "disable" (1.x `autoupdate` false) (formatters and LSP servers would run project programs outside the gate). |
 | Token saver (rtk) | done | done | done | Through the supervisor's rewrite, as for Claude. |
 | `agentSettings: "user"` (the host user's own agent setup) | done | not possible | not possible | Codex and OpenCode always run with the runner's settings; doctor warns. |
 | Host setup scan (import a host's setup into the baseline) | done | gap | gap | The scan reads Claude Code's layout only. |
 | **Operations** | | | | |
 | `yoda-runner setup` | done | done | done | Asks claude, codex or opencode; says how to sign in. |
-| `yoda-runner doctor` | done | done | done | Codex: runner Codex home and `codex login status`; OpenCode: a provider key or `opencode auth list` (v2 JSON first, then text), with version advice when not 1.2.x. |
-| Installer (`install-runner.sh --executor`) | done | done | done | `@openai/codex@0.179.0`, `opencode-ai@1.2.26`. |
+| `yoda-runner doctor` | done | done | done | Codex: runner Codex home and `codex login status`; OpenCode: a provider key or `opencode auth list` (v2 JSON first, then text), the tested version named when another 1.x or 2.x is installed; another major is a failed check. |
+| Installer (`install-runner.sh --executor`) | done | done | done | `@openai/codex@0.179.0`, `@opencode/cli@2.6.7`. |
 | Runner image | done | done | done | All three CLIs, pinned. |
 
 ## 2. Sign-in and settings
@@ -70,12 +71,12 @@ versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
   refuses to start Codex while that home holds settings (`config.toml`, `hooks.json`, `AGENTS.md`, `rules`,
   `skills`, `plugins`, …); it keeps only the login and Codex's sessions.
 - **OpenCode** keeps the user's sign-in (`opencode auth login`) or a provider key in the service's environment. Of
-  the user's `opencode.json` the run keeps only `model`, `small_model`, `provider`, `enabled_providers` and
-  `disabled_providers`; everything else (permissions, plugins, MCP servers, instructions, agents) comes from the
+  the user's `opencode.json` the run keeps only the model and provider settings (`model`, `small_model`, `provider`,
+  `enabled_providers`, `disabled_providers`; 2.x's `providers` and `identities`); everything else (permissions, plugins, MCP servers, instructions, agents) comes from the
   runner. Project config, `.opencode/`, Claude Code compatibility files and default plugins are switched off with
   OpenCode's own flags. Doctor detects the sign-in through `opencode auth list --format json` (v2.x, boolean only)
-  or the text list (1.2.x `N credentials` and v2.x `stored` rows); a differing major/minor (e.g. v2.6.7 vs the
-  tested 1.2.26) shows an informational `ok` version line, no warning (see [install guide](../guides/install.md#install-a-runner)).
+  or the text list (1.2.x `N credentials` and v2.x `stored` rows); another 1.x or 2.x than the
+  tested 2.6.7 is named on an information line (see [install guide](../guides/install.md#install-a-runner)).
 
 ## 3. The runner's gate
 
@@ -86,8 +87,8 @@ is sent to a gate in the runner (`apps/runner/src/executors/gate.ts`) before it 
 - Codex: `PreToolUse` and `PermissionRequest` hooks (session flags, `--dangerously-bypass-hook-trust` so they load;
   project hooks are still never loaded). The hook is a small Node script that asks the gate over a private unix
   socket and fails closed.
-- OpenCode: a plugin written per run (`tool.execute.before`) that asks the gate and throws its refusal, for built-in
-  tools, MCP tools and a subagent's calls alike.
+- OpenCode: a plugin written per run (2.x `ctx.tool.hook('execute.before')`, 1.x `tool.execute.before`) that asks the
+  gate and throws its refusal, for built-in tools, MCP tools and a subagent's calls alike.
 
 Each run's own files (the run's HOME and config, Codex's hook script, OpenCode's plugin) are in a private folder
 beside the work root (`<workRoot>.agent-runs/`, 0700), not in the temp folder: Codex's `workspace-write` sandbox
@@ -120,3 +121,29 @@ guard was loosened to fit an agent. A control character or any white space or in
   call against the run anyway.
 - Handoff: Codex and OpenCode read the task token from their environment, so the commands they run can read it too
   (the developer's own machine, the developer's own token for one task).
+
+## 5. OpenCode 2.x and 1.x (1.117.19)
+
+The runner asks `opencode --version` before each run, with the run's own `PATH`, and speaks that major. Any other major
+is refused before it starts. What differs, checked with 2.6.7 (its source and the real binary against a model on
+127.0.0.1) and 1.2.26:
+
+| | 1.x (`opencode-ai`) | 2.x (`@opencode/cli`) |
+| --- | --- | --- |
+| Who runs the tools | The `opencode run` process | A server: `opencode run` joins the user's running background service, unless `--standalone` |
+| Config keys | `provider`, `permission`, `plugin`, `snapshot`, `autoupdate`, `mcp` | `providers`, `permissions` (a list), `plugins`, `snapshots`, `update`, `mcp.servers` |
+| Plugin | A file; exports a function returning hooks | A folder with an `index`; default export `{ id, setup(ctx) }`. A file is skipped with a log line |
+| Tools | `bash`, `apply_patch`, `task`, `filePath` | `shell`, `patch`, `subagent`, `path`; also `execute` (Code Mode) and `cd` |
+| Unknown `--session` | An error | A new, empty session with that id |
+
+- **The background service is the reason for `--standalone`.** The service has the user's own config, so a run that
+  joins it never sees the runner's config, plugin or gate: with the runner before 1.117.19 and a 2.x service running, a
+  command ran without being asked about. The runner now always gives 2.x a private server, and refuses `extraArgs` that
+  would undo this or approve calls (`--server`, `--auto`, `--yolo`, `--session`, …).
+- **The gate refuses what it cannot judge:** `execute` and `cd` (also taken out of the tools offered), a shell command
+  kept running after the call (`persistent`), a path that starts with `~`, `skill://` or a machine's name, and a read of
+  a file that does not exist (2.x would open one with a similar name).
+- **A resumed session** must be older than the run and of the same folder; otherwise it counts as lost before the model
+  is asked, and the round runs fresh with the digest.
+- The 2.x service's password (`~/.local/state/opencode`) is among the files no agent may read.
+- On its first start 2.x imports 1.x's sign-in (`auth.json`).

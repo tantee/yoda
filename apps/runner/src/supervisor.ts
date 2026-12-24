@@ -665,7 +665,7 @@ export function secretPath(p: string): boolean {
   // 1.87.0: `.env.example` and `.env.sample` are templates, read as they are (the owner's decision).
   if (parts.some((x) => SECRET_PART.test(x) && !isEnvTemplateName(x))) return true
   const j = parts.join('/').toLowerCase()
-  return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)|(^|\/)\.local\/share\/opencode(\/|$)|(^|\/)\.codex(\/|$)/.test(j)
+  return /(^|\/)\.m2\/settings(-security)?\.xml$|(^|\/)\.gradle\/gradle\.properties$|(^|\/)\.config\/(yoda-runner|gcloud|gh|glab-cli|hub|op|doctl)(\/|$)|(^|\/)\.local\/(share|state)\/opencode(\/|$)|(^|\/)\.codex(\/|$)/.test(j)
 }
 
 /** A value an option takes: a count, text it matches or prints (never opened), a path, or an optional value written attached (`--color=never`, `-M50%`). */

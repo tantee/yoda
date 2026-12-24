@@ -6,6 +6,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
 const args = process.argv.slice(2)
+if (args[0] === '--version') {
+  console.log(process.env.FAKE_OPENCODE_VERSION ?? '1.2.26')
+  process.exit(0)
+}
 const out = process.env.STUB_OUT
 writeFileSync(`${out}/opencode-args`, args.join('\n'))
 writeFileSync(`${out}/opencode-env.json`, JSON.stringify(process.env))

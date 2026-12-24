@@ -55,7 +55,7 @@ function cliRun(o: { missing?: string[]; signedOut?: string[]; versions?: Record
   return (cmd: string, args: string[]): RunResult => {
     if (args[0] === '--version') {
       if (o.missing?.includes(cmd)) return { status: 127, stdout: '', stderr: 'not found' }
-      const version = o.versions?.[cmd] ?? ({ claude: '2.1.332 (Claude Code)', codex: 'codex-cli 0.179.0', opencode: '1.2.26' } as Record<string, string>)[cmd] ?? '1.0.0'
+      const version = o.versions?.[cmd] ?? ({ claude: '2.1.332 (Claude Code)', codex: 'codex-cli 0.179.0', opencode: 'opencode v2.6.7' } as Record<string, string>)[cmd] ?? '1.0.0'
       return { status: 0, stdout: `${version}\n`, stderr: '' }
     }
     if (cmd === 'claude' && args[0] === 'auth') return { status: o.signedOut?.includes('claude') ? 1 : 0, stdout: o.signedOut?.includes('claude') ? '' : 'logged in', stderr: '' }
@@ -122,13 +122,13 @@ describe('agent status and guidance', () => {
     expect(codex).toContain('CODEX_HOME=/home/runner/.config/yoda-runner/codex-home codex login')
     expect(codex).toContain('CODEX_API_KEY')
     const opencode = agentGuidance('opencode').join('\n')
-    expect(opencode).toContain('opencode-ai@1.2.26')
+    expect(opencode).toContain('@opencode/cli@2.6.7')
     expect(opencode).toContain('install-runner.sh --executor opencode')
     expect(opencode).toContain('opencode auth login')
     expect(opencode).toContain('ANTHROPIC_API_KEY')
     expect(AGENT_INSTALL.claude).toContain('@anthropic-ai/claude-code@2.1.332')
     expect(AGENT_INSTALL.codex).toContain('@openai/codex@0.179.0')
-    expect(AGENT_INSTALL.opencode).toContain('opencode-ai@1.2.26')
+    expect(AGENT_INSTALL.opencode).toContain('@opencode/cli@2.6.7')
   })
 
   it('doctor hints to switch agents on missing CLI and sign-in warnings', () => {
@@ -142,7 +142,7 @@ describe('agent status and guidance', () => {
     expect(signedOut.detail).toContain('switch with yoda-runner agent')
   })
 
-  it('shows OpenCode v2.6.7 as signed in and names the tested version without a warning', () => {
+  it('shows OpenCode v2.6.7, the tested version, as signed in and says nothing about it', () => {
     const cfg = { workRoot: tmp.dir, codexHome: join(tmp.dir, 'codex-home') }
     const json = JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }])
     const run: NonNullable<DoctorDeps['run']> = (cmd, args) => {
@@ -152,13 +152,10 @@ describe('agent status and guidance', () => {
     }
     const checks = agentChecks('opencode', cfg, {}, run)
     expect(checks.find((c) => c.what === 'opencode login')).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
-    expect(checks.find((c) => c.what === 'opencode version')).toMatchObject({
-      level: 'ok',
-      detail: expect.stringContaining('opencode-ai@1.2.26'),
-    })
+    expect(checks.some((c) => c.what === 'opencode version')).toBe(false)
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
-    expect(agentGuidance('opencode', {}, statusFromChecks('opencode', checks)).join('\n')).toContain('opencode-ai@1.2.26')
+    expect(agentGuidance('opencode', {}, statusFromChecks('opencode', checks)).join('\n')).toContain('@opencode/cli@2.6.7')
   })
 })
 
@@ -256,7 +253,7 @@ describe('yoda-runner agent switch', () => {
     )
     expect(no).toBe(0)
     expect(install).not.toHaveBeenCalled()
-    expect(said.join('\n')).toContain('opencode-ai@1.2.26')
+    expect(said.join('\n')).toContain('@opencode/cli@2.6.7')
 
     said = []
     let installed = false
@@ -274,8 +271,8 @@ describe('yoda-runner agent switch', () => {
     )
     expect(yes).toBe(0)
     expect(yesInstall).toHaveBeenCalledWith('opencode', { YODA_RUNNER_CONFIG: configPath }, expect.any(String))
-    expect(said.join('\n')).toContain('installing opencode-ai@1.2.26')
-    expect(said.join('\n')).toContain('installed opencode-ai@1.2.26')
+    expect(said.join('\n')).toContain('installing @opencode/cli@2.6.7')
+    expect(said.join('\n')).toContain('installed @opencode/cli@2.6.7')
     expect(said.join('\n')).toContain('opencode auth login')
   })
 

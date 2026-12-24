@@ -15,7 +15,7 @@ function cli(o: AuthRun = {}) {
   const calls: string[][] = []
   const run = (cmd: string, args: string[]): RunResult => {
     calls.push([cmd, ...args])
-    if (cmd === 'opencode' && args[0] === '--version') return { status: 0, stdout: `${o.version ?? '1.2.26'}\n`, stderr: '' }
+    if (cmd === 'opencode' && args[0] === '--version') return { status: 0, stdout: `${o.version ?? 'opencode v2.6.7'}\n`, stderr: '' }
     if (cmd === 'opencode' && args[0] === 'auth' && args.includes('--format')) {
       return o.json ?? { status: 1, stdout: '', stderr: 'unknown flag --format' }
     }
@@ -80,21 +80,24 @@ describe('OpenCode sign-in detection', () => {
     const checks = agentChecks('opencode', cfg, {}, c.run)
     expect(loginOf(checks)).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
     expect(versionOf(checks)).toBeUndefined()
-    expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: '1.2.26', signedIn: true })
+    expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
     expect(c.calls.map((x) => x.join(' '))).toEqual(['opencode --version', 'opencode auth list --format json', 'opencode auth list'])
   })
 
-  it('accepts v2.6.7 JSON connections and notes the version difference without a warning', () => {
+  it('1.117.19: another 1.x or 2.x is information, any other major fails (the executor does not start it)', () => {
+    const version = (v: string) => versionOf(agentChecks('opencode', cfg, {}, cli({ version: v }).run))
+    for (const v of ['1.2.26', 'opencode v2.9.0']) {
+      expect(version(v)).toMatchObject({ level: 'ok', detail: expect.stringMatching(/tested against 2\.6\.7.*npm install -g --prefix ~\/\.local @opencode\/cli@2\.6\.7.*npm uninstall -g --prefix ~\/\.local opencode-ai/) })
+    }
+    expect(version('opencode v3.0.0')).toMatchObject({ level: 'fail', detail: expect.stringContaining('OpenCode 1.x and 2.x') })
+  })
+
+  it('accepts v2.6.7 JSON connections and says nothing about the tested version', () => {
     const json = JSON.stringify([{ id: 'opencode', name: 'OpenCode', connections: [{ type: 'credential', id: 'cred_1', label: 'API key', method: 'key' }] }])
     const c = cli({ json: { status: 0, stdout: json, stderr: '' }, version: 'opencode v2.6.7' })
     const checks = agentChecks('opencode', cfg, {}, c.run)
     expect(loginOf(checks)).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
-    const version = versionOf(checks)!
-    expect(version.level).toBe('ok')
-    expect(version.detail).toContain('2.6.7')
-    expect(version.detail).toContain('1.2.26')
-    expect(version.detail).toContain('opencode-ai@1.2.26')
-    expect(version.detail).toContain('install-runner.sh --executor opencode')
+    expect(versionOf(checks)).toBeUndefined()
     expect(checks.filter((c) => c.level !== 'ok')).toEqual([])
     expect(statusFromChecks('opencode', checks)).toMatchObject({ installed: true, version: 'opencode v2.6.7', signedIn: true })
     // JSON succeeded, so the text command was not needed.

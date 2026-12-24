@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import { bashRuleMatches, readCommand } from '@yoda/shared'
@@ -340,6 +341,66 @@ export function opencodeCall(tool: string, args: Record<string, unknown>, cwd: s
     return mcpTools.includes(name) ? { calls: [{ tool_name: `mcp__yoda__${name}`, input: args, ...base }] } : { decision: 'deny', why: `${tool} is not a Yoda tool this runner knows` }
   }
   return { decision: 'deny', why: `${tool} is not one of the tools the runner supervises` }
+}
+
+/**
+ * OpenCode v2's tools (checked with 2.6.7). Other names than 1.x (`shell`, `patch`, `subagent`) and other arguments
+ * (`path` for the file). Read on their own, never mixed with 1.x's: OpenCode drops an argument it does not know, so a
+ * call with both `path` and `filePath` must be judged by the one it uses. Refused besides 1.x's refusals:
+ *
+ * - `execute` (Code Mode, a program that calls other tools), `cd` (moves the session's folder, which every relative
+ *   path is judged against) and every tool not named here;
+ * - a path v2 would not read as the runner does: `~` (the run's empty home) or a prefix (`skill://`, a machine);
+ * - a read of a file that is not there: v2 then opens a sibling whose name differs in Unicode form only;
+ * - a command that outlives the run (`persistent`).
+ */
+export function opencode2Call(tool: string, args: Record<string, unknown>, cwd: string, mcpTools: readonly string[], id?: string): Translated {
+  const base = id ? { tool_use_id: id } : {}
+  const s = (k: string) => (typeof args[k] === 'string' ? (args[k] as string) : undefined)
+  const odd = (p: string | undefined) => p !== undefined && (p.startsWith('~') || /^[A-Za-z][A-Za-z0-9+._-]*:/.test(p))
+  const oddPath = (p: string): Translated => ({ decision: 'deny', why: `the runner cannot be sure which file ${p.slice(0, 100)} is: use an absolute path, or one relative to the working folder` })
+  switch (tool) {
+    case 'shell': {
+      const dir = s('workdir')
+      if (odd(dir)) return oddPath(dir!)
+      if (args.persistent !== undefined && args.persistent !== false) return { decision: 'deny', why: 'a command that keeps running after the run is not supervised' }
+      return { calls: [{ tool_name: 'Bash', input: { command: withCd(s('command') ?? '', dir ?? null, cwd) }, ...base }] }
+    }
+    case 'read':
+    case 'write':
+    case 'edit': {
+      const p = s('path') ?? ''
+      if (odd(p)) return oddPath(p)
+      if (tool === 'read' && !existsSync(isAbsolute(p) ? p : resolve(cwd, p))) return { decision: 'deny', why: `there is no file ${p.slice(0, 200)}` }
+      return { calls: [{ tool_name: tool === 'read' ? 'Read' : tool === 'write' ? 'Write' : 'Edit', input: { file_path: p }, ...base }] }
+    }
+    case 'glob':
+    case 'grep':
+      if (odd(s('path'))) return oddPath(s('path')!)
+      return opencodeCall(tool, args, cwd, mcpTools, id)
+    case 'patch': {
+      const files = patchFiles(s('patchText') ?? '')
+      const bad = files?.find((f) => odd(f.path))
+      return bad ? oddPath(bad.path) : opencodeCall('patch', { patchText: s('patchText') ?? '' }, cwd, mcpTools, id)
+    }
+    case 'subagent':
+      return { decision: 'allow', why: 'bookkeeping (a subagent\'s own calls come here again)' }
+    case 'webfetch':
+    case 'websearch':
+    case 'todowrite':
+    case 'skill':
+    case 'question':
+      return opencodeCall(tool, args, cwd, mcpTools, id)
+  }
+  if (tool.startsWith('yoda_')) return opencodeCall(tool, args, cwd, mcpTools, id)
+  return { decision: 'deny', why: `${tool} is not one of the tools the runner supervises` }
+}
+
+/** OpenCode v2's arguments from a call the runner changed. */
+export function opencode2Args(tool: string, updated: Record<string, unknown>): Record<string, unknown> {
+  if (tool === 'shell') return { command: updated.command, workdir: null }
+  if (tool === 'read') return { path: updated.file_path }
+  return tool === 'grep' || tool === 'glob' ? opencodeArgs(tool, updated) : {}
 }
 
 /** OpenCode's arguments from a call the runner changed (a masked .env copy, a command through the token saver). */

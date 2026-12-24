@@ -9,7 +9,7 @@ import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './g
 import { tokenSaverStatus } from './token-saver.js'
 import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
 import { autoUpdateStatus } from './auto-update.js'
-import { AGENT_INSTALL as INSTALL_HINTS, AGENT_PACKAGES, type AgentChoice } from './agent-info.js'
+import { AGENT_INSTALL as INSTALL_HINTS, AGENT_PACKAGES, opencodeMajor, type AgentChoice } from './agent-info.js'
 
 export type Check = { level: 'ok' | 'warn' | 'fail'; what: string; detail: string }
 
@@ -164,10 +164,13 @@ export function agentChecks(agent: AgentChoice, cfg: AgentCheckConfig, env: Node
           ? { level: 'ok', what: 'opencode login', detail: 'a provider is signed in (opencode auth list)' }
           : { level: 'warn', what: 'opencode login', detail: `could not confirm a provider: run \`opencode auth login\` as the runner's user (or set the provider's API key for the service); ${SWITCH_HINT}` },
     )
-    // Another major/minor than the tested one is information, not a warning: a working OpenCode needs no action.
+    // The executor speaks 1.x and 2.x and refuses to start any other; within those, another version than the tested
+    // one is information, not a warning: a working OpenCode needs no action.
     const installed = cliVersion(v.stdout || v.stderr)
     const pinned = cliVersion(AGENT_PACKAGES.opencode)
-    if (installed && pinned && installed.split('.').slice(0, 2).join('.') !== pinned.split('.').slice(0, 2).join('.')) {
+    if (installed && !opencodeMajor(installed)) {
+      out.push({ level: 'fail', what: 'opencode version', detail: `${installed} is not supported (the runner works with OpenCode 1.x and 2.x): ${AGENT_INSTALL.opencode}` })
+    } else if (installed && pinned && installed.split('.').slice(0, 2).join('.') !== pinned.split('.').slice(0, 2).join('.')) {
       out.push({
         level: 'ok',
         what: 'opencode version',

@@ -65,7 +65,7 @@ NODE_MIN=22
 # Codex and OpenCode pinned too, as the runner's gate relies on their hook and plugin interfaces).
 CLAUDE_PACKAGE='@anthropic-ai/claude-code@2.1.332'
 CODEX_PACKAGE='@openai/codex@0.179.0'
-OPENCODE_PACKAGE='opencode-ai@1.2.26'
+OPENCODE_PACKAGE='@opencode/cli@2.6.7'
 VERSION_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
 }
 

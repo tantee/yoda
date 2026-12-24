@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Fetch } from './api.js'
@@ -7,6 +8,7 @@ import {
   AGENT_INSTALL,
   AGENT_LABEL,
   AGENT_PACKAGES,
+  OPENCODE1_PACKAGE,
   defaultCodexHome,
   isAgentChoice,
   signInHint,
@@ -107,6 +109,9 @@ export function agentGuidance(agent: AgentChoice, cfg: { codexHome?: string } = 
 function defaultInstall(agent: AgentChoice, env: NodeJS.ProcessEnv, home: string): boolean {
   const prefix = join(home, '.local')
   // No stdin: the line prompter owns the terminal while setup/agent asks; npm itself needs no input.
+  if (agent === 'opencode' && existsSync(join(prefix, 'lib', 'node_modules', OPENCODE1_PACKAGE))) {
+    spawnSync('npm', ['uninstall', '-g', '--prefix', prefix, OPENCODE1_PACKAGE], { stdio: ['ignore', 'inherit', 'inherit'], env })
+  }
   const r = spawnSync('npm', ['install', '-g', '--prefix', prefix, AGENT_PACKAGES[agent]], { stdio: ['ignore', 'inherit', 'inherit'], env })
   return !r.error && r.status === 0
 }

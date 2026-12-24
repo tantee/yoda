@@ -61,7 +61,10 @@ export const RUNNER_SECRET_DENIALS = (cfg?: Pick<RunnerConfig, 'infra'> & { code
   // 1.117.0 (security review of PR #236, L2): also the agents' own sign-ins and transcripts: a Codex home set
   // elsewhere, OpenCode's data folder (auth.json, other runs' sessions) and Codex's default ~/.codex.
   const dataHome = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share')
-  const agentDirs = [cfg?.codexHome ? `/${cfg.codexHome}/**` : null, `/${join(dataHome, 'opencode')}/**`, '~/.local/share/opencode/**', '~/.codex/**', `/${join(homedir(), '.codex')}/**`].filter((d): d is string => !!d)
+  // 1.117.19: and its state folder: OpenCode v2 keeps the password of the user's background server there, through
+  // which anything could run outside the gate.
+  const stateHome = process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state')
+  const agentDirs = [cfg?.codexHome ? `/${cfg.codexHome}/**` : null, `/${join(dataHome, 'opencode')}/**`, '~/.local/share/opencode/**', `/${join(stateHome, 'opencode')}/**`, '~/.local/state/opencode/**', '~/.codex/**', `/${join(homedir(), '.codex')}/**`].filter((d): d is string => !!d)
   const dirs = ['~/.config/yoda-runner/**', `/${join(homedir(), '.config', 'yoda-runner')}/**`, ...agentDirs]
   const key = cfg?.infra?.sshKeyFile ? [`/${cfg.infra.sshKeyFile}`] : []
   return [...dirs, ...key].flatMap((p) => ['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit'].map((t) => `${t}(${p})`))

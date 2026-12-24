@@ -14,14 +14,27 @@ export const AGENT_LABEL: Record<AgentChoice, string> = { claude: 'Claude Code',
 export const AGENT_PACKAGES: Record<AgentChoice, string> = {
   claude: '@anthropic-ai/claude-code@2.1.332',
   codex: '@openai/codex@0.179.0',
-  opencode: 'opencode-ai@1.2.26',
+  opencode: '@opencode/cli@2.6.7',
 }
+
+/**
+ * The OpenCode majors the executor speaks: 2 (the pinned one) and 1 (1.2.26 was checked). They share the command name
+ * and little else: config keys, tool names and the plugin API differ (executors/opencode.ts).
+ */
+export type OpencodeMajor = 1 | 2
+export const opencodeMajor = (version: string): OpencodeMajor | null => {
+  const m = /(\d+)\.\d+\.\d+/.exec(version)?.[1]
+  return m === '1' ? 1 : m === '2' ? 2 : null
+}
+
+/** OpenCode 1.x's package: it owns the same `opencode` command, so npm refuses to install 2.x beside it (EEXIST). */
+export const OPENCODE1_PACKAGE = 'opencode-ai'
 
 /** How to install an agent CLI without sudo, or with the installer. */
 export const AGENT_INSTALL: Record<AgentChoice, string> = {
   claude: `npm install -g --prefix ~/.local ${AGENT_PACKAGES.claude} (or rerun install-runner.sh --executor claude)`,
   codex: `npm install -g --prefix ~/.local ${AGENT_PACKAGES.codex} (or rerun install-runner.sh --executor codex)`,
-  opencode: `npm install -g --prefix ~/.local ${AGENT_PACKAGES.opencode} (or rerun install-runner.sh --executor opencode)`,
+  opencode: `npm install -g --prefix ~/.local ${AGENT_PACKAGES.opencode} (over OpenCode 1.x, first: npm uninstall -g --prefix ~/.local ${OPENCODE1_PACKAGE}; or, without an opencode, rerun install-runner.sh --executor opencode)`,
 }
 
 /** The runner's own Codex home unless the config sets `codexHome`. */
