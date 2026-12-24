@@ -24,8 +24,8 @@ export default defineEventHandler((event) => {
   })
   const accept = getRequestHeader(event, 'accept')
   if (accept) headers.accept = accept
-  // A client that goes away (a closed page, a proxy that gave up) ends the request to core too, so a long one (ถาม AI
-  // working step by step) stops instead of running and billing for nobody.
+  // A client that goes away (a closed page, a proxy that gave up) ends the request to core too, so a stream closes with
+  // its page. Core does not stop AI work for it (1.117.22): that runs to its end and is there when the person is back.
   const gone = new AbortController()
   const res = event.node.res
   res.once('close', () => {

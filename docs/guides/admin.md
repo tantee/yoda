@@ -608,9 +608,9 @@ applied only with the model's final answer, never after a stop or a failed last 
 
 Every reply's model steps, wall-clock time and stop reason are kept on its `ai_calls` row (`steps`, `duration_ms`,
 `stop_reason`), next to its tokens and cost. A reply that ends without its answer (the hard stop, a failed last
-step, a provider error mid-run) also has an entry in the **AI error log** with its steps and stop reason. A reply
-asked in the portal stops when the person moves to another conversation or leaves the chat page, or after a minute
-without the portal open anywhere (a closed tab), as **Stop** does.
+step, a provider error mid-run) also has an entry in the **AI error log** with its steps and stop reason. Since
+1.117.22 a reply goes on when the person leaves the conversation or closes the portal, within the limits above and the
+AI budget; only **Stop**, taking the prompt back, or those limits end it early.
 
 ## Notification channels: email, LINE, Telegram
 

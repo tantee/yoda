@@ -23,7 +23,7 @@ import { and, eq, sql } from 'drizzle-orm'
 import { getAttachment } from '../attachments/service.js'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { attachments, messages, projects } from '../db/schema.js'
-import { stopTurn } from '../secretary/chat.js'
+import { runningProgress, stopTurn } from '../secretary/chat.js'
 import { undoExchange } from '../secretary/undo.js'
 import { canSeeProject } from '../work/queries.js'
 import { confirmIntake, editIntake, intakeViews } from '../secretary/intake.js'
@@ -168,6 +168,14 @@ export function chatRoutes(app: FastifyInstance): void {
       if (p && request.me.isStaff && (await canSeeProject(db(), request.me, p.id))) project = { id: p.id, name: p.name }
     }
     return ComposerInfo.parse({ images: app.deps.ai.acceptsImages('fast'), project, noAi })
+  })
+
+  // 1.117.22: the caller's own running turn, for coming back to the page; the live `chat.progress` events go on from here.
+  app.get('/conversations/:id/progress', async (request) => {
+    requireSignedIn(request)
+    const { id } = IdParams.parse(request.params)
+    await requireConversation(db(), request.me, id)
+    return { progress: runningProgress(id, request.me.id) }
   })
 
   // Stop: the secretary's turn for the caller's newest message is dropped (a running one is aborted).

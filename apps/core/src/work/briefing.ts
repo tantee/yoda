@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   ASK_DAILY_LIMIT,
+  ASK_KEPT_TURNS,
   ASK_PERSON_DAILY_LIMIT,
   AskModelOutput,
   BRIEFING_DAILY_RUNS,
@@ -8,15 +9,18 @@ import {
   cleanAnswer,
   cleanBriefing,
   findTemplateTask,
+  redactSecretsInProse,
   requesterBriefing,
   type BriefingPlainReason,
   type BriefingSource,
   type Me,
+  type TaskAskHistory,
   type TaskAskInput,
   type TaskAskResponse,
+  type TaskAskTurn,
   type TaskBriefingResponse,
 } from '@yoda/shared'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNotNull, notInArray, sql } from 'drizzle-orm'
 import type { AppDeps } from '../app.js'
 import { HttpError } from '../auth/plugin.js'
 import { AiFailed, AiRefused, monthUsage } from '../ai/gateway.js'
@@ -64,13 +68,15 @@ const ASK_HITS = 4
 const BRIEFING_MAX_OUTPUT_TOKENS = 2000
 const ASK_MAX_OUTPUT_TOKENS = 1500
 /**
- * ถาม AI answers while the person waits in the request (review M3): its step-by-step work stops within this many
+ * ถาม AI answers in the request (review M3): its step-by-step work stops within this many
  * seconds whatever the secretary's limit, so the answer (and a one-call fallback) fits under a reverse proxy's usual
  * 60-second read timeout (docs/guides/install.md).
  */
 export const ASK_SECONDS_MAX = 45
 /** A pending briefing older than this is taken as lost (a crashed worker), and the next open asks again. */
 const PENDING_STALE_MS = 3 * 60_000
+/** A person coming back sees that their newest question failed for this long. */
+const ASK_FAILED_SHOWN_MS = 60 * 60_000
 
 /** Today in Asia/Bangkok, YYYY-MM-DD. */
 export const bangkokDay = (now = new Date()) => new Date(now.getTime() + 7 * 3600_000).toISOString().slice(0, 10)
@@ -416,7 +422,7 @@ export async function runBriefing(deps: Pick<AppDeps, 'db' | 'ai'>, taskId: stri
  * questions left after this one; throws 429 `rate_limited` (reason `ask_limit` or `ask_person_limit`) when none is.
  * A taken question counts even when the call fails: it may have been billed.
  */
-async function reserveAsk(db: Db, taskId: string, personId: string): Promise<number> {
+async function reserveAsk(db: Db, taskId: string, personId: string, question: string): Promise<{ id: string; left: number }> {
   const day = bangkokDay()
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`task-ask:person:${personId}`}, 0))`)
@@ -426,8 +432,11 @@ async function reserveAsk(db: Db, taskId: string, personId: string): Promise<num
     const byTask = await count(eq(taskAsks.taskId, taskId))
     if (byTask >= ASK_DAILY_LIMIT) throw new HttpError(429, { error: 'rate_limited', reason: 'ask_limit' })
     if ((await count(eq(taskAsks.personId, personId))) >= ASK_PERSON_DAILY_LIMIT) throw new HttpError(429, { error: 'rate_limited', reason: 'ask_person_limit' })
-    await tx.insert(taskAsks).values({ taskId, personId, day })
-    return ASK_DAILY_LIMIT - byTask - 1
+    const [row] = await tx.insert(taskAsks).values({ taskId, personId, day, question: redactSecretsInProse(question) }).returning({ id: taskAsks.id })
+    // Only the newest questions keep their text; the older rows stay for the daily counts.
+    const kept = tx.select({ id: taskAsks.id }).from(taskAsks).where(and(eq(taskAsks.taskId, taskId), eq(taskAsks.personId, personId), isNotNull(taskAsks.question))).orderBy(desc(taskAsks.createdAt)).limit(ASK_KEPT_TURNS)
+    await tx.update(taskAsks).set({ question: null, answer: null, failed: null }).where(and(eq(taskAsks.taskId, taskId), eq(taskAsks.personId, personId), isNotNull(taskAsks.question), notInArray(taskAsks.id, kept)))
+    return { id: row!.id, left: ASK_DAILY_LIMIT - byTask - 1 }
   })
 }
 
@@ -436,15 +445,49 @@ const askError = (reason: string) => new HttpError(409, { error: 'invalid_state'
 
 /**
  * POST /tasks/:id/ask: one question about this task, answered from its briefing sources plus the knowledge entries
- * the question finds (those `me` may see). Staff tasks only; never for withheld items (D6).
+ * the question finds (those `me` may see). Staff tasks only; never for withheld items (D6). 1.117.22 (owner): it goes on
+ * to its end when the person leaves the page, and the answer is kept with the question for when they come back.
  */
-export async function askTask(deps: AskDeps, me: Me, taskId: string, input: TaskAskInput, opts: { signal?: AbortSignal } = {}): Promise<TaskAskResponse> {
+export async function askTask(deps: AskDeps, me: Me, taskId: string, input: TaskAskInput): Promise<TaskAskResponse> {
   const { db } = deps
   const m = await briefingMaterial(db, taskId)
   if ('withheld' in m || m.requester || !me.isStaff) throw askError('ask_unavailable')
   if (!deps.ai.available('fast')) throw askError('ai_unavailable')
-  const left = await reserveAsk(db, taskId, me.id)
+  const { id, left } = await reserveAsk(db, taskId, me.id, input.question)
+  try {
+    const r = await answerAsk(deps, me, taskId, input, m, left)
+    const { answer, sources, handoff, steps } = r
+    await db.update(taskAsks).set({ answer: { answer: answer.map(redactSecretsInProse), sources, handoff, steps } }).where(eq(taskAsks.id, id))
+    return { ...r, id }
+  } catch (err) {
+    const reason = err instanceof HttpError ? (err.body as { reason?: string }).reason : null
+    await db.update(taskAsks).set({ failed: reason ?? 'ai_failed' }).where(eq(taskAsks.id, id))
+    throw err
+  }
+}
 
+/** `GET /tasks/:id/ask`: what `me` asked about the task lately and how it ended. Nothing the AI may no longer read. */
+export async function askHistory(deps: Pick<BriefingDeps, 'db'>, me: Me, taskId: string): Promise<TaskAskHistory> {
+  const { db } = deps
+  const m = await briefingMaterial(db, taskId)
+  if ('withheld' in m || m.requester || !me.isStaff) return { turns: [], running: null, failed: null, left: 0 }
+  const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(taskAsks).where(and(eq(taskAsks.taskId, taskId), eq(taskAsks.day, bangkokDay())))
+  const rows = await db.select().from(taskAsks).where(and(eq(taskAsks.taskId, taskId), eq(taskAsks.personId, me.id), isNotNull(taskAsks.question))).orderBy(desc(taskAsks.createdAt)).limit(ASK_KEPT_TURNS)
+  const turns: TaskAskTurn[] = []
+  for (const r of rows) if (r.answer && !(await sourcesWithheld(db, r.answer.sources))) turns.unshift({ id: r.id, question: r.question!, ...r.answer })
+  const last = rows[0]
+  const age = last ? Date.now() - last.createdAt.getTime() : Infinity
+  return {
+    turns,
+    // An unanswered question older than this was lost (core restarted).
+    running: last && !last.answer && !last.failed && age < PENDING_STALE_MS ? { question: last.question! } : null,
+    failed: last?.failed && age < ASK_FAILED_SHOWN_MS ? { question: last.question!, reason: last.failed } : null,
+    left: Math.max(0, ASK_DAILY_LIMIT - (used?.n ?? 0)),
+  }
+}
+
+async function answerAsk(deps: AskDeps, me: Me, taskId: string, input: TaskAskInput, m: BriefingMaterial, left: number): Promise<Omit<TaskAskResponse, 'id'>> {
+  const { db } = deps
   const sources = [...m.sources]
   const known = new Set(sources.map((s) => s.entryId).filter(Boolean))
   const hits = (await searchKnowledge(db, me, { query: input.question, projectId: m.projectId, limit: ASK_HITS, forAi: true }, deps.ai)).filter(
@@ -480,14 +523,14 @@ export async function askTask(deps: AskDeps, me: Me, taskId: string, input: Task
     if (start.kind === 'loop') {
       const [t] = await db.select({ workItemId: tasks.workItemId }).from(tasks).where(eq(tasks.id, taskId))
       const limits = { ...start.limits, maxSeconds: Math.min(start.limits.maxSeconds, ASK_SECONDS_MAX) }
-      const end = await runStep(deps, askProfile(m, t?.workItemId ?? null, prompt, sources, me.id), limits, { isFinalAttempt: true, signal: opts.signal })
+      const end = await runStep(deps, askProfile(m, t?.workItemId ?? null, prompt, sources, me.id), limits, { isFinalAttempt: true })
       if (end.kind === 'done') {
         const answer = cleanAnswer(end.value, sources)
         if (!answer.answer.length) throw new AiFailed('empty_output')
         const [run] = await db.select({ steps: aiStepRuns.steps }).from(aiStepRuns).where(eq(aiStepRuns.id, end.runId))
         return { ...answer, left: Math.max(0, left), runId: end.runId, steps: run?.steps ?? [] }
       }
-      if (end.kind !== 'fallback' || opts.signal?.aborted) throw new AiFailed('aborted')
+      if (end.kind !== 'fallback') throw new AiFailed('aborted')
     } else {
       await recordFallback(db, 'ask', { taskId }, m.projectId, start.reason)
     }
@@ -500,7 +543,6 @@ export async function askTask(deps: AskDeps, me: Me, taskId: string, input: Task
       prompt,
       schema: AskModelOutput,
       maxOutputTokens: ASK_MAX_OUTPUT_TOKENS,
-      signal: opts.signal,
     })
     const answer = cleanAnswer(object, sources)
     if (!answer.answer.length) throw new AiFailed('empty_output')

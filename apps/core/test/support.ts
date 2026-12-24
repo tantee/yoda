@@ -83,3 +83,22 @@ export async function withRev(url: string, payload: unknown): Promise<unknown> {
   const [v] = await db.select({ model: workspaceVersions.model }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, m[1]!), eq(workspaceVersions.n, base)))
   return { ...payload, rev: v ? modelRev(WorkspaceModel.parse(v.model)) : 'none' }
 }
+
+/**
+ * Posts over a real connection and closes it once `began` resolves, as a closed tab does (1.117.22). Resolves when core
+ * has seen the connection go, so what runs after it runs without its page.
+ */
+export async function postAndLeave(app: FastifyInstance, who: Who, url: string, payload: unknown, began: Promise<unknown>): Promise<void> {
+  if (!app.server.listening) await app.listen({ port: 0, host: '127.0.0.1' })
+  const { port } = app.server.address() as { port: number }
+  const gone = new Promise<void>((resolve) => app.server.once('connection', (s) => s.once('close', () => resolve())))
+  const page = new AbortController()
+  const res = fetch(`http://127.0.0.1:${port}${url}`, { method: 'POST', headers: { ...auth(who), 'content-type': 'application/json', connection: 'close' }, body: JSON.stringify(payload), signal: page.signal }).then(
+    (r) => new Error(`answered ${r.status} before the page was left`),
+    () => null,
+  )
+  const early = await Promise.race([began.then(() => null), res])
+  if (early) throw early
+  page.abort()
+  await gone
+}

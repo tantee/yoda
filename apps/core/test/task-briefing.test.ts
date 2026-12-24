@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { ProjectAiUsage, Task, TaskAskResponse, TaskBriefingResponse, WorkItemDetail } from '@yoda/shared'
+import type { ProjectAiUsage, Task, TaskAskHistory, TaskAskResponse, TaskBriefingResponse, WorkItemDetail } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -10,7 +10,7 @@ import { InlineJobQueue, retryLimit } from '../src/jobs/queue.js'
 import { bangkokDay, briefingMaterial } from '../src/work/briefing.js'
 import { textStream, turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
-import { acceptStepAdvance, auth, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, login, makeApp, postAndLeave, type Who } from './support.js'
 
 let app: FastifyInstance
 let jobs: InlineJobQueue
@@ -21,6 +21,8 @@ let nurse: Who
 /** What the light model answers next, the prompts it was sent and how many calls it took. */
 let reply: unknown
 let prompts: string[]
+/** Holds the model's answer (and says it was asked). */
+let hold: null | (() => Promise<void>)
 
 const call = (who: Who, method: 'GET' | 'POST' | 'PUT', url: string, payload?: unknown) =>
   app.inject({ method, url, headers: auth(who), payload: payload as object | undefined })
@@ -102,11 +104,13 @@ describe('task briefing (task views phase B)', () => {
     await seedWorkflow193(db)
     reply = BRIEF
     prompts = []
+    hold = null
     const models = mockModels({
       fast: new MockLanguageModelV4({
         modelId: 'claude-haiku-5-5',
         doStream: async (options) => {
           prompts.push(JSON.stringify(options.prompt))
+          await hold?.()
           // ถาม AI as a step (1.64.0) hands its answer in with submit_result; the one-call paths answer in text.
           if ((options.tools ?? []).some((t) => t.name === 'submit_result')) return { stream: turnStream({ toolCalls: [{ name: 'submit_result', input: reply }] }) }
           return { stream: textStream(JSON.stringify(reply)) }
@@ -268,6 +272,54 @@ describe('task briefing (task views phase B)', () => {
     expect(limited.statusCode).toBe(429)
     expect(limited.json()).toMatchObject({ error: 'rate_limited', reason: 'ask_limit' })
   })
+
+  it('1.117.22: a question whose page was left is answered and kept for its asker only; withheld with its project or source', async () => {
+    const { itemId, taskId } = await atRequirements()
+    const kept = async (who: Who) => (await call(who, 'GET', `/tasks/${taskId}/ask`)).json() as TaskAskHistory
+    expect(await kept(ba)).toEqual({ turns: [], running: null, failed: null, left: 30 })
+    reply = { answer: ['เริ่มจากเรื่องผู้ใช้'], sources: ['S1'], handoff: false }
+    let finish!: () => void
+    const gate = new Promise<void>((r) => (finish = r))
+    const began = new Promise<void>((started) => {
+      hold = () => {
+        started()
+        return gate
+      }
+    })
+    await postAndLeave(app, ba, `/tasks/${taskId}/ask`, { question: 'ควรเริ่มตรงไหน' }, began)
+    expect(await kept(ba)).toMatchObject({ turns: [], running: { question: 'ควรเริ่มตรงไหน' }, left: 29 })
+    finish()
+    await expect.poll(async () => (await kept(ba)).running, { timeout: 10_000 }).toBeNull()
+    expect(await kept(ba)).toMatchObject({ turns: [{ question: 'ควรเริ่มตรงไหน', answer: ['เริ่มจากเรื่องผู้ใช้'], sources: [{ id: 'S1' }], handoff: false }], failed: null })
+    // Another teammate sees none of it; a requester may not read it.
+    expect((await kept(pm)).turns).toEqual([])
+    expect((await call(nurse, 'GET', `/tasks/${taskId}/ask`)).statusCode).toBe(403)
+
+    // A failure is kept too; the next answer replaces it.
+    hold = null
+    reply = { answer: [], sources: [], handoff: false }
+    expect((await call(ba, 'POST', `/tasks/${taskId}/ask`, { question: 'ล้มเหลว' })).statusCode).toBe(409)
+    expect((await kept(ba)).failed).toEqual({ question: 'ล้มเหลว', reason: 'ai_failed' })
+    // Only the newest questions keep their text.
+    reply = { answer: ['ตอบ'], sources: [], handoff: false }
+    for (let i = 0; i < 10; i++) expect((await call(ba, 'POST', `/tasks/${taskId}/ask`, { question: `ข้อ ${i}` })).statusCode).toBe(200)
+    const last = await kept(ba)
+    expect(last.failed).toBeNull()
+    expect(last.turns.map((t) => t.question)).toEqual(Array.from({ length: 10 }, (_, i) => `ข้อ ${i}`))
+    const db = await testDb()
+    const rows = await db.select().from(taskAsks).where(eq(taskAsks.taskId, taskId))
+    expect(rows).toHaveLength(12)
+    expect(rows.filter((r) => r.question)).toHaveLength(10)
+
+    // An answer resting on an entry now marked "do not send to AI" is left out; a no-AI project shows none.
+    const [w] = await db.select({ projectId: workItems.projectId }).from(workItems).where(eq(workItems.id, itemId))
+    const [e] = await db.insert(knowledgeEntries).values({ lineageId: crypto.randomUUID(), version: 1, scope: 'project', projectId: w!.projectId, type: 'document', title: 'x', body: 'x', status: 'confirmed', sourceKind: 'person', noAi: true }).returning({ id: knowledgeEntries.id })
+    const newest = rows.find((r) => r.question === 'ข้อ 9')!
+    await db.update(taskAsks).set({ answer: { ...newest.answer!, sources: [{ id: 'S1', kind: 'knowledge', title: 'x', key: null, attachmentId: null, entryId: e!.id, department: false }] } }).where(eq(taskAsks.id, newest.id))
+    expect((await kept(ba)).turns).toHaveLength(9)
+    await db.update(projects).set({ noAi: true }).where(eq(projects.id, w!.projectId))
+    expect(await kept(ba)).toEqual({ turns: [], running: null, failed: null, left: 0 })
+  }, 60_000)
 
   it('parallel questions cannot pass the task\'s daily limit (M1)', async () => {
     const { taskId } = await atRequirements()

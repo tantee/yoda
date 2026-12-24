@@ -2,7 +2,7 @@
 import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WaitingDraft, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type WorkspaceUndoResult, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { z } from 'zod'
 import { waitingDraftOf } from '~/utils/waitingDraft'
-import { workspaceErrorKey } from '~/utils/workspace'
+import { promptTaken, workspaceErrorKey } from '~/utils/workspace'
 import { liveAction, WORKSPACE_TEAM, type ScreenLockResult } from '~/utils/workspaceTeam'
 import { afterEdit, editBase, type EditBase, type OwnEdit } from '~/utils/editQueue'
 
@@ -315,36 +315,24 @@ function unlockScreen(screenKey: string) {
 provide(WORKSPACE_TEAM, { meId, part: teamPart, present, report, lockScreen, unlockScreen })
 
 // 1.94.0: the AI's first draft is running when the BA step just started: look again every few seconds until it is in.
-let draftPoll: ReturnType<typeof setInterval> | null = null
+// 1.117.22: the same for a turn this page did not send, or lost the connection to: it goes on in core without the page,
+// and its end may fall between the first read and the live stream.
+const turnRunning = computed(() => !!view.value && (!!view.value.turn || view.value.ai.busy))
+usePollWhile(() => !!view.value?.drafting || (turnRunning.value && !chat.busy), readSoon)
+// However the end was learnt (event, poll or answer), the next turn's steps start clean.
 watch(
-  () => !!view.value?.drafting,
+  () => chat.busy || turnRunning.value,
   (on) => {
-    if (draftPoll) clearInterval(draftPoll)
-    draftPoll = on ? setInterval(() => void load(), 5000) : null
+    if (on) return
+    chat.working = []
+    following = null
   },
-  { immediate: true },
 )
-onBeforeUnmount(() => {
-  if (draftPoll) clearInterval(draftPoll)
-})
 // 1.117.21: its mockups come one by one after it. Each one's event has the page read again; this look every few seconds
 // is for the last one and for a page without the live stream (never under an open edit).
-let sketchPoll: ReturnType<typeof setInterval> | null = null
-watch(
-  () => !!view.value?.autoSketch?.running,
-  (on) => {
-    if (sketchPoll) clearInterval(sketchPoll)
-    sketchPoll = on
-      ? setInterval(() => {
-          if (!here.editing) void load()
-        }, 8000)
-      : null
-  },
-  { immediate: true },
-)
-onBeforeUnmount(() => {
-  if (sketchPoll) clearInterval(sketchPoll)
-})
+usePollWhile(() => !!view.value?.autoSketch?.running, () => {
+  if (!here.editing) void load()
+}, 8000)
 
 async function send(text: string, mentions: string[] = []) {
   if (!view.value) return
@@ -354,6 +342,7 @@ async function send(text: string, mentions: string[] = []) {
   chat.working = []
   following = null
   // The person's message shows at once; core's answer brings the real list.
+  const known = new Set(view.value.messages.map((m) => m.id))
   const tempId = crypto.randomUUID()
   optimisticId = tempId
   view.value = { ...view.value, messages: [...view.value.messages, { id: tempId, authorKind: 'person', authorName: me.value?.displayName ?? null, authorId: meId.value, text, versionN: null, steps: [], alternativeId: line.value, createdAt: new Date().toISOString() }] }
@@ -363,8 +352,10 @@ async function send(text: string, mentions: string[] = []) {
     if (mine === chatSeq) take(v, true)
   } catch (e) {
     if (mine === chatSeq) {
-      chat.error = messageOf(e)
       await load()
+      // Only the connection was lost: core has the prompt and works on (1.117.22), so it is not an error to send again.
+      const r = reasonOf(e)
+      if (mine === chatSeq && !promptTaken(r.reason, r.status, known, view.value?.messages, meId.value, tempId)) chat.error = messageOf(e)
     }
   } finally {
     // Clear the busy state unless a newer send already owns it (an undo cleared the stale response but the busy).

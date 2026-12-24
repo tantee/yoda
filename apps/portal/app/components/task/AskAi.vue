@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useApi, useI18n, useLiveEvents } from '#imports'
-import { ASK_DAILY_LIMIT, ASK_HISTORY_TURNS, StepProgress, type BriefingSource, type ChatStep, type TaskAskResponse } from '@yoda/shared'
+import { computed, nextTick, onMounted, ref, useApi, useI18n, useLiveEvents, usePollWhile } from '#imports'
+import { ASK_DAILY_LIMIT, ASK_HISTORY_TURNS, StepProgress, type BriefingSource, type ChatStep, type TaskAskHistory, type TaskAskResponse } from '@yoda/shared'
 import { useDisplay } from 'vuetify'
 import { VBottomSheet } from 'vuetify/components'
 import { SOURCE_ICONS, sourceLink } from '~/utils/taskView'
@@ -11,6 +11,7 @@ import { SOURCE_ICONS, sourceLink } from '~/utils/taskView'
  * look is handed to the agent task panel. A card in the side column; on a phone a floating button opens a sheet.
  * 1.64.0: the AI looks things up step by step (knowledge, decisions, related items, the code): its steps show live
  * while it works, and each answer keeps how many it took (open to see them).
+ * 1.117.22: core keeps the person's recent questions and answers, and goes on answering when the page is left.
  */
 const props = defineProps<{
   taskId: string
@@ -24,7 +25,7 @@ const { t } = useI18n()
 const api = useApi()
 const { smAndDown } = useDisplay()
 
-type Turn = { question: string; answer: string[]; sources: BriefingSource[]; handoff: boolean; steps?: ChatStep[] }
+type Turn = { id?: string | null; question: string; answer: string[]; sources: BriefingSource[]; handoff: boolean; steps?: ChatStep[] }
 const turns = ref<Turn[]>([...(props.seed ?? [])])
 const question = ref('')
 const busy = ref(false)
@@ -61,6 +62,44 @@ const shownSuggestions = computed(() => {
 })
 
 const reasonOf = (e: unknown) => (e as { data?: { reason?: string }; statusCode?: number; status?: number })
+const errorOf = (reason: string | undefined) =>
+  reason === 'ask_limit' ? t('taskView.ask.error.limit', { n: ASK_DAILY_LIMIT })
+  : reason === 'ask_person_limit' ? t('taskView.ask.error.personLimit')
+  : reason === 'budget_exceeded' ? t('taskView.ask.error.budget')
+  : reason === 'ai_unavailable' || reason === 'ask_unavailable' ? t('taskView.ask.error.unavailable')
+  : t('taskView.ask.error.failed')
+async function toEnd() {
+  await nextTick()
+  list.value?.scrollTo({ top: list.value.scrollHeight })
+}
+
+/** The question core still answers without this page's request (the page was left, or the connection lost). */
+const resumed = ref<string | null>(null)
+/** Reads what core keeps; true when `asked` (or, without it, anything) was found: running, answered or failed. */
+async function load(asked?: string): Promise<boolean> {
+  const h = await api<TaskAskHistory>(`/tasks/${props.taskId}/ask`)
+  // A question asked here meanwhile brings its own answer.
+  if (asked === undefined && busy.value && !resumed.value) return false
+  const newest = h.turns.at(-1)?.id
+  const more = !!newest && newest !== turns.value.at(-1)?.id
+  const waited = asked ?? resumed.value
+  turns.value = h.turns
+  left.value = h.left
+  resumed.value = h.running?.question ?? null
+  busy.value = !!h.running
+  // The box holds the question while it is answered, as when it is asked here; what the person types meanwhile stays.
+  const open = h.running ?? h.failed
+  if (open && !question.value && waited === null) question.value = open.question
+  if (h.failed) error.value = errorOf(h.failed.reason)
+  else if (!h.running && waited !== null && more && question.value.trim() === waited) question.value = ''
+  if (more) await toEnd()
+  return !!h.running || !!h.failed || more
+}
+onMounted(() => {
+  if (!props.seed) void load().catch(() => {})
+})
+usePollWhile(() => resumed.value !== null, () => void load().catch(() => {}), 3000)
+
 async function ask(text = question.value) {
   const q = text.trim()
   if (!q || busy.value) return
@@ -71,22 +110,18 @@ async function ask(text = question.value) {
   const history = turns.value.slice(-ASK_HISTORY_TURNS).map(x => ({ question: x.question.slice(0, 500), answer: x.answer.join('\n\n').slice(0, 2000) }))
   try {
     const r = await api<TaskAskResponse>(`/tasks/${props.taskId}/ask`, { method: 'POST', body: { question: q.slice(0, 500), history } })
-    turns.value.push({ question: q, answer: r.answer, sources: r.sources, handoff: r.handoff, steps: r.steps ?? [] })
+    turns.value.push({ id: r.id, question: q, answer: r.answer, sources: r.sources, handoff: r.handoff, steps: r.steps ?? [] })
     left.value = r.left
     question.value = ''
-    await nextTick()
-    list.value?.scrollTo({ top: list.value.scrollHeight })
-  } catch (e) {
-    const r = reasonOf(e)
-    const reason = r.data?.reason
-    error.value = reason === 'ask_limit' ? t('taskView.ask.error.limit', { n: ASK_DAILY_LIMIT })
-      : reason === 'ask_person_limit' ? t('taskView.ask.error.personLimit')
-      : reason === 'budget_exceeded' ? t('taskView.ask.error.budget')
-        : reason === 'ai_unavailable' || reason === 'ask_unavailable' ? t('taskView.ask.error.unavailable')
-          : t('taskView.ask.error.failed')
-    if (reason === 'ask_limit' || reason === 'ask_person_limit') left.value = 0
-  } finally {
     busy.value = false
+    await toEnd()
+  } catch (e) {
+    const reason = reasonOf(e).data?.reason
+    // Without an answer of core's only the connection was lost: core may still be on the question, or done with it.
+    if (!reason && (await load(q).catch(() => false))) return
+    busy.value = false
+    error.value = errorOf(reason)
+    if (reason === 'ask_limit' || reason === 'ask_person_limit') left.value = 0
   }
 }
 function handoff(q: string) {

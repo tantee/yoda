@@ -1,19 +1,20 @@
 import { randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
-import { applyOps, emptyModel, WORKSPACE_VERSIONS_MAX, type Task, type WorkItemDetail, type WorkspaceDocument, type WorkspaceView } from '@yoda/shared'
+import { applyOps, emptyModel, WORKSPACE_VERSIONS_MAX, type Task, type WorkItemDetail, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { aiCalls, aiStepRuns, attachments, events, knowledgeEntries, projects, taskDrafts, tasks, workItems, workspaceMessages, workspaceScreens, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { modelForPrompt } from '../src/workspace/turn.js'
+import { stopTurns } from '../src/workspace/team.js'
 import { WORKSPACE_PRUNE_BATCH } from '../src/workspace/service.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { bangkokDay } from '../src/work/briefing.js'
 import { turnStream } from './ai-mocks.js'
 import { addDraftFile, mockModels, resetDb, testConfig, testDb, seedWorkflow193 } from './helpers.js'
-import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, postAndLeave, type Who } from './support.js'
 
 /**
  * The requirements workspace (1.89.0, docs/design/requirements-workspace.md phase 1): opened on the BA's task and
@@ -1387,5 +1388,81 @@ describe('requirements workspace', () => {
       expect(await db.select().from(events).where(and(eq(events.type, 'workspace.turn_stopped'), eq(events.workItemId, ws.workItemId)))).toHaveLength(1)
     }, 90_000)
   })
-})
 
+  describe('a turn whose page was left (1.117.22)', () => {
+    /** The BA asks, the model starts, and the page is closed; `finish` lets the model answer. */
+    async function left(who: () => Who = () => ba) {
+      const p = await project()
+      const { taskId } = await atClarify(p)
+      const ws = await open(ba, taskId)
+      if (who() !== ba) expect((await call(ba, 'POST', `/workspaces/${ws.id}/members`, { personId: who().id })).statusCode).toBeLessThan(300)
+      let started!: () => void
+      const began = new Promise<void>((r) => (started = r))
+      let finish!: () => void
+      const gate = new Promise<void>((r) => (finish = r))
+      const seen: { signal?: AbortSignal } = {}
+      draft.state.onCall = (signal) => {
+        seen.signal ??= signal
+        started()
+        return new Promise<void>((resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(new Error('aborted')))
+          void gate.then(resolve)
+        })
+      }
+      draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'add', kind: 'rule', fields: { title: 'เลื่อนได้ไม่เกิน 2 ครั้ง', stories: ['US-1'] } }] }), toolCall('submit_result', { reply: 'เพิ่มกติกาแล้ว', summary: 'เพิ่มกติกา' })]
+      await postAndLeave(app, who(), `/workspaces/${ws.id}/messages`, { text: 'เพิ่มกติกา' }, began)
+      return { p, ws, seen, finish }
+    }
+    const read = async (id: string) => (await call(ba, 'GET', `/workspaces/${id}`)).json() as WorkspaceFullView
+    const ended = (id: string) => expect.poll(async () => (await read(id)).turn, { timeout: 15_000 }).toBeNull()
+
+    it('goes on to its end: still working when the person is back, one turn at a time, then the version and the reply', async () => {
+      const { ws, seen, finish } = await left()
+      expect(seen.signal?.aborted).toBe(false)
+      expect(await read(ws.id)).toMatchObject({ headN: 1, turn: { personId: ba.id, canStop: true }, ai: { busy: true } })
+      const second = await call(ba, 'POST', `/workspaces/${ws.id}/messages`, { text: 'อีกข้อ' })
+      expect(second.statusCode).toBe(409)
+      expect(second.json()).toMatchObject({ reason: 'turn_running' })
+      finish()
+      await ended(ws.id)
+      const v = await read(ws.id)
+      expect(v).toMatchObject({ headN: 2, ai: { busy: false } })
+      expect(v.versions.at(-1)).toMatchObject({ n: 2, source: 'chat', authorKind: 'ai' })
+      expect(v.model.rules).toHaveLength(1)
+      expect(v.messages.map((m) => [m.authorKind, m.text, m.versionN])).toEqual([['person', 'เพิ่มกติกา', null], ['ai', 'เพิ่มกติกาแล้ว', 2]])
+      expect(stopTurns(ws.id)).toBe(0)
+    }, 90_000)
+
+    it('is still stopped by a PM, and by removing the asker from the team: nothing is kept', async () => {
+      const a = await left()
+      expect((await call(pm, 'POST', `/workspaces/${a.ws.id}/turn/stop`)).statusCode).toBe(200)
+      await ended(a.ws.id)
+      expect(a.seen.signal?.aborted).toBe(true)
+      expect(await read(a.ws.id)).toMatchObject({ headN: 1, messages: [{ authorKind: 'person' }] })
+
+      const b = await left(() => dev)
+      expect((await app.inject({ method: 'DELETE', url: `/workspaces/${b.ws.id}/members/${dev.id}`, headers: auth(ba) })).statusCode).toBe(204)
+      await ended(b.ws.id)
+      expect(b.seen.signal?.aborted).toBe(true)
+      expect((await read(b.ws.id)).versions).toHaveLength(1)
+    }, 90_000)
+
+    it('makes no version in a project archived meanwhile', async () => {
+      const { p, ws, finish } = await left()
+      await (await testDb()).update(projects).set({ status: 'archived' }).where(eq(projects.id, p))
+      finish()
+      await ended(ws.id)
+      const v = await read(ws.id)
+      expect(v.versions).toHaveLength(1)
+      expect(v.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: null, text: expect.stringContaining('ข้อกำหนดจึงไม่เปลี่ยน') })
+    }, 90_000)
+
+    it('is stopped when core shuts down, and frees the workspace', async () => {
+      const { ws, seen } = await left()
+      await app.close()
+      expect(seen.signal?.aborted).toBe(true)
+      const [row] = await (await testDb()).select().from(workspaces).where(eq(workspaces.id, ws.id))
+      expect(row).toMatchObject({ turnStartedAt: null, headN: 1 })
+    }, 90_000)
+  })
+})

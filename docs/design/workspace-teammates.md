@@ -8,7 +8,7 @@ teammate to finish it together?"
 
 Inputs read: the requirements and design workspace proposal (`requirements-workspace.md`, built in 1.89.0 – 1.96.0),
 the workspace code (`apps/core/src/workspace/service.ts`, `turn.ts`, `screens.ts`, `design.ts`, `asks.ts`,
-`routes/workspaces.ts`), the live stream (`routes/stream.ts`, `live/bus.ts`, `live/viewers.ts`), project visibility
+`routes/workspaces.ts`), the live stream (`routes/stream.ts`, `live/bus.ts`), project visibility
 (`work/queries.ts`), notifications and their channels (`notifications/`), and the workspace page
 (`apps/portal/app/pages/workspaces/[id].vue`).
 
@@ -146,8 +146,8 @@ light checklist in §6 gives most of the benefit. Keep sub-tasks as a later opti
 - The element someone has open in an edit dialog, or the screen in the hand editor, gets a small coloured ring and
   their initials on the story map, the tree and the screen list.
 - How: the page sends a small **heartbeat** every 15 seconds and whenever the focus changes
-  (`POST /workspaces/:id/presence { tab, elementId, editing }`). Core keeps it in memory, per workspace, like
-  `live/viewers.ts` does for the stream, and publishes a `workspace.presence` live event (only to people who may see
+  (`POST /workspaces/:id/presence { tab, elementId, editing }`). Core keeps it in memory, per workspace,
+  and publishes a `workspace.presence` live event (only to people who may see
   the workspace). Nothing is written to the database; a person who closes the tab fades out after 30 seconds.
 
 ### 5.2 Live updates
@@ -184,8 +184,8 @@ light checklist in §6 gives most of the benefit. Keep sub-tasks as a later opti
   (today they go to the asker only) and a line "AI กำลังทำตามที่ ภัทรา ขอ". In phase 1 a second person gets the
   friendly "wait for ภัทรา's turn" (today's `turn_running`), with the button turning back on when the turn ends.
   Phase 2 adds a short queue: one waiting message per person, at most 3 in line, run in order.
-- **Who can stop a turn:** the asker, the owner or a PM. Today a turn stops when the asker's request closes; with
-  others watching it keeps running until it ends, unless it is stopped.
+- **Who can stop a turn:** the asker, the owner or a PM. The asker leaving the page does not stop
+  it (since 1.117.22): it keeps running until it ends, unless it is stopped.
 - **Budget:** a turn counts on the asker's daily turns (120) and on the workspace's (60), as today. With three or four
   people 60 a day may be tight: phase 2 lets the PM raise the workspace's daily turns, up to a project setting (D9).
   The project's AI budget and `noAi` apply as always. Each person sees "เหลือ 12 ครั้งวันนี้ (ของคุณ) · 31 (ของงานนี้)".
@@ -309,7 +309,7 @@ workspace_screen_locks     (phase 2; or in memory, with the row as the fallback)
 | `POST /workspaces/:id/turn/stop` | the asker, owner, PM |
 
 The view (`WorkspaceView`) gains `members`, `myAccess`, `turn: { busy, byName }` and `lastSeenN`. Core runs as one
-process today (the live bus and the viewers map are in memory), so presence in memory is enough; if core ever runs as
+process today (the live bus is in memory), so presence in memory is enough; if core ever runs as
 several processes, presence and the bus move to Postgres `LISTEN/NOTIFY` together.
 
 ## 11. Phases

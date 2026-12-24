@@ -131,6 +131,7 @@ import {
   type TaskResult,
   type StoredProposal,
   type TaskViewData,
+  type TaskAskTurn,
   type TaskBriefing,
   type BriefingSource,
   type WorkingHours,
@@ -1132,7 +1133,9 @@ export const taskBriefings = pgTable('task_briefings', {
 
 /**
  * One question to ถาม AI (task views phase B), recorded before the model is called so parallel requests cannot pass
- * the daily limits (per task and per person, per Bangkok `day`).
+ * the daily limits (per task and per person, per Bangkok `day`). 1.117.22: the person's newest questions keep their text
+ * and how they ended (`answer`, or `failed` with the reason; neither while it is being answered), so leaving the page
+ * loses no answer; older rows only count.
  */
 export const taskAsks = pgTable(
   'task_asks',
@@ -1145,6 +1148,9 @@ export const taskAsks = pgTable(
       .notNull()
       .references(() => people.id, { onDelete: 'cascade' }),
     day: text('day').notNull(),
+    question: text('question'),
+    answer: jsonb('answer').$type<Omit<TaskAskTurn, 'id' | 'question'>>(),
+    failed: text('failed'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('task_asks_task_day_idx').on(t.taskId, t.day), index('task_asks_person_day_idx').on(t.personId, t.day)],

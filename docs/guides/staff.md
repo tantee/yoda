@@ -133,7 +133,9 @@ gave it is dropped. The line under the brief says how many sources it used and w
 **Ask AI** in the right column (a floating button on a phone) answers questions about this task only, from the same
 sources plus the knowledge entries your question finds, and shows the sources under each answer. A question that
 needs the code or a long look offers **Hand it to an agent**, which takes you to the agent task panel. Each task
-allows 30 questions a day, and each person 100 a day across tasks.
+allows 30 questions a day, and each person 100 a day across tasks. Your last 10
+questions on a task and their answers are kept, for you only (since 1.117.22): leave the page while the AI answers and the
+answer is there when you open the task again.
 
 Requesters' tasks get a brief too, made only from what the requester can see; they see the four tiles without
 sources, AI labels or refresh, and no Ask AI.
@@ -1103,6 +1105,9 @@ A requirements or design workspace can have co-editors besides its owner (the pe
   live connection drops, the page says it is offline and looks again every 20 seconds.
 - **One chat.** Everyone shares the AI chat; each message shows who wrote it. The AI takes one turn at a time: while
   it works for someone, everyone sees whose turn it is and waits. The person who asked, the owner or a PM can stop it.
+  Leaving the page or closing the tab does not (since 1.117.22, requirements and design workspaces): the AI finishes, and
+  its new version and reply are there when you come back. Prompts still waiting in your queue are not sent without the
+  page.
   Type **@** to mention someone on the team; they get a notification. While the AI works, the composer has a **stop**
   button even when you are typing a queued prompt; when it is idle and your newest prompt is the last message, it
   offers **undo** (arrow back): that stops your running turn if needed, removes your prompt and the AI's reply, rolls
@@ -1811,8 +1816,9 @@ answer, without a plan.
   changed them). At a limit the secretary answers with what it has, says it is incomplete and lists what is left; the
   panel shows **ครบจำนวนขั้นที่กำหนด** or **ครบเวลาที่กำหนด**. When the work clearly needs more (reading a whole
   repository, running code or tests, building a document), it offers a runner task instead of spending its steps.
-- **Stop** still stops it at any point. Moving to another conversation or leaving the chat page while it works stops
-  it too, and so does closing the portal for a minute: nobody would see the answer, and the work costs AI budget.
+- **Stop** still stops it at any point. Moving to another conversation, leaving the chat page or closing the portal does
+  not (since 1.117.22): the secretary finishes and the reply is in the conversation. Come back while it works and its
+  panel shows how far it is.
 - **Undo and edit the last prompt** (since 1.117.7). When your newest prompt is the last message in the thread, the
   composer offers an undo button (an arrow going back, next to send). It stops the answer if it is still running,
   removes your prompt and the assistant's reply (or its failure / stopped line) and puts the exact prompt back in the

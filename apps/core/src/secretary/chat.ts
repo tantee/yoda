@@ -50,7 +50,6 @@ import { selectHistory, type HistoryStats } from './history.js'
 import { projectTools, requestableProject } from './project-tools.js'
 import { webPolicy } from '../web/policy.js'
 import { webTools } from '../web/tools.js'
-import { viewerAwayMs } from '../live/viewers.js'
 import { activeBot, otherBots } from '../project-bots/service.js'
 import { agentRules, chatAgentLimits, fallbackAnswer, planTool, ProgressTracker, runSeconds, truncatedNote, wrapUpNote } from './agentic.js'
 
@@ -172,9 +171,9 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
   // "Stop" in the chat aborts this run (the person's own message's turn); the job's own signal still applies.
   const stop = new AbortController()
   const signal = run.signal ? AbortSignal.any([run.signal, stop.signal]) : stop.signal
-  running.set(trigger.id, { conversationId: trigger.conversationId, personId: me.id, stop })
-  // Asked from the portal: once the asker has had the portal closed for a while, nobody waits for the reply.
-  const watchViewer = m.source === 'web' ? watchAsker(deps, me, trigger.conversationId, run.id) : null
+  // 1.117.22 (owner): the asker leaving the page or closing the portal does not stop the turn; its reply waits for them.
+  const entry: RunningTurn = { conversationId: trigger.conversationId, personId: me.id, stop, tracker: null }
+  running.set(trigger.id, entry)
   // The person message the reply answers: the trigger in team threads; in personal/intake threads the last
   // person message of the history sent (later ones the model never saw stay unanswered).
   let replyToId = trigger.id
@@ -207,6 +206,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
     const spent = { ms: 0, steps: 0, tokens: 0 }
     const generic = audience.requesterVisible || audience.hideStaffNames
     tracker = new ProgressTracker({ bus: deps.bus, personId: me.id, conversationId: conversation.id, triggerId: trigger.id, generic })
+    entry.tracker = tracker
     if (hooks.onProgress) tracker.listen(hooks.onProgress)
     const progress = tracker
     const person = await personContext(db, me, scopeProjectId)
@@ -406,7 +406,6 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
     // A stopped turn already has its [[secretary.stopped]] marker: postFailure finds it answered.
     await postFailure(deps, trigger, replyToId, failure.reason, failure.failureId)
   } finally {
-    if (watchViewer) clearInterval(watchViewer)
     running.delete(trigger.id)
     tracker?.done()
   }
@@ -414,29 +413,16 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
 
 const writesThaiText = (s: string) => /[\u0E00-\u0E7F]/.test(s)
 
-/**
- * A portal turn is stopped after its asker has had no live stream open for `stopMs` (a closed tab, a lost device),
- * checked every `checkMs` (tests shorten both).
- */
-export const viewerWatch = { stopMs: 60_000, checkMs: 5_000 }
-
-/** Checks the asker's live streams while a portal turn runs; stops the turn (as "Stop" does) once they are gone. */
-function watchAsker(deps: SecretaryDeps, me: Me, conversationId: string, runId: string): ReturnType<typeof setInterval> {
-  const since = Date.now()
-  let stopping = false
-  const timer = setInterval(() => {
-    if (stopping || viewerAwayMs(me.id, since) < viewerWatch.stopMs) return
-    stopping = true
-    clearInterval(timer)
-    console.warn(`secretary-chat ${runId}: the asker left the portal; stopping the turn`)
-    stopTurn(deps, me, conversationId).catch((err) => console.warn(`secretary-chat ${runId}: stop failed: ${logLine(err)}`))
-  }, viewerWatch.checkMs)
-  timer.unref?.()
-  return timer
-}
+type RunningTurn = { conversationId: string; personId: string; stop: AbortController; tracker: ProgressTracker | null }
 
 /** Secretary turns running in this process, by trigger message: what "stop" can abort. */
-const running = new Map<string, { conversationId: string; personId: string; stop: AbortController }>()
+const running = new Map<string, RunningTurn>()
+
+/** 1.117.22: how far `personId`'s running turn in the conversation is, for a page opened (again) while it works. */
+export function runningProgress(conversationId: string, personId: string): ChatProgress | null {
+  for (const r of running.values()) if (r.conversationId === conversationId && r.personId === personId && r.tracker && !r.stop.signal.aborted) return r.tracker.snapshot()
+  return null
+}
 
 /** Aborts the running turns `personId` started in the conversation; returns how many. */
 export function stopRunning(conversationId: string, personId: string): number {
