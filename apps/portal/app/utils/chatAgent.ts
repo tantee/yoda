@@ -85,11 +85,3 @@ export function chatAgentIssue(
   }
   return null
 }
-
-/**
- * Leaving a conversation (another one opened, or the chat page closed) while the secretary works on the person's
- * turn there: the conversation whose turn to stop (1.41), or null when nothing runs there.
- */
-export function stopOnLeave(progress: ChatProgress | null, leftId: string | null): string | null {
-  return progress && leftId && progress.conversationId === leftId && progress.phase !== 'done' ? leftId : null
-}

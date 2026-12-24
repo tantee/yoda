@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { Task, WorkItemDetail, WorkspaceDocument, WorkspaceView } from '@yoda/shared'
+import type { Task, WorkItemDetail, WorkspaceDocument, WorkspaceFullView, WorkspaceView } from '@yoda/shared'
 import { MockLanguageModelV4 } from 'ai/test'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,7 @@ import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { turnStream } from './ai-mocks.js'
 import { addDraftFile, mockModels, resetDb, seedWorkflow193, testConfig, testDb } from './helpers.js'
-import { acceptStepAdvance, auth, withRev, login, makeApp, type Who } from './support.js'
+import { acceptStepAdvance, auth, withRev, login, makeApp, postAndLeave, type Who } from './support.js'
 
 /**
  * The design workspace (1.92.0, docs/design/requirements-workspace.md phase 3): the SA step's `draft-design` AI task
@@ -722,6 +722,45 @@ describe('design workspace', () => {
     expect(view.model.apis[0]).toMatchObject({ method: 'PATCH' })
     expect(view.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: null })
     expect(view.messages.at(-1)!.text).toContain('การเปลี่ยนของ AI รอบนี้จึงไม่ถูกบันทึก')
+  }, 90_000)
+
+  it('1.117.22: a design turn whose page was left goes on to its end; a stop still keeps nothing', async () => {
+    const p = await project()
+    const { itemId } = await atSaStep(p)
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS.slice(0, 7) }), toolCall('submit_result', { reply: 'Drafted.', summary: 'First draft' })]
+    await runDesignDraftTask(itemId)
+    await acceptStepAdvance(app, pm, itemId)
+    const design = await assign(itemId, 'design-system', sa)
+    const wsId = ((await call(sa, 'POST', `/tasks/${design.id}/workspace`)).json() as { id: string }).id
+    const read = async () => (await call(sa, 'GET', `/workspaces/${wsId}`)).json() as WorkspaceFullView
+    const leave = async (text: string) => {
+      let finish!: () => void
+      const gate = new Promise<void>((r) => (finish = r))
+      const began = new Promise<void>((started) => {
+        draft.state.before = () => {
+          started()
+          return gate
+        }
+      })
+      draft.state.turns = [toolCall('apply_ops', { ops: [{ op: 'update', id: 'API-1', fields: { method: 'PUT' } }] }), toolCall('submit_result', { reply: 'Made it PUT.', summary: 'API-1' })]
+      await postAndLeave(app, sa, `/workspaces/${wsId}/messages`, { text }, began)
+      expect(await read()).toMatchObject({ headN: 2, turn: { personId: sa.id }, ai: { busy: true } })
+      return finish
+    }
+    const stopped = await leave('ใช้ PUT')
+    expect((await call(sa, 'POST', `/workspaces/${wsId}/turn/stop`)).statusCode).toBe(200)
+    stopped()
+    await expect.poll(async () => (await read()).turn, { timeout: 15_000 }).toBeNull()
+    expect(await read()).toMatchObject({ headN: 2 })
+    expect((await read()).messages.at(-1)).toMatchObject({ authorKind: 'person', text: 'ใช้ PUT' })
+
+    const finish = await leave('ใช้ PUT อีกครั้ง')
+    finish()
+    await expect.poll(async () => (await read()).turn, { timeout: 15_000 }).toBeNull()
+    const v = await read()
+    expect(v.headN).toBe(3)
+    expect(v.model.apis[0]).toMatchObject({ method: 'PUT' })
+    expect(v.messages.at(-1)).toMatchObject({ authorKind: 'ai', versionN: 3 })
   }, 90_000)
 
   it('security re-review of PR #187 (M1-R): the head changed in place while the AI works is noticed by its content', async () => {

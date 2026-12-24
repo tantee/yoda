@@ -16,6 +16,8 @@ export const ASK_DAILY_LIMIT = 30
 export const ASK_PERSON_DAILY_LIMIT = 100
 /** Earlier turns sent with a question. */
 export const ASK_HISTORY_TURNS = 4
+/** Questions with their answers kept per person and task (1.117.22). */
+export const ASK_KEPT_TURNS = 10
 
 export const BRIEFING_SOURCE_KINDS = ['request', 'feedback', 'input', 'attachment', 'knowledge'] as const
 export const BriefingSourceKind = z.enum(BRIEFING_SOURCE_KINDS)
@@ -182,11 +184,28 @@ export const TaskAskResponse = z.object({
   /** 1.64.0: the AI looked things up step by step (the run in the work log; its steps, labels only). */
   runId: z.string().uuid().nullable().default(null),
   steps: z.array(ChatStep).default([]),
+  /** The kept question (1.117.22): the same id in `TaskAskHistory`. */
+  id: z.string().uuid().nullable().default(null),
 })
 export type TaskAskResponse = z.infer<typeof TaskAskResponse>
 
+/** 1.117.22: a question to ถาม AI kept with its answer, so it is there when the person comes back to the task. */
+export const TaskAskTurn = TaskAskResponse.omit({ left: true, runId: true }).extend({ question: z.string() })
+export type TaskAskTurn = z.infer<typeof TaskAskTurn>
+
+/** `GET /tasks/:id/ask`: the caller's own recent questions on the task, oldest first. */
+export const TaskAskHistory = z.object({
+  turns: z.array(TaskAskTurn),
+  /** The question still being answered (the page may have been closed meanwhile). */
+  running: z.object({ question: z.string() }).nullable(),
+  /** The newest question, when it failed a short while ago, and why. */
+  failed: z.object({ question: z.string(), reason: z.string() }).nullable(),
+  left: z.number().int(),
+})
+export type TaskAskHistory = z.infer<typeof TaskAskHistory>
+
 /** The model's answer trimmed for the page: paragraphs shortened, sources limited to those it was given. */
-export function cleanAnswer(raw: AskModelOutput, sources: readonly BriefingSource[]): Omit<TaskAskResponse, 'left' | 'runId' | 'steps'> {
+export function cleanAnswer(raw: AskModelOutput, sources: readonly BriefingSource[]): Omit<TaskAskResponse, 'left' | 'runId' | 'steps' | 'id'> {
   const byId = new Map(sources.map((s) => [s.id, s]))
   const cited = [...new Set(raw.sources.map((s) => s.trim()))].map((id) => byId.get(id)).filter((s): s is BriefingSource => !!s)
   return { answer: texts(raw.answer, 1200, 6), sources: cited.slice(0, 6), handoff: raw.handoff }

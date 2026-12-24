@@ -204,7 +204,7 @@ export async function translateTexts(deps: TurnDeps, projectId: string, texts: W
 // ---------------------------------------------------------------------------------------------------------------
 // The turn
 
-/** A turn stopped by a person (or its request gone): nothing is kept and no failure message is added. */
+/** A turn stopped by a person (never by their page closing, 1.117.22): nothing is kept and no failure message is added. */
 export function turnAborted(err: unknown, signal?: AbortSignal): boolean {
   return !!signal?.aborted || (err instanceof AiFailed && err.reason === 'aborted')
 }
@@ -239,7 +239,7 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
   try {
     await runTurn(deps, me, ws, clean, { signal: opts.signal, line, messageId })
   } catch (err) {
-    // Stopped by the person (or their page closed): the turn keeps nothing and is not an error.
+    // Stopped by a person: the turn keeps nothing and is not an error.
     if (!turnAborted(err, opts.signal)) throw err
   } finally {
     await endTurn(db, ws.id)

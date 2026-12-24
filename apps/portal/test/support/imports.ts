@@ -56,3 +56,5 @@ export function useUpload() {
 
 /** Live events (the server-sent stream): nothing arrives in a string render. */
 export function useLiveEvents(_fn: (e: unknown) => void, _reload?: () => void): void {}
+
+export { usePollWhile } from '../../app/composables/usePollWhile'

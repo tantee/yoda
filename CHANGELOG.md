@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.22 — 2026-12-24
+
+**AI work goes on when you leave the page.** Leaving a page, closing the tab or losing the connection used to stop the AI
+working for you there. Now it finishes, and the result is there when you come back. Migration
+`0131_task_ask_answers` (three nullable columns).
+
+- **Requirements and design workspaces.** An AI turn runs to its end without its page and is kept as usual: the version,
+  the reply and its steps. Coming back while it works shows it working, with **stop**; its result appears by itself. A
+  connection lost while a prompt is sent is no longer shown as a failure when the AI has it. Prompts still waiting in the
+  page's queue are not sent without the page.
+- **The assistant.** Opening another conversation, leaving the chat page or having the portal closed for a minute no longer
+  stops the reply. Coming back shows how far it is (`GET /conversations/:id/progress`, the asker only).
+- **ถาม AI on a task.** The answer is prepared to the end and kept: your 10 newest questions on a task and their answers
+  show when you open it again (`GET /tasks/:id/ask`). Only you see them; none are shown for a "do not send to AI" project
+  or an answer resting on a source now marked so.
+- **What still stops it.** **Stop** and **undo**; the owner or a PM stopping a workspace turn; removing the person from the
+  team; the time, step and budget limits. A turn that ends after the project was archived, the item finished or the person
+  lost their edit rights still makes no version. Work left running is billed as any other, so expect somewhat more AI use.
+
 ## 1.117.21 — 2026-12-24
 
 **The AI's first requirements draft is a full one, with flows and mockups.** Since 1.117.14 the draft was still thin: often no

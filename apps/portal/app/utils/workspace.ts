@@ -339,6 +339,16 @@ export function handErrorKey(reason: string | undefined, status?: number): strin
   return workspaceErrorKey(reason, status)
 }
 
+/**
+ * Did core take the prompt although its request failed? 1.117.22: a turn goes on when only the connection is lost (the
+ * network, or a proxy's timeout). True when the failure is no answer of core's and the chat, read again, has a message
+ * of the writer's that was not there before sending (`tempId`: the page's own optimistic copy, which proves nothing).
+ */
+export function promptTaken(reason: string | undefined, status: number | undefined, known: ReadonlySet<string>, messages: readonly { id: string; authorKind: string; authorId?: string | null }[] | undefined, meId: string | null, tempId: string): boolean {
+  if (reason || (status && ![502, 503, 504].includes(status))) return false
+  return !!meId && !!messages?.some((m) => m.authorKind === 'person' && m.authorId === meId && m.id !== tempId && !known.has(m.id))
+}
+
 export function workspaceErrorKey(reason: string | undefined, status?: number): string {
   if (reason === 'nothing_to_undo') return 'workspace.error.nothingToUndo'
   if (reason === 'not_latest') return 'workspace.error.notLatest'

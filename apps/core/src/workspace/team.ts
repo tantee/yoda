@@ -331,8 +331,9 @@ const turns = new Map<string, Set<TrackedTurn>>()
 
 /**
  * A turn about to run (registered before it starts; the workspace's turn slot still decides whether it may). The signal
- * ends the turn when the asker goes away, when someone with the right stops it, or when the asker is removed. The
- * system's drafts are tracked too, with no person (security review of #193, M1): stopping one stops it.
+ * ends the turn when someone with the right stops it or when the asker is removed; the asker leaving the page does not
+ * (1.117.22). The system's drafts are tracked too, with no person (security review of #193, M1): stopping one stops it;
+ * `outer` is their job's own signal.
  */
 export function trackTurn(workspaceId: string, personId: string | null, outer?: AbortSignal): { signal: AbortSignal; done: () => void } {
   const ctl = new AbortController()
@@ -375,6 +376,16 @@ export async function stopTurnsAndWait(workspaceId: string, personId?: string): 
   for (const e of entries) e.ctl.abort()
   await Promise.all(entries.map((e) => e.settled))
   return entries.length
+}
+
+/** Core is shutting down: stops the people's turns still running and waits (briefly) until they have freed their slots. */
+export async function stopPersonTurns(waitMs = 5000): Promise<void> {
+  const entries = [...turns.values()].flatMap((set) => [...set]).filter((e) => e.personId)
+  if (!entries.length) return
+  for (const e of entries) e.ctl.abort()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([Promise.all(entries.map((e) => e.settled)), new Promise((r) => (timer = setTimeout(r, waitMs)))])
+  clearTimeout(timer)
 }
 
 /** Live-only: a turn started or ended, and who asked (the pages show "the AI is working on X's request"). */

@@ -148,7 +148,7 @@ export async function postDesignMessage(deps: TurnDeps, me: Me, id: string, text
   try {
     await runDesignTurn(deps, ws, { personId: me.id, me, message: clean, signal: opts.signal, author: "The SA's message", messageId })
   } catch (err) {
-    // Stopped by the SA (or their page closed): no failure line, no version; the page just sees the turn end.
+    // Stopped by a person: no failure line, no version; the page just sees the turn end.
     if (!turnAborted(err, opts.signal)) {
       await db.insert(workspaceMessages).values({ workspaceId: ws.id, authorKind: 'ai', personId: me.id, text: failText(reasonOf(err)) })
       throw turnError(reasonOf(err))

@@ -35,7 +35,7 @@ import { sketchMissing, stopSketches } from '../workspace/auto-sketch.js'
 import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
 import { undoWorkspaceTurn } from '../workspace/undo.js'
 import { answerAsk, myAsk, myAsks, previewAsk, sendAsk } from '../workspace/asks.js'
-import { addMember, heartbeat, keepMember, leavePresence, lockScreen, presentIn, removeMember, stopTurn, teamCandidates, teamPart, trackTurn, unlockScreen } from '../workspace/team.js'
+import { addMember, heartbeat, keepMember, leavePresence, lockScreen, presentIn, removeMember, stopPersonTurns, stopTurn, teamCandidates, teamPart, trackTurn, unlockScreen } from '../workspace/team.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const VersionParams = IdParams.extend({ n: z.coerce.number().int().min(1) })
@@ -190,22 +190,22 @@ function requireRev(body: unknown): unknown {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const { text, alternativeId, mentions } = WorkspaceMessageInput.parse(request.body)
-    // As ถาม AI (review M3): when the person goes away the turn stops, and nothing more is billed. 1.98.0: so does a
-    // stop by the asker, the owner or a PM, and removing the asker from the team.
-    const gone = new AbortController()
-    const onClose = () => {
-      if (!reply.raw.writableEnded) gone.abort()
-    }
-    reply.raw.on('close', onClose)
-    const turn = trackTurn(id, request.me.id, gone.signal)
+    // 1.117.22 (owner): the turn is not tied to this connection. Leaving the page, closing the tab or a proxy giving up
+    // does not stop it: it runs to its end within its own limits (seconds, steps, budget) and is kept as usual; the
+    // answer to a client that is gone is dropped. Only a person ends it early: stop, undo, or the asker's removal from
+    // the team.
+    const turn = trackTurn(id, request.me.id)
     try {
       await postMessage(deps(), request.me, id, text, { signal: turn.signal, alternativeId, mentions })
-      return await fullView(request.me, id, alternativeId)
     } finally {
       turn.done()
-      reply.raw.off('close', onClose)
     }
+    return fullView(request.me, id, alternativeId)
   })
+
+  // The server has answered every open request by now; the turns left are those whose page is gone. They are stopped so
+  // each frees its workspace, instead of leaving it busy until the slot counts as lost.
+  app.addHook('onClose', async () => stopPersonTurns())
 
   app.post('/workspaces/:id/document', async (request, reply) => {
     requireStaff(request)

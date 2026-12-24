@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { ChatProgress, ComposerInfo, Conversation, ConversationSummary, IntakeView, Message, MyProjectBot, Project } from '@yoda/shared'
 import { activeBot } from '~/utils/projectBots'
-import { activeProgress, progressFor, stopOnLeave } from '~/utils/chatAgent'
+import { activeProgress, progressFor } from '~/utils/chatAgent'
 import { useDisplay } from 'vuetify'
 import { applySent, isOwnKind, isSecretaryTyping, mergeLatest, mergeMessages, orderConversations, threadIcon } from '~/utils/chat'
 
@@ -37,15 +37,26 @@ const suggestions = computed(() => (me.value?.isStaff ? ['chat.suggest.myWork', 
 // The secretary's live progress on this person's turn (1.41.0): plan, steps, reasoning summary, the answer streaming.
 const liveProgress = ref<ChatProgress | null>(null)
 const progress = computed(() => activeProgress(liveProgress.value, messages.value))
-// Leaving a conversation while the secretary works on the person's turn there stops that turn (1.41): nobody is
-// waiting for it any more. A closed tab is stopped by core once the person has no live stream open.
-function stopLeft(leftId: string | null | undefined) {
-  const id = stopOnLeave(progress.value, leftId ?? null)
-  if (id) void api(`/conversations/${id}/stop`, { method: 'POST' }).catch(() => {})
-}
-watch(selectedId, (_, old) => {
-  stopLeft(old)
+// 1.117.22: the turn goes on in core when its conversation or the page is left. Coming back asks how far it is; the live
+// events go on from there, and while it works the page looks again now and then, in case its end fell between the two.
+watch(selectedId, () => {
   liveProgress.value = null
+})
+async function loadProgress() {
+  const id = selectedId.value
+  if (!id) return
+  const before = liveProgress.value
+  try {
+    const r = await api<{ progress: ChatProgress | null }>(`/conversations/${id}/progress`)
+    // A live event that came in meanwhile is newer.
+    if (id === selectedId.value && liveProgress.value === before) liveProgress.value = r.progress
+  } catch {
+    // the live events still show it
+  }
+}
+usePollWhile(() => !!progress.value, () => {
+  latestSoon()
+  void loadProgress()
 })
 const typing = computed(() => !!progress.value || (selected.value ? isSecretaryTyping(selected.value.kind, messages.value, now.value) : false))
 const own = computed(() => !!selected.value && isOwnKind(selected.value.kind))
@@ -260,6 +271,7 @@ async function selectConversation(id: string) {
     messages.value = page
     hasMore.value = page.length === PAGE
     loadError.value = ''
+    void loadProgress()
     void markRead()
   } catch (e) {
     if (mine === msgSeq) loadError.value = t(errorKey(e))
@@ -355,6 +367,7 @@ useLiveEvents((e) => {
   }
 }, () => {
   latestSoon()
+  void loadProgress()
   conversationsSoon()
   proposalsSoon()
 })
@@ -401,7 +414,6 @@ onMounted(async () => {
   void refreshProposals()
 })
 onBeforeUnmount(() => {
-  stopLeft(selectedId.value)
   if (ticker) clearInterval(ticker)
 })
 </script>

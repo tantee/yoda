@@ -346,6 +346,16 @@ Other tools: `add_question` (an open question for the requester or the team, wit
 discussion when the question needs several people, §9.3). The limits are the step's own (steps, time, tokens) under
 the project's settings; a turn that hits a limit hands in what it changed so far and says what it did not finish.
 
+**Leaving the page does not stop a turn (1.117.22, a deliberate change).** Until then a turn ended with the request that
+asked for it: navigating away, closing the tab or a proxy's timeout threw the work away, so that nothing was billed for a
+result nobody waited for. The owner decided the work matters more: a requirements or design turn now runs to its end
+without its page and is kept as usual (version, reply, steps, events, the slot freed). Everything else that ends or
+refuses it stays: stop and undo by the asker, stop by the owner or a PM, removing the asker from the team, the turn's
+limits and the budget, and the check when it is kept (an archived project, a finished item or lost edit rights make no
+version). A page opened meanwhile shows the turn at work and looks again every 5 seconds until it ends, besides the live
+events; a send whose connection was lost is not shown as failed when core has the prompt. When core shuts down, turns
+without a page are stopped, so their workspaces are not left busy.
+
 ### 6.3 Versions, agreed versions and alternatives
 
 - **Every turn and every edit is a version** (`n` counting up), with the author, a one-line summary, the operations

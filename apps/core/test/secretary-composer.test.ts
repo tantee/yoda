@@ -7,8 +7,6 @@ import { AiGateway } from '../src/ai/gateway.js'
 import { attachments, awayPeriods, messages } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
-import { viewerAwayMs, viewerClosed, viewerOpened } from '../src/live/viewers.js'
-import { viewerWatch } from '../src/secretary/chat.js'
 import { turnStream } from './ai-mocks.js'
 import { mockModels, resetDb, testConfig, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -60,8 +58,6 @@ async function start(images: boolean, reply: Turn = { text: 'เห็นรู�
 
 afterEach(async () => {
   hold = null
-  viewerWatch.stopMs = 60_000
-  viewerWatch.checkMs = 5_000
   await app?.close()
 })
 
@@ -212,34 +208,22 @@ describe('chat composer: stop', () => {
     expect(msgs.at(-1)).toMatchObject({ authorKind: 'ai', text: 'เห็นรูปแล้ว' })
   })
 
-  it('a portal turn stops once its asker has had no live stream open for a while; not while one is open', async () => {
+  it('1.117.22: a turn goes on with no portal open; a page opened meanwhile reads how far it is (the asker only)', async () => {
     await start(true)
-    viewerWatch.stopMs = 40
-    viewerWatch.checkMs = 10
     let release!: () => void
     hold = new Promise<void>((r) => (release = r))
     const c = await personal(staff)
-    // The asker's portal is open: the turn keeps going.
-    viewerOpened(staff.id)
-    expect((await call(staff, 'POST', `/conversations/${c.id}/messages`, { text: 'ช่วยสรุปงาน', attachmentIds: [] })).statusCode).toBe(201)
+    const progress = async () => (await call(staff, 'GET', `/conversations/${c.id}/progress`)).json() as { progress: { triggerId: string; phase: string } | null }
+    expect(await progress()).toEqual({ progress: null })
+    const sent = (await call(staff, 'POST', `/conversations/${c.id}/messages`, { text: 'ช่วยสรุปงาน', attachmentIds: [] })).json() as Message
     for (let i = 0; i < 100 && calls === 0; i++) await new Promise((r) => setTimeout(r, 10))
-    await new Promise((r) => setTimeout(r, 120))
-    let msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
-    expect(msgs.map((m) => m.authorKind)).toEqual(['person'])
-    // The portal closes: after the wait the turn is stopped, as with Stop.
-    viewerClosed(staff.id)
-    expect(viewerAwayMs(staff.id, 0)).toBeLessThan(1000)
-    for (let i = 0; i < 100; i++) {
-      msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
-      if (msgs.length > 1) break
-      await new Promise((r) => setTimeout(r, 10))
-    }
-    await jobs.drain()
+    expect((await progress()).progress).toMatchObject({ conversationId: c.id, triggerId: sent.id, phase: 'thinking' })
+    expect((await call(admin, 'GET', `/conversations/${c.id}/progress`)).statusCode).toBe(404)
     release()
-    expect(msgs.map((m) => [m.authorKind, m.text])).toEqual([
-      ['person', 'ช่วยสรุปงาน'],
-      ['system', '[[secretary.stopped]]'],
-    ])
+    await jobs.drain()
+    expect(await progress()).toEqual({ progress: null })
+    const msgs = (await call(staff, 'GET', `/conversations/${c.id}/messages`)).json() as Message[]
+    expect(msgs.map((m) => [m.authorKind, m.text])).toEqual([['person', 'ช่วยสรุปงาน'], ['ai', 'เห็นรูปแล้ว']])
   })
 
   it('someone else cannot stop a person’s turn', async () => {

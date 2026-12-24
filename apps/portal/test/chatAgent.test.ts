@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ChatProgress, LiveEvent, Message } from '@yoda/shared'
-import { activeProgress, chatAgentIssue, elapsedSeconds, hasTrace, planIcon, progressFor, stepIcon, stopOnLeave } from '../app/utils/chatAgent'
+import { activeProgress, chatAgentIssue, elapsedSeconds, hasTrace, planIcon, progressFor, stepIcon } from '../app/utils/chatAgent'
 
 const CID = '00000000-0000-4000-8000-0000000000c1'
 const TRIGGER = '00000000-0000-4000-8000-0000000000a1'
@@ -63,13 +63,5 @@ describe('chat agent progress (1.41.0)', () => {
     expect(chatAgentIssue({ steps: '30', seconds: '240', tokens: '' }, null, true)?.key).toBe('chatAgent.settings.invalid.tokens')
     expect(chatAgentIssue({ steps: '30', seconds: '240', tokens: '1000' }, null, true)?.key).toBe('chatAgent.settings.invalid.tokens')
     expect(chatAgentIssue({ steps: '', seconds: '', tokens: '150000' }, dept, false)).toMatchObject({ key: 'chatAgent.settings.invalid.tokens', params: { max: 100_000 } })
-  })
-
-  it('leaving a conversation stops the turn the secretary works on there, only that one', () => {
-    expect(stopOnLeave(progress(), CID)).toBe(CID)
-    expect(stopOnLeave(progress(), '00000000-0000-4000-8000-0000000000c2')).toBeNull()
-    expect(stopOnLeave(progress({ phase: 'done' }), CID)).toBeNull()
-    expect(stopOnLeave(null, CID)).toBeNull()
-    expect(stopOnLeave(progress(), null)).toBeNull()
   })
 })
