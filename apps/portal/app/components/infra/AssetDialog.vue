@@ -167,7 +167,7 @@ const addSecret = () => secrets.value.push({ name: '', where: 'vault', ref: '', 
         <h3 class="text-subtitle-2">{{ t('infra.secrets.title') }}</h3>
         <v-btn size="small" variant="text" prepend-icon="mdi-plus" data-testid="infra-secret-add" @click="addSecret">{{ t('infra.secrets.add') }}</v-btn>
       </div>
-      <p class="text-caption text-medium-emphasis">{{ t('infra.secrets.hint') }}</p>
+      <p class="text-caption text-medium-emphasis mb-4">{{ t('infra.secrets.hint') }}</p>
       <div v-for="(s, i) in secrets" :key="i" class="secret-row" data-testid="infra-secret-row">
         <v-text-field v-model="s.name" :label="t('infra.secrets.name')" hide-details maxlength="80" />
         <v-select v-model="s.where" :items="whereItems" :label="t('infra.secrets.where')" hide-details />

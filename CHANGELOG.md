@@ -4,6 +4,16 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.39 — 2026-12-24
+
+**Fields and labels no longer sit on each other in Add server, and the button says what is missing.** เพิ่มเครื่อง had no gap between
+its rows, so each label lay on the field or the hint above it. No migration.
+
+- **Add server:** the rows have the same gap as every other form. Required fields say *(จำเป็น)* / *(required)*, and beside the disabled button *ยังขาด:* / *Still needed:* names what is missing. A wrong address or port says so under the field.
+- **Card headers:** on *การเข้าถึงเซิร์ฟเวอร์* / *Server access* the edit and unlink buttons are on the title's line at one height, and the two cards' headers are equally tall. The fix is in the shared header, so other cards have it too; a close button no longer drops under a long title.
+- **Every form:** hints and errors on two lines have room for Thai marks, and the next field's label no longer touches them. An alert under a field, or a toggle beside a search field, lines up as well.
+- **Infrastructure dialogs:** the days of a change window have their own line, so the fields beside each other are one height, and labels that were cut on a phone are shorter.
+
 ## 1.117.38 — 2026-12-24
 
 **An AI that is still working is no longer stopped after an hour, and "ดูสาเหตุ" sits on the line it belongs to.** No migration.

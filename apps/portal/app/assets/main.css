@@ -49,6 +49,13 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
   border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 .card-head h2, .card-head h3 { margin: 0; font-size: 1rem; font-weight: 600; }
+/* Its actions sit on the title's line at one height (1.117.39, owner report on the server access tab): a small icon
+   button is 40px in Vuetify beside 28px small buttons, and a plain flex group put the small one at its top. At 28px (a
+   switch 30px) every header stays 48px, so cards side by side line up. A lone icon button never drops under a long title. */
+.card-head > .d-flex { align-items: center; }
+.card-head .v-btn--icon.v-btn--size-small.v-btn--density-default { width: 28px; height: 28px; }
+.card-head > .v-switch .v-selection-control { min-height: 30px; }
+.card-head > :is(h2, h3):has(+ .v-btn--icon:last-child) { flex: 1 1 0; min-width: 0; }
 .card-body { padding: 16px; min-width: 0; overflow-wrap: anywhere; }
 .count-pill {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px;
@@ -81,10 +88,18 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
   > * + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)):has(.v-field-label) { margin-top: 12px; }
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
-  > .v-input + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: var(--field-gap); }
-/* After a field that shows its details row (a counter, hint or error), that row already holds most of the gap. */
+  > :is(.v-input, :has(> :is(.v-text-field, .v-file-input):first-child)) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: var(--field-gap); }
+/* After a field that shows its details row (a counter, hint or error), that row already holds part of the gap. 12px, not
+   8 (1.117.39): a hint of two lines fills the row, and the label of the field under it touched the hint's last line. */
 :where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
-  > .v-input:has(> .v-input__details) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: 8px; }
+  > .v-input:has(> .v-input__details) + :is(.v-text-field, .v-file-input, :has(> :is(.v-text-field, .v-file-input):first-child)) { margin-top: 12px; }
+:where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
+  > .v-input:has(> .v-input__details) + :is(.v-checkbox, .v-switch) { margin-top: 8px; }
+/* An alert under a field without a details row sat on its border. */
+:where(.dialog-card__body, .v-card-text, .card-body, .ws-card__body, .v-window-item, .v-expansion-panel-text__wrapper, .field-stack):not(.d-flex, .d-inline-flex, .d-grid)
+  > :is(.v-text-field, .v-file-input):not(:has(> .v-input__details)) + .v-alert { margin-top: 12px; }
+/* Hints and errors: Vuetify's 12px lines run Thai marks into the line above. 16px keeps a one-line row at its 22px. */
+.v-messages .v-messages__message { line-height: 16px; }
 .d-flex.flex-wrap:has(> .v-text-field, > .v-file-input) { row-gap: var(--field-gap) !important; }
 
 /* Fields in one row share one height (1.113.5). Owner report: in project settings the "always review" select stood 22px
@@ -101,6 +116,8 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .v-field__input::-webkit-datetime-edit-fields-wrapper, .v-field__input::-webkit-datetime-edit { padding-block: 0; }
 :has(> :is(.v-text-field:not(.v-textarea), .v-file-input, :has(> :is(.v-text-field:not(.v-textarea), .v-file-input):first-child)))
   > .v-btn.v-btn--size-default.v-btn--density-default:not(.v-btn--icon) { height: var(--field-height); }
+/* So is a toggle (1.117.39: 36px beside a 40px search field). */
+:has(> :is(.v-text-field:not(.v-textarea), .v-file-input)) > .v-btn-toggle { height: var(--field-height); }
 
 /* Task views forms (phase C): a section's heading and hint, and a row of one field with its buttons. */
 .vf__h { font-size: .9375rem; font-weight: 600; margin: 0 0 2px; }

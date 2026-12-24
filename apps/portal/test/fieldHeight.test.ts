@@ -114,4 +114,18 @@ describe('fields in one row share one height', () => {
     expect(MAIN_CSS).toMatch(/> \.v-btn\.v-btn--size-default\.v-btn--density-default:not\(\.v-btn--icon\) \{ height: var\(--field-height\); \}/)
     expect(MAIN_CSS).toContain(':has(> :is(.v-text-field:not(.v-textarea), .v-file-input, :has(> :is(.v-text-field:not(.v-textarea), .v-file-input):first-child)))')
   })
+
+  it('a toggle beside a field is too', () => {
+    expect(MAIN_CSS).toContain(':has(> :is(.v-text-field:not(.v-textarea), .v-file-input)) > .v-btn-toggle { height: var(--field-height); }')
+  })
+})
+
+// 1.117.39 (owner report, the server access tab): แก้ไข sat above the unlink icon and the title, and that header was 9px
+// taller than the one beside it.
+describe('the actions of a card header share the title\'s line', () => {
+  it('a small icon button is as tall as a small button, and a group of actions is centred', () => {
+    expect(MAIN_CSS).toContain('.card-head .v-btn--icon.v-btn--size-small.v-btn--density-default { width: 28px; height: 28px; }')
+    expect(MAIN_CSS).toContain('.card-head > .d-flex { align-items: center; }')
+    expect(MAIN_CSS).toMatch(/\.card-head \{[^}]*align-items: center;[^}]*min-height: 48px; padding: 8px 16px;/)
+  })
 })
