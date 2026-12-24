@@ -6,6 +6,7 @@ import { infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSshHosts, i
 import { addServerKey, cancelRemoveOps, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
 import { addServerState, keyWaitTick, removeOpsView, requestRemoveOps, retargetAddServer, startKeyWait } from '../src/infra/ssh/add-server-flow.js'
 import { claimSshJob, reportSshJob, sweepSshJobs } from '../src/infra/ssh/jobs.js'
+import { requestScan } from '../src/infra/ssh/hosts.js'
 import { deleteAssetForever, restoreAsset, retireAsset } from '../src/infra/service.js'
 import { confirmRunnerKey, createSite, registerRunnerKey, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -729,6 +730,68 @@ describe('Add server 1.120.0: re-check of #280', () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     await pairedRunner('infra-a', siteId)
     for (const address of ['127.1', '2130706433', '0x7f000001', '0177.0.0.1', '017700000001', '0', '2852039166', '::ffff:7f00:1', '0:0:0:0:0:ffff:7f00:1', '::ffff:a9fe:a9fe', 'ip6-localhost', 'localhost.localdomain'])
+      await expect(start(operator, siteId, { address }), address).rejects.toMatchObject({ body: { reason: 'address_not_allowed' } })
+  })
+})
+
+/** Follow-ups to the review of #280 (1.121.1): each test failed on b13610a7. */
+describe('Add server 1.121.1: follow-ups to the review of #280', () => {
+  const alerts = async (p: Me) => (await deps.db.select().from(notifications).where(eq(notifications.personId, p.id))).filter((n) => n.kind === 'security_alert').length
+  async function retiredWithRemoval(r: TestRunner, siteId: string) {
+    const assetId = await ready(r, siteId)
+    const jobId = await bootstrap(siteId, assetId)
+    await claimSshJob(deps, r)
+    await reportSshJob(deps, r, { jobId, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: true })
+    await factsWithCheck(r, assetId)
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+    const { jobId: removeId } = await as(operator, (ctx) => requestRemoveOps(ctx, operator, assetId, 'retire'))
+    return { assetId, removeId: removeId! }
+  }
+
+  it('every scan is marked for the runner address check, with or without an account name', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await start(operator, siteId, { loginUser: undefined })
+    const first = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'scan_host_key' }>
+    expect(first.hosts[0]).toMatchObject({ assetId, checkAddress: true })
+    expect(first.hosts[0]!.probeUser).toBeUndefined()
+    // The server page's scan.
+    await as(operator, (ctx) => requestScan(ctx, operator, [assetId]))
+    const again = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'scan_host_key' }>
+    expect(again.hosts[0]).toMatchObject({ assetId, checkAddress: true })
+  })
+
+  it('a removal dropped only because another server has the same host key raises the alert (a clone may share it)', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { removeId } = await retiredWithRemoval(r, siteId)
+    const [a] = await deps.db.insert(infraAssets).values({ kind: 'host', name: 'pacs-db-clone', environment: 'prod' }).returning()
+    await deps.db.insert(infraSshHosts).values({ assetId: a!.id, siteId, address: '10.20.1.50', port: 22 })
+    await deps.db.insert(infraHostKeys).values({ assetId: a!.id, status: 'confirmed', algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: FP, confirmedAt: new Date() })
+    const before = await alerts(admin)
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, removeId)))[0]).toMatchObject({ status: 'cancelled', error: 'in_use' })
+    expect(await alerts(admin)).toBeGreaterThan(before)
+    const [cancel] = await audit('infra.remove_ops.cancelled')
+    expect(cancel!.payload).toMatchObject({ reason: 'same_host_key', assetId: a!.id })
+    expect(cancel!.summary).toMatch(/10\.20\.1\.50/)
+  })
+
+  it('a removal dropped because its own address is in use again raises no alert', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const { assetId } = await retiredWithRemoval(r, siteId)
+    await deps.db.update(infraAssets).set({ state: 'active' }).where(eq(infraAssets.id, assetId))
+    const before = await alerts(admin)
+    expect(await claimSshJob(deps, r)).toBeNull()
+    expect(await alerts(admin)).toBe(before)
+    expect((await audit('infra.remove_ops.cancelled'))[0]!.payload).toMatchObject({ reason: 'in_use' })
+  })
+
+  it('the NAT64 forms of loopback and link-local are refused', async () => {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    await pairedRunner('infra-a', siteId)
+    for (const address of ['64:ff9b::7f00:1', '64:ff9b::a9fe:a9fe', '64:ff9b:1::7f00:1'])
       await expect(start(operator, siteId, { address }), address).rejects.toMatchObject({ body: { reason: 'address_not_allowed' } })
   })
 })

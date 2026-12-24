@@ -271,7 +271,8 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
       return { id: job.id, kind: 'generate_key', credentialId: c.id, generation: c.generation, comment: String(job.payload.comment ?? 'yoda-ops'), recipients }
     }
     case 'scan_host_key': {
-      const hosts = (job.payload.hosts as { assetId: string; address: string; port: number; probeUser?: string }[] | undefined) ?? []
+      // 1.121.1: every scan is marked for the runner's address check (older jobs without the mark: checked when they name an account).
+      const hosts = ((job.payload.hosts as { assetId: string; address: string; port: number; probeUser?: string }[] | undefined) ?? []).map((h) => ({ ...h, checkAddress: true }))
       return hosts.length ? { id: job.id, kind: 'scan_host_key', hosts } : 'nothing'
     }
     case 'remove_ops':

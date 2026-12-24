@@ -457,8 +457,8 @@ export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
   if (Date.now() - job.createdAt.getTime() > REMOVE_OPS_TTL_MINUTES * 60_000) return (await expireRemoveOps(ctx, job), 'dropped')
   // In use again: an active server of the same site at that address and port, or with that pinned host key (re-check A1:
   // another site's same private address is another machine; A8: the same machine added again under a DNS name).
-  const [inUse] = await ctx.tx
-    .select({ assetId: infraSshHosts.assetId })
+  const inUseRows = await ctx.tx
+    .select({ assetId: infraSshHosts.assetId, name: infraAssets.name, address: infraSshHosts.address, port: infraSshHosts.port })
     .from(infraSshHosts)
     .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
     .leftJoin(infraHostKeys, eq(infraHostKeys.assetId, infraSshHosts.assetId))
@@ -472,10 +472,18 @@ export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
         ),
       ),
     )
-    .limit(1)
+    .limit(5)
+  const sameAddress = inUseRows.find((x) => x.address.toLowerCase() === p.address.toLowerCase() && x.port === p.port)
+  const inUse = sameAddress ?? inUseRows[0]
   if (inUse) {
     await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: 'in_use', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
-    await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: job.siteId, assetId: job.assetIds[0] ?? null, jobId: job.id, action: 'infra.remove_ops.cancelled', summary: `${p.name}: ไม่เอา ${OPS_USER} ออก เพราะเครื่องที่ ${p.address}:${p.port} กลับมาใช้งานแล้ว`, payload: { reason: 'in_use', assetId: inUse.assetId } })
+    const summary = sameAddress
+      ? `${p.name}: ไม่เอา ${OPS_USER} ออก เพราะเครื่องที่ ${p.address}:${p.port} กลับมาใช้งานแล้ว`
+      : `${p.name}: ไม่เอา ${OPS_USER} ออก เพราะ ${inUse.name} (${inUse.address}:${inUse.port}) ใช้กุญแจเครื่องเดียวกันและยังใช้งานอยู่ ถ้าเป็นเครื่องที่โคลนมา ${OPS_USER} ยังอยู่บน ${p.address} ให้เอาออกเอง`
+    await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: job.siteId, assetId: job.assetIds[0] ?? null, jobId: job.id, action: 'infra.remove_ops.cancelled', summary, payload: { reason: sameAddress ? 'in_use' : 'same_host_key', assetId: inUse.assetId } })
+    // 1.121.1: matched by the host key only, it may be another machine cloned with the same key (the removal would be
+    // real): the people who hear of a removal left undone hear of this one.
+    if (!sameAddress) await alertStillThere(ctx, job, `${OPS_USER} อาจยังอยู่บน ${p.name}`, summary)
     return 'dropped'
   }
   if (!rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)) return 'later'

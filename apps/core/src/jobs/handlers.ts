@@ -236,15 +236,30 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     if (out.opened.length || out.departed.length) console.info(`release-train-tick: opened ${out.opened.length}, departed ${out.departed.length}`)
   })
   await deps.jobs.work('runner-lease-sweep', async () => {
-    await expireLeases(deps)
-    // Automatic applies of runner results whose undo window has passed (1.50.0).
-    const n = await applyDueResults(deps)
-    if (n) console.info(`runner-lease-sweep: applied ${n} runner result(s) to their work items`)
-    // Server operations phase 3 (1.107.0): runs waiting for their maintenance window whose time has come.
-    const due = await startDueRuns(deps)
-    if (due) console.info(`runner-lease-sweep: ${due} server run(s) reached their window`)
+    // 1.121.1: each step runs whatever an earlier one did; the first error is raised after all of them ran.
+    const errors: unknown[] = []
+    const step = async (name: string, fn: () => Promise<unknown>) => {
+      try {
+        await fn()
+      } catch (err) {
+        console.error(`runner-lease-sweep: ${name} failed`, err)
+        errors.push(err)
+      }
+    }
     // Add server (security review of #280, N2): one-time passwords and removals past their time end without a runner.
-    await sweepSshJobs(deps)
+    await step('ssh jobs', () => sweepSshJobs(deps))
+    await step('leases', () => expireLeases(deps))
+    // Automatic applies of runner results whose undo window has passed (1.50.0).
+    await step('applies', async () => {
+      const n = await applyDueResults(deps)
+      if (n) console.info(`runner-lease-sweep: applied ${n} runner result(s) to their work items`)
+    })
+    // Server operations phase 3 (1.107.0): runs waiting for their maintenance window whose time has come.
+    await step('server runs', async () => {
+      const due = await startDueRuns(deps)
+      if (due) console.info(`runner-lease-sweep: ${due} server run(s) reached their window`)
+    })
+    if (errors.length) throw errors[0]
   })
   await deps.jobs.work('weekly-summary', () => fanOutWeeklySummaries(deps))
   await deps.jobs.work('weekly-summary-project', (run) => weeklySummaryJob(deps, run))

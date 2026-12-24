@@ -105,7 +105,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     deps.log(`yoda-runner: ssh bootstrap ${job.bootstrapId} refused: ${target.detail}`)
     return fail(job, target.reason, 'check')
   }
-  const connectTo = target.ip
+  let connectTo = target.ip
   let hostKey: string
   try {
     hostKey = await sha256Fingerprint(b64Decode(job.host.hostKey.key))
@@ -171,6 +171,16 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     let method: Method = job.authMethod ?? 'password'
     first = await login(method)
     let hello = await first.exec('id -u', { timeoutMs: 30_000 })
+    // 1.121.1: when nothing answers at the first checked address, the next ones the same lookup gave (all checked). No
+    // connection was made, so nothing was sent; the pinned host key still decides who gets the password.
+    for (const next of target.ips.slice(1)) {
+      if (hello.code !== 255 || !['refused', 'timeout', 'unreachable'].includes(loginFailure(hello))) break
+      deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: ${connectTo} did not answer; trying ${next}`)
+      await first.close().catch(() => undefined)
+      connectTo = next
+      first = await login(method)
+      hello = await first.exec('id -u', { timeoutMs: 30_000 })
+    }
     // 1.120.0: the server does not offer the method asked for but offers the other one. ssh sent no password (it only
     // tries what the server offers), so trying the other one once does not count as a wrong password.
     const offered = hello.code === 255 ? deniedMethods(hello.stderr) : null

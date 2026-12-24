@@ -4,6 +4,26 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.121.1 — 2026-12-25
+
+**Add server follow-ups from the security review of #280.** No migration. Infra runners need 1.121.1 for the first and
+the fourth point; an older runner works as before.
+
+- **Every scan is checked.** Core marks each host key scan (`checkAddress`), so the runner resolves the address and
+  refuses loopback and link-local answers also when no account is named: the key-only way with no account typed, and a
+  scan from the server page. Before, only a scan that named an account was checked.
+- **A removal dropped by the host key alone raises the alert.** A removal of `yoda-ops` is dropped when another server
+  in use has the same pinned host key. Cloned servers can share one, so the removal may have been real: the person who
+  asked and every admin and infra operator now get a security alert, and the audit says `same_host_key` and names the
+  other server.
+- **Restore checks again** for a running removal after it cancels the queued one, as adding again already did.
+- **The next checked address.** When a name resolves to several addresses and the first does not answer, the runner tries
+  the next ones from the same lookup (each checked, no second lookup), for the scan and the password setup. A wrong
+  password is never tried at another address.
+- **NAT64 forms** of loopback and link-local (`64:ff9b::7f00:1`, `64:ff9b::a9fe:a9fe`, `64:ff9b:1::/48`) are refused.
+- **The minute sweep wipes expired one-time passwords first**, and each step of `runner-lease-sweep` runs even when an
+  earlier one fails.
+
 ## 1.121.0 — 2026-12-24
 
 **Slides for a meeting, from the work itself.** *สไลด์ประชุม* (*Meeting slides*) on the requirements and design workspaces and on
