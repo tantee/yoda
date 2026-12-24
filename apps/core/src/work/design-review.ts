@@ -309,6 +309,12 @@ export async function designReview(deps: DesignReviewDeps, me: Me, taskId: strin
   return respond(deps, me, t)
 }
 
+/** The review as it stands, for a reader that must not start anything (the presentation export). */
+export async function readDesignReview(deps: DesignReviewDeps, me: Me, taskId: string): Promise<DesignReviewResponse> {
+  const t = await targetOf(deps.db, taskId)
+  return t ? respond(deps, me, t) : NONE
+}
+
 /** The task, when `me` may work on its review now: 403 for others who see it, 409 once it is decided or withheld. */
 async function requireAnswerer(db: Db, me: Me, taskId: string): Promise<Target> {
   const t = await targetOf(db, taskId)

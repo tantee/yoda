@@ -63,6 +63,8 @@ const emit = defineEmits<{
   agree: [n: number]
   edit: [ops: WsOp[], done: (ok: boolean) => void]
   document: []
+  /** 1.121.0: slides of the version looked at. */
+  present: []
   closeDocument: []
   handoff: [dropDraft?: string[]]
   download: [markdown: string]
@@ -303,6 +305,7 @@ function pickVersion(n: number) {
       </div>
       <div class="ws-top__actions">
         <WorkspaceChatLayoutControl v-if="canLayout" :layout="layout" :busy="chat.busy || !!view.turn" :error="!!chat.error" @pick="setLayout" @show="showChat" />
+        <v-btn variant="text" prepend-icon="mdi-presentation" data-testid="ws-present" @click="emit('present')">{{ t('presentation.open') }}</v-btn>
         <span v-if="canAgree && atHead && !viewingAgreed && editedSince" class="text-caption text-medium-emphasis ws-edited-since" data-testid="ws-edited-since">{{ t('workspace.team.editedSince', { names: editedSince }) }}</span>
         <v-btn v-if="canAgree && atHead && !viewingAgreed" variant="outlined" prepend-icon="mdi-check-decagram" :loading="saving" data-testid="ws-agree" @click="emit('agree', view.headN)">{{ t('workspace.design.agree') }}</v-btn>
         <v-btn color="primary" variant="flat" prepend-icon="mdi-file-document-outline" data-testid="ws-make-doc" @click="emit('document')">{{ t('workspace.design.makeDoc') }}</v-btn>
@@ -727,7 +730,11 @@ function pickVersion(n: number) {
 .ws--phone .ws-body, .ws-body--solo { grid-template-columns: minmax(0, 1fr); }
 .ws--phone .ws-body__chat { position: static; height: calc(100vh - 300px); min-height: 420px; }
 .ws--phone .ws-top__actions { width: 100%; }
-.ws--phone .ws-top__actions .v-btn { flex: 1; }
+/* Each button is at least as wide as its words: one that has no room goes to the next row. */
+.ws--phone .ws-top__actions .v-btn { flex: 1 1 auto; }
+/* The slides are optional: below the main action. */
+.ws--phone .ws-top__actions [data-testid='ws-present'] { order: 1; }
+.ws--phone .ws-top__actions .ws-edited-since { flex-basis: 100%; max-width: none; }
 .wd-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; }
 .wd-grid > * { min-width: 0; }
 .wd-wide { grid-column: 1 / -1; }

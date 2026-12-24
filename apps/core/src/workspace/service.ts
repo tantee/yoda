@@ -197,7 +197,7 @@ export async function requireOpenWorkspace(db: Conn, ws: Pick<WorkspaceRow, 'pro
 }
 
 /** Why the AI may not work on this workspace (null: it may): a "no AI" project, a sensitive or restricted item. */
-export async function aiBlocked(db: Conn, ws: WorkspaceRow, ai: Pick<AiGateway, 'available'>): Promise<string | null> {
+export async function aiBlocked(db: Conn, ws: Pick<WorkspaceRow, 'projectId' | 'workItemId'>, ai: Pick<AiGateway, 'available'>): Promise<string | null> {
   const [p] = await db.select({ noAi: projects.noAi }).from(projects).where(eq(projects.id, ws.projectId))
   if (p?.noAi) return 'no_ai'
   const [item] = await db.select().from(workItems).where(eq(workItems.id, ws.workItemId))

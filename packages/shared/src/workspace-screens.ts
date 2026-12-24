@@ -291,12 +291,12 @@ const set = (l: readonly string[]) => JSON.stringify(Object.fromEntries(l.map((x
 /**
  * For the SRS, paint the already built page in its current state, inside the same opaque, network-free sandbox.
  * SVG as an image is static. Nothing from the page is inserted into the portal, only the resulting PNG leaves the
- * frame. Use the desktop viewport and the same height limit as MockFrame, including long screens below the fold.
+ * frame. Use the desktop viewport (or the narrower one asked for, 1.121.0) and the same height limit as MockFrame, including long screens below the fold.
  */
-const MOCK_SNAPSHOT = `async function snapshot(){
+const MOCK_SNAPSHOT = `async function snapshot(width){
   try {
     await D.fonts.ready;
-    var w=1280,h=Math.min(6000,Math.max(D.documentElement.scrollHeight,D.body.scrollHeight,300));
+    var w=width>=320&&width<1280?Math.round(width):1280,h=Math.min(6000,Math.max(D.documentElement.scrollHeight,D.body.scrollHeight,300));
     var root=D.documentElement.cloneNode(true);
     root.querySelectorAll('meta,script').forEach(function(el){el.remove()});
     var xml=new XMLSerializer().serializeToString(root);
@@ -351,7 +351,7 @@ D.addEventListener('click',function(e){var t=e.target&&e.target.closest?e.target
 D.addEventListener('submit',function(e){e.preventDefault()},true);
 ${MOCK_SNAPSHOT}
 window.addEventListener('message',function(e){if(e.source!==P)return;var d=e.data;if(!d)return;if(d.yoda==='state'&&typeof d.state==='string')show(d.state);
-else if(d.yoda==='snapshot')snapshot();
+else if(d.yoda==='snapshot')snapshot(d.width);
 else if(d.yoda==='edit'){editing=!!d.on;queueLayout()}
 else if(d.yoda==='page'&&typeof d.head==='string'&&typeof d.body==='string'&&d.head.length+d.body.length<4000000){render({head:d.head,body:d.body});show(cur)}});
 show(D.documentElement.getAttribute('data-yoda-state')||'');window.addEventListener('load',size);if(window.ResizeObserver)new ResizeObserver(size).observe(D.documentElement)})();`

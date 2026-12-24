@@ -79,6 +79,7 @@ const attached = ref<Attachment[]>([])
 const attachOpen = ref(false)
 const intakeId = ref<string | null>(null)
 const raiseOpen = ref(false)
+const presentOpen = ref(false)
 const assignOpen = ref(false)
 const changesOpen = ref(false)
 const changesReason = ref('')
@@ -640,8 +641,9 @@ useLiveEvents((e) => {
           <StatusChip kind="taskType" :value="task.type" />
           <PriorityMark :priority="task.workItemPriority" data-testid="priority-chip" />
         </template>
-        <template v-if="canRaise" #actions>
-          <v-btn variant="outlined" prepend-icon="mdi-forum-outline" data-testid="raise-btn" @click="raiseOpen = true">
+        <template v-if="canRaise || isDecision" #actions>
+          <v-btn v-if="isDecision" variant="text" prepend-icon="mdi-presentation" data-testid="task-present" @click="presentOpen = true">{{ t('presentation.open') }}</v-btn>
+          <v-btn v-if="canRaise" variant="outlined" prepend-icon="mdi-forum-outline" data-testid="raise-btn" @click="raiseOpen = true">
             {{ t('workItems.raiseDiscussion') }}
           </v-btn>
         </template>
@@ -674,6 +676,7 @@ useLiveEvents((e) => {
           </template>
         </template>
       </PageHeader>
+      <PresentationDialog v-if="isDecision" v-model="presentOpen" :path="`/tasks/${task.id}`" />
 
       <DiscussionsRaiseDiscussionDialog
         v-if="canRaise"
