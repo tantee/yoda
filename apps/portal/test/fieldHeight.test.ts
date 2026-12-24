@@ -35,9 +35,41 @@ const startsWithLineField = (n: Node): boolean => {
   return !!first && isField(first) && !/textarea/i.test(first.tag)
 }
 
+const boundClass = (n: Node) => (n.props ?? []).find((p) => p.type === 7 && p.name === 'bind' && p.arg?.content === 'class')?.exp?.content ?? ''
+/** The sizes a button may have, as written (`:size="needsProject ? 'default' : 'small'"` is checked where a field shows). */
+const sizeOf = (n: Node): string => {
+  const p = (n.props ?? []).find((x) => (x.type === 6 ? x.name : x.name === 'bind' ? x.arg?.content : undefined) === 'size')
+  if (!p) return 'default'
+  return p.type === 6 ? p.value?.content ?? 'default' : /'default'/.test(p.exp?.content ?? '') ? 'default' : p.exp?.content ?? ''
+}
+/** Whether an element lays its children out side by side: a flex row, or a grid whose last column is sized for its buttons. */
+const isRow = (n: Node, cls: string[], scoped: string): boolean => {
+  if (n.type !== 1 || cls.includes('flex-column')) return false
+  if (cls.some((c) => /^d-(inline-)?flex$/.test(c)) || cls.includes('vf__line')) return true
+  return [...scoped.matchAll(/([^{}]+)\{([^{}]*)\}/g)].some(([, sel, decl]) =>
+    sel!.split(',').some((x) => cls.some((c) => new RegExp(`\\.${c}\\s*$`).test(x.trim())) || new RegExp(`>\\s*${n.tag}\\s*$`).test(x.trim()))
+    && ((/display:\s*(inline-)?flex/.test(decl!) && !/flex-direction:\s*column/.test(decl!)) || (/display:\s*grid/.test(decl!) && /grid-template-columns:[^;]*\bauto\s*(;|$)/.test(decl!))))
+}
+
 const overrides: string[] = []
 const blockRows: string[] = []
 const nudged: string[] = []
+/** 1.121.2: rows with a field, and the controls in them that are not the field's height. */
+let actionRows = 0
+const undersized: string[] = []
+/** Which arm of a v-if / v-else chain each child is in (a <template> passes its arm to its children). */
+const branches = (n: Node) => {
+  const out = new Map<Node, { chain: number; arm: number }>()
+  let [chain, arm] = [0, 0]
+  for (const c of (n.children ?? []).filter((x) => x.type === 1)) {
+    const dir = (c.props ?? []).find((p) => p.type === 7 && /^(if|else-if|else)$/.test(p.name))?.name
+    if (!dir) continue
+    if (dir === 'if') [chain, arm] = [chain + 1, 0]
+    else arm++
+    for (const k of c.tag === 'template' ? c.children ?? [] : [c]) out.set(k, { chain, arm })
+  }
+  return out
+}
 let fieldCount = 0
 for (const f of vueFiles(APP)) {
   const { descriptor } = parse(readFileSync(f, 'utf8'), { filename: f })
@@ -59,6 +91,32 @@ for (const f of vueFiles(APP)) {
         const nudge = staticClasses(b).find((c) => /^m[ty]-[12]$/.test(c))
         if (!sized && nudge) nudged.push(`${relative(APP, f)}:${b.loc.start.line} <v-btn class="${nudge}">`)
       }
+    }
+    // A button in a v-else is never on screen with a field in the v-if. Mock pages for a design under review do not count.
+    const branch = branches(n)
+    const fields = kids.filter(startsWithLineField)
+    const shown = (k: Node) => fields.some((x) => { const [a, b] = [branch.get(k), branch.get(x)]; return !a || !b || a.chain !== b.chain || a.arm === b.arm })
+    if (isRow(n, cls, scoped) && fields.length && !relative(APP, f).startsWith('mockups/')) {
+      const report = (b: Node, why: string) => undersized.push(`${relative(APP, f)}:${b.loc.start.line} <${b.tag}> ${why}`)
+      const check = (b: Node, grouped: boolean) => {
+        const size = sizeOf(b)
+        const icon = (b.props ?? []).some((p) => (p.type === 6 ? p.name : p.arg?.content) === 'icon')
+        // A small icon button is 40px in Vuetify, as tall as the field.
+        if (icon ? !['small', 'default'].includes(size) : size !== 'default') report(b, `size ${size}`)
+        else if (grouped && !icon) report(b, 'in a group without .field-actions')
+      }
+      const buttons = (e: Node): Node[] => (e.tag === 'v-btn' ? [e] : e.tag === 'v-menu' || e.tag === 'template' ? (e.children ?? []).filter((c) => c.type === 1 && !/^v-(list|card)$/.test(c.tag)).flatMap(buttons) : [])
+      let any = false
+      for (const k of kids.filter(shown)) {
+        const direct = buttons(k)
+        const inner = /^(div|span)$/.test(k.tag) ? (k.children ?? []).filter((c) => c.type === 1) : []
+        // A group beside the field: a block of buttons only (a block with a field is its own row).
+        const group = inner.length && inner.every((c) => buttons(c).length) ? inner.flatMap(buttons) : []
+        for (const b of direct) check(b, false)
+        for (const b of group) check(b, !staticClasses(k).includes('field-actions') && !boundClass(k).includes('field-actions'))
+        any ||= direct.length + group.length > 0
+      }
+      if (any) actionRows++
     }
     if (isField(n)) {
       fieldCount++
@@ -113,6 +171,13 @@ describe('fields in one row share one height', () => {
   it('a default button beside a field is as tall as the field', () => {
     expect(MAIN_CSS).toMatch(/> \.v-btn\.v-btn--size-default\.v-btn--density-default:not\(\.v-btn--icon\) \{ height: var\(--field-height\); \}/)
     expect(MAIN_CSS).toContain(':has(> :is(.v-text-field:not(.v-textarea), .v-file-input, :has(> :is(.v-text-field:not(.v-textarea), .v-file-input):first-child)))')
+  })
+
+  // 1.121.2: 14 screens had a 28px button beside a 40px field. The shared rule sizes default buttons, so none sets a size.
+  it('no button beside a field sets a smaller size, and a group of them is marked .field-actions', () => {
+    expect(actionRows).toBeGreaterThan(40)
+    expect(undersized).toEqual([])
+    expect(MAIN_CSS).toContain('.field-actions > .v-btn.v-btn--size-default.v-btn--density-default:not(.v-btn--icon) { height: var(--field-height); }')
   })
 
   it('a toggle beside a field is too', () => {

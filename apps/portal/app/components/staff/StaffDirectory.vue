@@ -105,7 +105,7 @@ const unitLabel = (p: StaffProfile) => (p.unit ? (locale.value === 'en' && p.uni
         <v-autocomplete v-model="unitId" :items="unitItems" :label="t('staff.field.unit')" clearable hide-details class="staff-toolbar__unit" data-testid="staff-unit-filter" />
         <v-select v-model="employment" :items="employmentItems" :label="t('staff.field.employment')" hide-details class="staff-toolbar__emp" data-testid="staff-employment-filter" />
       </template>
-      <div class="staff-toolbar__actions">
+      <div class="staff-toolbar__actions field-actions">
         <v-btn v-if="view === 'directory'" variant="outlined" prepend-icon="mdi-download-outline" :loading="exporting" :title="t('staff.exportHint')" data-testid="staff-export" @click="exportAll">{{ t('staff.export') }}</v-btn>
         <template v-if="hrAdmin && view === 'directory'">
           <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="staff-import" @click="importOpen = true">{{ t('staff.import.open') }}</v-btn>

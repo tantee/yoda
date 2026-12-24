@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import type { CredentialScope, InfraCredential, InfraSite, SudoMode } from '@yoda/shared'
 
 /**
@@ -6,6 +8,7 @@ import type { CredentialScope, InfraCredential, InfraSite, SudoMode } from '@yod
  * runner keys; nobody ever holds the private half. The dialog shows the `authorized_keys` line to install (with
  * `from=` and the restrictions) once the runner has made it.
  */
+const LOGIN_USER = /^[a-z_][a-z0-9_.-]{0,31}$/i
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ sites: InfraSite[] }>()
 const emit = defineEmits<{ created: [c: InfraCredential] }>()
@@ -49,9 +52,17 @@ const scope = computed<CredentialScope | null>(() => {
   return list.length ? { kind: 'tags', tags: list } : null
 })
 const noFrom = computed(() => !!site.value && !site.value.fromAddresses.length)
-const canSubmit = computed(
-  () => !!siteId.value && !!name.value.trim() && !!scope.value && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!site.value?.runners.length && (!noFrom.value || anyAddressAck.value),
-)
+/** What still has to be filled in or ticked, in the form's order. */
+const missing = computed(() => [
+  ...(siteId.value ? [] : [t('infra.vault.site')]),
+  ...(noFrom.value && !anyAddressAck.value ? [t('infra.vault.generate.missingNoFromAck')] : []),
+  ...missingText(t, t('infra.vault.name'), name.value),
+  ...missingText(t, t('infra.vault.loginUser'), loginUser.value),
+  ...(scope.value ? [] : [t('infra.vault.tags')]),
+])
+const loginBad = computed(() => !!loginUser.value.trim() && !LOGIN_USER.test(loginUser.value.trim()))
+// A site without a runner says so in its own alert.
+const canSubmit = computed(() => !missing.value.length && !loginBad.value && !!site.value?.runners.length)
 
 async function poll(id: string) {
   try {
@@ -103,7 +114,7 @@ async function copy() {
         <v-checkbox v-model="anyAddressAck" density="compact" hide-details :label="t('infra.vault.generate.noFromAck')" data-testid="infra-generate-no-from-ack" />
       </v-alert>
       <v-text-field v-model="name" :label="t('infra.vault.name')" :hint="t('infra.vault.nameHint')" persistent-hint maxlength="120" class="mb-2" />
-      <v-text-field v-model="loginUser" :label="t('infra.vault.loginUser')" :hint="t('infra.vault.generate.loginHint')" persistent-hint spellcheck="false" autocapitalize="off" class="mb-2" />
+      <v-text-field v-model="loginUser" :label="t('infra.vault.loginUser')" :hint="t('infra.vault.generate.loginHint')" persistent-hint :error-messages="loginBad ? [t('infra.vault.loginUserBad')] : []" spellcheck="false" autocapitalize="off" class="mb-2" />
       <v-select v-model="sudoMode" :items="sudoItems" :label="t('infra.vault.sudoMode')" :hint="t('infra.vault.generate.sudoHint')" persistent-hint class="mb-2" />
       <v-select v-model="scopeKind" :items="scopeItems" :label="t('infra.vault.scopeLabel')" />
       <v-text-field v-if="scopeKind === 'tags'" v-model="tags" :label="t('infra.vault.tags')" :hint="t('infra.vault.tagsHint')" persistent-hint class="mb-2" />
@@ -122,10 +133,11 @@ async function copy() {
         <p class="text-caption text-medium-emphasis mt-3 mb-0">{{ t('infra.vault.generate.next') }}</p>
       </template>
     </template>
+    <template #start><MissingFields v-if="!made" id="infra-generate-missing" :items="missing" /></template>
     <template #actions>
       <template v-if="!made">
         <v-btn variant="text" :disabled="busy" @click="open = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!canSubmit" :loading="busy" data-testid="infra-generate-submit" @click="submit">{{ t('infra.vault.generate.submit') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="missing.length ? 'infra-generate-missing' : undefined" :disabled="!canSubmit" :loading="busy" data-testid="infra-generate-submit" @click="submit">{{ t('infra.vault.generate.submit') }}</v-btn>
       </template>
       <v-btn v-else color="primary" @click="open = false">{{ t('common.close') }}</v-btn>
     </template>

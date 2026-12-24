@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import type { CredentialScope, InfraCredential, InfraOpsAuditEntry, InfraRunnerKey, InfraSite, InfraSshMe, RemoveRunnerKeyResult, SshJobView } from '@yoda/shared'
 import { CREDENTIAL_ICONS, shortFingerprint } from '~/utils/infraSsh'
 
@@ -103,6 +105,7 @@ const rotateColor = (s: InfraCredential['rotateState']) => (s === 'overdue' ? 'e
 const siteOpen = ref(false)
 const editingSite = ref<InfraSite | null>(null)
 const siteForm = reactive({ name: '', note: '', fromAddresses: '' })
+const siteMissing = computed(() => missingText(t, t('infra.vault.sites.name'), siteForm.name))
 function openSite(s: InfraSite | null) {
   editingSite.value = s
   siteForm.name = s?.name ?? ''
@@ -119,6 +122,7 @@ const saveSite = () => act(async () => {
 })
 const confirming = ref<InfraRunnerKey | null>(null)
 const confirmForm = reactive({ siteId: null as string | null, fingerprint: '' })
+const confirmMissing = computed(() => [...(confirmForm.siteId ? [] : [t('infra.vault.site')]), ...missingText(t, t('infra.vault.sites.typeFingerprint'), confirmForm.fingerprint, 10)])
 function openConfirm(k: InfraRunnerKey) {
   confirming.value = k
   confirmForm.siteId = k.siteId ?? (sites.value.length === 1 ? sites.value[0]!.id : null)
@@ -361,9 +365,10 @@ async function exportCsv() {
       <v-text-field v-model="siteForm.name" :label="t('infra.vault.sites.name')" maxlength="80" />
       <v-textarea v-model="siteForm.fromAddresses" :label="t('infra.vault.sites.fromAddresses')" :hint="t('infra.vault.sites.fromHint')" persistent-hint rows="2" auto-grow spellcheck="false" class="mb-2" />
       <v-textarea v-model="siteForm.note" :label="t('infra.vault.sites.note')" rows="2" auto-grow maxlength="500" />
+      <template #start><MissingFields id="infra-site-missing" :items="siteMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="siteOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!siteForm.name.trim()" :loading="busy" data-testid="infra-site-save" @click="saveSite">{{ t('common.save') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="siteMissing.length ? 'infra-site-missing' : undefined" :disabled="!!siteMissing.length" :loading="busy" data-testid="infra-site-save" @click="saveSite">{{ t('common.save') }}</v-btn>
       </template>
     </AppDialog>
 
@@ -372,9 +377,10 @@ async function exportCsv() {
       <p class="text-body-2">{{ t('infra.vault.sites.confirmText') }}</p>
       <v-select v-model="confirmForm.siteId" :items="siteItems" :label="t('infra.vault.site')" />
       <v-text-field v-model="confirmForm.fingerprint" :label="t('infra.vault.sites.typeFingerprint')" :hint="t('infra.vault.sites.typeFingerprintHint')" persistent-hint spellcheck="false" autocapitalize="off" data-testid="infra-runner-key-fingerprint" />
+      <template #start><MissingFields id="infra-runner-key-missing" :items="confirmMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="confirming = null">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!confirmForm.siteId || confirmForm.fingerprint.trim().length < 10" :loading="busy" @click="confirmKey">{{ t('infra.vault.sites.confirm') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="confirmMissing.length ? 'infra-runner-key-missing' : undefined" :disabled="!!confirmMissing.length" data-testid="infra-runner-key-save" :loading="busy" @click="confirmKey">{{ t('infra.vault.sites.confirm') }}</v-btn>
       </template>
     </AppDialog>
   </div>

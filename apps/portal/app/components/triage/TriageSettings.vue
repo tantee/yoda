@@ -180,9 +180,9 @@ const swatchItems = computed(() => LABEL_COLORS.map(c => ({ title: t(`triage.col
       <v-text-field v-model="draft.th" :label="t('triage.settings.nameTh')" maxlength="40" hide-details data-testid="triage-label-th" />
       <v-text-field v-model="draft.en" :label="t('triage.settings.nameEn')" maxlength="40" hide-details data-testid="triage-label-en" />
       <v-select v-model="draft.color" :items="swatchItems" :label="t('triage.settings.color')" hide-details data-testid="triage-label-color" />
-      <div class="d-flex ga-1">
-        <v-btn size="small" variant="text" :disabled="labelBusy" @click="editing = null">{{ t('common.cancel') }}</v-btn>
-        <v-btn size="small" color="primary" variant="flat" :loading="labelBusy" :disabled="!draftReady" data-testid="triage-label-save" @click="saveLabel">{{ t('common.save') }}</v-btn>
+      <div class="d-flex ga-1 field-actions">
+        <v-btn variant="text" :disabled="labelBusy" @click="editing = null">{{ t('common.cancel') }}</v-btn>
+        <v-btn color="primary" variant="flat" :loading="labelBusy" :disabled="!draftReady" data-testid="triage-label-save" @click="saveLabel">{{ t('common.save') }}</v-btn>
       </div>
     </div>
     <v-btn v-else-if="canManage" class="mt-2" size="small" variant="outlined" prepend-icon="mdi-plus" data-testid="triage-label-add" @click="startNew">{{ t('triage.settings.addLabel') }}</v-btn>

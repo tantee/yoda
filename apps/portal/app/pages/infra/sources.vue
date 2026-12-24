@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import { ConfiguredSourceKind, RUNNER_SOURCE_KINDS, findSecret, type InfraSource, type Project, type Runner } from '@yoda/shared'
 
 /**
@@ -86,6 +88,11 @@ function settings(): Record<string, unknown> {
   return out
 }
 const secretProblem = computed(() => (findSecret(JSON.stringify(settings())) ? t('infra.sources.secretInSettings') : ''))
+
+const missing = computed(() => [
+  ...missingText(t, t('infra.sources.label'), label.value),
+  ...(isRunnerKind.value && !runnerId.value ? [t('infra.sources.runnerLabel')] : []),
+])
 
 async function save() {
   if (!label.value.trim() || secretProblem.value || busy.value) return
@@ -197,10 +204,11 @@ async function remove() {
         <v-text-field v-model.number="intervalHours" type="number" min="1" max="168" :label="t('infra.sources.interval')" :suffix="t('infra.sources.hours')" class="interval" />
         <v-switch v-model="enabled" color="primary" inset hide-details :label="t('infra.sources.enabled')" />
       </div>
+      <template #start><MissingFields id="infra-source-missing" :items="missing" /></template>
       <template #actions>
         <span v-if="secretProblem" class="text-caption text-error mr-auto">{{ secretProblem }}</span>
         <v-btn variant="text" :disabled="busy" @click="dialogOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!label.trim() || !!secretProblem || (isRunnerKind && !runnerId)" :loading="busy" data-testid="infra-source-save" @click="save">{{ t('common.save') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="missing.length ? 'infra-source-missing' : undefined" :disabled="!!missing.length || !!secretProblem" :loading="busy" data-testid="infra-source-save" @click="save">{{ t('common.save') }}</v-btn>
       </template>
     </AppDialog>
 

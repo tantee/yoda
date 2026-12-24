@@ -355,7 +355,7 @@ async function copyInstruction() {
           <ul class="outside-list text-body-2"><li v-for="(i, n) in outcome.warnings" :key="n">{{ say(i) }}</li></ul>
           <div v-if="outcome.ok && !outcome.applied" class="d-flex flex-wrap align-center ga-2 mt-1">
             <v-text-field v-model="reason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="outside-keep-reason" data-testid="outside-paste-reason" />
-            <v-btn size="small" color="warning" variant="tonal" :disabled="!reason.trim()" :loading="busy === 'keep'" data-testid="outside-paste-keep" @click="check(true)">{{ t('outside.keepAnyway') }}</v-btn>
+            <v-btn color="warning" variant="tonal" :disabled="!reason.trim()" :loading="busy === 'keep'" data-testid="outside-paste-keep" @click="check(true)">{{ t('outside.keepAnyway') }}</v-btn>
           </div>
         </div>
         <ul v-if="outcome.notes.length" class="outside-list text-body-2 text-medium-emphasis mt-2" data-testid="outside-paste-notes"><li v-for="(i, n) in outcome.notes" :key="n">{{ say(i) }}</li></ul>

@@ -105,7 +105,7 @@ async function download(e: ApplicationEvidence) {
             <template v-if="c.manualReview && app.can.score">
               <v-text-field v-model.number="manualOf(c.criterionId).points" type="number" min="0" :max="c.maxPoints" :label="t('staff.assess.review.points')" hide-details style="max-width: 110px" />
               <v-text-field v-model="manualOf(c.criterionId).reason" :label="t('staff.assess.reason')" hide-details style="min-width: 220px" />
-              <v-btn size="small" variant="tonal" :loading="busy" :disabled="manualOf(c.criterionId).points === null || !manualOf(c.criterionId).reason.trim()" data-testid="review-manual-save" @click="run('scores', { criterionId: c.criterionId, points: manualOf(c.criterionId).points, reason: manualOf(c.criterionId).reason })">{{ t('common.save') }}</v-btn>
+              <v-btn variant="tonal" :loading="busy" :disabled="manualOf(c.criterionId).points === null || !manualOf(c.criterionId).reason.trim()" data-testid="review-manual-save" @click="run('scores', { criterionId: c.criterionId, points: manualOf(c.criterionId).points, reason: manualOf(c.criterionId).reason })">{{ t('common.save') }}</v-btn>
             </template>
           </div>
         </div>

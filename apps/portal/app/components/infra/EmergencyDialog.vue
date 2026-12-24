@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
 import { AssetEnvironment, type InfraAsset, type InfraChangeView } from '@yoda/shared'
+import { missingText } from '~/utils/missingFields'
 import { changeErrorText } from '~/utils/infraChanges'
 
 /**
@@ -32,7 +34,12 @@ watch(() => props.modelValue, async (open) => {
 
 const envItems = computed(() => AssetEnvironment.options.map((e) => ({ value: e, title: t(`infra.env.${e}`) })))
 const assetItems = computed(() => assets.value.filter((a) => a.environment === environment.value).map((a) => ({ value: a.id, title: a.name })))
-const ok = computed(() => summary.value.trim().length >= 3 && reason.value.trim().length >= 3 && chosen.value.length > 0 && !!happenedAt.value)
+const missing = computed(() => [
+  ...(chosen.value.length ? [] : [t('infra.changes.dialog.assets')]),
+  ...missingText(t, t('infra.changes.emergency.summary'), summary.value, 3),
+  ...missingText(t, t('infra.changes.emergency.reason'), reason.value, 3),
+  ...(happenedAt.value ? [] : [t('infra.changes.emergency.when')]),
+])
 
 async function save() {
   busy.value = true
@@ -61,9 +68,10 @@ async function save() {
     <v-textarea v-model="summary" :label="t('infra.changes.emergency.summary')" rows="2" auto-grow maxlength="1000" />
     <v-textarea v-model="reason" :label="t('infra.changes.emergency.reason')" rows="2" auto-grow maxlength="1000" />
     <v-text-field v-model="happenedAt" type="datetime-local" :label="t('infra.changes.emergency.when')" />
+    <template #start><MissingFields id="infra-emergency-missing" :items="missing" /></template>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
-      <v-btn color="primary" :disabled="!ok" :loading="busy" data-testid="infra-emergency-save" @click="save">{{ t('infra.changes.emergency.save') }}</v-btn>
+      <v-btn color="primary" :aria-describedby="missing.length ? 'infra-emergency-missing' : undefined" :disabled="!!missing.length" :loading="busy" data-testid="infra-emergency-save" @click="save">{{ t('infra.changes.emergency.save') }}</v-btn>
     </template>
   </AppDialog>
 </template>

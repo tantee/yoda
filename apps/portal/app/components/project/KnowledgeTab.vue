@@ -348,7 +348,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
         <div>
           <div class="kb__toolbar">
             <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details :loading="searching" class="kb__search" data-testid="knowledge-search" />
-            <div class="kb__actions">
+            <div class="kb__actions field-actions">
               <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
               <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
             </div>
@@ -480,7 +480,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
 .kb__side-group { display: flex; flex-direction: column; gap: 2px; }
 .kb__side-title { font-size: .75rem; font-weight: 600; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); padding: 0 10px 4px; }
 .kb__mono { font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
-.kb__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
+.kb__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: var(--field-gap); }
 .kb__search { flex: 1 1 280px; min-width: 200px; }
 .kb__actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .kb__filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) 8px; }

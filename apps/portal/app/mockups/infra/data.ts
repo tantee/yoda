@@ -19,7 +19,7 @@ import {
 /**
  * Sample data for the infrastructure mockups (/_mockups/infra/...): sites, credentials, assets, changes, plans and the
  * Add server wizard. Made-up names and documentation addresses (192.0.2.0/24); nothing here reaches a server.
- * `?state=` changes the answers: `empty`, `loading`, `error`, `pinned`, `nosites`.
+ * `?state=` changes the answers: `empty`, `loading`, `error`, `pinned`, `nosites`, `prod` (a change).
  */
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 export const IDS = { me: id(1), project: id(2), site: id(3), site2: id(4), asset: id(5), cred: id(6), runner: id(7), repo: id(8), plan: id(9), change: id(10), job: id(11), source: id(12) }
@@ -101,7 +101,7 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/projects\/[^/]+\/infra-policy$/, () => ({ ...DEFAULT_INFRA_POLICY, changeWindows: [{ environment: 'prod', days: [1, 2, 3, 4, 5], start: '18:00', end: '22:00' }] })],
   [/^\/projects\/[^/]+\/infra-prod-readiness$/, () => []],
   [/^\/projects\/[^/]+\/infra-changes$/, m => (m === 'GET' ? list([change]) : change)],
-  [/^\/infra-changes\/[^/]+$/, () => change],
+  [/^\/infra-changes\/[^/]+$/, () => (state() === 'prod' ? { ...change, environment: 'prod' } : change)],
   [/^\/people$/, () => people],
   [/^\/runners$/, m => (m === 'GET' ? [runner] : { runner, token: null, pairing: { code: 'SMPL-2345', expiresAt: new Date(Date.now() + 900_000).toISOString(), infra: true } })],
   [/^\/runners\/[^/]+\/changes$/, () => []],

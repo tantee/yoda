@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import {
   AccountType,
   RunnerKind,
@@ -71,7 +73,9 @@ const modeItems = computed(() => opts(RunnerMode.options, 'runners.mode'))
 const ownerItems = computed(() => staff.value.filter(p => p.isStaff).map(p => ({ title: p.displayName, subtitle: p.username, value: p.id })))
 
 const hours = computed(() => (limitHours.value ? WorkingHours.safeParse({ days: [...days.value].sort(), start: start.value, end: end.value }) : null))
-const canSubmit = computed(() => !!name.value.trim() && capabilities.value.length > 0 && (!hours.value || hours.value.success))
+/** Working hours that are not valid say so under them. */
+const missing = computed(() => [...missingText(t, t('runners.dialog.name'), name.value), ...(capabilities.value.length ? [] : [t('runners.col.capabilities')])])
+const canSubmit = computed(() => !missing.value.length && (!hours.value || hours.value.success))
 
 watch(() => props.modelValue, (open) => {
   if (!open) {
@@ -200,6 +204,7 @@ const dirty = computed(() => !done.value && !!name.value.trim())
       <v-switch v-model="showToken" :label="t('runners.dialog.showToken')" color="primary" hide-details inset density="compact" data-testid="runner-show-token" />
       <div class="text-caption text-medium-emphasis">{{ showToken ? t('runners.dialog.showTokenHint') : t('runners.dialog.pairHint') }}</div>
     </div>
+    <template #start><MissingFields v-if="!done" id="runner-create-missing" :items="missing" /></template>
     <template #actions>
       <template v-if="token">
         <v-btn color="primary" variant="flat" prepend-icon="mdi-check" data-testid="runner-token-done" @click="close">{{ t('runners.tokenDone') }}</v-btn>
@@ -209,7 +214,7 @@ const dirty = computed(() => !done.value && !!name.value.trim())
       </template>
       <template v-else>
         <v-btn variant="text" :disabled="busy" @click="close">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" variant="flat" :disabled="!canSubmit" :loading="busy" data-testid="runner-create-submit" @click="submit">{{ t('runners.create') }}</v-btn>
+        <v-btn color="primary" variant="flat" :aria-describedby="missing.length ? 'runner-create-missing' : undefined" :disabled="!canSubmit" :loading="busy" data-testid="runner-create-submit" @click="submit">{{ t('runners.create') }}</v-btn>
       </template>
     </template>
   </AppDialog>

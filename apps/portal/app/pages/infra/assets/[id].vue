@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
 import { AssetLinkKind, type InfraAsset, type InfraAssetDetail, type Person } from '@yoda/shared'
 import { KIND_ICONS } from '~/utils/infra'
 import { removalView, removalWhy, type RemoveView } from '~/utils/infraSsh'
@@ -156,6 +157,7 @@ const recollectAsked = ref(false)
 // Linking to another asset (manual links only; a collector keeps its own).
 const linkKind = ref<AssetLinkKind>('runs_on')
 const linkTarget = ref<string | null>(null)
+const linkMissing = computed(() => (linkTarget.value ? [] : [t('infra.links.target')]))
 const linkDirection = ref<'out' | 'in'>('out')
 const candidates = ref<InfraAsset[]>([])
 const linkError = ref('')
@@ -369,9 +371,10 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
         </v-btn-toggle>
         <v-select v-model="linkKind" :items="linkItems" :label="t('infra.links.kind')" />
         <v-autocomplete v-model="linkTarget" :items="candidateItems" :label="t('infra.links.target')" data-testid="infra-link-target" />
+        <template #start><MissingFields id="infra-link-missing" :items="linkMissing" /></template>
         <template #actions>
           <v-btn variant="text" :disabled="busy" @click="linkOpen = false">{{ t('common.cancel') }}</v-btn>
-          <v-btn color="primary" :disabled="!linkTarget" :loading="busy" @click="addLink">{{ t('infra.links.add') }}</v-btn>
+          <v-btn color="primary" :aria-describedby="linkMissing.length ? 'infra-link-missing' : undefined" :disabled="!!linkMissing.length" data-testid="infra-link-save" :loading="busy" @click="addLink">{{ t('infra.links.add') }}</v-btn>
         </template>
       </AppDialog>
     </template>

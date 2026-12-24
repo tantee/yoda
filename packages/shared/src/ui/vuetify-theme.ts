@@ -6,6 +6,11 @@
 // unrelated fields and floated old entries (a stray "10") over dialogs. Fields that want autofill (sign-in, passwords,
 // one-time codes) name their own `autocomplete`, which wins over this default.
 const field = { variant: 'outlined', density: 'compact', color: 'primary', hideDetails: 'auto', autocomplete: 'off' } as const
+/**
+ * A counter always shows (1.121.2). Vuetify shows it only while the field has focus, so its line went away as the mouse
+ * went down on the button below: the button moved up and the click was lost.
+ */
+const countedField = { ...field, persistentCounter: true } as const
 
 export const vuetifyTheme = {
   defaultTheme: 'light',
@@ -81,11 +86,11 @@ export const vuetifyDefaults = {
   VTabs: { color: 'primary', density: 'compact' },
   VCard: { variant: 'flat', border: true, rounded: 'lg' },
   VChip: { size: 'small', variant: 'tonal', rounded: 'pill' },
-  VTextField: field,
-  VTextarea: { ...field, autoGrow: true, rows: 3 },
+  VTextField: countedField,
+  VTextarea: { ...countedField, autoGrow: true, rows: 3 },
   VSelect: field,
   VAutocomplete: field,
-  VCombobox: field,
+  VCombobox: countedField,
   // 1.113.5: file inputs had no default, so they fell back to Vuetify's filled, 56px field beside outlined 40px ones.
   VFileInput: field,
   VCheckbox: { density: 'compact', color: 'primary', hideDetails: 'auto' },

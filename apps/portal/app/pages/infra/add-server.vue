@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
 import {
   AssetCriticality,
   AssetEnvironment,
@@ -641,7 +642,7 @@ async function run(fn: () => Promise<unknown>) {
 
         <p class="text-caption text-medium-emphasis mt-4 mb-0">{{ t(form.keysOnly ? 'infra.addServer.keysNote' : 'infra.addServer.passwordNote', { min: BOOTSTRAP_TTL_MINUTES }) }}</p>
         <div class="next-row mt-4">
-          <p v-if="missing.length" id="add-server-missing" class="next-row__why" data-testid="add-server-missing">{{ t('infra.addServer.missing', { items: missing.join(', ') }) }}</p>
+          <MissingFields id="add-server-missing" :items="missing" />
           <v-btn color="primary" size="large" :aria-describedby="missing.length ? 'add-server-missing' : undefined" :disabled="!!missing.length || (!!keyGate.changed.length && !form.keysOnly) || !!keyMismatch || retryLocked" :loading="busy || acting" data-testid="add-server-go" @click="go">
             {{ t(assetId ? 'infra.addServer.tryAgain' : 'infra.addServer.add') }}
           </v-btn>
@@ -659,7 +660,6 @@ async function run(fn: () => Promise<unknown>) {
   .row, .row2 { grid-template-columns: minmax(0, 1fr); }
 }
 .next-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
-.next-row__why { flex: 1 1 240px; margin: 0; font-size: .8125rem; color: rgb(var(--v-theme-warning)); }
 .btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .progress, .checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .progress li, .checks li { display: flex; align-items: center; gap: 8px; }

@@ -101,16 +101,15 @@ const steps = (w: WorkItem) => itemSteps(props.templates, w)
           class="items-filters__select"
           data-testid="items-filter-owner"
         />
-        <v-chip
+        <v-btn
           :variant="overdue ? 'flat' : 'outlined'"
           :color="overdue ? 'error' : undefined"
           prepend-icon="mdi-calendar-alert"
-          size="default"
           :aria-pressed="overdue"
           data-testid="items-filter-overdue"
           @click="overdue = !overdue"
-        >{{ t('projects.items.overdue') }}</v-chip>
-        <v-btn v-if="filtered" variant="text" color="primary" size="small" data-testid="items-clear" @click="clear">{{ t('projects.items.clear') }}</v-btn>
+        >{{ t('projects.items.overdue') }}</v-btn>
+        <v-btn v-if="filtered" variant="text" color="primary" data-testid="items-clear" @click="clear">{{ t('projects.items.clear') }}</v-btn>
         <v-spacer />
         <span class="text-caption text-medium-emphasis tabular-nums" data-testid="items-count">{{ t('projects.items.count', { n: rows.length }) }}</span>
       </div>

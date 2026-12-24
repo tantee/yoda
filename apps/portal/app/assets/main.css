@@ -119,6 +119,9 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .v-field__input::-webkit-datetime-edit-fields-wrapper, .v-field__input::-webkit-datetime-edit { padding-block: 0; }
 :has(> :is(.v-text-field:not(.v-textarea), .v-file-input, :has(> :is(.v-text-field:not(.v-textarea), .v-file-input):first-child)))
   > .v-btn.v-btn--size-default.v-btn--density-default:not(.v-btn--icon) { height: var(--field-height); }
+/* Buttons grouped beside a field are the field's height too (1.121.2): mark their group, or a list row whose siblings
+   have a field, .field-actions. None of them sets a size: a small button (28px) stayed small beside its field. */
+.field-actions > .v-btn.v-btn--size-default.v-btn--density-default:not(.v-btn--icon) { height: var(--field-height); }
 /* So is a toggle (1.117.39: 36px beside a 40px search field). */
 :has(> :is(.v-text-field:not(.v-textarea), .v-file-input)) > .v-btn-toggle { height: var(--field-height); }
 

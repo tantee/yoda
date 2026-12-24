@@ -88,7 +88,7 @@ const label = computed(() =>
       <template v-else>
         <div class="ws-diagram-bar">
           <v-select v-model="pick" :items="items" hide-details :label="t('workspace.diagram.pick')" class="ws-diagram-pick" data-testid="ws-diagram-pick" />
-          <v-btn v-if="element" size="small" variant="text" prepend-icon="mdi-form-select" @click="emit('open', element.id)">{{ canEdit ? t(machine ? 'workspace.diagram.editLifecycle' : 'workspace.diagram.editFlow') : t('workspace.diagram.viewFlow') }}</v-btn>
+          <v-btn v-if="element" variant="text" prepend-icon="mdi-form-select" @click="emit('open', element.id)">{{ canEdit ? t(machine ? 'workspace.diagram.editLifecycle' : 'workspace.diagram.editFlow') : t('workspace.diagram.viewFlow') }}</v-btn>
           <v-btn-toggle v-model="view" mandatory density="compact" variant="outlined" color="primary" class="ws-diagram-view" :aria-label="t('workspace.canvas.view')">
             <v-btn value="canvas" size="small" prepend-icon="mdi-vector-polyline" data-testid="ws-diagram-canvas">{{ t('workspace.canvas.canvas') }}</v-btn>
             <v-btn value="picture" size="small" prepend-icon="mdi-image-outline" data-testid="ws-diagram-picture">{{ t('workspace.canvas.picture') }}</v-btn>
@@ -127,7 +127,7 @@ const label = computed(() =>
 <style scoped>
 .ws-diagram-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
 .ws-diagram-pick { max-width: 420px; min-width: 220px; }
-.ws-diagram-view { margin-left: auto; height: 32px; }
+.ws-diagram-view { margin-left: auto; }
 .ws-uc-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .ws-chip-btn { border: 1px solid rgb(var(--v-theme-on-surface), 0.15); border-radius: 999px; padding: 2px 10px; background: none; cursor: pointer; }
 </style>

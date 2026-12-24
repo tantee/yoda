@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import { ACCOUNT_SET_COOLING_DAYS, type InfraChangeView } from '@yoda/shared'
 import { changeErrorText, changeLines, dryRunState, needTexts } from '~/utils/infraChanges'
 
@@ -35,7 +37,12 @@ const dry = computed(() => dryRunState(c.value))
 const others = computed(() => [...new Set(c.value.assets.map((a) => a.name))].join(', '))
 const prod = computed(() => c.value.environment === 'prod' && c.value.origin !== 'emergency')
 const afterTheFact = computed(() => c.value.origin === 'emergency' || c.value.state === 'merged_unapproved')
-const reviseReady = computed(() => note.value.trim().length >= 3 && (!reviseUrgent.value || reviseUrgentReason.value.trim().length >= 10))
+const ackMissing = computed(() => (ack.value ? [] : [t('infra.changes.card.missingAck')]))
+const reviewMissing = computed(() => missingText(t, t('infra.changes.card.reviewNote'), note.value, 3))
+const reviseMissing = computed(() => [
+  ...missingText(t, t('infra.changes.card.reviseNote'), note.value, 3),
+  ...(reviseUrgent.value ? missingText(t, t('infra.changes.dialog.urgentReason'), reviseUrgentReason.value, 10) : []),
+])
 const stillNeeded = computed(() => (c.value.state === 'awaiting_approval' ? needTexts(t, te, c.value.needs.filter((n) => n.startsWith('prod_') || n === 'change_window')) : []))
 const roleOf = (a: InfraChangeView['approvals'][number]) =>
   a.as ? [a.as.pm ? t('infra.changes.card.asPm') : '', a.as.owner.length ? t('infra.changes.card.asOwner') : '', a.as.admin && !a.as.pm && !a.as.owner.length ? t('infra.changes.card.asAdmin') : ''].filter(Boolean).join(', ') : ''
@@ -220,17 +227,19 @@ const cancel = () => post('cancel')
         <li v-if="change.plan">{{ t('infra.changes.card.rollback') }}: {{ change.plan.rollback }}</li>
       </ul>
       <v-checkbox v-model="ack" :label="t('infra.changes.card.ack')" density="compact" data-testid="infra-change-ack" />
+      <template #start><MissingFields id="infra-change-ack-missing" :items="ackMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="ackOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="error" :disabled="!ack" :loading="busy" data-testid="infra-change-ack-confirm" @click="approve">{{ t('infra.changes.card.approve') }}</v-btn>
+        <v-btn color="error" :aria-describedby="ackMissing.length ? 'infra-change-ack-missing' : undefined" :disabled="!!ackMissing.length" :loading="busy" data-testid="infra-change-ack-confirm" @click="approve">{{ t('infra.changes.card.approve') }}</v-btn>
       </template>
     </AppDialog>
     <AppDialog v-model="reviewOpen" :title="t('infra.changes.card.reviewAction')" size="form" :busy="busy">
       <p class="text-body-2 text-medium-emphasis">{{ t('infra.changes.card.reviewHint') }}</p>
       <v-textarea v-model="note" :label="t('infra.changes.card.reviewNote')" rows="3" auto-grow maxlength="2000" data-testid="infra-change-review-note" />
+      <template #start><MissingFields id="infra-change-review-missing" :items="reviewMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="reviewOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="note.trim().length < 3" :loading="busy" data-testid="infra-change-review-confirm" @click="review">{{ t('common.save') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="reviewMissing.length ? 'infra-change-review-missing' : undefined" :disabled="!!reviewMissing.length" :loading="busy" data-testid="infra-change-review-confirm" @click="review">{{ t('common.save') }}</v-btn>
       </template>
     </AppDialog>
     <AppDialog v-model="rejectOpen" :title="t('infra.changes.card.reject')" size="form" :busy="busy">
@@ -244,12 +253,13 @@ const cancel = () => post('cancel')
       <p class="text-body-2 text-medium-emphasis">{{ t('infra.changes.card.reviseHint') }}</p>
       <v-textarea v-model="note" :label="t('infra.changes.card.reviseNote')" rows="3" auto-grow maxlength="2000" data-testid="infra-change-revise-note" />
       <template v-if="change.can.urgent">
-        <v-checkbox v-model="reviseUrgent" :label="t('infra.changes.dialog.urgent')" :hint="t('infra.changes.card.reviseUrgentHint')" persistent-hint density="compact" data-testid="infra-change-revise-urgent" />
+        <v-checkbox v-model="reviseUrgent" class="mt-2" :label="t('infra.changes.dialog.urgent')" :hint="t('infra.changes.card.reviseUrgentHint')" persistent-hint density="compact" data-testid="infra-change-revise-urgent" />
         <v-textarea v-if="reviseUrgent" v-model="reviseUrgentReason" :label="t('infra.changes.dialog.urgentReason')" rows="2" auto-grow maxlength="1000" class="mt-2" data-testid="infra-change-revise-urgent-reason" />
       </template>
+      <template #start><MissingFields id="infra-change-revise-missing" :items="reviseMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="reviseOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!reviseReady" :loading="busy" data-testid="infra-change-revise-confirm" @click="revise">{{ t('infra.changes.card.revise') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="reviseMissing.length ? 'infra-change-revise-missing' : undefined" :disabled="!!reviseMissing.length" :loading="busy" data-testid="infra-change-revise-confirm" @click="revise">{{ t('infra.changes.card.revise') }}</v-btn>
       </template>
     </AppDialog>
   </v-card>

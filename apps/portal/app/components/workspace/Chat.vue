@@ -307,8 +307,8 @@ watch(
               @keydown.enter.exact.prevent="saveEdit(q)"
               @keydown.esc.prevent="cancelEdit"
             />
-            <v-btn icon="mdi-check" size="x-small" variant="text" color="primary" :disabled="!editText.trim()" :aria-label="t('workspace.chat.queued.save')" :title="t('workspace.chat.queued.save')" data-testid="ws-queued-save" @click="saveEdit(q)" />
-            <v-btn icon="mdi-close" size="x-small" variant="text" :aria-label="t('workspace.chat.queued.cancel')" :title="t('workspace.chat.queued.cancel')" data-testid="ws-queued-cancel" @click="cancelEdit" />
+            <v-btn icon="mdi-check" size="small" variant="text" color="primary" :disabled="!editText.trim()" :aria-label="t('workspace.chat.queued.save')" :title="t('workspace.chat.queued.save')" data-testid="ws-queued-save" @click="saveEdit(q)" />
+            <v-btn icon="mdi-close" size="small" variant="text" :aria-label="t('workspace.chat.queued.cancel')" :title="t('workspace.chat.queued.cancel')" data-testid="ws-queued-cancel" @click="cancelEdit" />
           </template>
           <template v-else>
             <v-chip size="x-small" color="secondary" variant="tonal" data-testid="ws-queued-label">{{ t('workspace.chat.queued.label') }}</v-chip>
