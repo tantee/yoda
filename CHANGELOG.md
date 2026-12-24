@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.27 — 2026-12-24
+
+**A change request the requester has since approved no longer stops an auto-assign project at every step.** Once a requester had
+asked for changes on any approval, such as the scope sign-off, every later step asked the PM to confirm *ไปขั้นตอนถัดไป* with the
+reason *ผู้ขอขอให้แก้ไขงานที่ส่งมอบ*, even after the requester approved the revised work. No migration.
+
+- **The latest decision counts.** The guard now follows the requester's most recent decision since the item was last reopened: it holds the item while that decision asks for changes, and lets go once the requester approves. An approval given before the change request, or passed by a skip rule, does not settle it. The other guard rails are unchanged.
+- **Cards already waiting stay.** A confirmation card created before the upgrade still needs one answer from the PM; accept it and the item moves on, and the settled request does not raise the card again.
+
 ## 1.117.26 — 2026-12-24
 
 **Steps the AI adds run where they belong.** An added step went right after the step the item was in, so *Requester
