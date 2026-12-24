@@ -128,6 +128,14 @@ const LOOKS = {
   // Work across projects (1.109.0): a wait on another project's delivery.
   xpDependency: { waiting: icon('warning', 'mdi-pause-circle-outline'), met: icon('success', 'mdi-check-circle-outline'), blocked: icon('error', 'mdi-alert-circle-outline'), dropped: dot('neutral') },
   knowledge: { draft: dot('neutral'), confirmed: dot('success') },
+  // A project file on the Knowledge tab: what the AI's screening made of it.
+  knowledgeFile: {
+    waiting: icon('neutral', 'mdi-clock-outline'),
+    summarized: icon('ai', 'mdi-creation-outline'),
+    kept: icon('success', 'mdi-bookmark-check-outline'),
+    skipped: dot('neutral'),
+    raw: dot('neutral'),
+  },
   project: { active: dot('info'), archived: dot('neutral') },
   yesNo: { yes: dot('success'), no: dot('neutral') },
   // A project application URL (Yoda Tester): production sites get stricter capture rules.

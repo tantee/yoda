@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import {
   AgentRunState,
   AgentTaskState,
+  AttachmentKnowledgeState,
   DiscussionState,
   Health,
   InfraChangeState,
@@ -50,6 +51,7 @@ const DOMAINS: Record<StatusKind, readonly string[]> = {
   inbox: RequestState.options,
   myRequest: MyRequestState.options,
   knowledge: KnowledgeStatus.options,
+  knowledgeFile: AttachmentKnowledgeState.options,
   project: ['active', 'archived'],
   yesNo: ['yes', 'no'],
   xpDependency: ['waiting', 'met', 'blocked', 'dropped'],

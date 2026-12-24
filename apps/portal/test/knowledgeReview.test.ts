@@ -67,6 +67,11 @@ describe('ReviewList', () => {
     w.unmount()
   })
 
+  it('says which drafts were written from files', () => {
+    const w = mount(ReviewList as never, { props: { projectId: 'p1', entries: [entry('f1', { sourceRef: 'screen:staff:a' }), entry('f2', { sourceRef: 'screen:a' }), entry('n1')], all: [], repos: [], canDecide: true }, global: setup(vi.fn()) })
+    expect(w.findAll('[data-testid="review-row"]').map(r => r.find('[data-testid="review-from-files"]').exists())).toEqual([true, true, false])
+  })
+
   it('selects all of the shown kind, and shows a change beside the current text with its reason', async () => {
     const api = vi.fn(async () => ({ done: ['c1'], skipped: [] }))
     const w = mountList(api)

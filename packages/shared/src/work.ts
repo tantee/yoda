@@ -1037,6 +1037,8 @@ export const EventType = z.enum([
   'knowledge.checked',
   /** 1.118.0: a draft or proposal was dropped, and an entry no longer true was taken out of use or brought back. */
   'knowledge.discarded', 'knowledge.retired', 'knowledge.restored',
+  /** 1.122.0: files were screened (payload `{ files: [{ id, name, state, reason, entryId? }], model }`), or a person decided on one. */
+  'knowledge.screened',
   'proposal.created', 'proposal.accepted', 'proposal.rejected', 'proposal.superseded', 'work_item.priority_changed',
   /** The PM or owner set or cleared the target date (payload `{ from, to }`, `YYYY-MM-DD` or null). */
   'work_item.target_date_changed',

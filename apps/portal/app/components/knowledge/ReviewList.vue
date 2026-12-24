@@ -128,6 +128,7 @@ const sourceText = (s: KnowledgeEntry['sources'][number]) => ('repo' in s ? s.pa
           <p v-if="r.e.supersedesId && !r.current" class="rl__reason text-warning" data-testid="review-conflict">{{ t('knowledge.bulk.conflict') }}</p>
           <div class="rl__meta">
             <span>{{ t(`knowledge.types.${r.e.type}`) }}</span>
+            <span v-if="r.e.sourceRef?.startsWith('screen:')" data-testid="review-from-files"><v-icon icon="mdi-file-document-check-outline" size="14" aria-hidden="true" /> {{ t('knowledge.files.chip') }}</span>
             <template v-for="(s, i) in r.e.sources.filter(sourceText).slice(0, 3)" :key="i">
               <a v-if="sourceHref(s, repos, projectId)" :href="sourceHref(s, repos, projectId)!" target="_blank" rel="noopener noreferrer">{{ sourceText(s) }}</a>
               <span v-else>{{ sourceText(s) }}</span>

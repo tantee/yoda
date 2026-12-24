@@ -69,6 +69,7 @@ import { runTrainTick } from '../releases/trains.js'
 import { runResolutionApply } from '../conflicts/service.js'
 import { summarizeImport } from '../imports/service.js'
 import { captureKnowledge } from '../knowledge/capture.js'
+import { screenKnowledge, sweepScreening } from '../knowledge/screen.js'
 import { coordinatorDigest, coordinatorSweep, coordinatorTick } from '../coordinator/service.js'
 import { meetingReminders } from '../meetings/reminders.js'
 import { personalReminders } from '../meetings/personal-reminders.js'
@@ -221,6 +222,12 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('code-mr-health', (run) => refreshMrHealth(deps, run))
   await deps.jobs.work('branch-import-summary', (run) => summarizeImport(deps, run))
   await deps.jobs.work('knowledge-capture', (run) => captureKnowledge(deps, run))
+  // 1.122.0: what of a project's files is worth keeping as knowledge, and the clean-up of the ones from before.
+  await deps.jobs.work('knowledge-screen', (run) => screenKnowledge(deps, run))
+  await deps.jobs.work('knowledge-screen-sweep', async () => {
+    const n = await sweepScreening(deps)
+    if (n) console.info(`knowledge-screen-sweep: ${n} project(s) with files to screen`)
+  })
   await deps.jobs.work('code-mr-health-sweep', async (run) => {
     const n = await sweepMrHealth(deps, run)
     if (n) console.info(`code-mr-health-sweep: queued ${n} merge request health checks`)

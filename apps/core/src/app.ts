@@ -19,7 +19,7 @@ import type { GitLabClient } from './gitlab/client.js'
 import type { MailTransport } from './notifications/channels/email.js'
 import type { SettingsStore } from './settings/store.js'
 import { isInternalAddress, type OutboundPolicy } from './settings/outbound.js'
-import { createAttachmentEntry } from './knowledge/service.js'
+import { SCREEN_DEBOUNCE_SECONDS } from './knowledge/screen-queue.js'
 import { knowledgeRoutes } from './routes/knowledge.js'
 import { aiRoutes } from './routes/ai.js'
 import { attachmentRoutes } from './routes/attachments.js'
@@ -133,7 +133,7 @@ export type AppDeps = {
   now?: () => Date
   /** Where the setup token is written (0600, the core-only bootstrap directory); null or unset: log only. */
   setupTokenFile?: string | null
-  /** Replaces the default upload hook (create the attachment's knowledge entry); tests use it to observe calls. */
+  /** Replaces the default upload hook (queue the project's file screening); tests use it to observe calls. */
   onAttachmentStored?: AttachmentStoredHook
 }
 
@@ -343,15 +343,15 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   infraOpsRoutes(app)
   proxyRoutes(app)
   streamRoutes(app)
-  // Text-bearing uploads become `document` entries. The attachment is already committed, so a failure here
-  // is logged rather than failing the upload (a retried upload would duplicate the file).
+  // A text-bearing upload is screened soon (knowledge/screen.ts): it is never knowledge by itself. The attachment is
+  // committed, so a failure here is logged rather than failing the upload (the screening sweep finds the file).
   const onStored: AttachmentStoredHook =
     deps.onAttachmentStored ??
     (async (row, text) => {
       try {
-        await createAttachmentEntry(app.deps, row, text)
+        if (text && row.projectId) await app.deps.jobs.send('knowledge-screen', { id: row.projectId }, { startAfterSeconds: SCREEN_DEBOUNCE_SECONDS })
       } catch (err) {
-        app.log.error({ err, attachmentId: row.id }, 'knowledge entry for attachment failed')
+        app.log.error({ err, attachmentId: row.id }, 'file screening could not be queued')
       }
     })
   attachmentRoutes(app, { onStored })

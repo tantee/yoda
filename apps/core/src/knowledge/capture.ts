@@ -61,7 +61,7 @@ export const CAPTURE_DEBOUNCE_SECONDS = 45
 export const CAPTURE_BATCH_MAX = 8
 /** AI calls the capture job makes per project and day (Asia/Bangkok); captures past it are skipped (`daily_limit`). */
 export const CAPTURE_DAILY_CALLS = 40
-const TODAY_START = sql`date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'`
+export const TODAY_START = sql`date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'`
 
 /** Capture AI calls the project made today: distinct call times, one per batch. */
 export async function captureCallsToday(db: Db | Tx, projectId: string): Promise<number> {
@@ -245,7 +245,7 @@ type ItemRow = typeof workItems.$inferSelect
 type Candidate = { id: string; lineageId: string; title: string; body: string; status: string; supersedesId: string | null; sourceRef: string | null; sources: KnowledgeSource[] }
 
 /** Whether the item may never feed project knowledge: a sensitive defect, or a request needing the patient-data / access floor. */
-async function sensitiveItem(tx: Db | Tx, item: ItemRow, def: WorkflowTemplateDef): Promise<boolean> {
+export async function sensitiveItem(tx: Db | Tx, item: ItemRow, def: WorkflowTemplateDef): Promise<boolean> {
   if ((await sensitiveDefectIds(tx, [item.id])).has(item.id)) return true
   return restrictedRequest(item, def)
 }
@@ -262,7 +262,7 @@ const noAiAttachment = (attachmentId: typeof knowledgeEntries.attachmentId) => s
 /** Work item knowledge the AI may read: live, not noAi (nor its file), not an unreviewed host draft. */
 const sendableItemEntry = () => and(isNull(knowledgeEntries.supersededAt), sql`not ${knowledgeEntries.noAi}`, notGitLabDraft(), noAiAttachment(knowledgeEntries.attachmentId))
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
+export const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 /**
  * Where a capture's material came from, for auto-confirm (never for drafting): staff results count as sources,
@@ -282,7 +282,7 @@ type Provenance = {
 type Material = { text: string; prov: Provenance }
 
 /** `people` is staff: an admin, or staff by override or last sign-in. */
-const staffSql = sql<boolean>`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}, false))`
+export const staffSql = sql<boolean>`(${people.isAdmin} or coalesce(${people.staffOverride}, ${people.lastSeenStaff}, false))`
 
 async function isStaffPerson(db: Db | Tx, id: string | null): Promise<boolean> {
   if (!id) return false
@@ -408,7 +408,7 @@ async function markCaptures(db: Db, ids: string[], state: KnowledgeCaptureState,
 }
 
 /** Permanent AI failures (nothing to retry). */
-const permanent = (err: unknown) => err instanceof AiRefused || (err instanceof AiFailed && err.reason !== 'provider_error')
+export const permanent = (err: unknown) => err instanceof AiRefused || (err instanceof AiFailed && err.reason !== 'provider_error')
 
 /**
  * `knowledge-capture` job (id = work item): drafts the item's queued captures in one AI call. Skips (with a reason the

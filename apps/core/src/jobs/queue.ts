@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft' | 'design-review' | 'presentation-export' | 'presentation-sweep'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft' | 'design-review' | 'presentation-export' | 'presentation-sweep' | 'knowledge-screen' | 'knowledge-screen-sweep'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -82,6 +82,8 @@ export const JOB_NAMES: readonly JobName[] = [
   'knowledge-onboarding',
   'presentation-export',
   'presentation-sweep',
+  'knowledge-screen',
+  'knowledge-screen-sweep',
 ]
 
 /** Recurring jobs (cron, Asia/Bangkok): pg-boss sends them; tests run them with `InlineJobQueue.runScheduled`. */
@@ -102,6 +104,8 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   'defect-orphan-sweep': '15 3 * * *',
   // Knowledge due for review goes to runner agents (agent tasks D7): at most 10 entries per project a day.
   'knowledge-refresh': '0 2 * * *',
+  // File screening (1.122.0): projects with files nobody decided on yet (runs' and workspaces' files, old projects).
+  'knowledge-screen-sweep': '*/20 * * * *',
   // Infrastructure (infra assets §3.6): compose and code-host imports that are due, certificate and backup reminders.
   'infra-daily': '0 4 * * *',
   // Large projects §4.3: every open merge request's health (behind, conflicts, files), so the chips stay current.
@@ -255,8 +259,11 @@ export const POLICY: Partial<Record<JobName, 'exclusive' | 'stately'>> = {
   // 1.121.0: one run per presentation (= person and export id).
   'presentation-export': 'exclusive',
   'presentation-sweep': 'exclusive',
+  // File screening (1.122.0): one batch per project running (= project id), one queued behind it.
+  'knowledge-screen': 'stately',
+  'knowledge-screen-sweep': 'exclusive',
 }
-export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'workspace-sketches', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'design-review', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup', 'knowledge-onboarding', 'presentation-export']
+export const SINGLETON: readonly JobName[] = ['draft-task', 'workspace-draft', 'workspace-sketches', 'design-draft', 'agent-light-run', 'discussion-brief', 'gitlab-issue-sync', 'gitlab-mr-reconcile', 'code-checks-refresh', 'weekly-summary-project', 'notify-deliver', 'gitlab-env-sync', 'test-env-check', 'test-env-sweep', 'code-mr-health', 'release-merge', 'conflict-resolution-apply', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'design-review', 'coordinator-tick', 'agenda-deck', 'topic-actions', 'topic-knowledge', 'step-resume', 'workspace-runner-import', 'relations-scan', 'relations-refresh', 'xp-deps-check', 'work-cleanup', 'knowledge-onboarding', 'presentation-export', 'knowledge-screen']
 
 /** Retries of an outside-channel delivery: about 30 s, doubling up to about 16 minutes (roughly 30 min in all). */
 export const NOTIFY_RETRY_LIMIT = 6
@@ -378,7 +385,7 @@ export class InlineJobQueue implements JobQueue {
    * Jobs the inline queue drops unless a test includes them: the chat's AI housekeeping after a reply (title and
    * rolling summary) is one more model call, which would shift every scripted model's answers.
    */
-  static readonly INLINE_OPT_IN: readonly JobName[] = ['request-suggest', 'chat-maintain', 'knowledge-capture', 'task-briefing', 'task-ai-draft', 'design-review', 'agenda-deck', 'topic-actions', 'topic-knowledge']
+  static readonly INLINE_OPT_IN: readonly JobName[] = ['request-suggest', 'chat-maintain', 'knowledge-capture', 'knowledge-screen', 'task-briefing', 'task-ai-draft', 'design-review', 'agenda-deck', 'topic-actions', 'topic-knowledge']
 
   async send(name: JobName, data: { id: string }, opts?: SendOptions): Promise<void | boolean> {
     if (this.opts.ignore?.includes(name)) return

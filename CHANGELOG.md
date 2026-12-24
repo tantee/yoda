@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.122.0 — 2026-12-25
+
+**AI screens project files and keeps only what matters as knowledge.** Every text file someone uploaded became a knowledge
+entry with its full text, and the Knowledge tab listed every file of the project, so both grew without end. Migration
+`0138_knowledge_screening` adds columns to `attachments`; no file is deleted.
+
+- **New files are screened.** Uploads, files submitted with a task, and files from workspaces and runners are read in the background by the project's deep AI. Files about one topic become one short summary with the original files linked to it; raw output, copies and older rounds are left out with a short reason. A newer result updates the summary already there. When a person has edited or confirmed a summary, the new text waits beside it as a proposed version.
+- **When a summary is confirmed.** A summary the AI is sure of, written only from files staff uploaded to the project in Yoda, is recorded as confirmed. Any other is a draft in *Needs review*: from a requester's file, a file handed back from outside Yoda or copied from a request, anything a workspace, a step or a runner made, and a file with text that tells the AI how to rate it. Staff's own files are read in their own call, so other people's text can not influence it.
+- **Beside what was read from a repository.** Screening writes only to its own summaries. It never replaces, retires or proposes over an entry from a repository read, and the confirmed design document (`DESIGN.md`) is shown to the AI only so that it is not repeated.
+- **Deciding many drafts at once.** Drafts written from files are in the same list, marked *From files*. Discarding one, or accepting that an entry is no longer true, leaves its files out for good; restoring the entry brings them back.
+- **Old projects are cleaned up by themselves.** The same job works through the files already there, at most 40 AI calls per project a day within the project's budget. Entries that were plain copies of a file leave the knowledge once the file is summarized or left out; they stay in the version history and can be brought back. Entries someone wrote, edited, checked or shared are not touched.
+- **Knowledge tab.** *Files kept as knowledge* shows the files under the entry they became. The rest is folded under *Raw files and files AI left out (n)*, each file with its state and reason. Any member can choose **Keep as knowledge** or **Leave out**, every file still downloads, and a PM can choose **Screen now**. An entry written from files lists its original files.
+- **Never sent to AI.** Files marked *No AI*, projects that do not use AI, chat files, defect evidence, and files of work items with sensitive data. Without a usable AI the files wait and nothing is added; keep the ones that matter by hand.
+- **Changed behaviour.** The full text of a file is found by the knowledge search only when someone keeps the file; otherwise its summary is.
+- **API.** `PATCH /attachments/:id` takes `knowledge: keep | skip`; attachments carry `knowledge`; new `GET /knowledge/:id/files` and `GET`/`POST /projects/:id/knowledge/screening`.
+
 ## 1.121.2 — 2026-12-25
 
 **A disabled button says what is missing, and buttons are as tall as the field beside them.** No migration.

@@ -312,7 +312,7 @@ describe('temporary hand-back link: posting a result, uploading files, revoking'
     expect(made).toMatchObject({ fileName: 'minutes.txt', contentType: 'text/plain', sizeBytes: 15 })
 
     const [row] = await (await testDb()).select().from(attachments).where(eq(attachments.id, made.id))
-    expect(row).toMatchObject({ taskId: id, projectId, uploadedBy: ba.id, fileName: 'minutes.txt', noAi: false, draft: true })
+    expect(row).toMatchObject({ taskId: id, projectId, uploadedBy: ba.id, fileName: 'minutes.txt', noAi: false, draft: true, origin: 'outside' })
     // In the draft, both in the DB and through GET /tasks/:id/draft.
     const draft = (await call(ba, 'GET', `/tasks/${id}/draft`)).json() as TaskDraftResponse
     expect(draft.draft?.attachmentIds).toEqual([made.id])
@@ -646,10 +646,12 @@ describe('draft result files on the task page (the วางผลงาน drop
     const task = res.json() as TaskWithContext
     expect(task.result?.attachmentIds?.sort()).toEqual([fromPanel.id, fromLink.id].sort())
     expect(task.attachments.map((a) => a.id).sort()).toEqual([fromPanel.id, fromLink.id].sort())
-    // Now they are ordinary files of the task: everyone on the project sees them, and they are knowledge.
+    // Now they are ordinary files of the task: everyone on the project sees them, and they wait for the
+    // file screening (1.122.0): knowledge is a person's or the AI's decision, never the raw file by itself.
     expect((await call(pm, 'GET', `/attachments/${fromLink.id}/download`)).statusCode).toBe(200)
-    expect(await knowledgeOf(fromLink.id)).toMatchObject([{ status: 'confirmed', sourceKind: 'upload', body: 'smoke test', createdBy: ba.id }])
-    expect(await knowledgeOf(fromPanel.id)).toHaveLength(1)
+    expect([...(await knowledgeOf(fromPanel.id)), ...(await knowledgeOf(fromLink.id))]).toEqual([])
+    const files = (await call(ba, 'GET', `/projects/${projectId}/attachments`)).json() as { id: string; knowledge: { state: string } }[]
+    expect(files.filter((f) => f.id === fromLink.id || f.id === fromPanel.id).map((f) => f.knowledge.state)).toEqual(['waiting', 'waiting'])
     // The draft is gone after submit, and the link too (task is no longer open).
     expect((await call(ba, 'GET', `/tasks/${id}/draft`)).json()).toEqual({ draft: null })
     expect((await publicCall('GET', `/outside/handback/${tokenOf(issued)}`)).statusCode).toBe(401)
@@ -692,7 +694,7 @@ describe('draft result files on the task page (the วางผลงาน drop
     // Straight in the database, past the clean-up that a reassignment does.
     await (await testDb()).update(tasks).set({ assigneeId: dev.id }).where(eq(tasks.id, id))
     expect((await call(dev, 'POST', `/tasks/${id}/submit`, { text: 'done', attachmentIds: [own.id] })).statusCode).toBe(404)
-    expect(await attachmentRow(own.id)).toMatchObject({ draft: true })
+    expect(await attachmentRow(own.id)).toMatchObject({ draft: true, origin: 'outside' })
   })
 
   it('a posted result never replaces typing, a late save never replaces a used result, and the earlier draft comes back', async () => {
