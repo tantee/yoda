@@ -46,7 +46,7 @@ export function useApi() {
 /** `useDateFormat` stand-in: ISO strings as they are. */
 export function useDateFormat() {
   const same = (v: unknown) => String(v ?? '')
-  return { dateTime: same, dateTimeLong: same, date: same, relative: same }
+  return { dateTime: same, dateTimeLong: same, date: same, dateShort: same, relative: same }
 }
 
 /** Files: nothing is fetched in a server render (a gallery shows its file names). */

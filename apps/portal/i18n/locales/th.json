@@ -2660,7 +2660,20 @@
     "showLess": "แสดงน้อยลง",
     "openedOn": "เปิดเมื่อ {date}",
     "inactiveGroup": "ไม่มีงานที่ดำเนินอยู่ ({n})",
-    "showMoreEvents": "แสดงเพิ่ม"
+    "showMoreEvents": "แสดงเพิ่ม",
+    "boardFilter": {
+      "owner": "เจ้าของงาน",
+      "everyone": "ทุกคน",
+      "mine": "เฉพาะของฉัน",
+      "none": "คนที่เลือกไม่มีงานที่ดำเนินอยู่",
+      "clear": "ดูของทุกคน",
+      "count": "แสดง {n} งาน"
+    },
+    "boardWaiting": {
+      "assign": "รอมอบหมาย",
+      "step": "รอย้ายขั้นตอน",
+      "pm": "รอ PM"
+    }
   },
   "chip": {
     "workItem": {

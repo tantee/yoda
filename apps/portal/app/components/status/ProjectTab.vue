@@ -13,7 +13,6 @@ const { date } = useDateFormat()
 const EVENT_ROWS = 5
 const allEvents = ref(false)
 const events = computed(() => (props.status ? (allEvents.value ? props.status.recentEvents : props.status.recentEvents.slice(0, EVENT_ROWS)) : []))
-const boardCount = computed(() => props.status?.board.reduce((n, c) => n + c.items.length, 0) ?? 0)
 
 /** The page forwards this project's live events. */
 function onLive(e: LiveEvent) {
@@ -41,16 +40,7 @@ defineExpose({ onLive })
       />
       <StatusReasons :reasons="status.reasons" :health="status.health" callout class="mb-6" />
 
-      <section class="mb-6" aria-labelledby="status-board-title">
-        <div class="status-section-title">
-          <h2 id="status-board-title" class="text-subtitle-1">{{ t('status.board') }}</h2>
-          <span class="count-pill">{{ boardCount }}</span>
-          <v-spacer />
-          <span class="text-caption text-medium-emphasis d-none d-sm-inline">{{ t('status.boardHint') }}</span>
-        </div>
-        <p v-if="!status.board.some(c => c.items.length)" class="text-medium-emphasis mb-2" data-testid="board-empty">{{ t('status.boardEmpty') }}</p>
-        <StatusBoard v-if="status.board.length" :columns="status.board" />
-      </section>
+      <StatusBoardSection :columns="status.board" class="mb-6" />
 
       <div class="status-grid">
         <div class="status-grid__main">
@@ -123,8 +113,6 @@ defineExpose({ onLive })
 .status-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 959px) { .status-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .status-skeleton { border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; }
-.status-section-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
-.status-section-title h2 { margin: 0; font-weight: 600; }
 .status-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 0 16px; }
 @media (max-width: 1279px) { .status-grid { grid-template-columns: minmax(0, 1fr); } }
 .status-discussions { list-style: none; margin: 0; padding: 0; }

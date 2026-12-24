@@ -2660,7 +2660,20 @@
     "showLess": "Show less",
     "openedOn": "Opened {date}",
     "inactiveGroup": "No active work ({n})",
-    "showMoreEvents": "Show more"
+    "showMoreEvents": "Show more",
+    "boardFilter": {
+      "owner": "Owner",
+      "everyone": "Everyone",
+      "mine": "Mine only",
+      "none": "This person has no active work items",
+      "clear": "Show everyone",
+      "count": "{n} work item shown | {n} work items shown"
+    },
+    "boardWaiting": {
+      "assign": "Awaiting assignment",
+      "step": "Awaiting step move",
+      "pm": "Awaiting PM"
+    }
   },
   "chip": {
     "workItem": {
