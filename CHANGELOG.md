@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.119.0 — 2026-12-24
+
+**Mock screens look like the project's own product.** The AI now writes only what is on a page; Yoda adds the colours, sizes,
+header and menu from the project's confirmed DESIGN.md. Migration `0136_mock_look`. Design:
+[mock screens that look like the real product](docs/design/mockup-realism.md), phase 1.
+
+- **The look comes from the document, not the AI.** Colours, fonts and styles the AI adds are removed. A value of the document
+  that can not be read takes a neutral one.
+- **The screen says where its look comes from:** the version and app, and what the document leaves out, guesses or makes hard to
+  read. Without a confirmed document the look is neutral and the screen says why; the requester sees that too.
+- **Made screens do not change.** Each round keeps the look it was made with, in the SRS, the requester's view and the hand-off.
+  Sketch again after DESIGN.md changes. Screens from earlier releases stay as they were.
+- **Editing by hand** works as before, and new blocks take the product's look.
+- **A runner that polishes screens** gets the DESIGN.md as a file, unless it is marked not for AI.
+- With several front ends, the one marked as the main interface is used.
+
 ## 1.118.0 — 2026-12-24
 
 **Knowledge from code can be read again, checked and confirmed together.** Before, a repository was read once, when it was

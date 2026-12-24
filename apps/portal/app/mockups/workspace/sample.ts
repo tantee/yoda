@@ -1,4 +1,4 @@
-import { applyOps, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type RequesterAsk, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WorkspaceTeamPart, type WsOp } from '@yoda/shared'
+import { applyOps, compileLook, composeShell, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type LookApp, type RequesterAsk, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WorkspaceTeamPart, type WsOp } from '@yoda/shared'
 
 /**
  * Sample data for the requirements workspace screenshots (1.89.0): an OPD follow-up booking requirement built with the
@@ -251,6 +251,7 @@ const round = (n: number, key: string, source: 'sketch' | 'runner', states: { id
   versionN: 7,
   alternativeId: null,
   states,
+  look: null,
   images: source === 'runner' && status === 'ready' ? [{ attachmentId: '00000000-0000-4000-8000-000000000301', title: `${key}-desktop.png` }] : [],
   agentTaskId: null,
   agentTaskState: null,
@@ -313,12 +314,54 @@ const PAGES: Record<string, string> = {
 }
 
 let hash: Promise<string> | null = null
+const runtimeHash = () => (hash ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(MOCK_RUNTIME)).then((b) => `sha256-${btoa(String.fromCharCode(...new Uint8Array(b)))}`))
 /** The frame's document for a sample round, wrapped exactly as core wraps a page (the same CSP and script). */
 export async function sampleDoc(roundId: string, state: string | null): Promise<WorkspaceMockDoc> {
   const r = ROUNDS.find((x) => x.id === roundId)!
-  hash ??= crypto.subtle.digest('SHA-256', new TextEncoder().encode(MOCK_RUNTIME)).then((b) => `sha256-${btoa(String.fromCharCode(...new Uint8Array(b)))}`)
-  const doc = mockFrameDocument({ head: '', body: PAGES[r.screenKey] ?? '' }, { csp: mockCsp(await hash), state: state ?? r.states[0]?.id ?? null })
+  const doc = mockFrameDocument({ head: '', body: PAGES[r.screenKey] ?? '' }, { csp: mockCsp(await runtimeHash()), state: state ?? r.states[0]?.id ?? null })
   return { id: r.id, screenKey: r.screenKey, doc, states: r.states }
+}
+
+// ---- 1.119.0: screens in the look of the project's design document (made-up values) ----
+
+const DESIGN: LookApp = {
+  name: 'OPD Digital web',
+  colors: [
+    { name: 'primary', role: 'primary', value: '#0F766E' },
+    { name: 'on-primary', role: 'on-primary', value: '#ffffff' },
+    { name: 'background', role: 'background', value: '#F4F7F6' },
+    { name: 'surface', role: 'surface', value: '#ffffff' },
+    { name: 'text', role: 'text', value: '#17302D' },
+    { name: 'border', role: 'border', value: '#CFDCD9' },
+  ],
+  typography: [{ name: 'body', family: 'Sarabun, sans-serif', size: '15px', weight: '400', lineHeight: '1.6' }],
+  radius: [{ name: 'button', value: '999px' }],
+  kit: {
+    text: { h1: { size: '24px', weight: '600' } },
+    button: { height: '40px', radius: '999px', padX: '20px', weight: '600', primary: 'solid', secondary: 'outline' },
+    field: { height: '44px', radius: '10px', variant: 'outlined', label: 'above' },
+    card: { radius: '14px', padding: '20px', border: 'none', shadow: '0 1px 3px rgba(16,48,45,.18)' },
+    alert: { radius: '10px', variant: 'tonal', guess: true },
+    choice: { radius: '12px', height: '64px' },
+    shell: { kind: 'sidebar', navWidth: '208px', barHeight: '56px', itemRadius: '999px', navBg: '#12403B', navText: '#E2F1EE', activeBg: '#0F766E', activeText: '#ffffff', brand: 'OPD Digital', menu: [{ label: 'นัดของฉัน' }, { label: 'ผลตรวจ' }, { label: 'ข้อมูลส่วนตัว' }] },
+  },
+}
+const LOOK_PAGES: Record<string, string> = {
+  'S-1': `<div data-state="list"><h1>นัดที่จะถึง</h1><div class="y-card y-row y-between"><div class="y-grow"><h3>อายุรกรรม 2</h3><p class="y-muted">12 ม.ค. 09:30 · พญ.ตัวอย่าง สมมุติ · ห้อง 214</p></div><span class="y-chip is-success">ยืนยันแล้ว</span><button class="y-btn" type="button" data-goto="S-2">เลื่อนนัด</button></div></div><div data-state="empty" class="y-empty">ยังไม่มีนัดใน 90 วันข้างหน้า</div>`,
+  'S-2': `<div data-state="pick"><h1>เลื่อนนัด อายุรกรรม 2</h1><div class="y-alert">เลื่อนได้อีก 1 ครั้ง ต้องก่อนวันนัดอย่างน้อย 3 วันทำการ</div><div class="y-card"><h2>เลือกวันใหม่</h2><div class="y-choices"><button class="y-choice" type="button">15 ม.ค.<br>09:00</button><button class="y-choice is-on" type="button">15 ม.ค.<br>10:30</button><button class="y-choice is-off" type="button">16 ม.ค.<br>เต็ม</button><button class="y-choice" type="button">17 ม.ค.<br>13:00</button></div><label class="y-field"><span class="y-label">เหตุผล</span><input class="y-input" type="text" placeholder="เช่น ติดงาน"></label><div class="y-actions"><button class="y-btn" type="button" data-goto="S-1">ยกเลิก</button><button class="y-btn is-primary" type="button" data-goto="S-1">ยืนยันเลื่อนนัด</button></div></div></div><div data-state="blocked"><div class="y-alert is-error">นัดนี้เลื่อนครบ 2 ครั้ง กรุณาโทร 0-2xxx-xxxx (เบอร์สมมุติ)</div><button class="y-btn" type="button" data-goto="S-1">กลับไปนัดของฉัน</button></div>`,
+}
+/** The sample's rounds and pages as core makes them from a confirmed design document, or in the neutral look. */
+export function lookSample(neutral: boolean) {
+  const { css, shell, ...said } = compileLook(neutral ? null : DESIGN)
+  const from = neutral ? { neutral: 'unconfirmed' as const, entryId: null, version: null, app: null } : { neutral: null, entryId: '00000000-0000-4000-8000-0000000000e1', version: 3, app: DESIGN.name }
+  return {
+    rounds: ROUNDS.map((r) => (r.source === 'sketch' ? { ...r, look: { ...from, ...said } } : r)),
+    loadDoc: async (roundId: string, state: string | null): Promise<WorkspaceMockDoc> => {
+      const r = ROUNDS.find((x) => x.id === roundId)!
+      const body = composeShell(shell, { title: r.screenKey === 'S-2' ? 'เลื่อนนัด' : 'นัดของฉัน', active: 'นัดของฉัน', content: LOOK_PAGES[r.screenKey] ?? '' })
+      return { id: r.id, screenKey: r.screenKey, doc: mockFrameDocument({ head: '', body }, { csp: mockCsp(await runtimeHash()), lookCss: css, state: state ?? r.states[0]?.id ?? null }), states: r.states }
+    },
+  }
 }
 
 /** The requester's plain view of the same requirement. */

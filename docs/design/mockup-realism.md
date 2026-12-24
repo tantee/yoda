@@ -1,6 +1,6 @@
 # Mock screens that look like the real product
 
-Proposal, 2026-12-24, written against 1.117.33 (`db0fa3e5`). Nothing here is built.
+Proposal, 2026-12-24, written against 1.117.33 (`db0fa3e5`). The owner approved the decisions in section 6 and phase 1 on the same day. **Phase 1 is built** (1.119.0; section 8 says what differs from the plan). Phase 3 is approved for later. Phases 2 to 4 are not built. Sections 1 to 3 describe Yoda before phase 1.
 
 ## สรุปสำหรับเจ้าของงาน
 
@@ -17,7 +17,7 @@ Proposal, 2026-12-24, written against 1.117.33 (`db0fa3e5`). Nothing here is bui
 - ค่าหน้าตาของ 7 ชิ้นหลักตรงกับของจริง 68 จาก 77 ค่า วันนี้ตรง 34 จาก 77
 - ลองใส่สีผิดลงไปในหน้า ระบบตัดทิ้ง และได้ภาพเหมือนเดิมทุกจุด
 - ที่ยังไม่เหมือนคือไอคอนและระยะบางจุด ซึ่งเป็นงานเฟส 2
-- ข้อจำกัด: เป็นการทดลองเรื่องการแสดงผล ผมเขียนหน้าเองตามกติกาใหม่ ยังไม่ได้ให้ AI ของ Yoda เขียนจริง
+- ตอนทำเฟส 1 ให้โมเดลจริงร่างสองหน้าจากคำสั่งจริงแล้ว ทั้งสองหน้าไม่ใส่สีหรือฟอนต์เอง และได้หน้าตาตาม DESIGN.md (ดูข้อ 8)
 
 **แผน**
 
@@ -28,7 +28,7 @@ Proposal, 2026-12-24, written against 1.117.33 (`db0fa3e5`). Nothing here is bui
 
 **ความปลอดภัย:** ข้อมูลผู้ป่วย รหัสผ่าน และภาพหน้าจอจากระบบที่ใช้งานจริงไม่ถูกส่งให้ AI หน้าจำลองยังอยู่ในกรอบปิดแบบเดิม
 
-**เรื่องที่ต้องตัดสินใจ (คำแนะนำอยู่ในวงเล็บ)**
+**เรื่องที่ตัดสินใจแล้ว (เจ้าของงานอนุมัติตามคำแนะนำในวงเล็บ เมื่อ 24 ธ.ค. 2569)**
 
 1. DESIGN.md ที่ยังไม่ยืนยัน ใช้ได้ไหม (ไม่ใช้ แสดงหน้าตากลางและบอกว่ารอยืนยัน)
 2. เมื่อ DESIGN.md เปลี่ยน หน้าเดิมเปลี่ยนเองไหม (ไม่เปลี่ยน มีปุ่มให้กด เอกสารที่ตกลงแล้วคงเดิมเสมอ)
@@ -136,7 +136,7 @@ The compiled CSS (a few KB) is kept with the round. A round then never changes a
 | Missing | Neutral kit, with a link to start the extraction |
 | Not confirmed | Not used. A notice links to the confirmation. |
 | Confirmed but partly empty | Each missing group uses the neutral value, and the notice names the groups |
-| Marked "do not send to AI" | The digest is not sent. Rendering in the look is still allowed, since no AI is involved. |
+| Marked "do not send to AI" | Not used: neutral look, and the reason (changed when built, section 8) |
 
 ### 2.6 What the typed token structure must contain
 
@@ -250,13 +250,13 @@ One gap to close at the same time: `projectPeople` (`screens.ts:634`) always ret
 
 **Done when**
 
-- [ ] The same page with two token sets gives two looks, with no AI call
-- [ ] A page with its own colours renders the same as one without
-- [ ] A hostile token value (`red;} body{…`) is refused
-- [ ] A round from before the release renders exactly as before
-- [ ] The frame, SRS picture, requester view and handed-off HTML show the same look
-- [ ] With no confirmed document, the page says it is neutral
-- [ ] Ten real sketches by the configured model use only known classes, or the unknown ones are listed
+- [x] The same page with two token sets gives two looks, with no AI call
+- [x] A page with its own colours renders the same as one without
+- [x] A hostile token value (`red;} body{…`) is refused
+- [x] A round from before the release renders exactly as before
+- [x] The frame, SRS picture, requester view and handed-off HTML show the same look
+- [x] With no confirmed document, the page says it is neutral
+- [ ] Ten real sketches by the configured model use only known classes, or the unknown ones are listed (two done so far, not through Yoda's gateway; section 8)
 
 It depends on the design document being merged. If that ships without the `kit` group (2.6), phase 1 adds the group and the lines that ask the extraction for it. With fixture tokens the renderer half can start earlier.
 
@@ -282,9 +282,11 @@ Stop after any phase if the result is good enough. Phase 3 should start only aft
 | Existing pages as input (phase 3) | Text and literals removed before the AI reads the outline |
 | Screenshots of a live system | Never from production. Masking pixels is not reliable enough for patient data. |
 
-## 6. Decisions for the owner
+## 6. Decisions
 
-| # | Decision | Recommendation | Why |
+The owner approved decisions 1 to 6 on 2026-12-24 as recommended; 6 is for phase 3, later. Decisions 7 and 8 were approved with phase 1, which needs them. Decision 9 stays as recommended until someone asks for it.
+
+| # | Decision | Approved answer | Why |
 | --- | --- | --- | --- |
 | 1 | May an unconfirmed DESIGN.md style a mock? | No. Neutral look and a link to confirm. | A requester would take a wrong look as a promise. |
 | 2 | Do existing screens change when DESIGN.md does? | No. One button makes new rounds. | Pins and signed-off pictures stay valid. |
@@ -325,3 +327,43 @@ Stop after any phase if the result is good enough. Phase 3 should start only aft
 - The prototype used raw CSS strings for tokens and a text pattern for stripping. The real one must parse both.
 
 The prototype is not in the repository.
+
+## 8. Phase 1 as built
+
+**Where:** `packages/shared/src/mock-look.ts` (reading values, the style sheet, the shell, the digest), `apps/core/src/workspace/look.ts` and `design-source.ts` (which document), `mock.ts` (what is stripped), `screens.ts` (prompt, storage, every reader), `LookNote.vue` (what the screen says).
+
+**Different from the plan**
+
+- The design AI (`designScreensBrief`) gets the page's markup and a note about the `y-*` classes, not the CSS. The classes say what each part is, and the style sheet would use up its reading budget.
+- The hand-off file and the runner's input file carry the CSS; the text kept for AI reading does not.
+- The page is always drawn in IBM Plex Sans Thai. When the product uses another font, the screen names it.
+- The requester is told only when a page has the neutral look. The document, its version and its gaps are for staff.
+- A menu label or brand that looks like a secret or a person's data is left out of the shell.
+- A document marked "do not send to AI" gives no look. A finished page goes on to the design AI and to runners, and its menu and colours would go with it.
+
+**A real model's sketches.** No AI provider is configured in this development setup, so the exact prompt (`SKETCH_SYSTEM` and `sketchPrompt`) went to Claude Opus 5.6 through the Claude Code command line, with no tools and made-up data. It is not Yoda's gateway, and only two screens.
+
+| Screen | Desktop | Phone |
+| --- | --- | --- |
+| Move an appointment | ![](screenshots/mockup-realism/built-model-move.png) | ![](screenshots/mockup-realism/built-model-move-phone.png) |
+| Today's queue | ![](screenshots/mockup-realism/built-model-queue.png) | ![](screenshots/mockup-realism/built-model-queue-phone.png) |
+
+- Neither page brought a colour, font, border or shadow. Nothing had to be stripped, and inline styles were layout only.
+- One class was unknown (`y-select`). It did no harm, because plain `select` elements have the look too.
+- Next to the phase 1 picture in section 7, the shell, cards, buttons and choices are the same. The model chose fuller content than the hand-written page.
+- It found faults the hand-written page had not: a red text button was invisible, cards ended in an empty gap, and tables were squeezed on a phone. All three are fixed.
+- The queue is a nurse's screen under a patient portal's menu, and the model said so in its note. One primary app per project has this limit until phase 2.
+
+**In the portal** (sample data): [from the document](screenshots/mockup-realism/built-look-th.png), [in English](screenshots/mockup-realism/built-look-en.png), [neutral, and why](screenshots/mockup-realism/built-neutral-th.png), [blocks added by hand](screenshots/mockup-realism/built-hand-edit.png).
+
+**How the document reaches a sketch** (`designSource`, over `projectDesignSystem`)
+
+| The project's document | New sketch |
+| --- | --- |
+| Confirmed, one app or one marked primary | Its look, header and menu; the AI gets the digest |
+| None, waiting for a person, not readable, or several apps with none primary | Neutral look, and the reason |
+| Marked "do not send to AI" | Neutral look, and the reason |
+| A new version proposed | The confirmed one, until the new one is accepted |
+| Changed after a sketch | Screens already made keep their look, also when edited by hand; the next sketch takes the new one |
+
+The search for UI guidance skips the document, so the prompt has it once. A runner that polishes screens gets it as `in/DESIGN.md`.

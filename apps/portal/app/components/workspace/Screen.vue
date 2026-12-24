@@ -281,6 +281,7 @@ const tabs = computed(() => [
         <WorkspaceTree v-else-if="tab === 'tree'" :model="model" :changes="changes" :can-edit="canEdit" @open="open" @add="add" />
         <WorkspaceScreens
           v-else-if="tab === 'screens'"
+          :project-id="view.projectId"
           :model="model"
           :rounds="view.screens"
           :pins="view.screenPins ?? []"

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { MOCK_HTML_MAX_BYTES, MOCK_RUNTIME } from '@yoda/shared'
+import { compileLook, MOCK_HTML_MAX_BYTES, MOCK_RUNTIME, type MockShell } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'parse5'
 import { MOCK_BACKGROUND_MAX, MOCK_HAND_PER_KEY, MOCK_HAND_QUEUE_MAX, MOCK_HAND_TIMEOUT_MS, MOCK_QUEUE_MAX, MOCK_WORKER_TIMEOUT_MS, MOCK_WORKERS_MAX, mockWorkerLoad, sanitizeIsolated } from '../src/workspace/mock-isolated.js'
-import { maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
+import { layoutCss, maskMockData, MOCK_CSP, mockTooComplex, MOCK_DEPTH_MAX, MOCK_RUNTIME_HASH, mockDataProblems, mockDocument, mockMarkupSafe, sanitizeMockHtml, storedMock, thaiIdValid } from '../src/workspace/mock.js'
 import { inlinePrototypePage, protoPath } from '../src/workspace/screens.js'
 
 /**
@@ -365,5 +365,62 @@ describe("a runner's prototype as a stored page", () => {
     expect(stored).toContain('src="data:image/png;base64,')
     expect(stored).not.toContain('x.example')
     expect(stored).not.toContain('<script')
+  })
+})
+
+describe("a page in Yoda's look (docs/design/mockup-realism.md)", () => {
+  const shell: MockShell = { kind: 'sidebar', brand: 'Clinic', menu: [{ label: 'Visits' }, { label: 'Results' }] }
+  const kit = (body: string, active = 'Visits') => sanitizeMockHtml(body, { compose: { shell, title: 'My visits', active } })
+
+  it('takes out every look the AI brings, keeps the layout, and says so', () => {
+    const s = kit('<style>.y-btn{background:red}</style><div class="y-card" style="display:grid;gap:8px;background:#f00;color:red;font-family:Comic Sans;border-radius:9px;box-shadow:0 0 9px red"><svg viewBox="0 0 9 9"><path d="M0 0h9" fill="#f00" stroke="red"/><path d="M0 9h9" fill="none"/></svg></div>')
+    const out = storedMock(s)
+    expect(out).not.toMatch(/<style|#f00|red|Comic|radius|shadow/)
+    expect(out).toContain('style="display: grid; gap: 8px;"')
+    expect(out).toContain('fill="currentColor"')
+    expect(out).toContain('fill="none"')
+    expect(s.removed).toContain('colours and styles')
+    expect(kit('<div class="y-card" style="display:flex">a</div>').removed).toEqual([])
+  })
+
+  it.each([
+    'position:fixed;inset:0', 'margin:-100px', 'margin:0 -4px', 'width:calc(1px - 900px)', 'margin-top:calc(-1 * 40px)', 'transform:translate(9px)', 'z-index:9', 'opacity:0', 'outline:1px solid', 'width:var(--x)', 'filter:invert(1)', 'grid-area:"a"', 'display:grid}body{color:red', 'content:"x"', '--c:red', 'background-image:url(https://x.example)', 'width:env(x)',
+  ])('layout only: %s says nothing', (css) => {
+    expect(layoutCss(css)).not.toMatch(/position|inset|-\s*\d|transform|z-index|opacity|outline|var|filter|"|red|content|url|env/)
+  })
+
+  it('puts the shell around the page once, and the AI cannot draw or fake one', () => {
+    const s = kit('<main class="y-content"><nav class="y-nav y-row"><a class="y-menu-item is-on">Fake</a></nav><h1>Visits</h1></main>')
+    expect(s.body.match(/y-nav/g)).toHaveLength(1)
+    expect(s.body.match(/<main/g)).toHaveLength(1)
+    expect(s.body).toContain('<a class="y-menu-item is-on">Visits</a>')
+    expect(s.body).toContain('<header class="y-bar">My visits</header>')
+    // Closing tags of its own do not get content out of the shell's main part.
+    const out = kit('</main></div></div><p>late</p>').body
+    expect(out.indexOf('late')).toBeLessThan(out.indexOf('</main>'))
+  })
+
+  it('is as safe as any page, and stays the same when sanitized again', () => {
+    const s = kit('<img src=x onerror=alert(1)><script>alert(1)</script><a href="https://x.example">a</a><svg><style><img src=x onerror=alert(1)></style></svg><iframe src="https://x.example"></iframe><button class="y-btn" data-goto="S-2">ok</button>')
+    const out = storedMock(s)
+    expect(out).not.toMatch(/<script|onerror|x\.example|<iframe/)
+    expect(mockMarkupSafe(out)).toBe(true)
+    const again = sanitizeMockHtml(out, {})
+    expect(again.body).toBe(s.body)
+    expect(again.removed).toEqual([])
+  })
+
+  it('shows the kept look in the frame, and an older page exactly as before', async () => {
+    const { css } = compileLook(null)
+    const stored = storedMock(kit('<p>hi</p>'))
+    const doc = await mockDocument(stored, { look: { css } })
+    expect(doc).toContain(css)
+    expect(doc.match(/<script>/g)).toHaveLength(1)
+    expect(doc).toContain(MOCK_CSP)
+    const old = page('<div style="color:#f00" class="a">x</div>', '<style>.a{background:#00f}</style>')
+    const before = await mockDocument(old)
+    expect(await mockDocument(old, { look: null })).toBe(before)
+    expect(before).toContain('#00f')
+    expect(before).not.toContain('.y-btn')
   })
 })

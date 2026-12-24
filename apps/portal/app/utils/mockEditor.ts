@@ -271,64 +271,87 @@ const LOOK = {
   list: 'margin:8px 0;padding-left:20px',
   image: 'display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;width:240px;max-width:100%;height:140px;margin:8px 0;background:#EEF2F7;border:1px dashed #A0AEC0;border-radius:8px;color:#64748B;font-size:13px',
   card: 'margin:8px 0;padding:16px;background:#fff;border:1px solid #E2E8F0;border-radius:8px',
+  cardTitle: 'margin:0 0 8px;font-size:17px;font-weight:600;color:#0B2545',
+  cardText: 'margin:0;color:#4A5568',
   divider: 'margin:16px 0;border:0;border-top:1px solid #E2E8F0',
 }
 
-/** A new block of the palette, made element by element (no markup is parsed). */
-export function makeBlock(doc: Document, kind: PaletteKind, w: PaletteWords): Element {
-  const h = (tag: string, style: string | null, text?: string, attrs: Record<string, string> = {}) => {
+/** The same parts on a page in Yoda's look: classes, so the block takes the product's look (its own would be taken out). */
+const KIT: Record<keyof typeof LOOK, string> = {
+  heading: 'y-h2',
+  text: '',
+  field: 'y-field',
+  fieldLabel: 'y-label',
+  input: 'y-input',
+  check: 'y-check',
+  button: 'y-btn is-primary',
+  table: 'y-table',
+  th: '',
+  td: '',
+  list: '',
+  image: 'y-image',
+  card: 'y-card',
+  cardTitle: 'y-h3',
+  cardText: 'y-muted',
+  divider: 'y-divider',
+}
+
+/** A new block of the palette, made element by element (no markup is parsed). `kit`: the page is in Yoda's look. */
+export function makeBlock(doc: Document, kind: PaletteKind, w: PaletteWords, kit = false): Element {
+  const h = (tag: string, part: keyof typeof LOOK | null, text?: string, attrs: Record<string, string> = {}) => {
     const el = doc.createElement(tag)
-    if (style) el.setAttribute('style', style)
+    if (part && !kit) el.setAttribute('style', LOOK[part])
+    else if (part && KIT[part]) el.setAttribute('class', KIT[part])
     for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
     if (text !== undefined) el.textContent = text
     return el
   }
   switch (kind) {
     case 'heading':
-      return h('h2', LOOK.heading, w.heading)
+      return h('h2', 'heading', w.heading)
     case 'text':
-      return h('p', LOOK.text, w.text)
+      return h('p', 'text', w.text)
     case 'input': {
-      const label = h('label', LOOK.field)
-      label.append(h('span', LOOK.fieldLabel, w.label), h('input', LOOK.input, undefined, { type: 'text', placeholder: w.placeholder }))
+      const label = h('label', 'field')
+      label.append(h('span', 'fieldLabel', w.label), h('input', 'input', undefined, { type: 'text', placeholder: w.placeholder }))
       return label
     }
     case 'select': {
-      const label = h('label', LOOK.field)
-      const select = h('select', LOOK.input)
+      const label = h('label', 'field')
+      const select = h('select', 'input')
       select.append(h('option', null, `${w.option} 1`), h('option', null, `${w.option} 2`))
-      label.append(h('span', LOOK.fieldLabel, w.label), select)
+      label.append(h('span', 'fieldLabel', w.label), select)
       return label
     }
     case 'checkbox': {
-      const label = h('label', LOOK.check)
+      const label = h('label', 'check')
       label.append(h('input', null, undefined, { type: 'checkbox' }), h('span', null, w.checkbox))
       return label
     }
     case 'button':
-      return h('button', LOOK.button, w.button, { type: 'button' })
+      return h('button', 'button', w.button, { type: 'button' })
     case 'table': {
-      const table = h('table', LOOK.table)
+      const table = h('table', 'table')
       const thead = h('thead', null)
       const head = h('tr', null)
-      for (let c = 1; c <= 3; c++) head.append(h('th', LOOK.th, `${w.column} ${c}`))
+      for (let c = 1; c <= 3; c++) head.append(h('th', 'th', `${w.column} ${c}`))
       thead.append(head)
       const tbody = h('tbody', null)
       for (let r = 0; r < 2; r++) {
         const tr = h('tr', null)
-        for (let c = 0; c < 3; c++) tr.append(h('td', LOOK.td, w.cell))
+        for (let c = 0; c < 3; c++) tr.append(h('td', 'td', w.cell))
         tbody.append(tr)
       }
       table.append(thead, tbody)
       return table
     }
     case 'list': {
-      const ul = h('ul', LOOK.list)
+      const ul = h('ul', 'list')
       for (let i = 1; i <= 3; i++) ul.append(h('li', null, `${w.item} ${i}`))
       return ul
     }
     case 'image': {
-      const box = h('div', LOOK.image, undefined, { role: 'img', 'aria-label': w.image })
+      const box = h('div', 'image', undefined, { role: 'img', 'aria-label': w.image })
       const svg = doc.createElementNS(SVG_NS, 'svg')
       for (const [k, v] of Object.entries({ width: '32', height: '32', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'aria-hidden': 'true' })) svg.setAttribute(k, v)
       const rect = doc.createElementNS(SVG_NS, 'rect')
@@ -342,18 +365,18 @@ export function makeBlock(doc: Document, kind: PaletteKind, w: PaletteWords): El
       return box
     }
     case 'card': {
-      const card = h('div', LOOK.card)
-      card.append(h('h3', 'margin:0 0 8px;font-size:17px;font-weight:600;color:#0B2545', w.card), h('p', 'margin:0;color:#4A5568', w.text))
+      const card = h('div', 'card')
+      card.append(h('h3', 'cardTitle', w.card), h('p', 'cardText', w.text))
       return card
     }
     case 'divider':
-      return h('hr', LOOK.divider)
+      return h('hr', 'divider')
   }
 }
 
 /** Adds a palette block where it was dropped, or after the element selected, or at the end of the page's main part. */
-export function insertBlock(doc: Document, kind: PaletteKind, w: PaletteWords, at: Drop | null): string | null {
-  const el = makeBlock(doc, kind, w)
+export function insertBlock(doc: Document, kind: PaletteKind, w: PaletteWords, at: Drop | null, kit = false): string | null {
+  const el = makeBlock(doc, kind, w, kit)
   const target = at ? elAt(doc, at.path) : null
   if (target && at) {
     if (at.where === 'inside' && canHold(target)) target.appendChild(el)

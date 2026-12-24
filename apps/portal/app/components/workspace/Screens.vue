@@ -27,6 +27,8 @@ const props = defineProps<{
   busy: boolean
   error: string
   plain?: boolean
+  /** For the link to the project's design document (staff). */
+  projectId?: string
   initialScreen?: string
   initialDevice?: 'desktop' | 'phone'
   /** The version a hand edit is made from (the head looked at), and what changed in it (screens marked). */
@@ -300,11 +302,13 @@ const statusText = (r: WorkspaceScreenRound | null) => {
             :error="handError"
             :stale="stale"
             :initial-select="initialEdit || undefined"
+            :kit="!!row.ready?.look"
             @save="saveHand"
             @cancel="editing = null"
             @dirty="(d: boolean) => (handDirty = d)"
           />
           <div v-else-if="row.ready">
+            <WorkspaceLookNote v-if="row.ready.look" :look="row.ready.look" :plain="plain" :project-id="projectId" class="mb-2" />
             <v-alert v-if="docError" type="warning" variant="tonal" density="compact">{{ t('workspace.screens.loadFailed') }}</v-alert>
             <WorkspaceMockFrame
               v-else

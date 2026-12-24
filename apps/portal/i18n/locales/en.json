@@ -13202,6 +13202,49 @@
       "previewError": "Could not load the questions as the requester will see them. Try again.",
       "note": "A note for the requester (optional)"
     },
+    "look": {
+      "neutral": "Neutral look, not the product's.",
+      "open": "Open project knowledge",
+      "from": "Look from DESIGN.md version {version}: {app}",
+      "notes": "{n} notes",
+      "complete": "Every value came from DESIGN.md.",
+      "some": "some {part}",
+      "fallback": "Not in DESIGN.md, or not readable, so neutral values are used: {parts}",
+      "guessed": "DESIGN.md marks these as a guess: {parts}",
+      "contrast": "Hard to read (contrast below 4.5:1), as in DESIGN.md: {pairs}",
+      "font": "The product uses {font}. Mock screens are shown in IBM Plex Sans Thai.",
+      "why": {
+        "missing": "This project has no DESIGN.md yet.",
+        "unconfirmed": "The project's DESIGN.md is waiting to be confirmed.",
+        "no_ai": "The project's DESIGN.md is marked not for AI.",
+        "unreadable": "The design values in the project's DESIGN.md cannot be read.",
+        "no_primary": "The project has several front ends and none is marked as the main one in DESIGN.md."
+      },
+      "part": {
+        "color": "colours",
+        "text": "text sizes",
+        "button": "buttons",
+        "field": "fields",
+        "table": "tables",
+        "card": "cards",
+        "alert": "alerts",
+        "choice": "choices",
+        "chip": "labels",
+        "tabs": "tabs",
+        "dialog": "dialogs",
+        "content": "page width and density",
+        "shell": "header and menu"
+      },
+      "pair": {
+        "text_surface": "text on cards",
+        "text_background": "text on the page",
+        "primary_surface": "main colour on cards",
+        "on_primary": "text on main buttons",
+        "menu": "menu text",
+        "header": "header text",
+        "table_head": "table headings"
+      }
+    },
     "handEdit": {
       "open": "Edit by hand",
       "title": "Editing the page by hand",

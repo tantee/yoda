@@ -53,6 +53,8 @@ const props = defineProps<{
   error: string
   /** A newer page of the screen arrived while editing: saving would be refused. */
   stale?: boolean
+  /** The page is in Yoda's look: new blocks take the kit's classes. */
+  kit?: boolean
   /** Select this element first (the mockup's screenshots). */
   initialSelect?: string
 }>()
@@ -223,7 +225,7 @@ const ICONS: Record<PaletteKind, string> = {
 }
 /** A palette block: dropped where the pointer left it, else after the element selected, else at the end. */
 function add(kind: PaletteKind, at: Drop | null = selected.value ? { path: selected.value, where: 'after' } : null) {
-  commit((d) => insertBlock(d, kind, words.value, at), t('workspace.handEdit.added', { what: t(`workspace.handEdit.palette.${kind}`) }))
+  commit((d) => insertBlock(d, kind, words.value, at, !!props.kit), t('workspace.handEdit.added', { what: t(`workspace.handEdit.palette.${kind}`) }))
 }
 const move = (dir: 'up' | 'down' | 'out' | 'in') => selected.value && commit((d) => step(d, selected.value!, dir), t(`workspace.handEdit.moved.${dir}`))
 const remove = () => selected.value && commit((d) => removeEl(d, selected.value!) ?? true, t('workspace.handEdit.removed'))

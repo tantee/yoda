@@ -46,7 +46,7 @@ several, and one without an interface has none.
 | `DesignApp` field | Holds |
 |---|---|
 | `repo`, `name` | `group/app` as linked to the project, and what people call the interface |
-| `primary` | the project's main interface: at most one app. With none marked, take the first |
+| `primary` | the project's main interface: at most one app. With none marked, take the first (mock screens keep a neutral look instead, and ask for one to be marked) |
 | `designFile` | the design file it was read from first, or null when derived from the code |
 | `modes` | `light`, `dark` or both |
 | `library`, `icons` | `{ name, version }` of the component and icon libraries, or null |
