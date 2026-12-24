@@ -31,6 +31,8 @@ const props = defineProps<{
   undoing?: boolean
   /** 1.117.7: a taken-back prompt to put in the box (nonce changes once per undo). */
   restored?: { text: string; nonce: number } | null
+  /** 1.117.18: false while the chat is hidden (it cannot scroll then); shown again, it goes to the latest message. */
+  shown?: boolean
 }>()
 const emit = defineEmits<{ send: [text: string, mentions: string[]]; version: [n: number]; stop: []; undo: [] }>()
 const { t } = useI18n()
@@ -233,7 +235,7 @@ function toggle(id: string) {
   opened.value = next
 }
 watch(
-  () => [props.messages.length, props.busy],
+  () => [props.messages.length, props.busy, props.shown],
   async () => {
     await nextTick()
     list.value?.scrollTo({ top: list.value.scrollHeight })
