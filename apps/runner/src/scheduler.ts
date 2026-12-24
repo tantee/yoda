@@ -24,6 +24,8 @@ export type InstanceDeps = {
   signal?: AbortSignal
   sleep?: LoopDeps['sleep']
   now?: LoopDeps['now']
+  /** Adds newly linked repositories to each instance (auto-repos.ts); none: only the configured ones. */
+  syncRepos?: LoopDeps['syncRepos']
   /** The shared task slots, when the caller watches them too (auto-update.ts); default: its own. */
   slots?: Slots
   /** How infra collectors reach their sources (tests replace it). */
@@ -116,7 +118,7 @@ export async function runInstances(deps: InstanceDeps): Promise<number> {
         return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep, slots })
       }
       log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
-      const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now })
+      const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now, syncRepos: deps.syncRepos })
       if (code === EXIT_ENVIRONMENT) all.abort()
       else if (code !== 0 && many) log(`yoda-runner: this instance stopped (exit ${code}); the others keep working`)
       return code

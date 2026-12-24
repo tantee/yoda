@@ -406,6 +406,12 @@ tool, before one whose owner is not in the project) and a link to the rest in th
 and, when it is a command on the runner machine, the command (`yoda-runner tools enable browser`,
 `yoda-runner upgrade`, `yoda-runner setup` for a missing repository). Nothing shows while some runner may take it.
 
+Since 1.117.20 the background service adds a newly linked repository by itself within about 5 minutes, so a missing
+repository usually solves itself. When it stays, the runner is older, its owner turned that off (`autoRepos`,
+`autoReposOff`) or cannot see the project, or the service is not running. An admin's runner picks up the repositories of
+every active, AI-enabled project; its owner can limit that with the same settings
+([install guide](install.md#install-a-runner)).
+
 Since 1.117.16 a runner that runs as the background service on a staff machine updates itself when it is idle, so
 **Update available** on the Runners page usually goes away within a few hours of a release. When it stays, the runner is
 older than 1.117.16 (run `yoda-runner upgrade` on it once), always busy, or its owner turned automatic updates off;

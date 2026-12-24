@@ -22,6 +22,7 @@ import { collectOnce, collectorDeps } from './infra/loop.js'
 import type { CollectorDeps } from './infra/collectors.js'
 import { createExecutor } from './executors/index.js'
 import { Slots, stopOnSignals } from './loop.js'
+import { repoSync } from './auto-repos.js'
 import { runAutoUpdateCommand, serviceUpdater, withAutoUpdate } from './auto-update.js'
 import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
 import { runInstances } from './scheduler.js'
@@ -457,6 +458,7 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
             log,
             signal,
             slots,
+            syncRepos: repoSync({ env: io.env, fetch: io.fetch }),
           }),
       })
     } finally {

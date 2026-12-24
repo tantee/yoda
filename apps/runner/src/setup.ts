@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { RunnerInfo } from '@yoda/shared'
+import { autoReposSettings } from './auto-repos.js'
 import { ApiError, normalizeUrl, pairRunner, runnerInfo, type Fetch } from './api.js'
 import {
   configPath,
@@ -233,10 +234,14 @@ export async function runSetup(deps: SetupDeps, opts: SetupOptions = {}): Promis
   const keyOf = (x: { host: string | null; path: string }) => (x.host ? `${x.host}/${x.path}` : x.path)
   const offered = info.repos.filter((x) => !(keyOf(x) in repos) && !(x.path in repos))
   if (info.repos.length === 0) {
-    say('yoda-runner: no repositories are linked to projects this runner may work yet; add them later with yoda-runner setup')
+    say('yoda-runner: no repositories are linked to projects this runner may work yet; the background service adds them once they are (or rerun yoda-runner setup)')
   } else if (offered.length > 0) {
     say('Repositories linked to your Yoda projects:')
     offered.forEach((x, i) => say(`  ${i + 1}. ${keyOf(x)}  (${x.projects.join(', ')})`))
+    // Said before the question: with autoRepos on, leaving one out here does not keep it out.
+    if (autoReposSettings(deps.env, { autoRepos: file.autoRepos !== false }).on) {
+      say('yoda-runner: the background service adds the ones you leave out by itself (to keep one out: "autoReposOff" in the config; to add none: "autoRepos": false)')
+    }
     let chosen: number[] | null = null
     while (chosen === null) {
       chosen = parseChoice(await p.ask('Which ones should this machine work? Numbers like 1,3 or 1-4, "all", or Enter for none', p.interactive ? '' : 'all'), offered.length)

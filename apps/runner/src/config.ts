@@ -507,6 +507,13 @@ export const RunnerConfig = z.object({
    */
   autoUpdate: z.boolean().default(true),
   autoUpdateHours: z.number().int().min(1).max(168).default(6),
+  /**
+   * 1.117.20: the background service adds the repositories linked to this runner's projects to `repos` by itself
+   * (auto-repos.ts). `YODA_RUNNER_AUTO_REPOS` (1 or 0) overrides it. `autoReposOff`: repositories it never adds, keyed as
+   * in `repos`.
+   */
+  autoRepos: z.boolean().default(true),
+  autoReposOff: z.array(z.string().min(1)).default([]),
   /** Infra runners only: the credentials the collectors use (see `InfraConfig`). */
   infra: InfraConfig.optional(),
 })
@@ -554,6 +561,14 @@ export function migrateLegacy(raw: Record<string, unknown>): RawFile {
 
 /** The config file as stored: `legacy` when it is version 1 (`file` is then its version 2 form). */
 export type LoadedFile = { path: string; exists: boolean; legacy: boolean; file: RawFile }
+
+/** An on/off environment variable: 1/true/yes/on or 0/false/no/off; anything else does not count. */
+export function envSwitch(value: string | undefined): boolean | null {
+  const v = (value ?? '').trim().toLowerCase()
+  if (['1', 'true', 'yes', 'on'].includes(v)) return true
+  if (['0', 'false', 'no', 'off'].includes(v)) return false
+  return null
+}
 
 export const configPath = (env: NodeJS.ProcessEnv) => env.YODA_RUNNER_CONFIG || defaultConfigPath()
 
@@ -626,13 +641,13 @@ export function writeConfigFile(path: string, file: RawFile): void {
  * 1.99.0 (security review of PR #194, L6): reads the file, changes it with `change` and writes it, under a lock file
  * beside it (`<file>.lock`, created exclusively; one older than a minute is a crashed writer's and is taken over), so
  * two commands that change it at once (`tools detect` and `instance add`) do not lose one's change. Gives up after
- * about 10 seconds.
+ * `waitMs` (it blocks the process meanwhile).
  */
-export function updateConfigFile<T>(env: NodeJS.ProcessEnv, change: (file: RawFile, path: string) => T): T {
+export function updateConfigFile<T>(env: NodeJS.ProcessEnv, change: (file: RawFile, path: string) => T, waitMs = 10_000): T {
   const path = configPath(env)
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
   const lock = `${path}.lock`
-  const until = Date.now() + 10_000
+  const until = Date.now() + waitMs
   let fd: number | null = null
   while (fd === null) {
     try {
@@ -644,7 +659,7 @@ export function updateConfigFile<T>(env: NodeJS.ProcessEnv, change: (file: RawFi
       } catch {
         // gone meanwhile
       }
-      if (Date.now() > until) throw new ConfigError(`${path} is being changed by another yoda-runner command (${lock}); try again`)
+      if (Date.now() >= until) throw new ConfigError(`${path} is being changed by another yoda-runner command (${lock}); try again`)
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     }
   }
