@@ -275,7 +275,7 @@ const conflictLine = (c: MeetingConflict) => (c.away ? `${c.name}: ${t('calendar
     <v-select v-model="projectId" :items="projectItems" :label="t('meetings.project')" data-testid="meeting-project" />
     <div class="mtg-people">
       <v-autocomplete v-model="required" :items="peopleItems" :label="t('meetings.attendees')" multiple chips closable-chips data-testid="meeting-attendees" />
-      <v-btn v-if="projectId" variant="tonal" size="small" prepend-icon="mdi-account-multiple-plus-outline" class="mtg-team" data-testid="meeting-team" @click="addTeam">{{ t('meetings.addTeam') }}</v-btn>
+      <v-btn v-if="projectId" variant="tonal" prepend-icon="mdi-account-multiple-plus-outline" class="mtg-team" data-testid="meeting-team" @click="addTeam">{{ t('meetings.addTeam') }}</v-btn>
     </div>
     <v-autocomplete v-model="optional" :items="peopleItems" :label="t('meetings.optional')" multiple chips closable-chips data-testid="meeting-optional" />
     <v-alert v-if="conflicts.length" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="meeting-conflicts">
@@ -315,7 +315,6 @@ const conflictLine = (c: MeetingConflict) => (c.away ? `${c.name}: ${t('calendar
 .mtg-place, .mtg-opts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--field-gap) 12px; }
 .mtg-people { display: flex; align-items: flex-start; gap: 8px; }
 .mtg-people > .v-input { flex: 1 1 auto; }
-.mtg-team { margin-top: 12px; }
 .mtg-conflicts { margin: 4px 0; padding-left: 18px; }
 .mtg-repeat { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: var(--field-gap) 12px; }
 @media (max-width: 599px) {
@@ -323,6 +322,6 @@ const conflictLine = (c: MeetingConflict) => (c.away ? `${c.name}: ${t('calendar
   .mtg-when > :first-child { grid-column: 1 / -1; }
   .mtg-place, .mtg-opts, .mtg-repeat { grid-template-columns: 1fr; }
   .mtg-people { flex-direction: column; align-items: stretch; }
-  .mtg-team { margin-top: -8px; margin-bottom: 12px; }
+  .mtg-team { margin-bottom: 12px; }
 }
 </style>

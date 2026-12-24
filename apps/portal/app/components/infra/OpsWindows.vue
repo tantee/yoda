@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
 import type { OpsWindow } from '@yoda/shared'
+import { missingText } from '~/utils/missingFields'
 import { opsErrorText } from '~/utils/infraOps'
 
 /**
@@ -47,7 +49,14 @@ async function add() {
 }
 const remove = (id: string) => act(() => api(`/infra/ops/windows/${id}`, { method: 'DELETE' }))
 const dayNames = (days: number[]) => (days.length === 7 ? t('infra.ops.window.everyDay') : days.map((d) => t(`infra.ops.window.day.${d}`)).join(' '))
-const valid = computed(() => form.days.length > 0 && /^\d\d:\d\d$/.test(form.start) && /^\d\d:\d\d$/.test(form.end) && form.end > form.start && (form.scope === 'environment' ? !!form.environment : !!form.tag.trim()))
+const timeOk = (v: string) => /^\d\d:\d\d$/.test(v)
+const missing = computed(() => [
+  ...(form.scope === 'environment' ? missingText(t, t('infra.ops.window.environment'), form.environment) : missingText(t, t('infra.ops.window.tag'), form.tag)),
+  ...(form.days.length ? [] : [t('infra.ops.window.days')]),
+  ...(timeOk(form.start) ? [] : [t('infra.ops.window.start')]),
+  ...(timeOk(form.end) ? [] : [t('infra.ops.window.end')]),
+])
+const endBad = computed(() => timeOk(form.start) && timeOk(form.end) && form.end <= form.start)
 </script>
 
 <template>
@@ -104,14 +113,15 @@ const valid = computed(() => form.days.length > 0 && /^\d\d:\d\d$/.test(form.sta
       </v-chip-group>
       <div class="d-flex ga-2">
         <v-text-field v-model="form.start" type="time" :label="t('infra.ops.window.start')" />
-        <v-text-field v-model="form.end" type="time" :label="t('infra.ops.window.end')" />
+        <v-text-field v-model="form.end" type="time" :label="t('infra.ops.window.end')" :error-messages="endBad ? [t('infra.ops.window.endBad')] : []" data-testid="ops-window-end" />
       </div>
       <div class="text-caption text-medium-emphasis mt-1 mb-2">{{ t('infra.ops.window.bangkok') }}</div>
       <v-text-field v-model="form.note" :label="t('infra.ops.window.note')" maxlength="200" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
+      <template #start><MissingFields id="ops-window-missing" :items="missing" /></template>
       <template #actions>
         <v-btn variant="text" @click="addOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!valid" :loading="busy" data-testid="ops-window-save" @click="add">{{ t('infra.ops.window.add') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="missing.length ? 'ops-window-missing' : undefined" :disabled="!!missing.length || endBad" :loading="busy" data-testid="ops-window-save" @click="add">{{ t('infra.ops.window.add') }}</v-btn>
       </template>
     </AppDialog>
   </v-card>

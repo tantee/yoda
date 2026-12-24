@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import type { InfraCredential, InfraSite, InfraSshMe, ServerProfile, SshJobView } from '@yoda/shared'
 import { jobDone, outcomeColor, shortFingerprint } from '~/utils/infraSsh'
 import { riskColor } from '~/utils/infraOps'
@@ -105,6 +107,8 @@ async function removeAccess() {
 // --- host key ----------------------------------------------------------------------------------------------------------
 const pasteOpen = ref(false)
 const knownHostsLine = ref('')
+const accessMissing = computed(() => [...(form.siteId ? [] : [t('infra.ssh.access.site')]), ...missingText(t, t('infra.ssh.access.address'), form.address)])
+const pasteMissing = computed(() => missingText(t, t('infra.ssh.hostKey.line'), knownHostsLine.value, 20))
 const watching = ref<string[]>([])
 async function scan() {
   await run(async () => {
@@ -406,18 +410,20 @@ async function run(fn: () => Promise<unknown>) {
       <p v-else class="text-caption text-medium-emphasis mb-0" data-testid="infra-ssh-credential-manager-only">{{ t('infra.ssh.access.credentialManagerOnly') }}</p>
       <p v-if="dropsCredential" class="text-caption text-error mt-3 mb-0" data-testid="infra-ssh-drops-credential">{{ t('infra.ssh.access.dropsCredential') }}</p>
       <p v-if="access" class="text-caption text-warning mt-3 mb-0">{{ t('infra.ssh.access.unpinWarning') }}</p>
+      <template #start><MissingFields id="infra-ssh-missing" :items="accessMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="accessOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="!form.siteId || !form.address.trim()" :loading="busy" data-testid="infra-ssh-save" @click="saveAccess">{{ t('common.save') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="accessMissing.length ? 'infra-ssh-missing' : undefined" :disabled="!!accessMissing.length" :loading="busy" data-testid="infra-ssh-save" @click="saveAccess">{{ t('common.save') }}</v-btn>
       </template>
     </AppDialog>
 
     <AppDialog v-model="pasteOpen" :title="t('infra.ssh.hostKey.paste')" size="form" :busy="busy">
       <p class="text-body-2 text-medium-emphasis">{{ t('infra.ssh.hostKey.pasteHint') }}</p>
       <v-textarea v-model="knownHostsLine" rows="3" auto-grow spellcheck="false" :label="t('infra.ssh.hostKey.line')" />
+      <template #start><MissingFields id="infra-host-key-missing" :items="pasteMissing" /></template>
       <template #actions>
         <v-btn variant="text" :disabled="busy" @click="pasteOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="primary" :disabled="knownHostsLine.trim().length < 20" :loading="busy" @click="confirmKey({ knownHostsLine: knownHostsLine.trim() })">{{ t('infra.ssh.hostKey.confirm') }}</v-btn>
+        <v-btn color="primary" :aria-describedby="pasteMissing.length ? 'infra-host-key-missing' : undefined" :disabled="!!pasteMissing.length" data-testid="infra-host-key-save" :loading="busy" @click="confirmKey({ knownHostsLine: knownHostsLine.trim() })">{{ t('infra.ssh.hostKey.confirm') }}</v-btn>
       </template>
     </AppDialog>
 

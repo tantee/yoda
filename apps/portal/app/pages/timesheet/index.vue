@@ -314,7 +314,7 @@ const overDay = computed(() => dayEntries.value.reduce((n, e) => n + e.minutes, 
           <span class="text-caption text-medium-emphasis">{{ t('timesheet.suggestions.hint') }}</span>
         </div>
         <ul class="ts-list">
-          <li v-for="s in suggestions" :key="s.key" data-testid="timesheet-suggestion">
+          <li v-for="s in suggestions" :key="s.key" class="field-actions" data-testid="timesheet-suggestion">
             <v-icon :icon="SUGGESTION_ICONS[s.kind]" size="20" color="primary" aria-hidden="true" />
             <div class="ts-list__main">
               <div class="ts-list__title">{{ s.description }}</div>
@@ -334,8 +334,8 @@ const overDay = computed(() => dayEntries.value.reduce((n, e) => n + e.minutes, 
               @keyup.enter="addSuggestion(s)"
             />
             <span v-else class="text-body-2 text-no-wrap">{{ t('timesheet.hoursShort', { h: hoursText(s.minutes) }) }}</span>
-            <v-btn size="small" variant="tonal" color="primary" :loading="busyKey === s.key" data-testid="timesheet-suggestion-add" @click="addSuggestion(s)">{{ t('timesheet.suggestions.add') }}</v-btn>
-            <v-btn size="small" variant="text" :disabled="busyKey === s.key" data-testid="timesheet-suggestion-dismiss" @click="dismiss(s)">{{ t('timesheet.suggestions.dismiss') }}</v-btn>
+            <v-btn variant="tonal" color="primary" :loading="busyKey === s.key" data-testid="timesheet-suggestion-add" @click="addSuggestion(s)">{{ t('timesheet.suggestions.add') }}</v-btn>
+            <v-btn variant="text" :disabled="busyKey === s.key" data-testid="timesheet-suggestion-dismiss" @click="dismiss(s)">{{ t('timesheet.suggestions.dismiss') }}</v-btn>
           </li>
         </ul>
       </v-card>

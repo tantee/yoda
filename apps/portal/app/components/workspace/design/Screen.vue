@@ -465,8 +465,8 @@ function pickVersion(n: number) {
             <template v-else>
               <div class="wd-bar">
                 <v-select v-model="seqPick" :items="m.sequences.map((s) => ({ value: s.id, title: `${s.id} ${shown(s.title)}` }))" hide-details :label="t('workspace.diagram.pick')" class="wd-pick" data-testid="wd-seq-pick" />
-                <v-btn v-if="sequence" size="small" variant="text" prepend-icon="mdi-pencil-outline" @click="open(sequence.id)">{{ canEdit ? t('workspace.design.editSeq') : t('workspace.diagram.viewFlow') }}</v-btn>
-                <v-btn v-if="sequence && canPin" size="small" variant="text" prepend-icon="mdi-pin-outline" @click="pinFor(sequence.id)">{{ t('workspace.design.pin.short') }}</v-btn>
+                <v-btn v-if="sequence" variant="text" prepend-icon="mdi-pencil-outline" @click="open(sequence.id)">{{ canEdit ? t('workspace.design.editSeq') : t('workspace.diagram.viewFlow') }}</v-btn>
+                <v-btn v-if="sequence && canPin" variant="text" prepend-icon="mdi-pin-outline" @click="pinFor(sequence.id)">{{ t('workspace.design.pin.short') }}</v-btn>
               </div>
               <p v-if="sequence && shown(sequence.detail)" class="text-body-2 text-medium-emphasis">{{ shown(sequence.detail) }}</p>
               <p v-if="sequence" class="text-caption text-medium-emphasis">{{ storiesLine(sequence.stories) }}</p>

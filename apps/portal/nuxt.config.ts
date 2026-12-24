@@ -143,6 +143,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/infra/InfraMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // 1.121.2: the screens with a button beside a field that no other mockup shows (test/fieldHeight.test.ts).
+        pages.push({
+          name: 'mockup-form-rows',
+          path: '/_mockups/form-rows/:view',
+          file: fileURLToPath(new URL('./app/mockups/form-rows/FormRowsMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         // docs/design/knowledge-refresh.md: the real Knowledge tab with proposals to decide on and a design document.
         pages.push({
           name: 'mockup-knowledge',

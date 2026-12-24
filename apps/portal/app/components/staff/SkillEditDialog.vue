@@ -127,7 +127,7 @@ async function save() {
 
     <div class="d-flex ga-3 align-center flex-wrap mb-3">
       <template v-if="!context.aiBlock">
-        <v-autocomplete v-model="trackId" :items="trackItems" :label="t('staff.skills.trackContext')" clearable hide-details style="max-width: 260px" data-testid="skill-ai-track" />
+        <v-autocomplete v-model="trackId" :items="trackItems" :label="t('staff.skills.trackContext')" clearable hide-details style="flex: 1 1 260px; max-width: 320px" data-testid="skill-ai-track" />
         <v-btn variant="tonal" color="secondary" prepend-icon="mdi-creation-outline" :loading="aiBusy" :disabled="!draft.title.trim()" data-testid="skill-ai-draft" @click="aiFill">{{ t('staff.skills.aiDraft') }}</v-btn>
         <span class="text-caption text-medium-emphasis">{{ t('staff.skills.aiPrivacy') }}</span>
       </template>

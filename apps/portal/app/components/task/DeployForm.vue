@@ -86,7 +86,7 @@ function saveRollback() {
       <div class="dp__add">
         <v-text-field v-model="linkTitle" :label="t('taskView.deploy.linkTitle')" maxlength="200" :disabled="disabled" hide-details />
         <v-text-field v-model="linkUrl" :label="t('taskView.deploy.linkUrl')" placeholder="https://" maxlength="2000" :disabled="disabled" :error-messages="linkError ? [linkError] : []" data-testid="deploy-link-url" @keydown.enter.prevent="addLink" />
-        <v-btn variant="outlined" size="small" :disabled="disabled || !safeUrl(linkUrl) || modelValue.links.length >= 10" data-testid="deploy-link-add" @click="addLink">{{ t('taskView.deploy.addLink') }}</v-btn>
+        <v-btn variant="outlined" :disabled="disabled || !safeUrl(linkUrl) || modelValue.links.length >= 10" data-testid="deploy-link-add" @click="addLink">{{ t('taskView.deploy.addLink') }}</v-btn>
       </div>
     </section>
 

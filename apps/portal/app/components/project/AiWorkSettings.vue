@@ -106,7 +106,7 @@ watch(() => props.project.id, loadRepos)
             </template>
           </template>
           <p v-else class="mb-0 text-body-2" data-testid="web-label">{{ t('projects.web.switch') }}: {{ project.webEnabled && !project.noAi ? t('projects.web.on') : t('projects.web.off') }}</p>
-          <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.web.help') }}</span>
+          <span class="d-block mt-1 text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.web.help') }}</span>
           <v-alert v-if="webError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="web-error">{{ webError }}</v-alert>
         </div>
         <div class="text-body-2 font-weight-medium">{{ t('projects.refresh.label') }}</div>
@@ -141,7 +141,7 @@ watch(() => props.project.id, loadRepos)
           <p v-else class="mb-0 text-body-2" data-testid="refresh-label">
             {{ t('projects.refresh.switch') }}: {{ refreshOn ? t('projects.refresh.on') : t('projects.refresh.off') }} · {{ t('projects.refresh.daysValue', { n: project.knowledgeReviewDays }) }}
           </p>
-          <span class="d-block text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.refresh.help') }}</span>
+          <span class="d-block mt-1 text-caption text-medium-emphasis">{{ project.noAi ? t('projects.web.noAi') : t('projects.refresh.help') }}</span>
           <v-alert v-if="reviewError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="refresh-error">{{ reviewError }}</v-alert>
         </div>
         <div class="text-body-2 font-weight-medium">{{ t('projects.agentExec.label') }}</div>
@@ -159,7 +159,7 @@ watch(() => props.project.id, loadRepos)
             @update:model-value="(v: boolean | null) => patchRunner({ agentExec: !!v })"
           />
           <p v-else class="mb-0 text-body-2">{{ t('projects.agentExec.switch') }}: {{ project.agentExec ? t('projects.web.on') : t('projects.web.off') }}</p>
-          <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentExec.help') }}</span>
+          <span class="d-block mt-1 text-caption text-medium-emphasis">{{ t('projects.agentExec.help') }}</span>
         </div>
         <div class="text-body-2 font-weight-medium">{{ t('projects.runnerAutoMode.label') }}</div>
         <div data-testid="runner-auto-mode-setting">
@@ -176,7 +176,7 @@ watch(() => props.project.id, loadRepos)
             @update:model-value="(v: boolean | null) => patchRunner({ runnerAutoMode: !!v })"
           />
           <p v-else class="mb-0 text-body-2">{{ t('projects.runnerAutoMode.switch') }}: {{ project.runnerAutoMode ? t('projects.web.on') : t('projects.web.off') }}</p>
-          <span class="d-block text-caption text-medium-emphasis">{{ t('projects.runnerAutoMode.help') }}</span>
+          <span class="d-block mt-1 text-caption text-medium-emphasis">{{ t('projects.runnerAutoMode.help') }}</span>
         </div>
         <div class="text-body-2 font-weight-medium">{{ t('projects.agentWrite.label') }}</div>
         <div data-testid="agent-write-setting">
@@ -198,7 +198,7 @@ watch(() => props.project.id, loadRepos)
             @update:model-value="(v: string[]) => patchRunner({ agentWriteRepoIds: v })"
           />
           <p v-else class="mb-0 text-body-2">{{ t('projects.agentWrite.select') }}: {{ writeNames.length ? writeNames.join(', ') : t('projects.agentWrite.none') }}</p>
-          <span class="d-block text-caption text-medium-emphasis">{{ t('projects.agentWrite.help') }}</span>
+          <span class="d-block mt-1 text-caption text-medium-emphasis">{{ t('projects.agentWrite.help') }}</span>
           <v-alert v-if="runnerError" type="error" variant="tonal" density="compact" class="mt-2" data-testid="runner-settings-error">{{ runnerError }}</v-alert>
           <v-alert v-if="canManage" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="agent-write-protect">
             {{ t('projects.agentWrite.protect') }}

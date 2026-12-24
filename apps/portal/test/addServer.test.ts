@@ -50,12 +50,12 @@ afterEach(() => {
 describe('Add server says what is missing', () => {
   it('names each missing field beside the disabled button, and nothing once the step is complete', async () => {
     await open()
-    expect(missing().text()).toBe('infra.addServer.missing(items=infra.vault.site, infra.addServer.address, infra.addServer.loginUser, infra.addServer.password, infra.addServer.project)')
+    expect(missing().text()).toBe('common.missing(items=infra.vault.site, infra.addServer.address, infra.addServer.loginUser, infra.addServer.password, infra.addServer.project)')
     expect(next().element.disabled).toBe(true)
     expect(next().attributes('aria-describedby')).toBe(missing().attributes('id'))
     await pick('infra.vault.site', 's1')
     await w.find('[data-testid="add-server-address"] input').setValue('192.0.2.21')
-    expect(missing().text()).toBe('infra.addServer.missing(items=infra.addServer.loginUser, infra.addServer.password, infra.addServer.project)')
+    expect(missing().text()).toBe('common.missing(items=infra.addServer.loginUser, infra.addServer.password, infra.addServer.project)')
     await w.find('[data-testid="add-server-login-user"] input').setValue('somchai')
     await w.find('[data-testid="add-server-password"] input').setValue('a-throwaway-password')
     await pick('infra.addServer.project', 'p1')
@@ -68,7 +68,7 @@ describe('Add server says what is missing', () => {
     await pick('infra.vault.site', 's2')
     await pick('infra.addServer.project', 'p1')
     await w.find('[data-testid="add-server-address"] input').setValue('not an address')
-    expect(missing().text()).toBe('infra.addServer.missing(items=infra.addServer.missingFrom, infra.addServer.address, infra.addServer.loginUser, infra.addServer.password)')
+    expect(missing().text()).toBe('common.missing(items=infra.addServer.missingFrom, infra.addServer.address, infra.addServer.loginUser, infra.addServer.password)')
     expect(w.text()).toContain('infra.addServer.addressBad')
   })
 

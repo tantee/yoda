@@ -20,7 +20,9 @@
     "close": "Close",
     "send": "Send",
     "confirm": "Confirm",
-    "delete": "Delete"
+    "delete": "Delete",
+    "missing": "Still needed: {items}",
+    "missingMin": "{label} (at least {n} characters)"
   },
   "nav": {
     "chat": "Chat",
@@ -5975,7 +5977,8 @@
       "badJson": "Invalid JSON",
       "run": "Import",
       "done": "{created} created, {updated} updated, {links} linked",
-      "skipped": "Skipped: {names}"
+      "skipped": "Skipped: {names}",
+      "missingList": "a file or pasted list"
     },
     "sources": {
       "title": "Infrastructure sources",
@@ -6196,7 +6199,8 @@
         "urgentBy": "set by {name}",
         "revisedBy": "Revised by",
         "requestedBy": "asked by {name}",
-        "reviseUrgentHint": "Urgency is not carried over: set it again with your reason"
+        "reviseUrgentHint": "Urgency is not carried over: set it again with your reason",
+        "missingAck": "tick that you have checked it"
       },
       "dry": {
         "pending": "Waiting",
@@ -6765,7 +6769,8 @@
         "openNow": "Inside the maintenance window now (closes {closes}).",
         "closedNow": "Outside the maintenance window: a start waits until {opens}.",
         "noneAhead": "The hosts' windows do not meet in the next 14 days.",
-        "see": "Windows"
+        "see": "Windows",
+        "endBad": "Must be after the start"
       }
     },
     "vault": {
@@ -6913,7 +6918,8 @@
         "submit": "Generate",
         "noFrom": "This site lists no runner addresses, so the key would be accepted from any address. Add the runner addresses to the site first, or confirm below.",
         "noFromAck": "Make the key without an address limit (recorded in the audit)",
-        "sudoHint": "Reading facts needs no root for most sets; choose sudo only when you need the root-only readers"
+        "sudoHint": "Reading facts needs no root for most sets; choose sudo only when you need the root-only readers",
+        "missingNoFromAck": "confirm no address limit"
       },
       "import": {
         "title": "Import",
@@ -6949,7 +6955,8 @@
           "new": "new to this browser",
           "changed": "changed since you last sealed"
         },
-        "targetsAck": "I compared the address and fingerprint of these hosts with the servers themselves: {names}"
+        "targetsAck": "I compared the address and fingerprint of these hosts with the servers themselves: {names}",
+        "missingTargetsAck": "confirm you compared the hosts"
       },
       "sites": {
         "title": "Sites",
@@ -6985,7 +6992,8 @@
       },
       "authorize": "Authorize hosts",
       "authorizedHosts": "Authorized hosts",
-      "authorizedCount": "{n} hosts"
+      "authorizedCount": "{n} hosts",
+      "loginUserBad": "Use a-z 0-9 _ . - only, starting with a letter or _, up to 32 characters"
     },
     "addServer": {
       "title": "Add server",
@@ -7109,7 +7117,6 @@
         "uid_zero": "yoda-ops on the server has uid 0 (root): remove or rename it first."
       },
       "required": "{label} *",
-      "missing": "Still needed: {items}",
       "missingFrom": "runner addresses for this site",
       "missingReplace": "replace the current login",
       "addressBad": "A host name or an IP address, without spaces",
@@ -11298,7 +11305,7 @@
         "recorded_by_person": "{value} recorded or verified a certification on this record: link it on the record, with a reason"
       }
     },
-    "search": "Search name, ID, username or position",
+    "search": "Search name, ID, username, position",
     "filter": {
       "active": "Active",
       "left": "Left",
@@ -12404,7 +12411,7 @@
     "noAiPromise": "I will do this myself and not give this text to an AI",
     "sensitiveBrief": "This item holds sensitive data: the brief has only what is needed; the report and its files stay in Yoda.",
     "paste": "Paste the result",
-    "pasteLabel": "Paste the finished result (the whole answer, a yoda-result block, a JSON block, or plain Markdown for a text task)",
+    "pasteLabel": "Paste the finished result",
     "pasteCheck": "Check the result",
     "pasteApplied": "The result is in the form. Check it, then submit the task.",
     "pasteAppliedForm": "Recognized this task's form: the fields are in the form now. Check them, then submit the task.",

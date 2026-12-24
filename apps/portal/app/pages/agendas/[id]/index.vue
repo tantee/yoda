@@ -306,7 +306,7 @@ async function deleteAgenda() {
             <div class="card-head"><h2>{{ t('meetings.myAnswer') }}</h2><v-chip size="small" variant="tonal" :color="RESPONSE_COLOR[agenda.myResponse!]">{{ t(`meetings.response.${agenda.myResponse}`) }}</v-chip></div>
             <div class="card-body mtg-rsvp">
               <v-text-field v-model="answerComment" :label="t('meetings.answerComment')" maxlength="500" hide-details data-testid="rsvp-comment" />
-              <div class="mtg-rsvp__btns">
+              <div class="mtg-rsvp__btns field-actions">
                 <v-btn color="success" variant="tonal" prepend-icon="mdi-check" :loading="busy" data-testid="rsvp-accepted" @click="answer('accepted')">{{ t('meetings.answer.accepted') }}</v-btn>
                 <v-btn color="warning" variant="tonal" prepend-icon="mdi-help" :disabled="busy" data-testid="rsvp-tentative" @click="answer('tentative')">{{ t('meetings.answer.tentative') }}</v-btn>
                 <v-btn color="error" variant="tonal" prepend-icon="mdi-close" :disabled="busy" data-testid="rsvp-declined" @click="answer('declined')">{{ t('meetings.answer.declined') }}</v-btn>

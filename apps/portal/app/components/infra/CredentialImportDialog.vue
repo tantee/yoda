@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import type { CredentialScope, CredentialTarget, InfraCredential, SealTarget, InfraSite, SealedValue, SealKey, SudoMode } from '@yoda/shared'
 import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '~/utils/infraSsh'
 
@@ -18,6 +20,7 @@ import { SealKeyMismatch, checkSealKeys, privateKeyProblem, rememberRunnerKeys, 
  * that this browser has not sealed for before, or whose address, port, user or fingerprint changed since, needs the
  * person to confirm they compared it with the server itself.
  */
+const LOGIN_USER = /^[a-z_][a-z0-9_.-]{0,31}$/i
 const open = defineModel<boolean>({ required: true })
 const props = defineProps<{ sites: InfraSite[]; credentials: InfraCredential[]; replacing?: InfraCredential | null }>()
 const emit = defineEmits<{ saved: [c: InfraCredential] }>()
@@ -114,16 +117,25 @@ const toCheck = computed(() => candidates.value.filter((c) => chosen.value.inclu
 watch(toCheck, () => {
   targetsAck.value = false
 })
-const canSubmit = computed(() => {
-  if (!siteId.value || !keys.value.length || !secret.value || keyMismatch.value) return false
-  if (keyChanges.value.changed.length && !keysAck.value) return false
-  if (withTargets.value && toCheck.value.length && !targetsAck.value) return false
-  if (kind.value === 'ssh_key' && (!keyInfo.value || keyInfo.value.problem)) return false
-  if (replacing.value) return true
-  if (!name.value.trim() || !scope.value) return false
-  if (kind.value === 'sudo') return !!boundTo.value
-  return /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim())
-})
+const secretLabel = computed(() => t(kind.value === 'ssh_key' ? 'infra.vault.import.privateKey' : kind.value === 'sudo' ? 'infra.vault.import.sudoPassword' : 'infra.vault.import.password'))
+/** What still has to be filled in or ticked, in the form's order. */
+const missing = computed(() => [
+  ...(siteId.value ? [] : [t('infra.vault.site')]),
+  ...(replacing.value
+    ? []
+    : [
+        ...missingText(t, t('infra.vault.name'), name.value),
+        ...(kind.value === 'sudo' ? (boundTo.value ? [] : [t('infra.vault.boundTo')]) : missingText(t, t('infra.vault.loginUser'), loginUser.value)),
+        ...(scope.value ? [] : [t('infra.vault.tags')]),
+      ]),
+  ...(keyChanges.value.changed.length && !keysAck.value ? [t('infra.addServer.missingRunnerKeysAck')] : []),
+  ...(withTargets.value && toCheck.value.length && !targetsAck.value ? [t('infra.vault.import.missingTargetsAck')] : []),
+  ...(secret.value ? [] : [secretLabel.value]),
+])
+const loginBad = computed(() => !replacing.value && kind.value !== 'sudo' && !!loginUser.value.trim() && !LOGIN_USER.test(loginUser.value.trim()))
+/** Filled in, but not usable: each of these has its own message in the form. */
+const blocked = computed(() => !keys.value.length || !!keyMismatch.value || loginBad.value || (kind.value === 'ssh_key' && (!keyInfo.value || !!keyInfo.value.problem)))
+const canSubmit = computed(() => !missing.value.length && !blocked.value)
 
 async function submit() {
   if (!canSubmit.value || busy.value) return
@@ -172,7 +184,7 @@ async function submit() {
       <v-select v-model="siteId" :items="siteItems" :label="t('infra.vault.site')" />
       <v-text-field v-model="name" :label="t('infra.vault.name')" maxlength="120" />
       <template v-if="kind !== 'sudo'">
-        <v-text-field v-model="loginUser" :label="t('infra.vault.loginUser')" spellcheck="false" autocapitalize="off" />
+        <v-text-field v-model="loginUser" :label="t('infra.vault.loginUser')" :error-messages="loginBad ? [t('infra.vault.loginUserBad')] : []" spellcheck="false" autocapitalize="off" />
         <v-select v-model="sudoMode" :items="sudoItems" :label="t('infra.vault.sudoMode')" />
         <v-select v-model="scopeKind" :items="scopeItems" :label="t('infra.vault.scopeLabel')" />
         <v-text-field v-if="scopeKind === 'tags'" v-model="tags" :label="t('infra.vault.tags')" :hint="t('infra.vault.tagsHint')" persistent-hint class="mb-2" />
@@ -230,21 +242,22 @@ async function submit() {
     <v-textarea
       v-if="kind === 'ssh_key'"
       v-model="secret"
-      :label="t('infra.vault.import.privateKey')"
+      :label="secretLabel"
       rows="5"
       spellcheck="false"
       autocomplete="off"
       class="secret"
       data-testid="infra-import-secret"
     />
-    <v-text-field v-else v-model="secret" type="password" autocomplete="new-password" :label="kind === 'sudo' ? t('infra.vault.import.sudoPassword') : t('infra.vault.import.password')" data-testid="infra-import-secret" />
+    <v-text-field v-else v-model="secret" type="password" autocomplete="new-password" :label="secretLabel" data-testid="infra-import-secret" />
     <p v-if="keyInfo?.problem" class="text-caption text-error mt-1" data-testid="infra-import-problem">{{ t(`infra.vault.import.problem.${keyInfo.problem}`) }}</p>
     <p v-else-if="keyInfo?.fingerprint" class="text-caption text-medium-emphasis mt-1">{{ t('infra.vault.import.keyFingerprint', { fp: keyInfo.fingerprint }) }}</p>
     <p v-if="!replacing && kind === 'password'" class="text-caption text-warning mt-1">{{ t('infra.vault.import.passwordNote') }}</p>
     <p v-if="!replacing && kind !== 'ssh_key'" class="text-caption text-medium-emphasis mt-1" data-testid="infra-import-targets-note">{{ t('infra.vault.import.importTargetsNote') }}</p>
+    <template #start><MissingFields id="infra-import-missing" :items="missing" /></template>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="open = false">{{ t('common.cancel') }}</v-btn>
-      <v-btn color="primary" :disabled="!canSubmit" :loading="busy" data-testid="infra-import-submit" @click="submit">{{ t('infra.vault.import.submit') }}</v-btn>
+      <v-btn color="primary" :aria-describedby="missing.length ? 'infra-import-missing' : undefined" :disabled="!canSubmit" :loading="busy" data-testid="infra-import-submit" @click="submit">{{ t('infra.vault.import.submit') }}</v-btn>
     </template>
   </AppDialog>
 </template>

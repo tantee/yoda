@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.121.2 — 2026-12-25
+
+**A disabled button says what is missing, and buttons are as tall as the field beside them.** No migration.
+
+- **Infrastructure dialogs:** 17 dialogs disabled their main button without a word (credentials, sites and runner keys,
+  sources, imports, SSH access, host keys, plan decisions, maintenance windows, emergency changes, links between
+  assets, new runners). Each now names the fields still needed beside the button, as Add server does, and says how long
+  a reason must be. A bad login user name or an end time before the start is said under its field. On a phone the note
+  has its own line above the buttons.
+- **Buttons beside a field:** the save, add, confirm and answer buttons that were 28 or 36 px beside a 40 px field are
+  now 40 px: work item filters, knowledge, request labels, deploy links, results done outside, checklist editor, chat
+  proposals and queued prompts, workspace diagrams and sequences, meetings and their answers, timesheet suggestions,
+  and the staff directory, plans, portfolios and applications.
+- **Labels cut short** are whole on the portfolio search and retention, the exam place, the skill's track and
+  the paste box for an outside result (on a phone).
+
 ## 1.121.1 — 2026-12-25
 
 **Add server follow-ups from the security review of #280.** No migration. Infra runners need 1.121.1 for the first and
@@ -743,7 +759,6 @@ owner's test). Migrations 0126, 0127.
   could look like a new topic and older messages were dropped, so it asked again what had been said. Answers that a
   changed request type has no field for go back to the model instead of being lost.
 
-
 ## 1.117.1 — 2026-12-23
 
 **The SRS and the next step of work carry the agreed workspace mockups.** No migration.
@@ -762,7 +777,6 @@ owner's test). Migrations 0126, 0127.
   and implementation.
 - Requester acceptance and UAT tasks can read the SRS screens pinned by the hand-off, including an adopted
   alternative's hand edit. Requester sign-off's plain view shows the same selected rounds.
-
 
 ## 1.117.0 — 2026-12-22
 
@@ -4299,7 +4313,6 @@ and chat batches keyed per route). Runners: no update needed.
   notifications since 1.8).
 - Master key rotation re-wraps the project bots' sealed credentials; a key reset clears them (enter them again).
 
-
 ## 1.71.0 — 2026-12-11
 
 **Personal calendar (นัดหมายส่วนตัว), with the AI chat as your assistant.** Migration `0084_personal_calendar` adds:
@@ -4426,7 +4439,6 @@ the task to show what the runner's tool policy refused.
   pushed them itself, and says when a run added no commit to a branch that already had a merge request ("No new
   commits in this run: the merge request is unchanged"), instead of reading as if the merge request held the run's
   work.
-
 
 ## 1.69.1 — 2026-12-11
 
@@ -7237,7 +7249,6 @@ upgrading.
 - Tests: images sent or noted, extracted text, noAi files, the retry, the per-file shield, the composer info,
   stop (running and nothing to stop); portal chip insertion, removal and renumbering. Screenshots in the user
   guides. The portal has a light theme only; the composer uses the theme tokens, ready for a dark one.
-
 
 ## 1.11.0 — 2026-12-01
 

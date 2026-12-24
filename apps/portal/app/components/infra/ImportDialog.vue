@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
 import type { InfraImportResult } from '@yoda/shared'
 import { parseInfraImport } from '~/utils/infra'
 
@@ -23,6 +24,8 @@ watch(() => props.modelValue, (open) => {
 })
 
 const parsed = computed(() => (text.value.trim() ? parseInfraImport(text.value, props.projectId) : null))
+/** Text that cannot be read is explained by `summary` under the field. */
+const missing = computed(() => (text.value.trim() || result.value ? [] : [t('infra.import.missingList')]))
 const summary = computed(() => {
   const p = parsed.value
   if (!p) return ''
@@ -65,9 +68,10 @@ async function run() {
     <v-file-input :label="t('infra.import.file')" accept=".csv,.json,text/csv,application/json" prepend-icon="mdi-file-upload-outline" class="mb-2" @update:model-value="onFile" />
     <v-textarea v-model="text" :label="t('infra.import.paste')" rows="8" spellcheck="false" class="mono" data-testid="infra-import-text" />
     <p v-if="summary" class="text-caption text-medium-emphasis" data-testid="infra-import-summary">{{ summary }}</p>
+    <template #start><MissingFields id="infra-import-list-missing" :items="missing" /></template>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ result ? t('common.close') : t('common.cancel') }}</v-btn>
-      <v-btn v-if="!result" color="primary" :disabled="!parsed?.body" :loading="busy" data-testid="infra-import-run" @click="run">{{ t('infra.import.run') }}</v-btn>
+      <v-btn v-if="!result" color="primary" :aria-describedby="missing.length ? 'infra-import-list-missing' : undefined" :disabled="!parsed?.body" :loading="busy" data-testid="infra-import-run" @click="run">{{ t('infra.import.run') }}</v-btn>
     </template>
   </AppDialog>
 </template>

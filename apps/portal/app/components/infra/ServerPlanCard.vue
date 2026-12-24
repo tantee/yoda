@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import { ACCOUNT_SET_COOLING_DAYS, type ServerPlanView } from '@yoda/shared'
 import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, waitingKey } from '~/utils/infraOps'
 import { outcomeColor } from '~/utils/infraSsh'
@@ -72,6 +74,8 @@ const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.n
 const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
 /** May this person approve or confirm here: the full page, with the dry-run log in front of them. */
 const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm))
+const urgentMissing = computed(() => missingText(t, t('infra.ops.plan.urgentReason'), urgentReason.value, 10))
+const rejectMissing = computed(() => missingText(t, t('infra.ops.plan.rejectReason'), rejectReason.value))
 const decideReady = computed(() => props.full && !!props.logDigest)
 
 const serials = computed(() => serialText.value.split(/[\s,]+/).filter(Boolean))
@@ -229,17 +233,19 @@ function recheck() {
     <AppDialog v-model="urgentOpen" :title="t('infra.ops.action.startUrgent')" size="form" :busy="busy">
       <div class="text-body-2 mb-2">{{ t('infra.ops.plan.urgentIntro') }}</div>
       <v-textarea v-model="urgentReason" :label="t('infra.ops.plan.urgentReason')" :hint="t('infra.ops.plan.urgentReasonHint')" persistent-hint rows="2" auto-grow maxlength="1000" counter data-testid="server-plan-urgent-reason" />
+      <template #start><MissingFields id="server-plan-urgent-missing" :items="urgentMissing" /></template>
       <template #actions>
         <v-btn variant="text" @click="urgentOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="error" :disabled="urgentReason.trim().length < 10" :loading="busy" data-testid="server-plan-urgent-go" @click="startUrgent">{{ t('infra.ops.action.startUrgent') }}</v-btn>
+        <v-btn color="error" :aria-describedby="urgentMissing.length ? 'server-plan-urgent-missing' : undefined" :disabled="!!urgentMissing.length" :loading="busy" data-testid="server-plan-urgent-go" @click="startUrgent">{{ t('infra.ops.action.startUrgent') }}</v-btn>
       </template>
     </AppDialog>
 
     <AppDialog v-model="rejectOpen" :title="t('infra.ops.action.reject')" size="form" :busy="busy">
       <v-textarea v-model="rejectReason" :label="t('infra.ops.plan.rejectReason')" rows="2" auto-grow maxlength="1000" />
+      <template #start><MissingFields id="server-plan-reject-missing" :items="rejectMissing" /></template>
       <template #actions>
         <v-btn variant="text" @click="rejectOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="error" :disabled="!rejectReason.trim()" :loading="busy" @click="reject">{{ t('infra.ops.action.reject') }}</v-btn>
+        <v-btn color="error" :aria-describedby="rejectMissing.length ? 'server-plan-reject-missing' : undefined" :disabled="!!rejectMissing.length" data-testid="server-plan-reject-go" :loading="busy" @click="reject">{{ t('infra.ops.action.reject') }}</v-btn>
       </template>
     </AppDialog>
   </div>

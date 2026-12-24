@@ -114,7 +114,7 @@ const finalize = () => run(async () => {
           <div class="d-flex flex-wrap ga-2 mt-2">
             <v-text-field v-model="session.startsAt" type="datetime-local" :label="t('staff.assess.exam.startsAt')" hide-details />
             <v-text-field v-model="session.endsAt" type="datetime-local" :label="t('staff.assess.exam.endsAt')" hide-details />
-            <v-text-field v-model="session.place" :label="t('staff.assess.exam.place')" hide-details />
+            <v-text-field v-model="session.place" :label="t('staff.assess.exam.place')" hide-details style="min-width: 200px" />
             <v-btn variant="tonal" :loading="busy" :disabled="!session.startsAt || !session.endsAt" @click="addSession">{{ t('staff.assess.exam.addSession') }}</v-btn>
           </div>
         </v-expansion-panel-text>

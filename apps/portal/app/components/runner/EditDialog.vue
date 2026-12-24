@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import MissingFields from '~/components/MissingFields.vue'
+import { missingText } from '~/utils/missingFields'
 import { RunnerMode, RunnerPatch, validInfraCapabilities, type Runner, type RunnerCapability, type RunnerChange } from '@yoda/shared'
 
 /**
@@ -66,6 +68,7 @@ const invalid = computed(() => {
   if (props.runner && !validInfraCapabilities(props.runner.kind, capabilities.value)) return 'infra'
   return RunnerPatch.safeParse(patch.value).success ? null : 'invalid'
 })
+const missing = computed(() => missingText(t, t('runners.dialog.name'), name.value))
 const dirty = computed(() => Object.keys(patch.value).length > 0)
 
 async function save() {
@@ -158,9 +161,10 @@ const fieldText = (f: string) => (te(`runners.edit.field.${f}`) ? t(`runners.edi
         </div>
       </div>
     </div>
+    <template #start><MissingFields id="runner-edit-missing" :items="missing" /></template>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('close')">{{ t('common.cancel') }}</v-btn>
-      <v-btn color="primary" variant="flat" :disabled="!!invalid || !dirty" :loading="busy" data-testid="runner-edit-save" @click="save">{{ t('common.save') }}</v-btn>
+      <v-btn color="primary" variant="flat" :aria-describedby="missing.length ? 'runner-edit-missing' : undefined" :disabled="!!invalid || !dirty" :loading="busy" data-testid="runner-edit-save" @click="save">{{ t('common.save') }}</v-btn>
     </template>
   </AppDialog>
 </template>

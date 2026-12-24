@@ -73,12 +73,12 @@ async function decide(decision: 'accept' | 'reject') {
         class="proposal-decide__project"
         data-testid="proposal-project"
       />
-      <div class="proposal-decide__actions">
-        <v-btn size="small" variant="outlined" :disabled="busy" data-testid="proposal-dismiss" @click="dismissOpen = true">
+      <div class="proposal-decide__actions" :class="{ 'field-actions': needsProject }">
+        <v-btn :size="needsProject ? 'default' : 'small'" variant="outlined" :disabled="busy" data-testid="proposal-dismiss" @click="dismissOpen = true">
           {{ dismissLabel ?? t('chat.card.dismiss') }}
         </v-btn>
         <v-btn
-          size="small"
+          :size="needsProject ? 'default' : 'small'"
           color="primary"
           :loading="busy"
           :disabled="needsProject && !chosenProject"

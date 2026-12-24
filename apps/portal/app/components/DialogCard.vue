@@ -44,6 +44,9 @@ const { t } = useI18n()
 .dialog-card__title { flex: 1 1 auto; min-width: 0; margin: 0; font-size: 1.125rem; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
 .dialog-card__title :deep(em) { font-style: normal; color: rgb(var(--v-theme-primary)); }
 .dialog-card__body { padding: 16px 24px !important; overflow-wrap: anywhere; }
-.dialog-card__actions { flex-wrap: wrap; gap: 8px; padding: 12px 16px 16px 24px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+.dialog-card__actions { flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 12px 16px 16px 24px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+/* The missing-field note takes the room left of the buttons, or its own line above them on a phone. */
+.dialog-card__actions :deep(.missing-fields + .v-spacer) { display: none; }
+@media (max-width: 599px) { .dialog-card__actions :deep(.missing-fields) { flex-basis: 100%; } }
 .dialog-card__actions :deep(.v-btn ~ .v-btn) { margin-inline-start: 0; }
 </style>

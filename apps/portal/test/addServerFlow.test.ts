@@ -97,7 +97,7 @@ afterEach(() => {
 describe('Add server: one form, one button', () => {
   it('names what is missing beside the button (the only site is chosen already)', async () => {
     await open()
-    expect(w.find('[data-testid="add-server-missing"]').text()).toBe('infra.addServer.missing(items=infra.addServer.address, infra.addServer.loginUser, infra.addServer.password, infra.addServer.project, infra.addServer.missingRunnerKeysAck)')
+    expect(w.find('[data-testid="add-server-missing"]').text()).toBe('common.missing(items=infra.addServer.address, infra.addServer.loginUser, infra.addServer.password, infra.addServer.project, infra.addServer.missingRunnerKeysAck)')
     expect(go().element.disabled).toBe(true)
   })
 

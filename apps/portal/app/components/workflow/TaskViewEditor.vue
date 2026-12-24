@@ -98,9 +98,9 @@ function setExample(lang: 'th' | 'en', v: string) {
       <v-text-field :model-value="c.th" :label="t('workflowEditor.inThai')" maxlength="300" :readonly="readonly" hide-details data-testid="task-checklist-th" @update:model-value="(v: string) => setItem(i, 'th', v)" />
       <v-text-field :model-value="c.en" :label="t('workflowEditor.inEnglish')" maxlength="300" :readonly="readonly" hide-details @update:model-value="(v: string) => setItem(i, 'en', v)" />
       <div class="tve__btns">
-        <v-btn icon="mdi-arrow-up" size="x-small" variant="text" :disabled="readonly || i === 0" :aria-label="t('workflowEditor.moveUp')" @click="moveItem(i, -1)" />
-        <v-btn icon="mdi-arrow-down" size="x-small" variant="text" :disabled="readonly || i === checklist.length - 1" :aria-label="t('workflowEditor.moveDown')" @click="moveItem(i, 1)" />
-        <v-btn icon="mdi-close" size="x-small" variant="text" :disabled="readonly" :aria-label="t('workflowEditor.removeItem')" @click="removeItem(i)" />
+        <v-btn icon="mdi-arrow-up" size="small" variant="text" :disabled="readonly || i === 0" :aria-label="t('workflowEditor.moveUp')" @click="moveItem(i, -1)" />
+        <v-btn icon="mdi-arrow-down" size="small" variant="text" :disabled="readonly || i === checklist.length - 1" :aria-label="t('workflowEditor.moveDown')" @click="moveItem(i, 1)" />
+        <v-btn icon="mdi-close" size="small" variant="text" :disabled="readonly" :aria-label="t('workflowEditor.removeItem')" @click="removeItem(i)" />
       </div>
     </div>
     <v-btn variant="text" size="small" color="primary" prepend-icon="mdi-plus" :disabled="readonly || checklist.length >= 10" data-testid="task-checklist-add" @click="addItem">{{ t('workflowEditor.addChecklist') }}</v-btn>
@@ -120,6 +120,7 @@ function setExample(lang: 'th' | 'en', v: string) {
 .tve__sub { font-size: .8125rem; font-weight: 600; }
 .tve__hint { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .72); margin: 0 0 6px; }
 .tve__item { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 1fr) auto; gap: var(--field-gap) 6px; align-items: center; margin-bottom: var(--field-gap); }
+.tve__hint + .tve__item { margin-top: 12px; }
 .tve__no { font-size: .75rem; color: rgba(var(--v-theme-on-surface), .72); text-align: end; }
 .tve__btns { display: flex; }
 .tve__grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 8px; }

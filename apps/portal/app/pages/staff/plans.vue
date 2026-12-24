@@ -146,7 +146,7 @@ const cutoverOpen = ref(false)
         <v-select v-if="context.cycles.length" v-model="cycleId" :items="context.cycles" item-value="id" :item-title="(c) => `${c.label} (${beYear(c.assessmentFy)})`" :label="t('staff.plan.cycle')" style="max-width: 420px" hide-details data-testid="plans-cycle" />
         <template v-if="manage">
           <v-text-field v-model.number="minSkills" type="number" min="1" max="10" :label="t('staff.plans.minSkills')" style="max-width: 220px" hide-details data-testid="plans-min-skills" />
-          <v-btn size="small" variant="tonal" :loading="settingsBusy" :disabled="minSkills === context.minSkills" @click="saveMinSkills">{{ t('common.save') }}</v-btn>
+          <v-btn variant="tonal" :loading="settingsBusy" :disabled="minSkills === context.minSkills" @click="saveMinSkills">{{ t('common.save') }}</v-btn>
         </template>
       </div>
       <v-alert v-if="settingsError" type="error" variant="tonal" density="compact" class="mb-3" data-testid="action-error">{{ settingsError }}</v-alert>
