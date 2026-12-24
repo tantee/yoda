@@ -4,7 +4,7 @@ import { localized } from '~/utils/localized'
 
 /**
  * 1.47.0: import a branch or merge request made outside Yoda. With `workItemId` it goes into that item (the item's
- * Code card); without, it makes a new work item (the project's Repositories tab). The person pastes a merge/pull
+ * Code card); without, it makes a new work item (the project's นำเข้า menu). The person pastes a merge/pull
  * request URL or picks one of the project's repos and a branch, sees what Yoda found (and what blocks it), picks the
  * step to start from, and confirms. Yoda only reads the code host here.
  */

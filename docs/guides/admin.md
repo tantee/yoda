@@ -371,7 +371,7 @@ uses a few form boxes, instructions for the agent, whether it reads the code, ma
 use the web, a time limit and cost cap, and who may start it (any staff, PMs, developers, the assistant, workflow
 steps). PMs add their project's own in **Settings → General**. A preset never goes beyond a project's settings: a
 project preset that asks for commands or the web the project turned off is refused, and a department preset is
-narrowed per project. PMs can now turn commands off for agent tasks of their project (**Runner commands**). Edits
+narrowed per project. PMs can now turn commands off for agent tasks of their project (**Runner commands** in **Settings → AI & budget**). Edits
 make a new version; tasks keep the version they started with. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
@@ -428,8 +428,8 @@ Steps with files need runners 1.30.0 or later: [operations guide, section 8](../
 
 ### Runner code changes
 
-Since 1.27.0 agent tasks may change code, but only in repositories a PM lists in the project's **Members &
-settings → Runner code changes** (none by default). Such a task (the **Write tests** preset) pushes a
+Since 1.27.0 agent tasks may change code, but only in repositories a PM lists in the project's **Settings →
+AI & budget → Runner code changes** (none by default). Such a task (the **Write tests** preset) pushes a
 `yoda/agent-…` branch and opens a merge request; nothing is merged by Yoda. A DEV or PM of the project starts or
 approves each one; the assistant, schedules and workflow steps cannot. On **Runners**, give the *Agent tasks that
 change code* capability only to runners whose owner set `"agentWrite": true` in the runner config and that may
@@ -492,7 +492,7 @@ admin checks:
   the readiness check (**Infrastructure → production readiness**, phase D) must have passed for that branch, and two
   people must stand behind the merge: the code reviewer and the PM confirming. Run the check per repository before
   the first release.
-- **Release branches.** A project's **รุ่น** tab has **ตัดสาขา release/x.y ตอนล็อกรุ่น** (off: trunk-based, every
+- **Release branches.** A project's **Settings → General** has **ตัดสาขา release/x.y ตอนล็อกรุ่น** (off: trunk-based, every
   release ships from the default branch). A PM sets it.
 - **Runners 1.45 for stream branches.** Items in a stream that uses its own branch are offered only to runners 1.45.0
   or later; an older runner never sees them. Trunk-based items run on any runner.
@@ -507,7 +507,7 @@ admin checks:
 
 - **Runners 1.46 with agent write.** *ให้ AI แก้ conflict* is offered only to runners 1.46.0 or later whose config
   has `agentWrite` on, as for infrastructure tasks, and only for a repository on the project's agent-write list
-  (**Repository** tab), like any write task. The runner needs git 2.38 or later (`git merge-tree --write-tree`) to
+  (**Settings → AI & budget → Runner code changes**), like any write task. The runner needs git 2.38 or later (`git merge-tree --write-tree`) to
   compute the resolution delta; without it the page falls back to the host's compare and the review never carries. The agent merges the target into a copy of the item's branch
   (`yoda/<id>-resolve-<n>`), resolves the conflicted files and opens a merge request into the item's branch, never
   into `main`. A repository whose git config defines a custom merge driver is refused.
@@ -530,7 +530,7 @@ What an admin checks:
 
 - **Runners 1.47.** Code tasks of an item with an imported branch are offered only to runners 1.47.0 or later; an
   older runner never sees them. The runner pushes to the imported branch only when its repository is on the project's
-  agent-write list (**Repository** tab); otherwise the import still tracks the branch and its request, and people push.
+  agent-write list (**Settings → AI & budget → Runner code changes**); otherwise the import still tracks the branch and its request, and people push.
 - **The host token reads more.** The preview reads the merge/pull request, its notes or reviews, the branch (with its
   protection) and the compare against the target, with the project's existing code-host connection; nothing is
   written to the host by an import or an unlink.
@@ -1139,7 +1139,7 @@ missing; it cannot be deleted or archived.
   them down to member, unless you made them a coordinator by hand with **Edit roles** (that stays while they are
   staff).
 - **Settings.** It is a project in every other way: set its monthly **AI budget** and **runner minutes**, "do not send
-  to AI", autonomy and web lookup on its **AI** tab, and which workflows it offers on **Settings → General**. Code
+  to AI" and web lookup on **Settings → AI & budget**, and autonomy and the workflows it offers on **Settings → General**. Code
   workflows start turned off; link a repository first if it should take code work.
 - **Moving work out.** Coordinators move items into a project (and administrators into a new project made from
   them) with **Move to a project**; see the staff guide. If Shared work is set to "do not send to AI", only an
@@ -1256,8 +1256,8 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
 
 ### Archiving a project (1.117.6)
 
-A project's PM or an admin archives it from the project page's **Archive project** action (เก็บโครงการเข้า Archive)
-and restores it with **Restore project** (กู้คืนโครงการ). Each asks for confirmation and accepts an optional reason,
+A project's PM or an admin archives it with **Archive project** (เก็บโครงการเข้า Archive) at the bottom of the project's
+**Settings → General**, and restores it with **Restore project** (กู้คืนโครงการ) at the top of its page. Each asks for confirmation and accepts an optional reason,
 kept on the project's timeline (`project.archived` / `project.restored`, with who and when).
 
 - **What archiving does.** The project becomes read-only: it leaves active project lists, the project directory,
@@ -1267,7 +1267,7 @@ kept on the project's timeline (`project.archived` / `project.restored`, with wh
 - **Restoring.** An admin or the project's PM restores it from the archived project's page; it returns to the active
   lists and takes new work again. Archiving and restoring are recorded on the project's history; repeating either
   changes nothing and records nothing new.
-- **Shared work (งานส่วนกลาง)** can never be archived. Its page has no Archive action, and the API refuses it with
+- **Shared work (งานส่วนกลาง)** can never be archived. Its settings have no Archive action, and the API refuses it with
   409 `shared_space_not_archivable`.
 - **Projects page.** The **Active** and **Archived** tabs are always shown on the Projects page; archived projects
   are listed under **Archived** and open read-only with the Restore action for admins and the project's PMs.

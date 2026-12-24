@@ -35,7 +35,9 @@ const steps = ref('')
 const seconds = ref('')
 const tokens = ref('')
 const reasoning = ref<ReasoningLevel | null>(null)
-watch(() => props.value, (v) => {
+// By content: a reload with the same saved values keeps what is typed.
+watch(() => JSON.stringify(props.value), () => {
+  const v = props.value
   steps.value = v.maxSteps == null ? '' : String(v.maxSteps)
   seconds.value = v.maxSeconds == null ? '' : String(v.maxSeconds)
   tokens.value = v.maxTokens == null ? '' : String(v.maxTokens)

@@ -16,7 +16,9 @@ const api = useApi()
 // --- Skip rules (a project) ---
 const alwaysReview = ref<string[]>([])
 const maxWaiting = ref<string>('')
-watch(() => props.triage, (v) => {
+// By content: a reload with the same saved rules keeps what is typed.
+watch(() => JSON.stringify([props.triage?.alwaysReview, props.triage?.maxWaiting]), () => {
+  const v = props.triage
   alwaysReview.value = [...(v?.alwaysReview ?? [])]
   maxWaiting.value = v?.maxWaiting === null || v?.maxWaiting === undefined ? '' : String(v.maxWaiting)
 }, { immediate: true })

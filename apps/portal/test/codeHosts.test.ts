@@ -186,7 +186,7 @@ describe('Project › Repository tab', () => {
       if (url.endsWith('/repo-search')) return { items: [], more: false }
       return {}
     })
-    const w = mountIt(ReposTab, { projectId: PROJECT, canManage: true, canImport: false })
+    const w = mountIt(ReposTab, { projectId: PROJECT, canManage: true })
     await flushPromises()
     expect(w.get('[data-testid="repo-host"]').text()).toContain('Cloud GitLab')
     expect(w.find('[data-testid="repo-host-select"]').exists()).toBe(true)
@@ -232,7 +232,7 @@ describe('dev profile stored before 1.85.0 (security re-review 3, F1)', () => {
       if (url.endsWith('/code-hosts')) return []
       return {}
     })
-    const list = mountIt(ReposTab, { projectId: OLD_PROJECT, canManage: true, canImport: false })
+    const list = mountIt(ReposTab, { projectId: OLD_PROJECT, canManage: true })
     await flushPromises()
     expect(list.get('[data-testid="repo-dev-profile-needs-fix"]').attributes('title')).toBe('devProfile.toFix(n=2)')
     list.unmount()
