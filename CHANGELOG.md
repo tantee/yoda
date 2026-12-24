@@ -4,6 +4,26 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.16 — 2026-12-24
+
+**Runners update themselves.** The background service on a staff machine installs new releases on its own, so nobody has
+to run `yoda-runner upgrade` after each one. No migration. A runner has to be upgraded to 1.117.16 by hand once; from
+then on it does the rest.
+
+- **When.** A few minutes after it starts, and then about every 6 hours, the service asks for the latest release (each
+  runner at its own moment). When there is a newer one it waits until no task runs, takes no new one, installs it and
+  restarts, which takes about half a minute. A running task is never interrupted. Pre-releases are skipped.
+- **As safe as the command.** It is the same upgrade as `yoda-runner upgrade`: the release's signature, the checksums, and
+  that the new version starts on this machine are checked before anything is replaced. When something fails, the runner
+  says why in its log, keeps working with the version it has, and tries again at the next check.
+- **On by default; easy to turn off.** `yoda-runner auto-update off` (or `on`, or `status`), `"autoUpdate": false` in the
+  config, or `YODA_RUNNER_AUTO_UPDATE=0`. `"autoUpdateHours"` (1 to 168) sets how often it looks. `yoda-runner doctor` and
+  `yoda-runner tui` show the setting and the last check.
+- **Only where it can work.** The runner image, a checkout, `yoda-runner start` in a terminal and the separate SSH infra
+  runner (`yoda-runner-infra`) do not update themselves; the log says so once.
+- **Mirrors.** A runner installed from an internal mirror looks at the mirror only: put the version in a file named
+  `LATEST` beside the version folders. `yoda-runner upgrade` without `--version` reads it too.
+
 ## 1.117.15 — 2026-12-24
 
 **Follow-up fixes to the hand-back channels of 1.117.11, from its security re-review.** No migration.

@@ -644,6 +644,22 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(s.out).toContain('--upgrade does not go with --pair or --setup')
     })
 
+    it('--upgrade --unattended replaces the runner and restarts nothing (the runner\u2019s auto-update)', async () => {
+      const sb = await installed()
+      const unit = join(sb.dir, '.config/systemd/user')
+      mkdirSync(unit, { recursive: true })
+      writeFileSync(join(unit, 'yoda-runner.service'), '')
+      const r = await run(['--upgrade', '--unattended', '--base-url', base(release(`auto-${Math.random()}`)), '--version', VERSION], { ...sb.env, YODA_UNAME_S: 'Linux' })
+      expect(r.code, r.out).toBe(0)
+      expect(r.out).toContain(`upgraded yoda-runner ${OLD} → ${VERSION}`)
+      expect(r.out).toContain('runner tools detect --quick')
+      expect(r.out).not.toMatch(/service restart|runner doctor/)
+      expect(spawnSync(join(sb.dir, '.local/bin/yoda-runner'), ['version'], { encoding: 'utf8', env: sb.env }).stdout.trim()).toBe(VERSION)
+      const alone = await run(['--unattended', '--version', VERSION], sb.env)
+      expect(alone.code).toBe(1)
+      expect(alone.out).toContain('--unattended goes with --upgrade')
+    })
+
     it('keeps the old runner when the new one does not start with this Node.js', async () => {
       const sb = await installed()
       const body = `#!/usr/bin/env node\nconsole.error('yoda-runner: needs Node.js 99 or later'); process.exit(1)\n`

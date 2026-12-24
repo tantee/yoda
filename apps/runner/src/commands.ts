@@ -21,7 +21,8 @@ import { formatChecks, runDoctor } from './doctor.js'
 import { collectOnce, collectorDeps } from './infra/loop.js'
 import type { CollectorDeps } from './infra/collectors.js'
 import { createExecutor } from './executors/index.js'
-import { stopOnSignals } from './loop.js'
+import { Slots, stopOnSignals } from './loop.js'
+import { runAutoUpdateCommand, serviceUpdater, withAutoUpdate } from './auto-update.js'
 import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
 import { runInstances } from './scheduler.js'
 import { installedServicePath, runService } from './service.js'
@@ -76,6 +77,8 @@ Set up:
   tools disable TAG              Opt out (removes it, even one set by hand); detection never enables it again
   upgrade [--version X.Y.Z]      Install the latest (or that) release in place: signature and checksum checked,
                                  config kept, the background service restarted; asks nothing
+  auto-update [status|on|off]    The background service installs new releases by itself when nothing runs (on by
+                                 default; "autoUpdateHours": how often it looks): show it, or turn it on or off
   service install|uninstall|start|stop|restart|status|logs [-f]
                                  Run in the background (systemd --user on Linux, launchd on macOS)
 
@@ -349,6 +352,10 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     return runUpgrade({ version, baseUrl, allowTestHooks }, { env: io.env, say: log, fetch: io.fetch, current: RUNNER_VERSION, script: io.upgrade?.script, home: io.upgrade?.home, latestUrl: io.upgrade?.latestUrl, runInstaller: io.upgrade?.runInstaller })
   }
 
+  if (cmd === 'auto-update') {
+    return runAutoUpdateCommand(rest, { env: io.env, platform: io.platform, home: io.upgrade?.home, script: io.upgrade?.script, out: (l) => io.stdout(`${l}\n`), say: log })
+  }
+
   if (cmd === 'service') {
     return runService(rest[0], rest.slice(1), { platform: io.platform ?? process.platform, env: io.env, say: log })
   }
@@ -436,13 +443,21 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     const stop = new AbortController()
     const dispose = stopOnSignals(stop)
     try {
-      return await runInstances({
-        instances: resolved.instances,
-        maxConcurrent: resolved.maxConcurrent,
-        connect: (cfg: RunnerConfig) => connectCore(cfg),
-        executor: (cfg: RunnerConfig) => createExecutor(cfg),
+      return await withAutoUpdate({
+        slots: new Slots(resolved.maxConcurrent),
+        stop,
+        updater: serviceUpdater({ env: io.env, instances: resolved.instances, log, fetch: io.fetch }),
         log,
-        signal: stop.signal,
+        work: (slots, signal) =>
+          runInstances({
+            instances: resolved.instances,
+            maxConcurrent: resolved.maxConcurrent,
+            connect: (cfg: RunnerConfig) => connectCore(cfg),
+            executor: (cfg: RunnerConfig) => createExecutor(cfg),
+            log,
+            signal,
+            slots,
+          }),
       })
     } finally {
       dispose()

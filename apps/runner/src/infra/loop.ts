@@ -4,6 +4,7 @@ import type { InfraConfig, RunnerConfig } from '../config.js'
 import { McpToolError, type CoreClient } from '../core.js'
 import { COLLECTORS, type CollectorDeps } from './collectors.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
+import type { Slots } from '../loop.js'
 import { CollectError, httpGetJson, short } from './http.js'
 import { sshOnce, type SshJobDeps } from './ssh/jobs.js'
 import { peerList, peerOnce } from './ssh/peers.js'
@@ -124,6 +125,8 @@ export async function infraLoop(deps: {
   signal?: AbortSignal
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   now?: () => number
+  /** A round is marked here, so an update waits for it and none starts while one is installed (auto-update.ts). */
+  slots?: Pick<Slots, 'enter' | 'leave'>
 }): Promise<number> {
   const every = (deps.cfg.infra?.pollMinutes ?? 15) * 60_000
   const apply = deps.cfg.infra?.apply === true && !!deps.steps
@@ -139,7 +142,8 @@ export async function infraLoop(deps: {
       (ssh ? `; running SSH jobs for its site (checked every ${tick / 1000} s)` : ''),
   )
   const refused = (err: unknown) => err instanceof McpToolError && (err.code === 'unauthorized' || err.code === 'runner_revoked')
-  while (!deps.signal?.aborted) {
+  /** One round; true when core refused the token. */
+  const round = async (): Promise<boolean> => {
     if (now() >= nextCollect) {
       nextCollect = now() + every
       try {
@@ -147,7 +151,7 @@ export async function infraLoop(deps: {
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
-          return 1
+          return true
         }
         deps.log(`yoda-runner: infra collect failed (${err instanceof McpToolError ? err.message : short(err)}); retrying at the next poll`)
       }
@@ -158,7 +162,7 @@ export async function infraLoop(deps: {
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
-          return 1
+          return true
         }
         deps.log(`yoda-runner: infra change steps failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
       }
@@ -169,7 +173,7 @@ export async function infraLoop(deps: {
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
-          return 1
+          return true
         }
         if (err instanceof McpToolError && err.code === 'unknown_tool') {
           peersAfter = now() + 3_600_000
@@ -193,9 +197,19 @@ export async function infraLoop(deps: {
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
-          return 1
+          return true
         }
         deps.log(`yoda-runner: ssh jobs failed (${err instanceof McpToolError ? err.message : short(err)}); retrying`)
+      }
+    }
+    return false
+  }
+  while (!deps.signal?.aborted) {
+    if (!deps.slots || deps.slots.enter()) {
+      try {
+        if (await round()) return 1
+      } finally {
+        deps.slots?.leave()
       }
     }
     await deps.sleep(tick, deps.signal)

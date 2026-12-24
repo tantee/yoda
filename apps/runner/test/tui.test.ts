@@ -42,6 +42,7 @@ function sampleStatus(over: Partial<TuiStatus> = {}): TuiStatus {
     ],
     codexHome: '/home/runner/.config/yoda-runner/codex-home',
     service: { installed: true, running: true, detail: 'running (systemd --user)' },
+    autoUpdate: 'on, about every 6 h; not checked yet',
     doctor: [ok('config'), ok('git'), warn('codex login', 'not signed in to the runner Codex home')],
     doctorError: null,
     ...over,

@@ -87,6 +87,7 @@ usage: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/instal
   --setup             run yoda-runner setup even when the runner is already configured (a rerun upgrades only)
   --no-setup          install only: run yoda-runner setup later
   --upgrade           upgrade only: fail unless the runner is configured, never ask anything
+  --unattended        with --upgrade: replace the runner only, restart nothing (the runner's own auto-update)
   --no-service        do not offer the background service
   --no-tool TAG       never enable this tool tag (browser, office, python, node); repeatable. Setup and upgrade
                       detect the tags this machine can do and enable them (yoda-runner tools lists them)
@@ -409,10 +410,17 @@ service_installed() {
 }
 
 # The rest of an upgrade: no setup, no questions. Restarts the service when there is one, then reports.
+# --unattended (the runner's auto-update, from inside the service): the service restarts itself after this, and the infra
+# runner's system service may be working, so neither is touched.
 finish_upgrade() {
   if [ "$previous" = "$installed" ]; then say "yoda-runner $installed was already installed: reinstalled it"
   elif [ -n "$previous" ] && "$node" -e "$OLDER" "$installed" "$previous" 2>/dev/null; then say "downgraded yoda-runner $previous → $installed"
   else say "upgraded yoda-runner ${previous:-(unknown)} → $installed"
+  fi
+  if [ "$unattended" = yes ]; then
+    if infra_installed; then say "the infra runner in $infra_dir was not upgraded: run install-runner.sh on a terminal"; fi
+    if configured; then detect_tools; fi
+    return 0
   fi
   upgrade_infra
   configured || return 0
@@ -807,7 +815,7 @@ main() {
   [ -z "$base_url" ] || { base_given=yes; base_from_env=yes; }
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
-  upgrade=no upgrade_only=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no peer_invite='' peer_invite_ask=no
+  upgrade=no upgrade_only=no unattended=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no peer_invite='' peer_invite_ask=no
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
@@ -818,6 +826,7 @@ main() {
       --setup) setup=yes; setup_given=yes ;;
       --no-setup) setup=no ;;
       --upgrade) upgrade_only=yes ;;
+      --unattended) unattended=yes ;;
       --no-service) service=no ;;
       --no-tool)
         [ $# -ge 2 ] || usage 2
@@ -876,6 +885,7 @@ main() {
   [ -n "$base_url" ] || base_url=$DEFAULT_BASE_URL
 
   if [ "$upgrade_only" = yes ] && { [ -n "$pair_url" ] || [ "$setup_given" = yes ]; }; then die '--upgrade does not go with --pair or --setup'; fi
+  [ "$unattended" = no ] || [ "$upgrade_only" = yes ] || die '--unattended goes with --upgrade'
   # A rerun on a configured runner is an upgrade (unless --pair or --setup asks for setup again).
   node_found=''
   find_node

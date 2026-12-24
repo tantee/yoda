@@ -20,17 +20,63 @@ export type LoopDeps = Omit<WorkDeps, 'signal'> & {
 /** A counting semaphore without waiting: a loop takes a slot before each claim and gives it back when the work ends. */
 export class Slots {
   private used = 0
+  private others = 0
+  private held = false
+  private waiting: (() => void) | null = null
   constructor(readonly max: number) {}
   get free(): number {
-    return this.max - this.used
+    return this.held ? 0 : this.max - this.used
+  }
+  /** Tasks and other work (an infra runner's round) going on now. */
+  get busy(): number {
+    return this.used + this.others
+  }
+  get isHeld(): boolean {
+    return this.held
   }
   tryTake(): boolean {
-    if (this.used >= this.max) return false
+    if (this.held || this.used >= this.max) return false
     this.used++
     return true
   }
   give(): void {
     if (this.used > 0) this.used--
+    this.freed()
+  }
+  /** Work that takes no task slot but must not be cut off by an update; false: held, do not start it. */
+  enter(): boolean {
+    if (this.held) return false
+    this.others++
+    return true
+  }
+  leave(): void {
+    if (this.others > 0) this.others--
+    this.freed()
+  }
+  /**
+   * Waits until nothing runs, then keeps every slot in the same step, so nothing can start in between (auto-update.ts).
+   * A claim takes its slot before it asks core, so a claim on its way counts as running. False: `signal` aborted first.
+   */
+  hold(signal?: AbortSignal): Promise<boolean> {
+    return new Promise((resolve) => {
+      const done = (ok: boolean) => {
+        this.waiting = null
+        signal?.removeEventListener('abort', onAbort)
+        this.held = ok
+        resolve(ok)
+      }
+      const onAbort = () => done(false)
+      if (signal?.aborted) return done(false)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      this.waiting = () => done(true)
+      this.freed()
+    })
+  }
+  release(): void {
+    this.held = false
+  }
+  private freed(): void {
+    if (this.busy === 0) this.waiting?.()
   }
 }
 
@@ -157,6 +203,8 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
       }
       throw err
     }
+    // An update is being installed: these runs are continued at the next poll, or after the restart.
+    if (slots?.isHeld) return
     reclaimed = true
     for (const run of runs) {
       if (signal?.aborted || fatal.signal.aborted) break

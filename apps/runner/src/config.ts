@@ -498,6 +498,12 @@ export const RunnerConfig = z.object({
    */
   mockupImage: z.string().min(1).max(300).default(DEFAULT_MOCKUP_IMAGE),
   mockupPlaywright: z.string().regex(/^\d+\.\d+\.\d+$/).default('1.49.1'),
+  /**
+   * 1.117.16: the background service installs new releases by itself when nothing runs (auto-update.ts), and how often
+   * it looks, in hours. `YODA_RUNNER_AUTO_UPDATE` (1 or 0) overrides `autoUpdate`.
+   */
+  autoUpdate: z.boolean().default(true),
+  autoUpdateHours: z.number().int().min(1).max(168).default(6),
   /** Infra runners only: the credentials the collectors use (see `InfraConfig`). */
   infra: InfraConfig.optional(),
 })

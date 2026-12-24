@@ -406,6 +406,11 @@ tool, before one whose owner is not in the project) and a link to the rest in th
 and, when it is a command on the runner machine, the command (`yoda-runner tools enable browser`,
 `yoda-runner upgrade`, `yoda-runner setup` for a missing repository). Nothing shows while some runner may take it.
 
+Since 1.117.16 a runner that runs as the background service on a staff machine updates itself when it is idle, so
+**Update available** on the Runners page usually goes away within a few hours of a release. When it stays, the runner is
+older than 1.117.16 (run `yoda-runner upgrade` on it once), always busy, or its owner turned automatic updates off;
+`yoda-runner doctor` on the machine says which. See [Upgrade a runner](install.md#upgrade-a-runner).
+
 
 Since 1.30.0 **AI** has a **template library** (แม่แบบไฟล์ของแผนก): upload a file once with a name, a key and a
 description (Markdown, HTML, SVG, Mermaid, CSV, PDF, Word, PowerPoint or Excel, up to 20 MB). A workflow step

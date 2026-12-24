@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runCommand } from '../src/commands.js'
 import { olderVersion } from '@yoda/shared'
-import { RELEASE_PUBKEY, runUpgrade, verifyMinisign, type UpgradeDeps } from '../src/upgrade.js'
+import { mirrorLatestUrl, RELEASE_PUBKEY, runUpgrade, verifyMinisign, type UpgradeDeps } from '../src/upgrade.js'
 import { tempDir } from './helpers.js'
 
 // Minisign keys and signatures made here with Node's Ed25519 (the format minisign writes), never committed.
@@ -144,6 +144,16 @@ describe('yoda-runner upgrade', () => {
     serve('https://mirror.example.invalid/yoda/1.20.1/', release(key, '1.20.1'))
     expect(await runUpgrade({ ...T, version: '1.20.1' }, deps())).toBe(0)
     expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.20.1', '--base-url', mirror, '--allow-test-hooks'])
+  })
+
+  it('takes a mirror\u2019s latest version from its LATEST file, when it has one', async () => {
+    writeFileSync(join(tmp.dir, '.local/lib/yoda-runner/release-base-url'), 'https://mirror.example.invalid/yoda/v{version}/\n')
+    serve('https://mirror.example.invalid/yoda/', { LATEST: Buffer.from('1.20.1\n') })
+    serve('https://mirror.example.invalid/yoda/v1.20.1/', release(key, '1.20.1'))
+    expect(await runUpgrade(T, deps())).toBe(0)
+    expect(ran[0]!.args).toContain('1.20.1')
+    expect(calls.some((c) => c.includes('latest.example'))).toBe(false)
+    expect(mirrorLatestUrl('https://m.example.invalid/releases/')).toBe('https://m.example.invalid/releases/LATEST')
   })
 
   it('refuses YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from the environment without --allow-test-hooks (re-review of #233, R5)', async () => {

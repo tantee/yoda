@@ -25,7 +25,11 @@ export const UPGRADE_COMMAND = 'yoda-runner upgrade'
 export const UPGRADE_USAGE = 'usage: yoda-runner upgrade [--version X.Y.Z] [--base-url URL] [--allow-test-hooks]'
 
 /** `allowTestHooks`: a test machine; YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from the environment count only then. */
-export type UpgradeOptions = { version?: string; baseUrl?: string; allowTestHooks?: boolean }
+/**
+ * `unattended` (auto-update.ts): install-runner.sh replaces the runner only; it restarts no service (the caller is the
+ * service, and restarts by exiting) and leaves the infra runner's system service alone.
+ */
+export type UpgradeOptions = { version?: string; baseUrl?: string; allowTestHooks?: boolean; unattended?: boolean }
 export type UpgradeDeps = {
   env: NodeJS.ProcessEnv
   say: (line: string) => void
@@ -37,7 +41,7 @@ export type UpgradeDeps = {
   home?: string
   latestUrl?: string
   /** Runs install-runner.sh (default: sh, with the terminal attached); returns its exit code. */
-  runInstaller?: (script: string, args: string[], env: NodeJS.ProcessEnv) => number
+  runInstaller?: (script: string, args: string[], env: NodeJS.ProcessEnv) => number | Promise<number>
 }
 
 export class UpgradeError extends Error {
@@ -83,6 +87,48 @@ async function download(f: Fetch, url: string): Promise<Buffer> {
   return Buffer.from(await res.arrayBuffer())
 }
 
+/** Where install-runner.sh puts the runner. */
+export const installDir = (home: string) => join(home, '.local', 'lib', 'yoda-runner')
+
+/** Whether the running script is the one install-runner.sh installed (not the runner image or a checkout). */
+export function isInstalledRunner(script: string, home: string): boolean {
+  const real = (p: string) => {
+    try {
+      return realpathSync(p)
+    } catch {
+      return p
+    }
+  }
+  return real(script) === real(join(installDir(home), 'yoda-runner.mjs'))
+}
+
+/** The mirror the runner was installed from (`--base-url`), or '' for the GitHub releases. */
+export function storedBaseUrl(home: string): string {
+  try {
+    return readFileSync(join(installDir(home), 'release-base-url'), 'utf8').trim()
+  } catch {
+    return ''
+  }
+}
+
+/** A mirror's optional `LATEST` file: beside its version folders (`https://mirror/yoda/{version}/` → `https://mirror/yoda/LATEST`). */
+export function mirrorLatestUrl(baseUrl: string): string {
+  const at = baseUrl.indexOf('{version}')
+  if (at < 0) return `${baseUrl.replace(/\/*$/, '')}/LATEST`
+  return `${baseUrl.slice(0, baseUrl.lastIndexOf('/', at) + 1)}LATEST`
+}
+
+/**
+ * The latest release: GitHub's, or what the mirror's `LATEST` file names. Only a hint: the release's signature is
+ * checked against this version before anything runs.
+ */
+export async function findLatest(f: Fetch, baseUrl: string, latestUrl: string = LATEST_URL): Promise<string> {
+  if (!baseUrl) return latestVersion(f, latestUrl)
+  const v = await download(f, mirrorLatestUrl(baseUrl)).then((b) => b.toString('utf8').trim().replace(/^v/, ''), () => '')
+  if (!VERSION_RE.test(v)) throw new UpgradeError(`an internal mirror (${baseUrl}) has no "latest": pass --version <x.y.z> (or publish ${mirrorLatestUrl(baseUrl)})`)
+  return v
+}
+
 async function latestVersion(f: Fetch, latestUrl: string): Promise<string> {
   let location = ''
   try {
@@ -101,15 +147,7 @@ export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promi
   const { say, env } = deps
   const f = deps.fetch ?? fetch
   const home = deps.home ?? homedir()
-  const lib = join(home, '.local', 'lib', 'yoda-runner')
-  const real = (p: string) => {
-    try {
-      return realpathSync(p)
-    } catch {
-      return p
-    }
-  }
-  if (real(deps.script ?? process.argv[1] ?? '') !== real(join(lib, 'yoda-runner.mjs'))) {
+  if (!isInstalledRunner(deps.script ?? process.argv[1] ?? '', home)) {
     say('yoda-runner: this runner was not installed by install-runner.sh, so it cannot upgrade itself: in the runner image, pull the new image; from a checkout, update the checkout')
     return 1
   }
@@ -120,20 +158,12 @@ export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promi
     if (fromEnv.length && !opts.allowTestHooks) {
       throw new UpgradeError(`refusing ${fromEnv.join(' and ')} from your environment (unset them, pass --base-url for a mirror, or --allow-test-hooks on a test machine)`)
     }
-    let baseUrl = opts.baseUrl ?? env.YODA_RELEASE_BASE_URL ?? ''
-    if (!baseUrl) {
-      try {
-        baseUrl = readFileSync(join(lib, 'release-base-url'), 'utf8').trim()
-      } catch {
-        // Installed from the GitHub releases.
-      }
-    }
+    const baseUrl = (opts.baseUrl ?? env.YODA_RELEASE_BASE_URL ?? '') || storedBaseUrl(home)
     const mirror = baseUrl !== ''
     if (opts.version !== undefined && !VERSION_RE.test(opts.version)) throw new UpgradeError(`not a release version: ${opts.version}`)
     let version = opts.version
     if (!version) {
-      if (mirror) throw new UpgradeError(`an internal mirror (${baseUrl}) has no "latest": pass --version <x.y.z>`)
-      version = await latestVersion(f, deps.latestUrl ?? LATEST_URL)
+      version = await findLatest(f, baseUrl, deps.latestUrl)
       if (version === deps.current) {
         say(`yoda-runner: ${version} is the latest release, and it is installed`)
         return 0
@@ -172,9 +202,9 @@ export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promi
     try {
       const path = join(dir, 'install-runner.sh')
       writeFileSync(path, installer, { mode: 0o600 })
-      const args = ['--upgrade', '--version', version, ...(mirror ? ['--base-url', baseUrl] : []), ...(opts.allowTestHooks ? ['--allow-test-hooks'] : [])]
+      const args = ['--upgrade', ...(opts.unattended ? ['--unattended'] : []), '--version', version, ...(mirror ? ['--base-url', baseUrl] : []), ...(opts.allowTestHooks ? ['--allow-test-hooks'] : [])]
       // It checks the runner's signature and checksum again, and that it starts with this Node.js, before replacing it.
-      const code = (deps.runInstaller ?? defaultRunInstaller)(path, args, env)
+      const code = await (deps.runInstaller ?? defaultRunInstaller)(path, args, env)
       if (code !== 0) say(`yoda-runner: the upgrade to ${version} failed (exit ${code}); the runner was left as it was unless it said otherwise`)
       return code
     } finally {

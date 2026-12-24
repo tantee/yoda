@@ -24,6 +24,8 @@ export type InstanceDeps = {
   signal?: AbortSignal
   sleep?: LoopDeps['sleep']
   now?: LoopDeps['now']
+  /** The shared task slots, when the caller watches them too (auto-update.ts); default: its own. */
+  slots?: Slots
   /** How infra collectors reach their sources (tests replace it). */
   collectors?: (cfg: RunnerConfig) => CollectorDeps
   /** Infra change steps (tests pass fakes). */
@@ -85,7 +87,7 @@ const defaultSleep = (ms: number, signal?: AbortSignal) =>
  * is missing) every loop stops. Returns 3 for that, else the first non-zero exit of an instance, else 0.
  */
 export async function runInstances(deps: InstanceDeps): Promise<number> {
-  const slots = new Slots(deps.maxConcurrent)
+  const slots = deps.slots ?? new Slots(deps.maxConcurrent)
   const all = new AbortController()
   const signal = deps.signal ? AbortSignal.any([deps.signal, all.signal]) : all.signal
   const sleep = deps.sleep ?? defaultSleep
@@ -111,7 +113,7 @@ export async function runInstances(deps: InstanceDeps): Promise<number> {
       // An infra runner works no tasks: it collects its sources instead (core gives it only the collector tools).
       if (await core.isInfraRunner()) {
         const ssh = await (deps.ssh ?? defaultSsh)(cfg, core, log)
-        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep })
+        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep, slots })
       }
       log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
       const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now })
