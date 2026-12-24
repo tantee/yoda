@@ -8,6 +8,7 @@ import { configWarnings, readConfigFile, resolveConfig, type RunnerConfig } from
 import { credentialedGitEnv, credentialHint, scrub, trustedGitConfig } from './git.js'
 import { tokenSaverStatus } from './token-saver.js'
 import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
+import { autoReposSettings } from './auto-repos.js'
 import { autoUpdateStatus } from './auto-update.js'
 import { AGENT_INSTALL as INSTALL_HINTS, AGENT_PACKAGES, opencodeMajor, type AgentChoice } from './agent-info.js'
 
@@ -261,6 +262,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
   out.push(g.status === 0 ? { level: 'ok', what: 'git', detail: firstLine(g.stdout) } : { level: 'fail', what: 'git', detail: 'not found: install git' })
   out.push(...executorChecks(resolved.instances[0]!, deps.env, run))
   out.push({ level: 'ok', what: 'autoUpdate', detail: autoUpdateStatus({ env: deps.env }, resolved.instances[0]!) })
+  const auto = autoReposSettings(deps.env, resolved.instances[0]!)
+  out.push({ level: 'ok', what: 'autoRepos', detail: auto.on ? 'on: the background service adds repositories linked to its projects' : `off (${auto.why}); add them with yoda-runner setup` })
   // 1.81.0: the code runs' token saver (rtk), as the runner finds it when it starts.
   for (const cfg of resolved.instances) {
     const ts = tokenSaverStatus(cfg)

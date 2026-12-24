@@ -5,7 +5,7 @@ import { homedir, hostname } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { olderVersion } from '@yoda/shared'
 import type { Fetch } from './api.js'
-import { ConfigError, readConfigFile, resolveConfig, updateConfigFile, type RunnerConfig } from './config.js'
+import { ConfigError, envSwitch, readConfigFile, resolveConfig, updateConfigFile, type RunnerConfig } from './config.js'
 import { scrub } from './git.js'
 import type { Slots } from './loop.js'
 import { sleepFor, type Sleep } from './net.js'
@@ -33,13 +33,8 @@ const INSTALL_TIMEOUT_MS = 20 * MINUTE
 
 export type AutoUpdateSettings = { on: boolean; hours: number; why: string }
 
-/** `YODA_RUNNER_AUTO_UPDATE`: 1/true/yes/on or 0/false/no/off; anything else does not count. */
-export function autoUpdateEnv(env: NodeJS.ProcessEnv): boolean | null {
-  const v = (env.YODA_RUNNER_AUTO_UPDATE ?? '').trim().toLowerCase()
-  if (['1', 'true', 'yes', 'on'].includes(v)) return true
-  if (['0', 'false', 'no', 'off'].includes(v)) return false
-  return null
-}
+/** `YODA_RUNNER_AUTO_UPDATE` (`envSwitch`). */
+export const autoUpdateEnv = (env: NodeJS.ProcessEnv): boolean | null => envSwitch(env.YODA_RUNNER_AUTO_UPDATE)
 
 export function autoUpdateSettings(env: NodeJS.ProcessEnv, cfg: Pick<RunnerConfig, 'autoUpdate' | 'autoUpdateHours'>): AutoUpdateSettings {
   const fromEnv = autoUpdateEnv(env)

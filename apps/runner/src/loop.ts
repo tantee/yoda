@@ -5,6 +5,7 @@ import { shortError, workTask, type WorkDeps, type WorkResult } from './work.js'
 import { sweepKept } from './kept.js'
 import { restoreAllVaults, vaultRoot } from './env-vault.js'
 import { setupScanTick } from './setup-scan.js'
+import { REPO_SYNC_MS, type RepoSync } from './auto-repos.js'
 
 export type LoopDeps = Omit<WorkDeps, 'signal'> & {
   /** Aborted on SIGINT / SIGTERM (see `stopOnSignals`): polling stops and running work is released. */
@@ -13,6 +14,8 @@ export type LoopDeps = Omit<WorkDeps, 'signal'> & {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
   /** Clock for the skip list (tests replace it). */
   now?: () => number
+  /** Adds newly linked repositories to `cfg.repos` (auto-repos.ts), beside the first poll and then every `REPO_SYNC_MS`. */
+  syncRepos?: RepoSync
   /** Task slots shared with the other instances' loops (the global `maxConcurrent`); none: no global cap. */
   slots?: Slots
 }
@@ -228,10 +231,24 @@ export async function startLoop(deps: LoopDeps, opts: { once?: boolean } = {}): 
       .finally(() => (scanBusy = false))
   }
 
+  /** 1.117.20: beside the polls, never in their way; the poll after it advertises what it added. */
+  let syncedAt = -Infinity
+  let syncBusy = false
+  const syncTick = () => {
+    if (!deps.syncRepos || syncBusy || now() - syncedAt < REPO_SYNC_MS) return
+    syncedAt = now()
+    syncBusy = true
+    deps
+      .syncRepos(deps.cfg, log)
+      .catch((err: unknown) => log(`yoda-runner: auto-repos: ${shortError(err)}`))
+      .finally(() => (syncBusy = false))
+  }
+
   /** One poll; returns an exit code to stop with, or null to keep going. */
   const poll = async (): Promise<number | null> => {
     if (!reclaimed) await reclaim()
     scanTick()
+    syncTick()
     if (active.size >= max || (slots && slots.free <= 0)) return null
     // Agent tasks too (core offers them only to runners with the `agent` capability): with the repos this machine has.
     // `files`: this runner copies a step's files and templates into in/ (1.30+), so core offers steps that have them.

@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.117.19 --dir /srv/yoda
+  sh -s -- --version 1.117.20 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.117.19` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.117.20` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.19/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.19/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.19/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.20/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.20/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.20/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.19' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.20' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.117.19 --dir /srv/yoda
+  sh install.sh --version 1.117.20 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.117.19`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.117.20`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -177,7 +177,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.117.19`: a mirror has no "latest")
+`--version 1.117.20`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -505,6 +505,24 @@ service's environment turns it off too, whatever the config says. It works only 
 start` in a terminal or under another supervisor by hand. The separate SSH infra runner (`yoda-runner-infra`) is never
 updated automatically: run the install one-liner again.
 
+**Linked repositories (since 1.117.20, on by default).** A repository linked to one of the runner's projects needs no
+setup on the machine: the background service finds it within about 5 minutes, adds it to `repos` in the config and
+starts taking its tasks. It clones the repository into its work directory at the first task, so git on the machine must
+be able to read (and, for code tasks, push to) that host; `yoda-runner doctor` checks every repository. The list is the
+one `yoda-runner setup` offers: the active, AI-enabled projects the runner's owner sees, which for an admin is all of
+them. Setup is still the way to use a clone you already have (or set `clonePath` in the config by hand and restart the
+service); entries you wrote are never changed.
+
+To keep a repository out, list it and restart the service. Deleting it from `repos` alone, or leaving it out in setup,
+is not enough: it is added again while it is linked.
+
+```json
+"autoReposOff": ["gitlab.example.org/group/huge"]
+```
+
+`"autoRepos": false`, or `YODA_RUNNER_AUTO_REPOS=0` in the service's environment, turns this off: the runner then works only
+the repositories you add with `yoda-runner setup`. Turning it off removes nothing that was added before.
+
 A runner installed from a mirror looks only at that mirror, for a text file `LATEST` that holds the version, beside the
 version folders: for `--base-url https://mirror.example.org/yoda/{version}/` it is
 `https://mirror.example.org/yoda/LATEST`. Without that file each check fails with a line in the log and nothing changes.
@@ -560,7 +578,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.117.19` to pin one):
+   there and upgrades it to the latest release (add `--version 1.117.20` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

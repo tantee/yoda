@@ -4,6 +4,20 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.20 — 2026-12-24
+
+**Runners pick up linked repositories by themselves.** Linking a repository to a project used to do nothing on a runner
+that was already set up: its tasks waited until the owner ran `yoda-runner setup` again. No migration; upgrade the runner.
+
+- **What happens.** The background service asks Yoda at its start and every 5 minutes which repositories are linked to the
+  projects its owner sees (the list setup offers), adds the new ones to its config and takes their tasks from the next
+  poll on, with no setup and no restart. Each one is a line in the log. Entries already in the config, such as a
+  `clonePath`, are never changed or removed.
+- **After the upgrade** a runner also adds repositories its owner left out in setup. For an admin's runner that is every
+  active, AI-enabled project. Git on the machine must be able to clone them (`yoda-runner doctor` checks).
+- **Turning it off.** `"autoRepos": false` in the config or `YODA_RUNNER_AUTO_REPOS=0` adds none; `"autoReposOff"` lists
+  single repositories to keep out. Deleting a repository from `repos` alone is not enough: it comes back while it is linked.
+
 ## 1.117.19 — 2026-12-24
 
 **OpenCode 2.x runs under the runner's gate, and is the pinned version (2.6.7).** OpenCode 1.x keeps working. No
