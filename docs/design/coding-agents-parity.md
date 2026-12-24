@@ -75,7 +75,7 @@ versions (`apps/runner/test/fixtures/fake-codex.mjs`, `fake-opencode.mjs`).
   runner. Project config, `.opencode/`, Claude Code compatibility files and default plugins are switched off with
   OpenCode's own flags. Doctor detects the sign-in through `opencode auth list --format json` (v2.x, boolean only)
   or the text list (1.2.x `N credentials` and v2.x `stored` rows); a differing major/minor (e.g. v2.6.7 vs the
-  tested 1.2.26) shows a non-failing version advice line only (see [install guide](../guides/install.md#install-a-runner)).
+  tested 1.2.26) shows an informational `ok` version line, no warning (see [install guide](../guides/install.md#install-a-runner)).
 
 ## 3. The runner's gate
 

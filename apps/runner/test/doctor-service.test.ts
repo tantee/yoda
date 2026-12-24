@@ -83,7 +83,7 @@ describe('doctor', () => {
     expect(checks.find((c) => c.what === 'opencode login')?.level).toBe('warn')
   })
 
-  it('1.117.12: detects OpenCode v2.6.7 JSON sign-in; its version differs from the pin as advice only', async () => {
+  it('1.117.12: detects OpenCode v2.6.7 JSON sign-in; 1.117.17: a version other than the tested one is information, not a warning', async () => {
     const path = join(tmp.dir, 'config.json')
     const inst = [{ name: 'a', coreUrl: 'https://a.example.invalid/api', token: TOKEN, repos: { 'g/app': { cloneUrl: 'https://git.invalid/g/app.git' } } }]
     writeFileSync(path, JSON.stringify({ version: 2, executor: 'opencode', instances: inst }))
@@ -102,9 +102,11 @@ describe('doctor', () => {
     expect(checks.filter((c) => c.level === 'fail')).toEqual([])
     expect(checks.find((c) => c.what === 'opencode login')).toMatchObject({ level: 'ok', detail: expect.stringContaining('signed in') })
     expect(checks.find((c) => c.what === 'opencode version')).toMatchObject({
-      level: 'warn',
+      level: 'ok',
       detail: expect.stringContaining('opencode-ai@1.2.26'),
     })
+    expect(checks.filter((c) => c.level === 'warn' && c.what.startsWith('opencode'))).toEqual([])
+    expect(formatChecks(checks)).not.toMatch(/warn\s+opencode/)
     expect(seen).toContain('opencode auth list --format json')
     expect(seen).not.toContain('opencode auth list')
     expect(formatChecks(checks)).not.toContain('poompis@yahoo.com')

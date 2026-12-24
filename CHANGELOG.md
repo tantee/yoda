@@ -4,6 +4,14 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.17 — 2026-12-24
+
+**A working OpenCode of another version is no longer a warning.** No migration.
+
+- **`yoda-runner doctor`, `yoda-runner agent` and the TUI.** When the installed OpenCode's major/minor differs from
+  the tested 1.2.26 (for example v2.6.7), the `opencode version` line is now `ok` instead of `warn` (1.117.12), so it
+  no longer counts as an issue. It still names the tested version and the command that installs it if a run fails.
+
 ## 1.117.16 — 2026-12-24
 
 **Runners update themselves.** The background service on a staff machine installs new releases on its own, so nobody has
