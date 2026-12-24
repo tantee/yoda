@@ -285,8 +285,8 @@ in this guide are the sub-tabs):
 | Tab | What is in it |
 |---|---|
 | **Overview** (*ภาพรวม*) | the bulletin, health, numbers, the weekly summary, recent events; every project opens here |
-| **Work** (*งาน*) | **Board**, the work items by step (active ones unless you pick another status), and **List**, all of them with filters |
-| **Requests** (*คำขอ*) | the request inbox, requests between projects, questions |
+| **Work** (*งาน*) | **Board**, the work items by step (active ones unless you pick another status), and **List**, all of them with filters; **Import** (*นำเข้า*) |
+| **Requests** (*คำขอ*) | the request inbox, requests between projects, questions; **Import** |
 | **Plan** (*แผนงาน*) | **Calendar**, **Streams**, **Releases**, **Time** (its PM and admins) |
 | **Knowledge** (*ความรู้*) | the project's knowledge |
 | **Code & systems** (*โค้ดและระบบ*) | **Repository**, **App URLs**, **Infrastructure**, **Relations** |
@@ -320,7 +320,7 @@ cancelled items have their own columns after the steps. Each shows the day it cl
   from chat stay drafts until a person confirms them.
 - **May be out of date** (1.21): confirmed knowledge nobody has checked for the project's review period (90 days
   to start), or whose cited file changed in the repository, shows this chip; the AI is told too. Open it and
-  choose **Still correct** if it is. With **Knowledge refresh** on (**Settings → General**: on by default in
+  choose **Still correct** if it is. With **Knowledge refresh** on (**Settings → AI & budget**: on by default in
   auto-assign projects, off in propose projects until a PM turns it on), a runner agent reviews up to 10 such
   entries a day: it marks the ones still correct and proposes new versions of the others. A proposed version
   shows as **Proposed new version**: open it to see the current and the proposed text side by side, then
@@ -653,7 +653,7 @@ project without streams works as before.
   repository's production readiness check must pass and the confirmer must be someone other than the reviewer. A
   merge never approves a code review: if one is still open the item is held as *merged by a release, review missing*.
 - **Freeze, version, changelog, tag.** **ล็อกรุ่น** freezes the list (and cuts `release/x.y` when the project uses
-  release branches). Yoda suggests the version from the last release (breaking → major, any feature → minor, else
+  release branches, a switch in its **Settings → General**). Yoda suggests the version from the last release (breaking → major, any feature → minor, else
   patch) and drafts the changelog in Thai and English (**ให้ Yoda ร่าง**; a sensitive defect, and an item of a
   patient-data or access workflow, gets a neutral line, and the tag refuses notes that name one). Edit both, then a PM
   presses **ติดแท็กและออกรุ่น**: Yoda tags `v<version>` in every repository at the exact commit of the release's last
@@ -722,7 +722,7 @@ GitHub) can be handed to a work item, and the AI continues it there.
   (the PM's acceptance of a bug, for example) is marked *ต้องเป็น PM*: only a PM of the project or an admin may start
   there, and Yoda asks why. Those approvals are recorded on the timeline as *waived by a PM* with that reason, never
   as done, and the merge gate counts them as waived. A policy floor's approval is never passed this way.
-- **As a new work item.** The project's **Repository** tab has **นำเข้าจาก MR / branch**: the same preview, plus the
+- **As a new work item.** In the project's **Work** or **Requests** tab, **นำเข้า** (Import) → **นำเข้าจาก MR / branch**: the same preview, plus the
   workflow and the title (the request's title by default). The new item starts as far as it can without passing a
   required approval (its code step when nothing required comes before it). The item's description links to the
   request; the request's own text is not copied into it.
@@ -895,7 +895,7 @@ When a change needs several repositories, for example a GraphQL backend and a we
 the backend's schema, Yoda plans and develops it per repository, in order, and does not finish the item while a
 repository it needs is untouched.
 
-- **Say what each repository is.** Project → Repositories → **แก้บทบาท** gives a repository its role ("GraphQL
+- **Say what each repository is.** Project → **Code & systems → Repository** → **แก้บทบาท** gives a repository its role ("GraphQL
   backend: the schema source", "web UI: generates its types from the backend schema"). The AI plans with it. A
   repository's dev profile can name its `codegen` command; otherwise the runner learns it from the repository
   (package.json scripts, a codegen config) and records it as a project convention.
@@ -1643,7 +1643,7 @@ is decided by its own project.
 
 ![The inbox across projects: requests of every project you triage](../images/triage-cross.webp)
 
-**Issues into the inbox.** On the project's **Requests** tab, **Import issues** lists the open issues of a linked
+**Issues into the inbox.** On the project's **Requests** tab, or under **Work**, **Import → Import issues as requests** lists the open issues of a linked
 GitLab or GitHub repository. Tick the ones to bring in and press **Import as requests**: each becomes a request in
 this inbox (never twice, and never one a work item already links), and the triagers get one notification.
 
@@ -1863,7 +1863,7 @@ have their own threads too.
 - **Web lookup.** In your own and team threads the secretary may search the web and read public pages when the
   answer needs outside facts (a library, a standard, an error message); the pages it used are listed under the
   answer as **Web sources**. It searches with public terms only and never for patient data, people or internal
-  names. A PM can turn this off for a project (project **Settings → General** tab), and it is never used in
+  names. A PM can turn this off for a project (project **Settings → AI & budget** tab), and it is never used in
   threads a requester reads or in projects marked "Do not send to AI".
 
 ### Thinking and steps (1.41)

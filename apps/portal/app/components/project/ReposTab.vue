@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import type { ProjectCodeHost, Repo, RepoSearchItem, RepoSearchResult, WorkItemDetail } from '@yoda/shared'
+import type { ProjectCodeHost, Repo, RepoSearchItem, RepoSearchResult } from '@yoda/shared'
 import { linkInput } from '~/utils/codeHosts'
 
-const props = defineProps<{ projectId: string; canManage: boolean; canImport: boolean }>()
+const props = defineProps<{ projectId: string; canManage: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
@@ -11,11 +11,6 @@ const repos = ref<Repo[]>([])
 const error = ref('')
 const path = ref('')
 const busy = ref(false)
-const importRepo = ref<string | null>(null)
-const importIid = ref('')
-const importError = ref('')
-/** 1.47.0: a new work item from a branch or merge request made outside Yoda. */
-const branchImportOpen = ref(false)
 // Code hosts (1.9): the connection a path is linked through, and the repos it can see for the picker.
 const hosts = ref<ProjectCodeHost[]>([])
 const hostId = ref<string | null>(null)
@@ -68,7 +63,6 @@ async function load() {
     const list = await api<Repo[]>(`/projects/${props.projectId}/repos`)
     if (mine !== seq) return
     repos.value = list
-    if (!importRepo.value && list.length) importRepo.value = list[0]!.id
   } catch (e) {
     if (mine === seq) error.value = t(errorKey(e))
   }
@@ -137,25 +131,6 @@ async function unlink(r: Repo) {
     error.value = code(e) === 'invalid_state' ? t('gitlab.repos.hasIssues') : t(errorKey(e))
   }
   await load()
-}
-
-const iid = computed(() => (/^\d+$/.test(importIid.value.trim()) ? Number(importIid.value.trim()) : null))
-
-async function importIssue() {
-  if (!importRepo.value || !iid.value) return
-  importError.value = ''
-  busy.value = true
-  try {
-    const item = await api<WorkItemDetail>(`/projects/${props.projectId}/import-issue`, {
-      method: 'POST',
-      body: { repoId: importRepo.value, issueIid: iid.value },
-    })
-    await navigateTo(`/work-items/${item.id}`)
-  } catch (e) {
-    importError.value = code(e) === 'invalid_state' ? t('gitlab.import.duplicate') : t(errorKey(e))
-  } finally {
-    busy.value = false
-  }
 }
 
 onMounted(() => {
@@ -244,35 +219,6 @@ onMounted(() => {
       </div>
     </v-card>
 
-    <v-card v-if="canImport && repos.length">
-      <div class="card-head"><h2>{{ t('gitlab.import.title') }}</h2></div>
-      <div class="card-body">
-        <v-alert v-if="importError" type="error" variant="tonal" density="compact" class="mb-4" data-testid="import-error">{{ importError }}</v-alert>
-        <div class="repo-form repo-form--plain">
-          <v-select
-            v-model="importRepo"
-            :items="repos"
-            item-title="pathWithNamespace"
-            item-value="id"
-            :label="t('gitlab.import.repo')"
-            hide-details
-            class="repo-form__field"
-            data-testid="import-repo"
-          />
-          <v-text-field v-model="importIid" :label="t('gitlab.import.issueIid')" prefix="#" inputmode="numeric" hide-details class="repo-form__iid" data-testid="import-iid" />
-          <v-btn color="primary" :disabled="!importRepo || !iid" :loading="busy" data-testid="import-submit" @click="importIssue">{{ t('gitlab.import.submit') }}</v-btn>
-        </div>
-      </div>
-    </v-card>
-
-    <v-card v-if="canImport && repos.length" data-testid="branch-import-card">
-      <div class="card-head"><h2>{{ t('branchImport.newTitle') }}</h2></div>
-      <div class="card-body d-flex align-center flex-wrap ga-3">
-        <p class="text-body-2 mb-0 flex-grow-1">{{ t('branchImport.newHint') }}</p>
-        <v-btn color="primary" variant="tonal" prepend-icon="mdi-source-pull" data-testid="branch-import-new" @click="branchImportOpen = true">{{ t('branchImport.newOpen') }}</v-btn>
-      </div>
-    </v-card>
-    <WorkItemImportBranchDialog v-if="canImport" v-model="branchImportOpen" :project-id="projectId" @created="(item) => navigateTo(`/work-items/${item.id}`)" />
     <ProjectDevProfileDialog v-model="profileOpen" :project-id="projectId" :repo="profileRepo" @saved="profileSaved = true; load()" />
     <AppDialog v-model="roleOpen" :title="t('repoRole.label')" size="form" :busy="roleBusy" data-testid="repo-role-dialog">
       <p class="text-caption text-medium-emphasis mb-3">{{ roleRepo?.pathWithNamespace }}</p>
@@ -294,9 +240,7 @@ onMounted(() => {
 .repo-row + .repo-row { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .repo-row__main { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .repo-form { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 12px; padding: 16px; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.repo-form--plain { padding: 0; border-top: 0; align-items: center; }
 .repo-form__field { flex: 1 1 260px; max-width: 480px; }
-.repo-form__iid { flex: 0 1 160px; min-width: 120px; }
 .repo-form__host { flex: 0 1 240px; min-width: 200px; }
 .repo-form .v-btn { margin-top: 2px; }
 </style>

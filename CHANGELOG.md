@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.37 — 2026-12-24
+
+**The project's settings and imports are where people look for them.** The second half of the [project tabs plan](docs/design/project-tabs-consolidation.md):
+nothing was removed, permissions are unchanged and every old link works. No migration.
+
+- **What the AI may do is in ตั้งค่า → AI และงบประมาณ / Settings → AI & budget:** web lookup, knowledge refresh, runner commands, Claude Code auto
+  mode and runner code changes, moved from General. The project's PMs still change them; the budget stays the admins'. The language stays in
+  General, because it is also what people read and the commit messages.
+- **ตั้งค่า → ทั่วไป / Settings → General has the release branch switch**, moved from Releases, and **Archive project** at the bottom, moved from
+  the page header, with the same confirmation. Members now see how the release branches are set. Restore stays at the top of an archived project.
+- **One นำเข้า / Import menu in งาน / Work and คำขอ / Requests** has every import: a work item from an issue number, a work item from a merge
+  request or branch, and issues as requests. The Repository page is only about the repositories.
+- **Unsaved text in these settings stays** when another setting on the page is saved. Before, any switch emptied half-typed domains, other
+  names, triage rules and AI limits.
+
 ## 1.117.36 — 2026-12-24
 
 **Cards on the project page keep one gap between them.** On โค้ดและระบบ › Repository, *นำเข้า issue จาก GitLab* and *สร้างงานจาก

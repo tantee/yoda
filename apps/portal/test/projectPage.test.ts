@@ -37,6 +37,8 @@ const BOARD = [
 let calls: string[]
 let unacked: number
 let statusFails: boolean
+let roles: string[]
+let projectStatus: string
 let live: (e: LiveEvent) => void
 let reconnected: () => void
 let panel: { onLive: ReturnType<typeof vi.fn>; reloadBulletins: ReturnType<typeof vi.fn> }
@@ -47,7 +49,7 @@ const api = async (url: string) => {
   calls.push(url)
   switch (url) {
     case '/projects/p1':
-      return { id: 'p1', name: 'ระบบแล็บ', kind: 'project', status: 'active', autonomy: 'propose', noAi: false, ownerUnit: null, members: [{ personId: ME, displayName: 'วิภา', roles: ['DEV'] }] }
+      return { id: 'p1', name: 'ระบบแล็บ', kind: 'project', status: projectStatus, autonomy: 'propose', noAi: false, ownerUnit: null, members: [{ personId: ME, displayName: 'วิภา', roles }] }
     case '/projects/p1/status':
       if (statusFails) throw new Error('down')
       return { health: 'on_track', repos: [], board: BOARD }
@@ -73,7 +75,11 @@ const StatusTab = vue.defineComponent({
     return () => vue.h('div', { 'data-testid': 'status-tab' })
   },
 })
-const Slots = vue.defineComponent({ setup: (_p, { slots }) => () => vue.h('div', [slots.tabs?.(), slots.meta?.()]) })
+const ImportMenu = vue.defineComponent({
+  props: { canWork: Boolean, canRequest: Boolean },
+  setup: p => () => vue.h('div', { 'data-testid': 'import-menu-stub', 'can-work': String(p.canWork), 'can-request': String(p.canRequest) }),
+})
+const Slots = vue.defineComponent({ setup: (_p, { slots }) => () => vue.h('div', [slots.tabs?.(), slots.meta?.(), vue.h('div', { 'data-testid': 'header-actions' }, slots.actions?.())]) })
 
 async function open(query = '') {
   router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:id', component: ProjectPage }, { path: '/:any(.*)*', component: { render: () => null } }] })
@@ -82,7 +88,7 @@ async function open(query = '') {
     global: {
       plugins: [router, createVuetify({ components, directives })],
       components: { NuxtLink: RouterLink, PageHeader: Slots, ProjectSubNav: SubNav, StatusProjectTab: StatusTab, StatusBoardSection: BoardSection, StatusBoard: Board, StatusClosedColumn: ClosedColumn, PriorityMark },
-      stubs: { WorkItemCreateDialog: true, AppDialog: true, transition: true },
+      stubs: { ProjectImportMenu: ImportMenu, WorkItemCreateDialog: true, AppDialog: true, transition: true },
       config: { warnHandler: () => {} },
     },
     attachTo: document.body,
@@ -100,6 +106,8 @@ beforeEach(() => {
   calls = []
   unacked = 2
   statusFails = false
+  roles = ['DEV']
+  projectStatus = 'active'
   panel = { onLive: vi.fn(), reloadBulletins: vi.fn() }
   resetStates()
   apiCalls.length = 0
@@ -249,5 +257,45 @@ describe('the bulletin count on ภาพรวม', () => {
     // From here on the open overview answers.
     reconnected()
     expect(panel.reloadBulletins).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('importing and archiving from the project page', () => {
+  const menu = () => w.findComponent('[data-testid="import-menu-stub"]')
+  it('งาน and คำขอ have the import menu, the Repository page does not', async () => {
+    await open('?tab=board')
+    expect(menu().attributes()).toMatchObject({ 'can-work': 'true', 'can-request': 'true' })
+    await clickTab('tab-items', 'items')
+    expect(menu().exists()).toBe(true)
+    await router.push('/projects/p1?tab=repos')
+    await flushPromises()
+    expect(menu().exists()).toBe(false)
+  })
+
+  it('an archived project imports nothing', async () => {
+    projectStatus = 'archived'
+    await open('?tab=board')
+    expect(menu().attributes()).toMatchObject({ 'can-work': 'false', 'can-request': 'false' })
+  })
+
+  it('a PM archives at the bottom of ทั่วไป, no longer from the header', async () => {
+    roles = ['PM']
+    await open('?tab=general')
+    expect(byId('header-actions').find('[data-testid="project-archive"]').exists()).toBe(false)
+    await byId('project-archive').trigger('click')
+    const dialog = w.findAll('[data-testid="project-archive-dialog"]')[0]!
+    expect(dialog.attributes('modelvalue')).toBe('true')
+    expect(calls.filter(c => c.endsWith('/archive'))).toEqual([])
+  })
+
+  it('a member sees no Archive there; Restore stays in the header of an archived project', async () => {
+    await open('?tab=general')
+    expect(byId('project-archive-card').exists()).toBe(false)
+    w.unmount()
+    roles = ['PM']
+    projectStatus = 'archived'
+    await open('?tab=general')
+    expect(byId('project-archive-card').exists()).toBe(false)
+    expect(byId('header-actions').find('[data-testid="project-restore"]').exists()).toBe(true)
   })
 })

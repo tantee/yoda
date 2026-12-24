@@ -155,6 +155,12 @@
       "noPm": "ยังไม่มี PM",
       "members": "{n} สมาชิก"
     },
+    "aiWork": "สิ่งที่ AI ทำได้ในโครงการ",
+    "import": {
+      "action": "นำเข้า",
+      "issueHint": "สร้างเป็นงานทันทีจากหมายเลข issue",
+      "requestsHint": "เลือก issue ที่ยังเปิดอยู่ เข้ากล่องคำขอเพื่อคัดแยก"
+    },
     "archivedBanner": "โครงการนี้เก็บถาวรแล้ว แก้ไขไม่ได้",
     "archive": {
       "action": "เก็บโครงการเข้า Archive",
@@ -2264,7 +2270,7 @@
       "canceled": "ไปป์ไลน์ถูกยกเลิก"
     },
     "repos": {
-      "title": "Repositories ที่เชื่อมไว้",
+      "title": "Repository ที่เชื่อมไว้",
       "empty": "ยังไม่มี repository ที่เชื่อมไว้",
       "path": "Repository (path หรือ URL)",
       "pathHint": "ค้นหา พิมพ์ path เช่น group/sub/app หรือวาง URL ของ repository",
@@ -2287,7 +2293,7 @@
     },
     "code": {
       "title": "โค้ด",
-      "repos": "Repositories ของรายการงานนี้",
+      "repos": "Repository ของรายการงานนี้",
       "noRepos": "ยังไม่ได้เลือก repository",
       "pickHint": "เพิ่ม repository ได้ตลอด แต่เอาออกไม่ได้เมื่อสร้าง issue แล้ว",
       "hasIssue": "สร้าง issue แล้ว เอาออกไม่ได้",
@@ -5187,7 +5193,7 @@
       "writeRepo": "repository ที่ให้แก้",
       "writeRepoHint": "runner จะ push branch yoda/agent-… และเปิด merge request ให้ทีมตรวจ ไม่แตะ branch หลัก",
       "writeRepoMissing": "เลือก repository ที่ให้แก้",
-      "noWriteRepo": "โครงการนี้ยังไม่อนุญาตให้งานของ agent แก้ repository ใด PM เปิดได้ที่การตั้งค่า “การแก้โค้ดของ runner” ของโครงการ",
+      "noWriteRepo": "โครงการนี้ยังไม่อนุญาตให้งานของ agent แก้ repository ใด PM เปิดได้ที่ ตั้งค่า → AI และงบประมาณ → “การแก้โค้ดของ runner” ของโครงการ",
       "needsApproval": "ต้องให้ DEV หรือ PM อนุมัติการแก้โค้ด",
       "writeNote": "แก้ได้เพียง repository เดียว: branch yoda/agent-… และ merge request ที่ทีมตรวจใน GitLab หรือ GitHub repository อื่นอ่านอย่างเดียว"
     },
@@ -7906,6 +7912,7 @@
   "releases": {
     "intro": "Yoda เสนอลำดับการ merge, เลขรุ่น และ changelog — คนเป็นผู้ยืนยันหรือแก้ไข แล้ว Yoda จึง merge, สร้างสาขา และติดแท็กผ่าน GitLab/GitHub ทุกการกระทำมีบันทึกว่าใครทำ",
     "new": "สร้างรุ่นใหม่",
+    "branchesLabel": "สาขาของรุ่น",
     "branchesSetting": "ตัดสาขา release/x.y ตอนล็อกรุ่น",
     "branchesHint": "ปิดไว้ = ทุกรุ่นออกจาก main (trunk-based) เปิดเมื่อต้องทดสอบรุ่นแยกจากงานใหม่ที่ยังเข้า main",
     "empty": "ยังไม่มีรุ่น",
@@ -8273,7 +8280,7 @@
     "noMr": "branch นี้ยังไม่มี merge request (runner จะเปิดให้หลัง push ครั้งแรก)",
     "author": "ผู้เขียน",
     "counts": "{commits} commit, แก้ {files} ไฟล์",
-    "notWritable": "โครงการยังไม่อนุญาตให้ AI เขียน repository นี้ runner จึงจะไม่รับงานโค้ดของงานนี้: คนเป็นผู้ push ขึ้น branch  PM อนุญาตได้ในการตั้งค่าโครงการ (repository ที่ agent เขียนได้)",
+    "notWritable": "โครงการยังไม่อนุญาตให้ AI เขียน repository นี้ runner จึงจะไม่รับงานโค้ดของงานนี้: คนเป็นผู้ push ขึ้น branch  PM อนุญาตได้ที่ ตั้งค่า → AI และงบประมาณ → “การแก้โค้ดของ runner” ของโครงการ",
     "workflow": "ขั้นตอนงาน",
     "itemTitle": "ชื่องาน",
     "startStep": "เริ่มที่ขั้น",
@@ -13951,13 +13958,12 @@
         }
       },
       "import": {
-        "button": "นำเข้า issue",
         "title": "นำเข้า issue เป็นคำขอ",
         "help": "issue ที่ยังเปิดอยู่ของ repository ที่เชื่อมไว้ รายการที่เลือกจะเข้ากล่องคำขอนี้เพื่อคัดแยก",
         "repo": "Repository",
         "search": "ค้นหา issue",
         "none": "ไม่มี issue ที่เปิดอยู่",
-        "noRepo": "เชื่อม repository ที่แท็บ Repository ก่อน",
+        "noRepo": "เชื่อม repository ที่ โค้ดและระบบ → Repository ก่อน",
         "asRequest": "เป็น {number} แล้ว",
         "asWork": "อยู่ในงานแล้ว",
         "open": "เปิด",
