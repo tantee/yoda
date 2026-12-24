@@ -15,7 +15,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { runWork } from '../src/work/context.js'
 import { resetDb, testDb, testDeps } from './helpers.js'
 
-/** Add server on one page (1.119.0): first-contact trust, state and retry, key-only servers, restore and delete. */
+/** Add server on one page (1.120.0): first-contact trust, state and retry, key-only servers, restore and delete. */
 
 let deps: AppDeps
 let admin: Me
@@ -33,7 +33,7 @@ async function person(username: string, opts: { admin?: boolean; operator?: bool
 
 type TestRunner = RunnerCtx & { keys: { privateKey: WebKey; pub: string; fp: string } }
 
-async function pairedRunner(name: string, siteId: string, version = '1.119.0'): Promise<TestRunner> {
+async function pairedRunner(name: string, siteId: string, version = '1.120.0'): Promise<TestRunner> {
   const { hash, prefix } = newRunnerToken()
   const [r] = await deps.db
     .insert(runners)
@@ -77,7 +77,7 @@ async function siteKeyFor(me: Me, assetId: string, mode: 'none' | 'full', r: Tes
 const start = (me: Me, siteId: string, extra: Record<string, unknown> = {}) =>
   as(me, (ctx) => startAddServer(ctx, me, { siteId, address: ADDRESS, port: 22, projectId, environment: 'prod', criticality: 'normal', holdsPatientData: false, noAi: false, loginUser: 'ubuntu', ...extra }))
 
-/** The runner reads the host key (and, 1.119.0, the login methods the server offers the account). */
+/** The runner reads the host key (and, 1.120.0, the login methods the server offers the account). */
 async function scan(r: TestRunner, opts: { key?: string; authMethods?: string[] } = {}) {
   const job = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'scan_host_key' }>
   expect(job.kind).toBe('scan_host_key')
@@ -137,7 +137,7 @@ afterEach(async () => {
   await (deps.jobs as InlineJobQueue).drain()
 })
 
-describe('Add server 1.119.0: first contact', () => {
+describe('Add server 1.120.0: first contact', () => {
   it('reads the key and the login methods, pins on first contact before any password, and records it', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
@@ -181,7 +181,7 @@ describe('Add server 1.119.0: first contact', () => {
   })
 })
 
-describe('Add server 1.119.0: failure and retry', () => {
+describe('Add server 1.120.0: failure and retry', () => {
   it('a wrong password says so, counts, warns before a lock, and a retry on the same page works', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
@@ -219,12 +219,12 @@ describe('Add server 1.119.0: failure and retry', () => {
     expect(done.sealedTo).toEqual([{ runnerName: 'infra-a', fingerprint: r.keys.fp }])
   })
 
-  it('keyboard-interactive is not given to a runner older than 1.119.0', async () => {
+  it('keyboard-interactive is not given to a runner older than 1.120.0', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
-    await deps.db.update(runners).set({ version: '1.118.0' }).where(eq(runners.id, r.runner.id))
-    r.runner.version = '1.118.0'
+    await deps.db.update(runners).set({ version: '1.119.0' }).where(eq(runners.id, r.runner.id))
+    r.runner.version = '1.119.0'
     const jobId = await bootstrap(siteId, assetId, { authMethod: 'keyboard-interactive' })
     expect(await claimSshJob(deps, r)).toBeNull()
     expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.id, jobId)))[0]).toMatchObject({ status: 'failed', error: 'runner_old' })
@@ -248,7 +248,7 @@ describe('Add server 1.119.0: failure and retry', () => {
   })
 })
 
-describe('Add server 1.119.0: key-only servers', () => {
+describe('Add server 1.120.0: key-only servers', () => {
   it('shows one command in two forms, tries the login by itself, then checks and runs the facts', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
@@ -335,7 +335,7 @@ describe('Add server 1.119.0: key-only servers', () => {
   })
 })
 
-describe('Add server 1.119.0: retired servers', () => {
+describe('Add server 1.120.0: retired servers', () => {
   it('an address of a retired server is offered back: restore it, or delete it for good and start again; the history stays', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     await pairedRunner('infra-a', siteId)
@@ -384,7 +384,7 @@ describe('Add server 1.119.0: retired servers', () => {
     expect(removeId).toBeTruthy()
     await as(operator, (ctx) => deleteAssetForever(ctx, operator, assetId))
     // An older runner does not get it.
-    const old = await pairedRunner('infra-old', siteId, '1.118.0')
+    const old = await pairedRunner('infra-old', siteId, '1.119.0')
     await claimSshJob(deps, old) // its scan of the other host
     expect(await claimSshJob(deps, old)).toBeNull()
     let job = (await claimSshJob(deps, r)) as SshJob
@@ -396,18 +396,18 @@ describe('Add server 1.119.0: retired servers', () => {
     expect((await deps.db.select().from(notifications).where(eq(notifications.personId, operator.id))).some((n) => n.kind === 'security_alert')).toBe(true)
   })
 
-  it('the old runner without 1.119.0 is said so instead of a removal', async () => {
+  it('the old runner without 1.120.0 is said so instead of a removal', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
     await deps.db.update(infraSshHosts).set({ credentialId: (await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'generate_key')))[0]!.payload.credentialId as string }).where(eq(infraSshHosts.assetId, assetId))
-    await deps.db.update(runners).set({ version: '1.118.0' })
+    await deps.db.update(runners).set({ version: '1.119.0' })
     expect(await as(operator, (ctx) => requestRemoveOps(ctx, operator, assetId, 'retire'))).toEqual({ jobId: null, reason: 'runner_old' })
   })
 })
 
 /** Security review of #280 (a202bdf5): each test failed on that commit. */
-describe('Add server 1.119.0: security review of #280', () => {
+describe('Add server 1.120.0: security review of #280', () => {
   /** A server Yoda logs in to as yoda-ops, then retired with a removal queued (no runner took it yet). */
   async function retiredWithRemoval(r: TestRunner, siteId: string) {
     const assetId = await ready(r, siteId)
@@ -480,8 +480,8 @@ describe('Add server 1.119.0: security review of #280', () => {
     const { removeId } = await retiredWithRemoval(r, siteId)
     const tpl = await job(removeId)
     await deps.db.insert(infraSshJobs).values(Array.from({ length: 25 }, () => ({ kind: tpl.kind, siteId, status: 'queued' as const, requestedBy: tpl.requestedBy, assetIds: tpl.assetIds, payload: tpl.payload })))
-    await deps.db.update(runners).set({ version: '1.118.0' }).where(eq(runners.id, r.runner.id))
-    r.runner.version = '1.118.0'
+    await deps.db.update(runners).set({ version: '1.119.0' }).where(eq(runners.id, r.runner.id))
+    r.runner.version = '1.119.0'
     const other = await start(operator, siteId, { address: '10.20.1.77' })
     expect(await claimSshJob(deps, r)).toMatchObject({ kind: 'scan_host_key', hosts: [{ assetId: other.assetId }] })
   })

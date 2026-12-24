@@ -193,7 +193,7 @@ exec /usr/sbin/sshd -D -e
     expect(exists('yoda-ops')).toBe(false)
     expect(sh('ls /etc/sudoers.d')).not.toContain('yoda-ops')
     expect(gone(STATE)).toBe(true)
-    // 1.119.0: a wrong password is said as such (the server offers passwords), with the methods it offered.
+    // 1.120.0: a wrong password is said as such (the server offers passwords), with the methods it offered.
     expect(await run(await job('full', { password: `${password}-wrong` }))).toMatchObject({ ok: false, outcome: 'wrong_password', step: 'login', authMethods: expect.arrayContaining(['password']) })
   }, 120_000)
 
@@ -366,7 +366,7 @@ exec /usr/sbin/sshd -D -e
     expect(sh('cat /etc/sudoers.d/yoda-ops')).toBe('yoda-ops ALL=(ALL) NOPASSWD: ALL\n')
     expect(onlyRecord()).toBe(true)
   }, 60_000)
-  // --- 1.119.0 -------------------------------------------------------------------------------------------------------
+  // --- 1.120.0 -------------------------------------------------------------------------------------------------------
   const sshdSet = (lines: string[]) => {
     // First value wins in sshd_config: on top, marked, then sshd reads it again.
     for (const l of [...lines].reverse()) sh(`sed -i '1i ${l} # yoda-test' /etc/ssh/sshd_config`)

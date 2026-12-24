@@ -7,7 +7,7 @@ import * as components from 'vuetify/components'
 import AddServer from '../app/pages/infra/add-server.vue'
 import { useI18n } from './support/imports'
 
-/** Add server (1.117.39, owner report): the button was disabled with nothing saying why. Since 1.119.0 the one form. */
+/** Add server (1.117.39, owner report): the button was disabled with nothing saying why. Since 1.120.0 the one form. */
 
 globalThis.ResizeObserver ??= class {
   observe() {}

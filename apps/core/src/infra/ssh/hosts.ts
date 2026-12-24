@@ -213,7 +213,7 @@ export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Prom
 }
 
 /** Scan host keys (ssh-keyscan from inside the site). Returns the job. */
-/** `probeUser` (1.119.0): the runner also asks which login methods the server offers that account. */
+/** `probeUser` (1.120.0): the runner also asks which login methods the server offers that account. */
 export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[], probeUser?: string): Promise<string> {
   const ids = [...new Set(assetIds)].slice(0, INFRA_SSH_MAX_HOSTS)
   const hosts = await ctx.tx.select().from(infraSshHosts).where(inArray(infraSshHosts.assetId, ids))

@@ -162,7 +162,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     let method: Method = job.authMethod ?? 'password'
     first = await login(method)
     let hello = await first.exec('id -u', { timeoutMs: 30_000 })
-    // 1.119.0: the server does not offer the method asked for but offers the other one. ssh sent no password (it only
+    // 1.120.0: the server does not offer the method asked for but offers the other one. ssh sent no password (it only
     // tries what the server offers), so trying the other one once does not count as a wrong password.
     const offered = hello.code === 255 ? deniedMethods(hello.stderr) : null
     const other: Method = method === 'password' ? 'keyboard-interactive' : 'password'
@@ -225,7 +225,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
       if (!undone) deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: the undo did not finish; check ${OPS_USER} by hand`)
       return { ...fail(job, outcome, undone ? 'check' : 'check:undo_failed'), ...codes() }
     }
-    // 1.119.0: Yoda checks its own work: the only key is the site key, with `restrict` and `from=`.
+    // 1.120.0: Yoda checks its own work: the only key is the site key, with `restrict` and `from=`.
     const keys = await second.exec('cat "$HOME/.ssh/authorized_keys"', { timeoutMs: 30_000 }).catch(() => null)
     const restricted = !!keys && keys.code === 0 && restrictedLine(keys.stdout, pub)
     await first.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-finish "$1" </dev/null`)} ${shQuote(BOOTSTRAP_FINISH_SCRIPT)} ${shQuote(job.bootstrapId)}`, { stdin, timeoutMs: 30_000 }).catch(() => undefined)

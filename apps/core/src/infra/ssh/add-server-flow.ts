@@ -31,7 +31,7 @@ import { requestScan, setSshHost } from './hosts.js'
 import { queueJob } from './jobs.js'
 
 /**
- * Add server on one page (1.119.0): the state the page shows (also when it is opened again), a retry with another
+ * Add server on one page (1.120.0): the state the page shows (also when it is opened again), a retry with another
  * address, the key-only way (Yoda tries the new login by itself for `KEY_WAIT_MINUTES`), and taking `yoda-ops` off a
  * retired or deleted server.
  */
@@ -331,7 +331,7 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
   const wrong = loginUser ? await wrongPasswords(db, { siteId: h.siteId, address: h.address, port: h.port, loginUser, assetId }) : { count: 0, retryAt: null }
   const failedAttempts = Math.max(onThis, wrong.count)
 
-  // Whether a runner of the site can do the 1.119.0 parts.
+  // Whether a runner of the site can do the 1.120.0 parts.
   const live = await db
     .select({ version: runners.version })
     .from(infraRunnerKeys)
@@ -405,7 +405,7 @@ async function credentialManagerIds(db: Conn): Promise<string[]> {
  * Queues the removal while the server's details are still there (the job keeps them, so it runs after a delete too).
  * Returns the job, or why there is nothing to do: `not_allowed` (only admins and infra operators run this root step:
  * security review of #280, M5; the asset is still retired or deleted, and `removeBy` names whom to ask), `no_ops` (Yoda
- * does not log in as yoda-ops), `host_key` (no pinned key), `runner_old` (no runner of the site is 1.119.0 or newer).
+ * does not log in as yoda-ops), `host_key` (no pinned key), `runner_old` (no runner of the site is 1.120.0 or newer).
  */
 export async function requestRemoveOps(ctx: WorkCtx, me: Me, assetId: string, why: 'retire' | 'delete' | 'retry'): Promise<{ jobId: string | null; reason: string | null; removeBy?: string[] }> {
   if (!(await canManageCredentials(ctx.tx, me))) return { jobId: null, reason: 'not_allowed', removeBy: await credentialManagerNames(ctx.tx) }

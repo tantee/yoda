@@ -20,7 +20,7 @@ import { formatTime } from '~/utils/dates'
 import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, shortFingerprint, siteKeyChange } from '~/utils/infraSsh'
 
 /**
- * Servers → Add server on one page (1.119.0). Admins and infra operators only.
+ * Servers → Add server on one page (1.120.0). Admins and infra operators only.
  *
  * One short form (site, address and port, account, password, owner project; the rest under "More options"), one
  * button, then Yoda does the rest and shows it in plain words:

@@ -6,7 +6,7 @@ type Job = Extract<SshJob, { kind: 'remove_ops' }>
 type Report = Extract<ReportSshJobInput, { kind: 'remove_ops' }>
 
 /**
- * 1.119.0: a retired or deleted server. Logs in as `yoda-ops` with the site key (the usual pinned host key and checks)
+ * 1.120.0: a retired or deleted server. Logs in as `yoda-ops` with the site key (the usual pinned host key and checks)
  * and runs the runner's own removal: with sudo, the sudoers file, the key and then the account go; without sudo, only
  * the key (the account stays until root removes it). Codes only are reported.
  */

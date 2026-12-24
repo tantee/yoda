@@ -8,7 +8,7 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 **Add server is one short form, and Yoda checks its own work.** Before, adding a server took four steps, an `ssh-keygen`
 by hand and a list of commands to check the result. A failed login could not be retried, and a retired server could not
-be restored, deleted or added again. Migration `0134_infra_audit_keeps_deleted`. Infra runners need 1.119.0 for some of it (see below).
+be restored, deleted or added again. Migration `0137_infra_audit_keeps_deleted`. Infra runners need 1.120.0 for some of it (see below).
 
 - **One form, one button.** It asks for the site (chosen when there is only one), the address and port, the account,
   its password and the owner project. *More options* has the `yoda-ops` rights, the name, the environment, the
@@ -53,7 +53,7 @@ be restored, deleted or added again. Migration `0134_infra_audit_keeps_deleted`.
   that could not reach the server, says what is still there and offers *try again*; admins and infra operators get a
   security alert. Restoring the server or adding it again cancels a waiting removal. This covers every kind of infra
   asset.
-- **Infra runners:** upgrade them to 1.119.0 for the login-method check, keyboard-interactive, the self-check and the
+- **Infra runners:** upgrade them to 1.120.0 for the login-method check, keyboard-interactive, the self-check and the
   removal of `yoda-ops`. An older runner (1.115.0 or newer) still does the password setup. The page cannot tell which login
   methods the server offers, so it offers both ways. A keyboard-interactive run is not given to an older runner
   (`runner_old`), the result list has no self-check lines, and removing `yoda-ops` is refused with `runner_old`, so the

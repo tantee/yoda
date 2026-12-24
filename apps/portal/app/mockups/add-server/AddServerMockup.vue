@@ -4,7 +4,7 @@ import MockShell from '../task-views/MockShell.vue'
 import { ASSET, VIEWS, me, mockApiFor, type View } from './data'
 
 /**
- * The one-page Add server (1.119.0) with invented sample data, at each stage: /_mockups/add-server/<view> with view
+ * The one-page Add server (1.120.0) with invented sample data, at each stage: /_mockups/add-server/<view> with view
  * one of `form`, `progress`, `done`, `failed`, `keyonly`, `patient`. Registered by `nuxt dev` only (nuxt.config.ts).
  * The page answers the API calls itself (utils/devMockApi).
  */

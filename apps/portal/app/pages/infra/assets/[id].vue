@@ -67,7 +67,7 @@ async function act(path: string, after?: () => void) {
 }
 const confirm = () => act('confirm')
 
-// Retire, restore and delete for good (1.119.0). A server Yoda logs in to as yoda-ops can have it taken off too.
+// Retire, restore and delete for good (1.120.0). A server Yoda logs in to as yoda-ops can have it taken off too.
 const removeOps = ref(true)
 const restoreOpen = ref(false)
 const deleteOpen = ref(false)

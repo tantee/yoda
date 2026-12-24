@@ -78,7 +78,7 @@ describe('Add server (1.115.0)', () => {
   })
 })
 
-describe('Add server 1.119.0: addresses a runner is never sent to (security review of #280, N1)', () => {
+describe('Add server 1.120.0: addresses a runner is never sent to (security review of #280, N1)', () => {
   it('refuses loopback, link-local and unspecified addresses, and keeps private ones', async () => {
     const { refusedServerAddress } = await import('../src/index.js')
     for (const a of ['127.0.0.1', '127.1.2.3', 'localhost', 'LOCALHOST', 'db.localhost', '0.0.0.0', '169.254.169.254', '::', '::1', '[::1]', 'fe80::1', 'FE80::abcd', '::ffff:127.0.0.1', '::ffff:169.254.1.1']) expect(refusedServerAddress(a), a).toBe(true)

@@ -122,7 +122,7 @@ describe('the Add server site key pin (re-review of #233, R2)', () => {
   })
 })
 
-describe('Add server 1.119.0: which runner keys need a person', () => {
+describe('Add server 1.120.0: which runner keys need a person', () => {
   const memory = () => {
     const m = new Map<string, string>()
     return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }

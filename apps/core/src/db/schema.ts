@@ -4760,7 +4760,7 @@ export const infraAudit = pgTable(
   {
     id: bigserial('id', { mode: 'number' }).primaryKey(),
     at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
-    /** No foreign key (1.119.0): an asset deleted for good keeps its history. */
+    /** No foreign key (1.120.0): an asset deleted for good keeps its history. */
     assetId: uuid('asset_id'),
     sourceId: uuid('source_id').references(() => infraSources.id, { onDelete: 'set null' }),
     actorId: uuid('actor_id').references(() => people.id, { onDelete: 'set null' }),

@@ -95,7 +95,7 @@ export function infraRoutes(app: FastifyInstance): void {
     if (await bootstrapLive(ctx.tx, id)) throw new HttpError(409, { error: 'bootstrap_running' })
   }
 
-  // 1.119.0: `removeOps` also takes yoda-ops and its key off the server (the answer says when it cannot, and, when the
+  // 1.120.0: `removeOps` also takes yoda-ops and its key off the server (the answer says when it cannot, and, when the
   // person may not run it, whom to ask: `removeBy`).
   app.post('/infra/assets/:id/retire', async (request) => {
     requireStaff(request)

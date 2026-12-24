@@ -116,7 +116,7 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/mockup-viewer/MockupViewerMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
-        // 1.119.0: the one-page Add server at each stage, with sample data.
+        // 1.120.0: the one-page Add server at each stage, with sample data.
         pages.push({
           name: 'mockup-add-server',
           path: '/_mockups/add-server/:view?',

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { deniedMethods, loginFailure, plainPasswordPrompt, promptText } from '../src/infra/ssh/exec.js'
 import { restrictedLine } from '../src/infra/ssh/jobs.js'
 
-/** Add server 1.119.0: which questions get the one-time password, and the plain reasons for a refused login. */
+/** Add server 1.120.0: which questions get the one-time password, and the plain reasons for a refused login. */
 
 const res = (stderr: string, extra: Partial<{ code: number; timedOut: boolean }> = {}) => ({ code: 255, stdout: '', stderr, timedOut: false, ...extra })
 

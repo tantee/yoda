@@ -998,7 +998,7 @@ From 1.101.0 Yoda's infra runners can reach servers over SSH, read only for now
   is owned by you (not the task runner's owner) and gets **infra-apply** only when you switch on **It may also run
   approved changes** for that code. Only admins add or remove the infra abilities of any runner. **Pair again**
   cancels a code that was seen, its infra half included.
-- **Adding a server (1.119.0):** **Infrastructure → Add server** (admins and infra operators) is one short form:
+- **Adding a server (1.120.0):** **Infrastructure → Add server** (admins and infra operators) is one short form:
   site, address and port, an account that may sudo and its password, and the owner project (the rest under **More
   options**). A runner of the site reads the host key and the login methods, trusts the key on first contact and pins
   it before any password is used (patient-data servers need one *trust this server* click), creates `yoda-ops` with the

@@ -1,4 +1,4 @@
-# Adding a server (1.119.0)
+# Adding a server (1.120.0)
 
 [Admin guide](admin.md) · [ภาษาไทย](infra-add-server.th.md)
 
@@ -139,7 +139,7 @@ still using a one-time password on the server.
 
 ## Infra runners and versions
 
-Upgrade the site's infra runners to **1.119.0** for:
+Upgrade the site's infra runners to **1.120.0** for:
 
 - the login-method check;
 - keyboard-interactive logins;

@@ -63,7 +63,7 @@ export async function requireManager(db: Conn, me: Me): Promise<void> {
 
 /**
  * Patient data: trusting the host key on first contact needs one click, "trust this server", with the key shown
- * (1.119.0; an acknowledgement, not a verification). Every other server's key is trusted as it first answers.
+ * (1.120.0; an acknowledgement, not a verification). Every other server's key is trusted as it first answers.
  */
 export const compareRequired = (a: { environment: string; holdsPatientData: boolean }) => a.holdsPatientData
 
@@ -102,7 +102,7 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   // Starting again keeps what only an admin or an owner may turn off (M7): patient data and no AI carry over.
   let carried = { holdsPatientData: input.holdsPatientData, noAi: input.noAi }
   if (found && found.a.state !== 'active') {
-    // 1.119.0: an address of a retired server is offered back: restore it, or delete it for good and start again.
+    // 1.120.0: an address of a retired server is offered back: restore it, or delete it for good and start again.
     if (!input.retired) throw new HttpError(409, { error: 'add_server_refused', reason: 'retired', assetId: found.a.id, name: found.a.name })
     if (await bootstrapLive(ctx.tx, found.a.id)) throw new HttpError(409, { error: 'bootstrap_running' })
     if (input.retired === 'restore') {
@@ -140,7 +140,7 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   }
   const [k] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (k?.status === 'changed') throw refused('host_key_changed')
-  // 1.119.0: always read the key and the login methods (a pinned key that differs stops the server).
+  // 1.120.0: always read the key and the login methods (a pinned key that differs stops the server).
   const scanJobId = await requestScan(ctx, me, [assetId], input.loginUser)
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.started', siteId: site.id, assetId, summary: `เพิ่มเครื่อง ${input.address}:${input.port}${created ? ' (เครื่องใหม่)' : ''}${restored ? ' (นำกลับมาใช้)' : ''}`, payload: { created, restored, address: input.address, port: input.port, loginUser: input.loginUser ?? null } })
   // An existing server keeps what Yoda has for it (review of #233, N3): the page shows these, not what was typed.
@@ -216,7 +216,7 @@ export async function comparedNow(db: Conn, assetId: string, fingerprint: string
 
 /**
  * Trust a fingerprint the site's runner read (pinned as a vault manager's) before any password is used: on first
- * contact as it answered (1.119.0), recorded in the audit with `firstContact`; on a patient-data server only after the
+ * contact as it answered (1.120.0), recorded in the audit with `firstContact`; on a patient-data server only after the
  * person's click (`acknowledged`). A key that differs from a pinned one is never trusted here.
  */
 export async function trustHostKey(ctx: WorkCtx, me: Me, assetId: string, input: AddServerTrust): Promise<void> {
@@ -326,7 +326,7 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
     assetIds: [assetId],
     payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replaces: other?.id ?? null, authMethod: input.authMethod ?? 'password', address: h.address, port: h.port },
   })
-  // The runner keys the password was sealed to, by name, so they can be checked afterwards (1.119.0).
+  // The runner keys the password was sealed to, by name, so they can be checked afterwards (1.120.0).
   const sealedTo = await sealedToNames(ctx.tx, input.seals.map((x) => x.fingerprint))
   await opsAudit(ctx.tx, {
     ...actor(ctx),
@@ -362,7 +362,7 @@ async function attachAndCheck(ctx: WorkCtx, assetId: string, credentialId: strin
   return queueFirstFacts(ctx, assetId, requestedBy, siteId, wizard)
 }
 
-/** The first fact run after Add server, with Yoda's own check of `yoda-ops` (1.119.0, `selfCheck`). */
+/** The first fact run after Add server, with Yoda's own check of `yoda-ops` (1.120.0, `selfCheck`). */
 export async function queueFirstFacts(ctx: WorkCtx, assetId: string, requestedBy: string | null, siteId: string, wizard: boolean): Promise<string> {
   return queueJob(ctx, { kind: 'facts', siteId, requestedBy, assetIds: [assetId], sets: ['system', 'packages', 'services', 'containers', 'storage'], payload: wizard ? { wizard: true, selfCheck: true } : { addServer: true, selfCheck: true } })
 }
@@ -469,7 +469,7 @@ export async function buildBootstrapJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
   if (!p.expiresAt || new Date(p.expiresAt).getTime() <= Date.now()) return drop('expired')
   if (!p.bootstrapId || !p.loginUser || !p.sudoMode || !p.credentialId || !p.seals) return drop('failed')
   if (!rc.runner.version || olderVersion(rc.runner.version, BOOTSTRAP_RUNNER_VERSION)) return 'later'
-  // keyboard-interactive needs a runner that answers only a plain password question (1.119.0).
+  // keyboard-interactive needs a runner that answers only a plain password question (1.120.0).
   const kbd = p.authMethod === 'keyboard-interactive'
   if (kbd && olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION) && (await siteKeyMaker(ctx.tx, p.credentialId)) === rc.runner.id) return drop('runner_old')
   const assetId = job.assetIds[0]!
@@ -541,7 +541,7 @@ export async function applyBootstrapReport(ctx: WorkCtx, rc: RunnerCtx, job: Job
   return { status: 'done', result: { outcome: 'ok', step: input.step ?? null, created: input.created ?? null, attached: attach, factsJobId, checks: input.checks ?? null }, error: null }
 }
 
-/** The runner names behind sealed fingerprints (1.119.0: shown in the result and kept in the audit). */
+/** The runner names behind sealed fingerprints (1.120.0: shown in the result and kept in the audit). */
 export async function sealedToNames(db: Conn, fingerprints: string[]): Promise<{ runnerName: string | null; fingerprint: string }[]> {
   if (!fingerprints.length) return []
   const rows = await db.select({ fingerprint: infraRunnerKeys.fingerprint, name: runners.name }).from(infraRunnerKeys).innerJoin(runners, eq(runners.id, infraRunnerKeys.runnerId)).where(inArray(infraRunnerKeys.fingerprint, fingerprints))
@@ -577,7 +577,7 @@ export async function wrongPasswords(db: Conn, t: { siteId: string; address: str
         gte(infraSshJobs.createdAt, hour),
         sql`${infraSshJobs.payload}->>'loginUser' = ${t.loginUser}`,
         WRONG,
-        // Jobs from before 1.119.0 have no address: they count for their own server.
+        // Jobs from before 1.120.0 have no address: they count for their own server.
         sql`((lower(${infraSshJobs.payload}->>'address') = ${t.address.toLowerCase()} and ${infraSshJobs.payload}->>'port' = ${String(t.port)}) or (${infraSshJobs.payload}->>'address' is null and ${t.assetId}::uuid = any(${infraSshJobs.assetIds})))`,
       ),
     )

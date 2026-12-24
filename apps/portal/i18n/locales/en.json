@@ -7160,7 +7160,7 @@
       "lockWarning": "{n} wrong passwords for this account in the last hour. Many servers lock an account after 3 to 5: check the password before another try.",
       "useKeys": "Use the key-only way",
       "keyAgain": "Try again",
-      "runnerOld": "The site's runner is older than 1.119.0: it cannot tell which login methods the server takes, answer keyboard-interactive, or check its own work. Upgrade it for that; a password still works.",
+      "runnerOld": "The site's runner is older than 1.120.0: it cannot tell which login methods the server takes, answer keyboard-interactive, or check its own work. Upgrade it for that; a password still works.",
       "runnerKeyChanged": "The key of {names} changed since this browser last sealed a password to it. Nothing is sealed to it: pair that runner again (Vault → Runners), or compare it there.",
       "pairAgain": "Open Vault",
       "fail": {
@@ -7177,7 +7177,7 @@
         "new_sudo_failed": "yoda-ops was created but its sudo did not work, so it was removed again.",
         "expired": "The password waited too long for a runner and was discarded.",
         "key_wait_expired": "The new login did not work within {min} minutes. Run the command, then try again.",
-        "runner_old": "The site's runner is too old for keyboard-interactive. Upgrade it to 1.119.0, or use the key-only way.",
+        "runner_old": "The site's runner is too old for keyboard-interactive. Upgrade it to 1.120.0, or use the key-only way.",
         "host_key_unconfirmed": "The server's key was not pinned yet.",
         "host_key_changed": "The server's key changed: Yoda stopped.",
         "site_key_unverified": "The runner refused a key it did not make itself.",
@@ -7222,7 +7222,7 @@
         "failed": "Taking yoda-ops off did not finish"
       },
       "no_ops": "Yoda does not log in as yoda-ops here: nothing to take off.",
-      "runner_old": "The site's runner is older than 1.119.0 and cannot take yoda-ops off: yoda-ops and its key are still on the server. Remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",
+      "runner_old": "The site's runner is older than 1.120.0 and cannot take yoda-ops off: yoda-ops and its key are still on the server. Remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",
       "host_key": "The server's key is not pinned, so Yoda does not log in to take yoda-ops off: it is still on the server.",
       "account_kept": "yoda-ops on this server was not made by Yoda, so only Yoda's sudo file and key were taken off. The account and its home folder stay.",
       "expired": "No runner took the removal within an hour: yoda-ops and its key are STILL on the server. Try again when the site's runner is online, or remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",

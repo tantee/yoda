@@ -229,7 +229,7 @@ export function restrictedLine(text: string, publicKey: string | null): boolean 
   return !!m && m[2] === type && m[3] === blob
 }
 
-/** 1.119.0, Add server: the login is `yoda-ops`, sudo works as set, and its keys are only the restricted site key. */
+/** 1.120.0, Add server: the login is `yoda-ops`, sudo works as set, and its keys are only the restricted site key. */
 async function selfCheck(session: HostSession, h: BundleHost): Promise<NonNullable<HostFactResult['selfCheck']>> {
   const who = await session.exec('id -un', { timeoutMs: 30_000 })
   const keys = await session.exec('cat "$HOME/.ssh/authorized_keys"', { timeoutMs: 30_000 })
@@ -326,7 +326,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       const hosts = await inBatches(job.hosts, deps.parallel, async (h) => {
         if (!addressOk(h.address)) return { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' }
         const scanned = await scanHostKeys(h.address, h.port, deps.tools)
-        // 1.119.0: which login methods the server offers the account (no credential is sent).
+        // 1.120.0: which login methods the server offers the account (no credential is sent).
         if (!h.probeUser || !LOGIN_NAME_RE.test(h.probeUser) || !scanned.keys.length) return { assetId: h.assetId, ...scanned }
         const authMethods = await probeAuthMethods(h.address, h.port, h.probeUser, scanned.keys, deps.tools).catch(() => null)
         return { assetId: h.assetId, ...scanned, ...(authMethods ? { authMethods } : {}) }
@@ -353,7 +353,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       // 1.115.0, Add server: one use of an existing account's password to make yoda-ops.
       return runBootstrap(deps, job)
     case 'remove_ops':
-      // 1.119.0: a retired or deleted server: take yoda-ops and its key off it.
+      // 1.120.0: a retired or deleted server: take yoda-ops and its key off it.
       return runRemoveOps(deps, job)
     case 'ops_check':
     case 'ops_run':

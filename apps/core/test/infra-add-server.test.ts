@@ -128,7 +128,7 @@ describe('Add server: who and where', () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     await pairedRunner('infra-a', siteId)
     const first = await start(operator, siteId, { name: 'pacs-db' })
-    // 1.119.0: production alone no longer needs the click; patient data does.
+    // 1.120.0: production alone no longer needs the click; patient data does.
     expect(first).toMatchObject({ created: true, compareRequired: false })
     expect(first.scanJobId).toBeTruthy()
     const [a] = await deps.db.select().from(infraAssets).where(eq(infraAssets.id, first.assetId))

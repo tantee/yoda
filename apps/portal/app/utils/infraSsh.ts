@@ -206,7 +206,7 @@ export async function bootstrapSeals(
 }
 
 /**
- * Add server (1.119.0): which runner keys need a person before a password is sealed to them.
+ * Add server (1.120.0): which runner keys need a person before a password is sealed to them.
  *
  * - `changed`: this browser sealed to that runner before under another key. Always stops (pair the runner again, or
  *   compare by hand on the Vault page).
@@ -235,7 +235,7 @@ export function addServerFailKey(reason: string): string {
   return known.includes(reason) ? reason : 'failed'
 }
 
-/** What the removal of yoda-ops reports while the server page waits (1.119.0). */
+/** What the removal of yoda-ops reports while the server page waits (1.120.0). */
 export type RemoveView = { status: string; outcome: string | null; keyRemoved: boolean; sudoRemoved: boolean; accountRemoved: boolean; accountRemoving?: boolean }
 
 const REMOVAL_WHY = ['unreachable', 'auth_failed', 'host_key_changed', 'no_login'] as const

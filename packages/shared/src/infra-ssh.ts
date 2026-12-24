@@ -93,7 +93,7 @@ export type ConfirmRunnerKeyInput = z.infer<typeof ConfirmRunnerKeyInput>
 
 /** A confirmed runner key of a site, as the browser seals to it. */
 /**
- * `confirmedVia` (1.119.0): `pairing` when the key came with a pairing code an admin made (vouched for by that pairing),
+ * `confirmedVia` (1.120.0): `pairing` when the key came with a pairing code an admin made (vouched for by that pairing),
  * `fingerprint` when an admin confirmed it by hand. Add server asks to compare only the second kind, and any key that
  * changed since this browser last sealed to its runner.
  */
@@ -474,7 +474,7 @@ export const HostFactResult = z.object({
   error: s(300).optional(),
   durationMs: n.optional(),
   /**
-   * 1.119.0, Add server's own check (a facts job with `selfCheck`): the login is `yoda-ops`, sudo works as set (null:
+   * 1.120.0, Add server's own check (a facts job with `selfCheck`): the login is `yoda-ops`, sudo works as set (null:
    * no sudo was set), and `authorized_keys` holds only the site key, with `restrict` and `from=`.
    */
   selfCheck: z.object({ account: z.boolean(), sudo: z.boolean().nullable(), restricted: z.boolean() }).optional(),
@@ -487,7 +487,7 @@ export type HostFactResult = z.infer<typeof HostFactResult>
 
 /** Phase 2 adds `ops_check` (a plan's dry run) and `ops_run` (one batch of an approved plan). */
 /** 1.115.0 adds `bootstrap` (Servers → Add server: an existing account's one-time password makes `yoda-ops`). */
-/** 1.119.0 adds `remove_ops` (a retired or deleted server: take `yoda-ops` and its key off it). */
+/** 1.120.0 adds `remove_ops` (a retired or deleted server: take `yoda-ops` and its key off it). */
 export const SshJobKind = z.enum(['generate_key', 'scan_host_key', 'facts', 'reseal', 'test_login', 'ops_check', 'ops_run', 'bootstrap', 'remove_ops'])
 export type SshJobKind = z.infer<typeof SshJobKind>
 export const SshJobStatus = z.enum(['queued', 'running', 'done', 'failed', 'cancelled'])
@@ -519,11 +519,11 @@ export const BundleHost = z.object({
 })
 export type BundleHost = z.infer<typeof BundleHost>
 
-/** 1.119.0: how a password is given to the server. */
+/** 1.120.0: how a password is given to the server. */
 export const AuthMethod = z.enum(['password', 'keyboard-interactive'])
 export type AuthMethod = z.infer<typeof AuthMethod>
 
-/** What taking `yoda-ops` off a server did (1.119.0). */
+/** What taking `yoda-ops` off a server did (1.120.0). */
 /**
  * What taking `yoda-ops` off a server came to. `removed`: the account Yoda made is being removed (its sudo, password
  * and keys are gone; the account and home go seconds later). `account_kept`: a `yoda-ops` Yoda did not make keeps its
@@ -558,15 +558,15 @@ export const BootstrapOutcome = z.enum([
   'site_key_unverified',
   /** The login is `yoda-ops` itself (re-check of #233, N-B). */
   'login_is_ops',
-  /** 1.119.0: the server said no to this password (it offers passwords). */
+  /** 1.120.0: the server said no to this password (it offers passwords). */
   'wrong_password',
-  /** 1.119.0: the server does not take passwords for this account (keys only). */
+  /** 1.120.0: the server does not take passwords for this account (keys only). */
   'passwords_off',
-  /** 1.119.0: keyboard-interactive asked something other than one plain password (a code, a new password): not answered. */
+  /** 1.120.0: keyboard-interactive asked something other than one plain password (a code, a new password): not answered. */
   'prompt_refused',
-  /** 1.119.0: nothing listens on the address and port (connection refused). */
+  /** 1.120.0: nothing listens on the address and port (connection refused). */
   'refused',
-  /** 1.119.0: no answer in time. */
+  /** 1.120.0: no answer in time. */
   'timeout',
   'failed',
 ])
@@ -577,9 +577,9 @@ export type SealRecipient = z.infer<typeof SealRecipient>
 
 export const SshJob = z.discriminatedUnion('kind', [
   z.object({ id: uuid, kind: z.literal('generate_key'), credentialId: uuid, generation: z.number().int().min(1), comment: z.string(), recipients: z.array(SealRecipient).min(1) }),
-  /** `probeUser` (1.119.0): also ask the server which login methods it offers that account (no credential is sent). */
+  /** `probeUser` (1.120.0): also ask the server which login methods it offers that account (no credential is sent). */
   z.object({ id: uuid, kind: z.literal('scan_host_key'), hosts: z.array(z.object({ assetId: uuid, address: z.string(), port: z.number().int(), probeUser: z.string().optional() })).min(1) }),
-  /** `selfCheck` (1.119.0, Add server): also check the `yoda-ops` account, its sudo and its `authorized_keys`. */
+  /** `selfCheck` (1.120.0, Add server): also check the `yoda-ops` account, its sudo and its `authorized_keys`. */
   z.object({ id: uuid, kind: z.literal('facts'), sets: z.array(FactSet).min(1), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })), selfCheck: z.boolean().optional() }),
   z.object({ id: uuid, kind: z.literal('test_login'), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),
   z.object({ id: uuid, kind: z.literal('reseal'), credentials: z.array(BundleCredential).min(1), recipients: z.array(SealRecipient).min(1) }),
@@ -621,11 +621,11 @@ export const SshJob = z.discriminatedUnion('kind', [
     sudoMode: WizardSudoMode,
     key: BundleCredential,
     fromAddresses: z.array(z.string()).min(1).max(20),
-    /** 1.119.0: how the password is given (keyboard-interactive: only to one plain password question). Default password. */
+    /** 1.120.0: how the password is given (keyboard-interactive: only to one plain password question). Default password. */
     authMethod: AuthMethod.optional(),
   }),
   /**
-   * 1.119.0: a retired or deleted server. The runner logs in as `yoda-ops` with the site key and takes the key, the
+   * 1.120.0: a retired or deleted server. The runner logs in as `yoda-ops` with the site key and takes the key, the
    * sudoers file and (with sudo) the account off the server.
    */
   z.object({ id: uuid, kind: z.literal('remove_ops'), host: BundleHost }),
@@ -657,7 +657,7 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
           assetId: uuid,
           keys: z.array(ScannedHostKey).max(10),
           error: s(300).optional(),
-          /** 1.119.0: the login methods the server offers `probeUser` (from its answer to no credential at all). */
+          /** 1.120.0: the login methods the server offers `probeUser` (from its answer to no credential at all). */
           authMethods: z.array(s(40)).max(10).optional(),
         }),
       )
@@ -685,11 +685,11 @@ export const ReportSshJobInput = z.discriminatedUnion('kind', [
     outcome: BootstrapOutcome,
     step: s(40).optional(),
     created: z.boolean().optional(),
-    /** 1.119.0: the question keyboard-interactive asked and the runner did not answer (letters, digits and spaces only). */
+    /** 1.120.0: the question keyboard-interactive asked and the runner did not answer (letters, digits and spaces only). */
     prompt: s(80).optional(),
-    /** 1.119.0: the login methods the server offered when the password was refused. */
+    /** 1.120.0: the login methods the server offered when the password was refused. */
     authMethods: z.array(s(40)).max(10).optional(),
-    /** 1.119.0: what the runner checked after making `yoda-ops`. */
+    /** 1.120.0: what the runner checked after making `yoda-ops`. */
     checks: z.object({ newLogin: z.boolean(), sudo: z.boolean().nullable(), restricted: z.boolean() }).optional(),
   }),
   z.object({ jobId: uuid, kind: z.literal('remove_ops'), ok: z.boolean(), error: s(300).optional(), outcome: RemoveOpsOutcome, keyRemoved: z.boolean().default(false), sudoRemoved: z.boolean().default(false), accountRemoved: z.boolean().default(false), accountRemoving: z.boolean().default(false) }),

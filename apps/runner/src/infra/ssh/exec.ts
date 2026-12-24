@@ -74,7 +74,7 @@ export type HostSession = {
 /**
  * A plain password question, as OpenSSH asks it for `password` (`user@host's password:`) and as PAM usually asks it
  * through keyboard-interactive (`Password:`, `(user@host) Password:`). Anything else (a one-time code, "new password",
- * a token) is not answered (1.119.0).
+ * a token) is not answered (1.120.0).
  */
 export function plainPasswordPrompt(prompt: string): boolean {
   return /^(\([^()\n]{1,200}\) )?([^\s'()]{1,200}'s )?password:$/i.test(prompt.trim())
@@ -135,7 +135,7 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       if (!secret.password) throw new Error('no password')
       const sock = join(dir, 'pw.sock')
       const password = secret.password
-      // 1.119.0: askpass sends the question first; only a plain password question gets the password (once per call).
+      // 1.120.0: askpass sends the question first; only a plain password question gets the password (once per call).
       pwServer = createServer({ allowHalfOpen: true }, (c) => {
         let prompt = ''
         c.setEncoding('utf8')
@@ -207,7 +207,7 @@ export function deniedMethods(stderr: string): string[] | null {
   return m ? m[1]!.toLowerCase().split(',').filter(Boolean).slice(0, 10) : null
 }
 
-/** Why a password login did not get in, in the plain terms Add server shows (1.119.0). */
+/** Why a password login did not get in, in the plain terms Add server shows (1.120.0). */
 export function loginFailure(r: RunResult): 'host_key_changed' | 'wrong_password' | 'passwords_off' | 'refused' | 'timeout' | 'unreachable' | 'failed' {
   const why = classifyFailure(r)
   if (why === 'host_key_changed') return why
@@ -222,7 +222,7 @@ export function loginFailure(r: RunResult): 'host_key_changed' | 'wrong_password
 }
 
 /**
- * Which login methods a server offers `user` (1.119.0): ssh with every method turned off gets the server's list from
+ * Which login methods a server offers `user` (1.120.0): ssh with every method turned off gets the server's list from
  * its answer to no credential at all. Nothing secret is sent; the host key must be one of `keys` (the scan's).
  */
 export async function probeAuthMethods(address: string, port: number, user: string, keys: readonly ScannedHostKey[], tools: SshTools): Promise<string[] | null> {

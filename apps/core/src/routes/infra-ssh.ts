@@ -331,7 +331,7 @@ export function infraSshRoutes(app: FastifyInstance): void {
     return reply.status(201).send({ jobId: await asPerson(me.id, (ctx) => checkAddedServer(ctx, me, id, sudoMode, replace)) })
   })
 
-  // 1.119.0: the one-page Add server.
+  // 1.120.0: the one-page Add server.
   app.get('/infra/add-server/:id/state', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)

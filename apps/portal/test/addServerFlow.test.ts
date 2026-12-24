@@ -12,7 +12,7 @@ import AddServer from '../app/pages/infra/add-server.vue'
 import { useI18n } from './support/imports'
 
 /**
- * Add server on one page (1.119.0, owner report): one form, one button, Yoda does the rest; a failure keeps the form
+ * Add server on one page (1.120.0, owner report): one form, one button, Yoda does the rest; a failure keeps the form
  * (all but the password) for a retry on the same page; a retired address offers restore or start again. The sealing
  * itself is tested in infraSsh.test.ts; here it is a stand-in so the page's own steps can be followed.
  */

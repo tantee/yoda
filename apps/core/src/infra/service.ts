@@ -389,7 +389,7 @@ export async function retireAsset(ctx: WorkCtx, me: Me, id: string): Promise<voi
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'retired', summary: 'retired' })
 }
 
-/** Restore a retired asset (1.119.0), with the rights retiring needs; its name must still be free. */
+/** Restore a retired asset (1.120.0), with the rights retiring needs; its name must still be free. */
 export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<void> {
   const row = await assetRow(ctx.tx, me, id, true)
   await assertCanEdit(ctx.tx, me, row)
@@ -400,7 +400,7 @@ export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<vo
 }
 
 /**
- * Delete a retired asset for good (1.119.0), with the rights retiring needs. Its links, projects and access settings
+ * Delete a retired asset for good (1.120.0), with the rights retiring needs. Its links, projects and access settings
  * go with it; its history stays (the audit rows keep the id, and this last one keeps the name).
  */
 export async function deleteAssetForever(ctx: WorkCtx, me: Me, id: string): Promise<void> {

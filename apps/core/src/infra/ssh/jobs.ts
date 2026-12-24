@@ -227,7 +227,7 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
   if (!me) return null
   return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     await expireStale(ctx)
-    // A runner older than 1.119.0 cannot remove yoda-ops: those jobs would fill its window of 20 and keep other work from
+    // A runner older than 1.120.0 cannot remove yoda-ops: those jobs would fill its window of 20 and keep other work from
     // it (security review of #280, M4).
     const old = !rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)
     const queued = await ctx.tx
@@ -400,7 +400,7 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
             status = 'failed'
             error = 'no_host_answered'
           }
-          // 1.119.0, Add server: keep its own check of yoda-ops with the result; a key-only login that got in goes on.
+          // 1.120.0, Add server: keep its own check of yoda-ops with the result; a key-only login that got in goes on.
           if (input.kind === 'facts' && job.payload.selfCheck === true) {
             result = { hosts: hosts.map((x) => ({ ...x, selfCheck: input.hosts.find((r) => r.assetId === x.assetId)?.selfCheck })) }
           }

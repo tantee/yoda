@@ -4,7 +4,7 @@ import MockShell from '../task-views/MockShell.vue'
 import { REMOVALS, assetMockApi, me } from './data'
 
 /**
- * The server page (1.119.0) for retire, restore and delete for good, with invented sample data:
+ * The server page (1.120.0) for retire, restore and delete for good, with invented sample data:
  * /_mockups/add-server-asset/<active|retired>/7b2c3d4e-0000-4000-8000-000000000001?removal=<removed|unreachable|expired|kept|not_allowed>
  * (the page reads the id from the address). Registered by `nuxt dev` only.
  */
