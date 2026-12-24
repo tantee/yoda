@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify'
-import type { DepartmentStatus, ProjectStatus, WorkItemDetail } from '@yoda/shared'
+import type { ClosedBoardPage, DepartmentStatus, ProjectStatus, WorkItemDetail } from '@yoda/shared'
 import { libraryStep } from '@yoda/shared'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -282,6 +282,77 @@ describe('status routes', () => {
 
     const waiting = Object.fromEntries(cards(await status(pm, id)).map((c) => [c.id, c.waiting]))
     expect(waiting).toEqual({ [busy]: [], [proposed]: ['assign'], [nobody]: ['assign'], [ai]: [], [finished]: ['step'], [moving]: ['step'], [asks]: ['pm'] })
+  })
+
+  it('done and cancelled items come on request: newest closed first, in pages, with the total and their owners', async () => {
+    const db = await testDb()
+    const id = await project('แล็บ')
+    const close = async (title: string, state: 'done' | 'cancelled', ago: number, ownerId = pm.id) => {
+      const item = await createItem(id, { title, ownerId })
+      await db.update(workItems).set({ state, currentStepKey: null }).where(eq(workItems.id, item.id))
+      await db.insert(events).values({ type: `work_item.${state}`, actorKind: 'system', projectId: id, workItemId: item.id, createdAt: daysAgo(ago) })
+      return item.id
+    }
+    const [d3, d1, d2, c1] = [await close('ค', 'done', 3), await close('ก', 'done', 1), await close('ข', 'done', 2, dev.id), await close('ย', 'cancelled', 1)]
+    // Reopened and done again: the last time counts. An edit after closing does not.
+    await db.insert(events).values({ type: 'work_item.done', actorKind: 'system', projectId: id, workItemId: d1!, createdAt: daysAgo(30) })
+    const open = await createItem(id, { title: 'ทำอยู่' })
+    const elsewhere = await project('อื่น')
+    const other = await createItem(elsewhere)
+    await db.update(workItems).set({ state: 'done' }).where(eq(workItems.id, other.id))
+
+    const get = async (query: string, who = qc) => {
+      const res = await call(who, 'GET', `/projects/${id}/board/closed?${query}`)
+      expect(res.statusCode).toBe(200)
+      return res.json() as ClosedBoardPage
+    }
+    const first = await get('state=done&limit=2')
+    expect(first.items.map((i) => i.id)).toEqual([d1, d2])
+    expect(first.items[0]!.closedAt.slice(0, 10)).toBe(new Date(Date.now() - 86400000).toISOString().slice(0, 10))
+    expect(first).toMatchObject({ total: 3, next: expect.any(String), owners: expect.arrayContaining([{ id: pm.id, name: 'สมศรี' }, { id: dev.id, name: 'สมชาย' }]) })
+    const second = await get(`state=done&limit=2&after=${first.next}`)
+    expect(second.items.map((i) => i.id)).toEqual([d3])
+    expect(second).toMatchObject({ total: 3, next: null })
+
+    const devs = await get(`state=done&owner=${dev.id}`)
+    expect(devs.items.map((i) => i.id)).toEqual([d2])
+    expect(devs.total).toBe(1)
+    expect(devs.owners).toHaveLength(2)
+    expect((await get('state=cancelled')).items).toMatchObject([{ id: c1, state: 'cancelled' }])
+
+    // The status itself, its counts and its board, holds the active item only.
+    const s = await status(pm, id)
+    expect(cards(s).map((c) => c.id)).toEqual([open.id])
+    expect(s).toMatchObject({ activeItems: 1, overdueItems: 0, health: 'on_track' })
+  })
+
+  it('items closed at the same moment are neither repeated nor lost between pages', async () => {
+    const db = await testDb()
+    const id = await project('แล็บ')
+    const ids: string[] = []
+    for (let i = 0; i < 5; i++) ids.push((await createItem(id)).id)
+    const at = new Date('2026-12-01T03:00:00.123Z')
+    await db.update(workItems).set({ state: 'done', updatedAt: at }).where(eq(workItems.projectId, id))
+    const seen: string[] = []
+    let after = ''
+    do {
+      const page = (await call(pm, 'GET', `/projects/${id}/board/closed?state=done&limit=2${after}`)).json() as ClosedBoardPage
+      seen.push(...page.items.map((i) => i.id))
+      after = page.next ? `&after=${page.next}` : ''
+    } while (after)
+    expect(seen).toHaveLength(5)
+    expect([...seen].sort()).toEqual([...ids].sort())
+  })
+
+  it('closed items are read by those who read the status, and bad queries are refused', async () => {
+    const id = await project('แล็บ')
+    const url = `/projects/${id}/board/closed`
+    expect((await call(nurse, 'GET', `${url}?state=done`)).statusCode).toBe(403)
+    expect((await call(outsider, 'GET', `${url}?state=done`)).statusCode).toBe(404)
+    expect((await call(admin, 'GET', `${url}?state=done`)).json()).toEqual({ items: [], total: 0, next: null, owners: [] })
+    for (const q of ['', 'state=active', 'state=done&limit=0', 'state=done&limit=101', 'state=done&owner=x', 'state=done&after=x']) {
+      expect((await call(pm, 'GET', `${url}?${q}`)).statusCode, q).toBe(400)
+    }
   })
 
   it('the project status says whether AI (the fast model) is configured', async () => {

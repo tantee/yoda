@@ -1,4 +1,4 @@
-import { ProjectDetail, type BoardColumn, type Bulletin, type BulletinList, type ProjectStatus } from '@yoda/shared'
+import { ProjectDetail, type BoardColumn, type ClosedBoardItem, type ClosedBoardPage, type Bulletin, type BulletinList, type ProjectStatus } from '@yoda/shared'
 import { me } from '../project-bots/data'
 import { items, mockApi as inboxApi, templates } from '../request-inbox/data'
 
@@ -35,6 +35,25 @@ const board: BoardColumn[] = [
   { stepKey: 'uat', stepName: { th: 'ผู้ขอทดสอบ', en: 'UAT' }, items: [] },
 ]
 
+const TITLES = ['แก้ช่องค้นหาผู้ป่วยไม่ขึ้นผล', 'เพิ่มปุ่มพิมพ์ใบรายงานผล', 'ปรับสิทธิ์ดูผลแล็บของหอผู้ป่วยใน', 'รายงานจำนวนสิ่งส่งตรวจรายเดือนแยกตามหน่วยงานที่ส่งและชนิดสิ่งส่งตรวจ', 'แก้วันที่รับสิ่งส่งตรวจผิด']
+const closed = (state: 'done' | 'cancelled', count: number): ClosedBoardItem[] =>
+  Array.from({ length: count }, (_, i) => ({
+    id: uuid((state === 'done' ? 1000 : 2000) + i), title: `${TITLES[i % TITLES.length]} (${count - i})`, priority: 'normal', state,
+    ...(i % 3 === 1 ? other : i % 7 === 3 ? { ownerId: uuid(13), ownerName: 'สมหญิง ใจดี' } : { ownerId: me.id, ownerName: me.displayName }),
+    closedAt: new Date(Date.parse('2026-12-23T08:00:00Z') - i * 2.6 * 86_400_000).toISOString(),
+  }))
+const CLOSED = { done: closed('done', 134), cancelled: closed('cancelled', 6) }
+function closedPage(q: { state?: 'done' | 'cancelled'; owner?: string; after?: string; limit?: number }): ClosedBoardPage {
+  const all = CLOSED[q.state ?? 'done']
+  const rows = all.filter(i => !q.owner || i.ownerId === q.owner)
+  const from = q.after ? rows.findIndex(i => i.id === q.after) + 1 : 0
+  const page = rows.slice(from, from + (q.limit ?? 20))
+  return {
+    items: page, total: rows.length, next: from + page.length < rows.length ? page.at(-1)!.id : null,
+    owners: [...new Map(all.map(i => [i.ownerId, { id: i.ownerId, name: i.ownerName }])).values()],
+  }
+}
+
 const post = (projectId: string, n: number, title: string, o: Partial<Bulletin> = {}): Bulletin => ({
   id: uuid(n), projectId, author: { id: uuid(12), name: other.ownerName }, title, body: 'ปิดระบบ **คืนนี้ 22:00–23:00** เพื่ออัปเกรดฐานข้อมูล', pinned: false,
   createdAt: '2026-12-24T01:00:00.000Z', editedAt: null, ackedAt: null, needsAck: true, ackedCount: 1, audienceCount: 2,
@@ -55,12 +74,13 @@ const status = (id: string): ProjectStatus => ({
 })
 
 /** The mock API: the project's own reads, else the request inbox mockup's. */
-export async function mockApi(path: string, opts: { method?: string; query?: { filter?: string } } = {}): Promise<unknown> {
+export async function mockApi(path: string, opts: { method?: string; query?: { filter?: string } & Parameters<typeof closedPage>[0] } = {}): Promise<unknown> {
   const [, id, rest] = path.split('?')[0]!.match(/^\/projects\/([^/]+)(\/.*)?$/) ?? []
   if (rest?.startsWith('/bulletins')) return bulletins(rest, opts.query?.filter === 'unacked')
   if (id && (opts.method ?? 'GET').toUpperCase() === 'GET') {
     if (!rest) return project(id)
     if (rest === '/status') return status(id)
+    if (rest === '/board/closed') return closedPage(opts.query ?? {})
     if (rest === '/work-items') return structuredClone(items)
     if (rest === '/requests' && id === IDS.shared) throw Object.assign(new Error('not found'), { statusCode: 404, data: { error: 'not_found' } })
     if (/^\/(repos|app-urls|streams|releases|release-trains)$/.test(rest)) return []

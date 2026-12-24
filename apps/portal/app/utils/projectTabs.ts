@@ -55,6 +55,7 @@ export function resolveProjectTab(value: unknown, access: ProjectTabAccess): Pro
 
 /** The query values that belong to one tab; every other tab's address goes without them. */
 const TAB_QUERY: Partial<Record<ProjectTab, readonly string[]>> = {
+  board: ['state', 'owner'],
   items: ['overdue'],
   requests: ['xp', 'request', 'layout'],
   knowledge: ['entry'],

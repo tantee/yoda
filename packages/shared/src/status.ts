@@ -84,6 +84,39 @@ export type BoardItem = z.infer<typeof BoardItem>
 export const BoardColumn = z.object({ stepKey: z.string().nullable(), stepName: LocalizedText, items: z.array(BoardItem) })
 export type BoardColumn = z.infer<typeof BoardColumn>
 
+export const ClosedState = z.enum(['done', 'cancelled'])
+export type ClosedState = z.infer<typeof ClosedState>
+
+/** A done or cancelled item on the board. It waits for nothing, so it carries no due, stuck or waiting marks. */
+export const ClosedBoardItem = z.object({
+  id: uuid,
+  title: z.string(),
+  priority: Priority,
+  state: ClosedState,
+  ownerId: uuid,
+  ownerName: z.string(),
+  closedAt: z.string(),
+})
+export type ClosedBoardItem = z.infer<typeof ClosedBoardItem>
+
+/** `GET /projects/:id/board/closed`: `after` is the `next` of the page before. */
+export const ClosedBoardQuery = z.object({
+  state: ClosedState,
+  owner: uuid.optional(),
+  after: z.string().regex(/^\d{1,18}\.[0-9a-f-]{36}$/).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+})
+export const ClosedBoardPage = z.object({
+  /** Newest closed first. */
+  items: z.array(ClosedBoardItem),
+  /** Every item of that state (and owner), not only this page's. */
+  total: z.number().int(),
+  next: z.string().nullable(),
+  /** Everyone who owns an item of that state in the project, whatever the owner asked for: the choices of the filter. */
+  owners: z.array(z.object({ id: uuid, name: z.string() })),
+})
+export type ClosedBoardPage = z.infer<typeof ClosedBoardPage>
+
 /** A project member's load. Task counts span all projects (staff work only), like automatic assignment. */
 export const PersonLoad = z.object({
   personId: uuid,
