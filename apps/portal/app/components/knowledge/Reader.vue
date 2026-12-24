@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import type { AgentTask, KnowledgeEntry, KnowledgeSearchHit, Repo } from '@yoda/shared'
+import { splitDesignDoc, type AgentTask, type KnowledgeEntry, type KnowledgeSearchHit, type Repo } from '@yoda/shared'
 import type { KnowledgeDraft } from './Editor.vue'
-import { agentErrorText } from '~/utils/agentTasks'
+import { agentErrorText, errorReason } from '~/utils/agentTasks'
 import { renderMarkdownDoc } from '~/utils/markdown'
 import { authorOf, entryHref, knowledgeHref, relatedEntries, repoOf, sourceHref } from '~/utils/knowledgeView'
 
@@ -58,6 +58,12 @@ const bodyEl = ref<HTMLElement | null>(null)
 
 const isNew = computed(() => !props.entryId)
 const proposal = computed(() => !!entry.value && entry.value.status === 'draft' && !!entry.value.supersedesId)
+/** 1.118.0: the proposal says the entry is no longer true. */
+const retires = computed(() => proposal.value && entry.value?.proposes === 'retire')
+/** No version is in force: a draft someone dropped, or an entry taken out of use (which can come back). */
+const gone = computed(() => !!entry.value?.supersededAt && versions.value.length > 0 && versions.value.every(v => v.supersededAt))
+const retired = computed(() => gone.value && versions.value[0]?.status === 'confirmed')
+const design = computed(() => entry.value?.topic === 'design')
 // Mirrors core: department entries are admin-only to change; project entries need membership (or admin).
 const canEdit = computed(() => {
   if (isNew.value || !entry.value) return true
@@ -71,7 +77,7 @@ const dirty = computed(() => {
 })
 watch([editing, dirty], ([e, d]) => emit('editing', e, d))
 
-const doc = computed(() => renderMarkdownDoc(entry.value?.body ?? ''))
+const doc = computed(() => renderMarkdownDoc(design.value ? splitDesignDoc(entry.value!.body).prose : entry.value?.body ?? ''))
 const repos = computed(() => props.repos ?? ownRepos.value)
 const ai = computed(() => !!entry.value && authorOf(entry.value) === 'ai')
 const firstVersion = computed(() => versions.value.at(-1) ?? null)
@@ -197,7 +203,8 @@ async function run<T>(fn: () => Promise<T>, after: (r: T) => Promise<void> | voi
     emit('changed')
     await after(r)
   } catch (e) {
-    error.value = agentErrorText(e, t, te)
+    const bad = /^design_tokens_invalid: (.*)/s.exec(errorReason(e) ?? '')
+    error.value = bad ? t('knowledge.design.invalid', { detail: bad[1] }) : agentErrorText(e, t, te)
   } finally {
     busy.value = false
   }
@@ -245,6 +252,15 @@ function save() {
 const confirmEntry = () => run(() => api<KnowledgeEntry>(`/knowledge/${entry.value!.id}/confirm`, { method: 'POST' }), r => moveTo(r.id))
 const acceptProposal = () => run(() => api<KnowledgeEntry>(`/knowledge/${entry.value!.id}/accept-version`, { method: 'POST', body: {} }), r => moveTo(r.id))
 const keepCurrent = () => run(() => api<KnowledgeEntry>(`/knowledge/${entry.value!.id}/keep-version`, { method: 'POST' }), r => moveTo(r.id))
+const reloadEntry = () => load(entry.value!.id)
+const dropDraft = () => run(() => api(`/knowledge/${entry.value!.id}/discard`, { method: 'POST' }), reloadEntry)
+const restore = () => run(() => api<KnowledgeEntry>(`/knowledge/${entry.value!.id}/restore`, { method: 'POST' }), r => moveTo(r.id))
+/** Values corrected in the design panel: saved like an edit of the text. */
+function saveDesign(body: string) {
+  if (!entry.value) return
+  draft.value = { type: entry.value.type, title: entry.value.title, body, noAi: entry.value.noAi }
+  return save()
+}
 const markChecked = () =>
   run(
     () => api<KnowledgeEntry>(`/knowledge/${entry.value!.id}/check`, { method: 'POST' }),
@@ -339,7 +355,7 @@ async function setShare(share: 'none' | 'related' | 'department') {
         <div class="kr__chips">
           <v-chip size="small" variant="outlined" data-testid="entry-type-chip">{{ t(`knowledge.types.${entry.type}`) }}</v-chip>
           <StatusChip kind="knowledge" :value="entry.status" :label="t(`knowledge.statuses.${entry.status}`)" data-testid="entry-status" />
-          <v-chip v-if="proposal" size="small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="entry-proposal">{{ t('knowledge.review.proposalChip') }}</v-chip>
+          <v-chip v-if="proposal" size="small" color="ai" variant="tonal" prepend-icon="mdi-file-compare" data-testid="entry-proposal">{{ t(retires ? 'knowledge.bulk.kinds.retired' : 'knowledge.review.proposalChip') }}</v-chip>
           <v-chip v-if="entry.due" size="small" color="warning" variant="tonal" prepend-icon="mdi-clock-alert-outline" data-testid="entry-due">{{ t('knowledge.review.due') }}</v-chip>
           <v-chip v-if="entry.noAi" size="small" color="warning" variant="tonal" prepend-icon="mdi-shield-lock-outline">{{ t('knowledge.noAi') }}</v-chip>
           <!-- 1.112.0 (D11): shared beyond the project; a PM changes it. -->
@@ -364,10 +380,13 @@ async function setShare(share: 'none' | 'related' | 'department') {
           <span>· {{ t('knowledge.version') }} {{ entry.version }}</span>
         </p>
         <div class="kr__actions" data-testid="reader-actions">
-          <v-btn v-if="canEdit" color="primary" variant="flat" prepend-icon="mdi-pencil-outline" :disabled="busy" data-testid="entry-edit" @click="startEdit">{{ proposal ? t('knowledge.review.edit') : t('knowledge.edit') }}</v-btn>
-          <v-btn v-if="canEdit && entry.status === 'draft' && !proposal" color="success" variant="tonal" prepend-icon="mdi-check-decagram-outline" :loading="busy" data-testid="entry-confirm" @click="confirmEntry">{{ t('knowledge.confirm') }}</v-btn>
-          <template v-if="canEdit && proposal">
-            <v-btn color="success" variant="tonal" prepend-icon="mdi-check-decagram-outline" :loading="busy" data-testid="proposal-accept" @click="acceptProposal">{{ t('knowledge.review.accept') }}</v-btn>
+          <v-btn v-if="canEdit && !gone && !retires" color="primary" variant="flat" prepend-icon="mdi-pencil-outline" :disabled="busy" data-testid="entry-edit" @click="startEdit">{{ proposal ? t('knowledge.review.edit') : t('knowledge.edit') }}</v-btn>
+          <template v-if="canEdit && entry.status === 'draft' && !proposal && !gone">
+            <v-btn color="success" variant="tonal" prepend-icon="mdi-check-decagram-outline" :loading="busy" data-testid="entry-confirm" @click="confirmEntry">{{ t('knowledge.confirm') }}</v-btn>
+            <v-btn variant="outlined" :disabled="busy" data-testid="entry-discard" @click="dropDraft">{{ t('knowledge.bulk.discard') }}</v-btn>
+          </template>
+          <template v-if="canEdit && proposal && !gone">
+            <v-btn :color="retires ? 'warning' : 'success'" variant="tonal" :prepend-icon="retires ? 'mdi-archive-outline' : 'mdi-check-decagram-outline'" :loading="busy" data-testid="proposal-accept" @click="acceptProposal">{{ t(retires ? 'knowledge.bulk.takeOut' : 'knowledge.review.accept') }}</v-btn>
             <v-btn variant="outlined" :disabled="busy" data-testid="proposal-keep" @click="keepCurrent">{{ t('knowledge.review.keep') }}</v-btn>
           </template>
           <v-btn v-if="canAskAi" variant="outlined" prepend-icon="mdi-robot-outline" :loading="busy" :title="t('knowledge.reader.askAiHint')" data-testid="entry-ask-ai" @click="askAi">{{ t('knowledge.reader.askAi') }}</v-btn>
@@ -383,7 +402,14 @@ async function setShare(share: 'none' | 'related' | 'department') {
       </v-alert>
       <v-alert v-else-if="entry.decisionState === 'open'" type="info" variant="tonal" density="compact" icon="mdi-help-circle-outline" class="mb-4">{{ t('decisionRecords.openNote') }}</v-alert>
       <div v-if="entry.discussionId" class="text-caption mb-3"><v-icon icon="mdi-forum-outline" size="14" aria-hidden="true" /> <NuxtLink :to="`/discussions/${entry.discussionId}`">{{ t('decisionRecords.fromTopic') }}</NuxtLink></div>
-      <v-alert v-if="entry.status === 'draft' && !proposal" type="info" variant="tonal" density="compact" icon="mdi-creation-outline" class="mb-4" data-testid="entry-draft-note">{{ t(ai ? 'knowledge.reader.draftAi' : 'knowledge.reader.draft') }}</v-alert>
+      <v-alert v-if="gone" type="warning" variant="tonal" density="compact" icon="mdi-archive-outline" class="mb-4" data-testid="entry-gone">
+        <div class="d-flex flex-wrap align-center ga-2">
+          <span class="flex-1-1">{{ t(retired ? 'knowledge.bulk.retiredNote' : 'knowledge.bulk.discardedNote') }}</span>
+          <v-btn v-if="retired && canEdit" size="small" variant="outlined" :loading="busy" data-testid="entry-restore" @click="restore">{{ t('knowledge.bulk.restore') }}</v-btn>
+        </div>
+      </v-alert>
+      <v-alert v-if="entry.proposalReason" type="info" variant="tonal" density="compact" icon="mdi-text-box-search-outline" class="mb-4" data-testid="entry-reason"><strong>{{ t('knowledge.bulk.reason') }}</strong> {{ entry.proposalReason }}</v-alert>
+      <v-alert v-if="entry.status === 'draft' && !proposal && !gone" type="info" variant="tonal" density="compact" icon="mdi-creation-outline" class="mb-4" data-testid="entry-draft-note">{{ t(ai ? 'knowledge.reader.draftAi' : 'knowledge.reader.draft') }}</v-alert>
       <v-alert v-if="entry.due && canEdit" type="warning" variant="tonal" density="compact" class="mb-4" data-testid="entry-due-alert">
         <div class="d-flex flex-wrap align-center ga-2">
           <span class="flex-1-1">{{ t(`knowledge.review.dueReason.${entry.due}`) }}</span>
@@ -397,10 +423,11 @@ async function setShare(share: 'none' | 'related' | 'department') {
         </div>
       </v-alert>
       <section v-if="proposal" class="mb-6" data-testid="proposal">
-        <p class="text-body-2 mb-2" data-testid="proposal-intro">{{ t('knowledge.review.intro') }}</p>
-        <KnowledgeVersionDiff v-if="current" :old-title="current.title" :old-body="current.body" :new-title="entry.title" :new-body="entry.body" />
-        <v-alert v-else type="info" variant="tonal" density="compact">{{ t('knowledge.review.noCurrent') }}</v-alert>
+        <p class="text-body-2 mb-2" data-testid="proposal-intro">{{ t(retires ? 'knowledge.bulk.retireIntro' : 'knowledge.review.intro') }}</p>
+        <KnowledgeVersionDiff v-if="current && !retires" :old-title="current.title" :old-body="current.body" :new-title="entry.title" :new-body="entry.body" />
+        <v-alert v-else-if="!current" type="info" variant="tonal" density="compact">{{ t('knowledge.review.noCurrent') }}</v-alert>
       </section>
+      <KnowledgeDesignTokens v-if="design" :body="entry.body" :repos="repos" :project-id="projectId" :can-edit="canEdit && !entry.supersededAt && !retires" :busy="busy" :save-label="t(proposal ? 'knowledge.review.accept' : 'knowledge.save')" @save="saveDesign" />
 
       <div class="kr__grid">
         <div class="kr__main">

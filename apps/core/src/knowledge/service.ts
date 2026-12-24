@@ -13,7 +13,7 @@ import type {
   Me,
   SourceKind,
 } from '@yoda/shared'
-import { restrictedReason } from '@yoda/shared'
+import { restrictedReason, splitDesignDoc } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound } from '../auth/plugin.js'
 import { AiRefused, errorSummary, type AiGateway } from '../ai/gateway.js'
@@ -45,6 +45,10 @@ export type CreateInput = KnowledgeCreate & {
   decisionState?: DecisionState | null
   /** 1.112.0: shared beyond the project (an answer to another project's question, kept as shared knowledge). */
   share?: KnowledgeShare
+  /** 1.118.0: a proposal that `supersedesId` is no longer true, why the AI proposes it, and the project's design document. */
+  proposes?: 'retire' | null
+  proposalReason?: string | null
+  topic?: 'design' | null
 }
 
 /** Sources as stored: paths without a leading `./` or `/`, duplicates dropped. */
@@ -91,6 +95,9 @@ export const entryColumns = {
   replacedById: knowledgeEntries.replacedById,
   replacedAt: knowledgeEntries.replacedAt,
   share: knowledgeEntries.share,
+  proposes: knowledgeEntries.proposes,
+  proposalReason: knowledgeEntries.proposalReason,
+  topic: knowledgeEntries.topic,
 }
 
 type EntrySelect = Awaited<ReturnType<typeof selectEntries>>[number]
@@ -284,7 +291,7 @@ async function assertWritable(tx: Tx, me: Me | null, projectId: string | null): 
 
 async function recordKnowledgeEvent(
   ctx: WorkCtx,
-  type: 'knowledge.created' | 'knowledge.updated' | 'knowledge.confirmed' | 'knowledge.checked',
+  type: 'knowledge.created' | 'knowledge.updated' | 'knowledge.confirmed' | 'knowledge.checked' | 'knowledge.discarded' | 'knowledge.retired' | 'knowledge.restored',
   row: EntryRow,
   extra: Record<string, unknown> = {},
 ): Promise<void> {
@@ -344,6 +351,9 @@ export async function createEntry(ctx: WorkCtx, me: Me | null, input: CreateInpu
       discussionId: input.discussionId ?? null,
       decisionState: input.decisionState ?? null,
       share: input.scope === 'project' ? (input.share ?? 'none') : 'none',
+      proposes: input.proposes ?? null,
+      proposalReason: input.proposalReason ?? null,
+      topic: input.topic ?? null,
       createdBy: ctx.actorId,
     })
     .returning()
@@ -385,7 +395,7 @@ export async function createAiEntryOnce(ctx: WorkCtx, me: Me | null, input: Crea
   const body = input.body ?? ''
   const sources = cleanSources(input.sources)
   if (prior.body === body && JSON.stringify(prior.sources) === JSON.stringify(sources)) return prior.id
-  return insertNextVersion(ctx, prior, { body, sources, status: 'draft' }, 'knowledge.updated')
+  return insertNextVersion(ctx, prior, { body, sources, status: 'draft', proposalReason: input.proposalReason ?? null }, 'knowledge.updated')
 }
 
 /** Locks the row; 404 unless it exists and is visible, 403/404 unless writable, 409 if superseded. */
@@ -459,7 +469,7 @@ export function mayReplace(me: Me | null, byProjectId: string | null, oldProject
   return oldProjectId === byProjectId
 }
 
-type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources' | 'share'>>
+type VersionChanges = Partial<Pick<EntryRow, 'title' | 'body' | 'noAi' | 'status' | 'sources' | 'share' | 'proposalReason' | 'topic'>>
 
 /**
  * The next version of a lineage. A confirmed version written by a person counts as checked (the review period
@@ -469,8 +479,10 @@ async function insertNextVersion(
   ctx: WorkCtx,
   old: EntryRow,
   changes: VersionChanges,
-  event: 'knowledge.updated' | 'knowledge.confirmed',
+  event: 'knowledge.updated' | 'knowledge.confirmed' | 'knowledge.restored',
 ): Promise<string> {
+  // The design document's tokens live in its text (1.118.0): a version that breaks them is refused, never stored.
+  if ((changes.topic ?? old.topic) === 'design' && changes.body !== undefined) assertDesignDoc(changes.body)
   if (isSharedMemory(old)) screenMemory(changes.title ?? old.title, changes.body ?? old.body)
   // A shared lineage keeps its share level (review M2): a version that adds patient data is refused to a person, and
   // stops being shared when the AI or the system writes it.
@@ -493,6 +505,9 @@ async function insertNextVersion(
     .insert(knowledgeEntries)
     .values({
       ...rest,
+      // What the AI proposed and why belongs to the draft, not to the version a person confirmed.
+      proposes: null,
+      proposalReason: null,
       ...changes,
       version: old.version + 1,
       createdBy: ctx.actorId,
@@ -506,6 +521,12 @@ async function insertNextVersion(
   await queueIssueResync(ctx, row!)
   if (unshared) await tellPmsUnshared(ctx, row!, unshared)
   return row!.id
+}
+
+/** 422 with what is wrong when a design document's tokens block is missing or can not be read. */
+function assertDesignDoc(body: string): void {
+  const { error } = splitDesignDoc(body)
+  if (error) throw new HttpError(422, { error: 'invalid_state', reason: `design_tokens_invalid: ${error.slice(0, 500)}` })
 }
 
 /** Does the new version put text other projects have not read yet (a confirmed version with new or newly confirmed text)? */
@@ -581,7 +602,7 @@ export async function updateEntry(ctx: WorkCtx, me: Me | null, id: string, patch
  * System rewrite of an AI-authored entry (a regenerated weekly summary): a new version with the new text, back
  * to `draft` whatever the old status, so AI text never carries a person's confirmation.
  */
-export async function redraftEntry(ctx: WorkCtx, id: string, changes: { title: string; body: string; sources?: KnowledgeSource[] }): Promise<string> {
+export async function redraftEntry(ctx: WorkCtx, id: string, changes: { title: string; body: string; sources?: KnowledgeSource[]; proposalReason?: string | null }): Promise<string> {
   const old = await lockCurrent(ctx, null, id)
   const { sources, ...text } = changes
   return insertNextVersion(ctx, old, { ...text, ...(sources ? { sources: cleanSources(sources) } : {}), status: 'draft' }, 'knowledge.updated')
@@ -600,6 +621,7 @@ export async function discardDraft(ctx: WorkCtx, me: Me | null, id: string): Pro
   }
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, row.id))
   await settleCaptures(ctx, row.id, 'dropped')
+  await recordKnowledgeEvent(ctx, 'knowledge.discarded', row)
 }
 
 /** draft → confirmed as a new version; a proposed new version is accepted into the entry it replaces. */
@@ -615,16 +637,19 @@ export async function confirmEntry(ctx: WorkCtx, me: Me | null, id: string): Pro
 
 // ---------- review (agent tasks §5.4, §8.4) ----------
 
-/** The live version of the entry a proposal replaces (the entry may have been edited since: its newest version). */
-async function lockTarget(ctx: WorkCtx, me: Me | null, draft: EntryRow): Promise<EntryRow> {
+/**
+ * The live version of the entry a proposal replaces (the entry may have been edited since: its newest version); null
+ * when it was taken out of use meanwhile.
+ */
+async function lockTarget(ctx: WorkCtx, me: Me | null, draft: EntryRow): Promise<EntryRow | null> {
   const [first] = await ctx.tx.select({ lineageId: knowledgeEntries.lineageId }).from(knowledgeEntries).where(eq(knowledgeEntries.id, draft.supersedesId!))
-  if (!first) throw invalidState()
+  if (!first) return null
   const [live] = await ctx.tx
     .select()
     .from(knowledgeEntries)
     .where(and(eq(knowledgeEntries.lineageId, first.lineageId), isNull(knowledgeEntries.supersededAt)))
     .for('update')
-  if (!live) throw invalidState()
+  if (!live) return null
   await assertWritable(ctx.tx, me, live.projectId)
   await assertMemoryEditor(ctx.tx, me, live)
   return live
@@ -638,10 +663,20 @@ async function retireProposal(ctx: WorkCtx, draft: EntryRow): Promise<void> {
 async function acceptLocked(ctx: WorkCtx, me: Me | null, draft: EntryRow, edits: KnowledgeAcceptVersion): Promise<string> {
   assertNotOwnDraft(me, draft)
   const target = await lockTarget(ctx, me, draft)
+  if (!target) throw invalidState('target_retired')
+  // "No longer true" (1.118.0), accepted as it is: the entry goes out of use. Edited first, it is a new version instead.
+  if (draft.proposes === 'retire' && edits.title === undefined && edits.body === undefined) {
+    await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, target.id))
+    await recordKnowledgeEvent(ctx, 'knowledge.retired', target, { proposalId: draft.id, ...(draft.proposalReason ? { why: draft.proposalReason.slice(0, 500) } : {}) })
+    await queueIssueResync(ctx, target)
+    await retireProposal(ctx, draft)
+    await settleCaptures(ctx, draft.id, 'confirmed', { entryId: target.id, me })
+    return target.id
+  }
   const id = await insertNextVersion(
     ctx,
     target,
-    { title: edits.title ?? draft.title, body: edits.body ?? draft.body, sources: draft.sources, status: 'confirmed' },
+    { title: edits.title ?? draft.title, body: edits.body ?? draft.body, sources: draft.sources, status: 'confirmed', ...(draft.topic ? { topic: draft.topic } : {}) },
     'knowledge.confirmed',
   )
   await retireProposal(ctx, draft)
@@ -666,6 +701,8 @@ export async function keepVersion(ctx: WorkCtx, me: Me | null, draftId: string):
   const target = await lockTarget(ctx, me, draft)
   await retireProposal(ctx, draft)
   await settleCaptures(ctx, draft.id, 'dropped')
+  await recordKnowledgeEvent(ctx, 'knowledge.discarded', draft, { supersedesId: draft.supersedesId })
+  if (!target) return draft.id
   await ctx.tx.update(knowledgeEntries).set({ checkedAt: new Date(), dueAt: null, dueReason: null }).where(eq(knowledgeEntries.id, target.id))
   return target.id
 }
@@ -685,6 +722,22 @@ export async function markChecked(ctx: WorkCtx, me: Me | null, id: string, how: 
 }
 
 /**
+ * Brings back an entry that was taken out of use (1.118.0, `knowledge.retired`): its last confirmed text as a new
+ * confirmed version. 409 while a version of it is in force, or when it never was (a draft someone dropped).
+ */
+export async function restoreEntry(ctx: WorkCtx, me: Me | null, id: string): Promise<string> {
+  const k = knowledgeEntries
+  const [asked] = await ctx.tx.select().from(k).where(eq(k.id, id))
+  if (!asked || (me && !(await canRead(ctx.tx, me, asked)))) throw notFound()
+  const lineage = await ctx.tx.select().from(k).where(eq(k.lineageId, asked.lineageId)).orderBy(desc(k.version)).for('update')
+  const last = lineage[0]!
+  await assertWritable(ctx.tx, me, last.projectId)
+  await assertMemoryEditor(ctx.tx, me, last)
+  if (!last.supersededAt || last.status !== 'confirmed') throw invalidState()
+  return insertNextVersion(ctx, last, {}, 'knowledge.restored')
+}
+
+/**
  * An AI-proposed new version of a live confirmed entry (`write_knowledge` with `supersedes`): a draft next to it
  * (same scope and type), shown side by side until a person accepts, edits or drops it. A newer proposal for the
  * same entry replaces an older one still waiting. `projectId`: the run's project, which the entry must belong to.
@@ -699,6 +752,10 @@ export async function proposeVersion(
     body: string
     sources?: KnowledgeSource[]
     sourceRef: string
+    /** 1.118.0: `retire`: propose that the entry is no longer true; why; the project's design document. */
+    proposes?: 'retire'
+    reason?: string
+    topic?: 'design'
     /**
      * Knowledge capture: replace only the waiting proposals this work item's captures wrote; any other proposal (a
      * refresh run's, another item's) stays for its reviewer and the new one waits beside it.
@@ -732,6 +789,9 @@ export async function proposeVersion(
     sourceRef: input.sourceRef,
     sources: input.sources,
     supersedesId: target.id,
+    proposes: input.proposes ?? null,
+    proposalReason: input.reason ?? null,
+    topic: input.topic ?? target.topic,
   })
 }
 

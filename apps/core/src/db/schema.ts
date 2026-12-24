@@ -102,6 +102,7 @@ import {
   KnowledgeShare,
   KnowledgeStatus,
   type KnowledgeSource,
+  KnowledgeTopic,
   KnowledgeType,
   MergeRequestState,
   MessageSource,
@@ -1815,8 +1816,17 @@ export const knowledgeEntries = pgTable(
      * with an active relation to it) or `department` (all staff). "Do not send to AI" entries never reach their AI.
      */
     share: text('share').notNull().default('none'),
+    /** 1.118.0: a proposal (`supersedes_id`) that the entry is no longer true; accepting it takes the entry out of use. */
+    proposes: text('proposes').$type<'retire'>(),
+    /** 1.118.0: why the AI proposes the draft; cleared once a person confirms it. */
+    proposalReason: text('proposal_reason'),
+    /** 1.118.0: `design`: the project's one design document (packages/shared design-system.ts). */
+    topic: text('topic').$type<'design'>(),
   },
   (t) => [
+    check('knowledge_entries_proposes_check', sql`${t.proposes} is null or (${t.proposes} = 'retire' and ${t.status} = 'draft')`),
+    check('knowledge_entries_topic_check', sql`${t.topic} is null or ${t.topic} = 'design'`),
+    index('knowledge_entries_design_idx').on(t.projectId).where(sql`${t.topic} is not null and ${t.supersededAt} is null`),
     check('knowledge_entries_scope_check', sql`${t.scope} in (${list(KnowledgeScope.options)})`),
     check('knowledge_entries_share_check', sql`${t.share} in (${list(KnowledgeShare.options)})`),
     check('knowledge_entries_share_scope_check', sql`${t.share} = 'none' OR ${t.scope} = 'project'`),
@@ -3556,8 +3566,10 @@ export const agentTasks = pgTable(
     reason: text('reason'),
     /** Null for a task the knowledge-refresh schedule started. */
     createdBy: uuid('created_by').references(() => people.id),
-    /** The knowledge entries a `refresh` task reviews. */
+    /** The knowledge entries a `refresh` task or a read of the code checks. */
     knowledgeIds: uuid('knowledge_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** Entries a read of the code had no room for (1.118.0): they wait for the next read. */
+    knowledgeLeft: integer('knowledge_left').notNull().default(0),
     /** A department or project preset it started from, with the version, title and instructions it used then. */
     presetId: uuid('preset_id').references(() => agentPresets.id, { onDelete: 'set null' }),
     presetVersion: integer('preset_version'),
@@ -3656,9 +3668,20 @@ export const knowledgeOnboardings = pgTable(
     agentTaskId: uuid('agent_task_id')
       .notNull()
       .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    /** 1.118.0: what the read looks for in this repository; empty: it only checks existing knowledge (`review`). */
+    topics: text('topics').array().notNull().default(sql`'{overview}'::text[]`),
+    /** 1.118.0: existing knowledge citing the repository is checked against the code. */
+    review: boolean('review').notNull().default(false),
+    /** 1.118.0: the default branch's commit when the (last) run got its brief; null when the code host did not answer. */
+    commitSha: text('commit_sha'),
+    /** 1.118.0: the run `commit_sha` was read for: a run that asks for its brief again keeps the commit it checked out. */
+    commitRunId: uuid('commit_run_id'),
+    /** 1.118.0: when a run of it was handed in: the repository's "last read". */
+    readAt: timestamp('read_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    check('knowledge_onboardings_topics_check', sql`${t.topics} <@ array[${list(KnowledgeTopic.options)}]::text[]`),
     unique('knowledge_onboardings_task_repo_unique').on(t.agentTaskId, t.repoId),
     index('knowledge_onboardings_project_idx').on(t.projectId, t.repoId),
     index('knowledge_onboardings_repo_idx').on(t.repoId),

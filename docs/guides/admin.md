@@ -208,17 +208,20 @@ as draft entries with their sources (repository, file, commit). People confirm, 
   default branches already covered by a submitted or accepted task are not redone: a new repository or a changed
   default branch gets its own later task. No task is queued for a no-AI or archived project, with no linked
   repository, or over the project's or department's runner-minutes budget.
-- **Manual re-run.** Staff who can see the project start or re-run onboarding from the Knowledge tab's
-  **ความรู้จากโค้ด** card (`POST /projects/:id/knowledge/onboarding`). A live task is returned as it is; otherwise a new
-  attempt covers every linked repository. The API answers 409 with `no_ai`, `project_archived`, `budget_exceeded` or
-  `repo_not_linked` when a guard applies. Task creation is recorded on the project timeline (`agent_task.created`) with
+- **Reading again (1.118.0).** Staff who can see the project start a read from the Knowledge tab's **ความรู้จากโค้ด** card
+  (`POST /projects/:id/knowledge/onboarding`): they pick repositories and topics (overview, design system, API, data
+  model, conventions), whether to check existing knowledge, and an optional note. A read still queued takes the request
+  in. The API answers 409 with `no_ai`, `project_archived`, `budget_exceeded`, `repo_not_linked`, `too_many_repos` or
+  `knowledge_read_running` when a guard applies. How it works: [design](../design/knowledge-refresh.md). Task creation is recorded on the project timeline (`agent_task.created`) with
   the trigger (`auto` or `manual`), automatic/rerun flag and repository ids.
 - **Secrets and personal data.** Onboarding instructions forbid copying passwords, tokens, `.env` values, personal or
   patient data and production identifiers into knowledge or the report. Draft knowledge writes and submitted reports
   are screened with the secret/personal-data filter; a hit is refused (`knowledge_refused` / `report_refused`) before
   anything is stored.
-- **Limits.** An onboarding task reads code only: no commands and no web, a cost guide of 2 USD, at most 10
-  repositories and a request for at most 20 focused entries. Its runs show on the Knowledge tab card and the project's
+- **Limits.** An onboarding task reads code only: no commands and no web, at most 10 repositories and 60
+  existing entries to check; the card shows how many entries are left for the next read. Its cost guide is 2 USD, and
+  1 USD more for each topic beyond the first: the agent is told the amount, and it does not stop a run. Time follows the
+  rule for every agent task (60 minutes of silence, 8 hours in all). Its runs show on the Knowledge tab card and the project's
   task list; it is not offered in the generic agent-task dialog and never runs on the built-in AI gateway.
 
 ### Step-by-step drafting (1.63)

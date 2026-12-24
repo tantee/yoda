@@ -490,6 +490,7 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       createdById: r.createdBy,
       createdByName: r.createdBy ? (nameOf.get(r.createdBy) ?? '') : '',
       knowledgeIds: r.knowledgeIds,
+      knowledgeLeft: r.knowledgeLeft,
       artifactFormat: r.artifactFormat,
       needs: r.needs,
       attachments: r.attachmentIds.flatMap((id) => (inputName.has(id) ? [{ id, fileName: inputName.get(id)! }] : [])),

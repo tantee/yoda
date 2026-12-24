@@ -1,4 +1,4 @@
-import { DecisionState, KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
+import { DecisionState, KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeDecide, KnowledgeReadRequest, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { invalidState, notFound, requireStaff } from '../auth/plugin.js'
@@ -6,17 +6,22 @@ import { requestEntryRefresh } from '../agent-tasks/refresh.js'
 import { queueCodebaseOnboarding } from '../agent-tasks/onboarding.js'
 import { getAgentTask } from '../agent-tasks/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
+import { decideProposals } from '../knowledge/decide.js'
+import { knowledgeRepos, projectDesignSystem } from '../knowledge/reads.js'
+import { requireActiveProject } from '../projects/access.js'
 import { confirmCapture, dropCapture, listCaptures } from '../knowledge/capture.js'
 import {
   acceptVersion,
   confirmEntry,
   countEntries,
   createEntry,
+  discardDraft,
   getEntry,
   listEntries,
   listVersions,
   keepVersion,
   markChecked,
+  restoreEntry,
   updateEntry,
   workItemProject,
 } from '../knowledge/service.js'
@@ -143,6 +148,24 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     return entryOr404(request, keptId)
   })
 
+  /** 1.118.0: drop a draft, or a proposal (the current entry stays and counts as checked). */
+  app.post('/knowledge/:id/discard', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => discardDraft(ctx, me, id))
+    return reply.status(204).send()
+  })
+
+  /** 1.118.0: bring back an entry that was taken out of use ("no longer true"). Returns its new version. */
+  app.post('/knowledge/:id/restore', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    const newId = await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => restoreEntry(ctx, me, id))
+    return entryOr404(request, newId)
+  })
+
   /** Still correct: the review period starts again (no new version). */
   app.post('/knowledge/:id/check', async (request) => {
     requireStaff(request)
@@ -163,17 +186,48 @@ export function knowledgeRoutes(app: FastifyInstance): void {
 
   /**
    * 1.117.13: "สร้างความรู้จากโค้ด" — staff who see the project queue (or re-run) a read-only runner agent that
-   * drafts knowledge from every linked repository for people to confirm. A live onboarding task is returned as it
-   * is (never duplicated); otherwise a new attempt covers all linked repositories. Same guards as agent tasks.
+   * drafts knowledge from linked repositories for people to confirm. 1.118.0: the body picks the repositories, what to
+   * look for, whether to check existing knowledge, and a note (empty: every repository, overview and check). One live
+   * read per project: a queued one takes the request in, a running one refuses more than it covers. Same guards as
+   * agent tasks.
    */
   app.post('/projects/:id/knowledge/onboarding', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
+    const body = KnowledgeReadRequest.parse(request.body ?? {})
     const me = request.me
     if (!(await canSeeProject(db(), me, id))) throw notFound()
-    const taskId = await queueCodebaseOnboarding(app.deps, id, { me, trigger: 'manual' })
+    const taskId = await queueCodebaseOnboarding(app.deps, id, { me, trigger: 'manual', request: body })
     if (!taskId) throw invalidState('repo_not_linked')
     return reply.status(201).send(await getAgentTask(app.deps.db, me, taskId))
+  })
+
+  /** 1.118.0: each linked repository, when and at which commit it was last read, and whether the code moved since. */
+  app.get('/projects/:id/knowledge/repos', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    return knowledgeRepos(app.deps, id)
+  })
+
+  /** 1.118.0: confirm or discard many drafts, each as one at a time. Returns those done and those skipped, with why. */
+  app.post('/projects/:id/knowledge/decide', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = KnowledgeDecide.parse(request.body)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    await requireActiveProject(db(), id)
+    return decideProposals(app.deps, request.me, id, body)
+  })
+
+  /** 1.118.0: the project's design document (DESIGN.md) with its typed tokens; 404 without one. */
+  app.get('/projects/:id/design-system', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    const doc = await projectDesignSystem(db(), id)
+    if (!doc) throw notFound()
+    return doc
   })
 
   // ---------- knowledge capture (1.49) ----------

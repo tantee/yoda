@@ -196,7 +196,7 @@ const Outputs = {
   search_knowledge: z.object({ hits: z.array(KnowledgeSearchHit) }),
   write_knowledge: Entry,
   record_convention: Entry,
-  list_stale_knowledge: z.object({ entries: z.array(StaleKnowledge) }),
+  list_stale_knowledge: z.object({ entries: z.array(StaleKnowledge), total: z.number().int().optional() }),
   mark_knowledge_checked: z.object({ checked: z.literal(true) }),
   post_progress: Entry,
   open_merge_request: z.object({ mrIid: z.number().int(), url: z.string() }),

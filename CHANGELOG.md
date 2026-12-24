@@ -4,6 +4,28 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.118.0 — 2026-12-24
+
+**Knowledge from code can be read again, checked and confirmed together.** Before, a repository was read once, when it was
+linked, and each draft was confirmed alone. Migration `0135_knowledge_reads`. Design:
+[knowledge refresh](docs/design/knowledge-refresh.md).
+
+- **Read the code again.** The *ความรู้จากโค้ด* / *Knowledge from code* card shows when each repository was last read, at
+  which commit, and whether its code moved since. Pick one, several or all, what to look for, and add a note.
+- **Existing knowledge is checked.** Proposals are *new*, *changed* (current and proposed text side by side, with the reason
+  and sources) or *no longer true*. Confirmed knowledge stays in force until a person accepts, and unchanged entries stay silent.
+- **Confirm or discard many.** Select some, or everything the filters show. Changed and no-longer-true proposals need their
+  own tick. Entries that could not be decided are listed with the reason; the rest go through.
+- **Topics.** Overview, design system, API, data model and conventions. The cost guide told to the agent is $2, and $1 more for
+  each topic beyond the first; it does not stop a read. Time follows the rule for every agent task (1.117.38).
+- **60 entries per read.** When there are more, the card says how many are left, and the next read takes those first.
+- **Design system (DESIGN.md).** One document per project with colours, type, spacing, components, controls, layout and
+  wording, each value with its source and guesses marked. People correct values in place and download the file.
+  Other features can use the [typed values](docs/design/design-system-structure.md).
+- **Take out of use and restore.** An entry that is no longer true leaves the lists and search and can be restored. A single
+  draft can now be discarded from its page.
+- **Fixed: duplicates.** Reading a repository again no longer drafts entries that Yoda already has.
+
 ## 1.117.41 — 2026-12-24
 
 **Before a design is approved, the AI reviews it in depth and asks until nothing is unclear.** On *อนุมัติการออกแบบ* the AI reads

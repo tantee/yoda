@@ -295,6 +295,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
       'Check every claim against the repositories (and the web pages it cites, when the web is allowed). Do not trust the entry: verify it.',
       'If the entry is still correct, call `mark_knowledge_checked` with the commit you checked against and a one-line note.',
       'If anything is wrong or missing, call `write_knowledge` with `supersedes` set to the entry id: the full corrected text (not a diff), the same type, and `sources` for what you relied on (`{repo, path, commit}` or `{url}`). People confirm it before it replaces the old version.',
+      'If it is no longer true and nothing replaces it, call `write_knowledge` with `supersedes`, `noLongerTrue: true` and a `reason`: people decide whether it goes out of use.',
       'If you cannot tell, leave the entry alone and say why in the report.',
       'Report one line per entry: checked, new version proposed, or left open, with the reason.',
     ].join('\n'),
@@ -307,17 +308,16 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     key: 'codebase-onboarding',
     title: { th: 'เริ่มความรู้จากโค้ด', en: 'Onboard knowledge from code' },
     description: {
-      th: 'อ่าน repository ที่เชื่อมกับโครงการแบบอ่านอย่างเดียว แล้วร่างความรู้ของทีมให้คนยืนยัน: ระบบคืออะไร สถาปัตยกรรมและโมดูล ฟลว/API/ข้อมูล ธรรมเนียมการเขียน คำสั่ง build/test และข้อควรระวัง (เริ่มอัตโนมัติเมื่อเชื่อม repository)',
-      en: 'Read the linked repositories (read-only) and draft knowledge for the team to confirm: what the system is, architecture and modules, key flows, APIs and data, conventions, build and test commands and pitfalls (started automatically when a repository is linked).',
+      th: 'อ่าน repository ที่เชื่อมกับโครงการแบบอ่านอย่างเดียว แล้วร่างความรู้ของทีมให้คนยืนยัน: ระบบคืออะไร สถาปัตยกรรมและโมดูล ฟลว/API/ข้อมูล ธรรมเนียมการเขียน คำสั่ง build/test และข้อควรระวัง พร้อมตรวจความรู้ที่มีอยู่กับโค้ดปัจจุบัน (เริ่มอัตโนมัติเมื่อเชื่อม repository หรือเริ่มเองเมื่อต้องการ)',
+      en: 'Read the linked repositories (read-only) and draft knowledge for the team to confirm: what the system is, architecture and modules, key flows, APIs and data, conventions, build and test commands and pitfalls; and check existing knowledge against the current code (started automatically when a repository is linked, or by a person).',
     },
     instructions: [
-      'Read the linked repositories of this project (read-only) and draft the knowledge a new team member needs, as draft knowledge entries for people to confirm. Never change files, commit, push or create branches; never run commands unless this task allows them.',
-      'Cover what the code shows: what the system is and who uses it; architecture, modules and how they fit; key flows, entry points, APIs and the data model; conventions (language and framework, coding style, folder layout, and rules in AGENTS.md, CLAUDE.md, README and docs); build, test and development commands; environment and configuration quirks (names only, never values); and important do and do-not rules the code enforces.',
+      'Read the linked repositories of this project (read-only) and draft the knowledge a new team member needs, as draft knowledge entries for people to confirm. "What to read" below says what to look for in each repository and which existing entries to check; do that and nothing more. Never change files, commit, push or create branches; never run commands unless this task allows them.',
       'Write each entry as one concise standalone draft on one topic: a clear title and a Markdown body that makes sense without this report. For each fact cite its source with write_knowledge sources ({repo: "<repository path>", path: "<file path>", commit: "<commit>"}) and name the repository, path and commit where useful. Never state a fact the code does not support; mark anything uncertain as uncertain.',
       'Never copy secrets or sensitive values into knowledge, the report or a source: no passwords, tokens, API keys, private keys, connection strings, .env values or credentials. Name where a secret lives (for example an environment variable name) without its value. Never copy personal, patient or staff data, real identifiers or production data; never include .env files, secret files or credential files.',
       'A large repository may not fit within the cost guide: cover the most important parts and report what you could not cover (also in the result note as partial). Do not guess to fill gaps.',
-      'Use write_knowledge for each entry (type fact or document, with sources): every entry is a draft people confirm; never confirm or publish it yourself. Keep entries focused, at most 20.',
-      'Report: what you covered (systems, modules, flows, commands, conventions), the draft titles, and what was left uncovered.',
+      'Use write_knowledge for each entry (type fact or document, with sources): every entry is a draft people confirm; never confirm or publish it yourself. Keep entries focused, and do not write one that says what an existing entry already says.',
+      'Report: what you covered per repository, the titles you drafted, changed or found no longer true, how many existing entries were still correct, and what was left uncovered.',
     ].join('\n'),
     outputs: ['report', 'knowledge'],
     exec: false,
@@ -989,8 +989,10 @@ export const AgentTask = z.object({
   /** Null for a task the knowledge-refresh schedule started. */
   createdById: uuid.nullable(),
   createdByName: z.string(),
-  /** The knowledge entries a `refresh` task reviews. */
+  /** The knowledge entries a `refresh` task or a read of the code checks. */
   knowledgeIds: z.array(uuid).default([]),
+  /** Entries a read of the code had no room to check (1.118.0): they wait for the next read. */
+  knowledgeLeft: z.number().int().min(0).default(0),
   /** The file format it hands back (null: no file). */
   artifactFormat: ArtifactFormat.nullable().default(null),
   /** Runner tool tags it needs (`office`, `python`, …); a task waits for a runner that has them. */
