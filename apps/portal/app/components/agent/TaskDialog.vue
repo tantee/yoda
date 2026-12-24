@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AGENT_MAX_TIMEOUT_MINUTES, FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, fillGoalTemplate, type Agenda, type AgentPresetView, type AgentTask, type ArtifactFormat, type Attachment, type ProjectDetail, type Repo } from '@yoda/shared'
+import { AGENT_IDLE_RULE_RUNNER_VERSION, AGENT_RUN_CEILING_MINUTES, AGENT_RUN_IDLE_MINUTES, FILE_INPUT_AGENT_PRESETS, MEETING_AGENT_PRESETS, fillGoalTemplate, type Agenda, type AgentPresetView, type AgentTask, type ArtifactFormat, type Attachment, type ProjectDetail, type Repo } from '@yoda/shared'
 import { canGrantAgentWrite } from '~/utils/agentTasks'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
@@ -7,7 +7,7 @@ import { agentErrorText } from '~/utils/agentTasks'
 /**
  * "ให้ runner ช่วย": pick a preset (built-in, the department's, the project's) or write a free-form goal; a preset's
  * form fills its goal template. Then the repos to read (default: the work item's, else the project's), whether
- * commands may run, and the time limit. On a work item, or (from the chat) on a project: `projects` lets the person
+ * commands may run. On a work item, or (from the chat) on a project: `projects` lets the person
  * pick it, `conversationId` posts the card there. The server checks the rest (no-AI, active work item, repos linked
  * to the project, who may start the preset, the project policy). Phase 4: a preset that hands back a file offers its
  * formats; the person may give input files of the project (required for translate and review), and a meeting
@@ -46,7 +46,6 @@ const project = computed(() => props.projectId ?? chosenProject.value)
 const repoIds = ref<string[]>([])
 const exec = ref(false)
 const web = ref(true)
-const timeout = ref(20)
 const files = ref<Attachment[]>([])
 const meetings = ref<Agenda[]>([])
 const format = ref<ArtifactFormat | null>(null)
@@ -69,17 +68,14 @@ const presetItems = computed(() =>
 watch(fieldValues, (v) => {
   if (preset.value?.goalTemplate) goal.value = fillGoalTemplate(preset.value.goalTemplate, v)
 }, { deep: true })
-const TIMEOUTS = [10, 20, 30, 45, 60, 90, AGENT_MAX_TIMEOUT_MINUTES]
-const timeoutItems = computed(() => [...new Set([...TIMEOUTS, timeout.value])].sort((a, b) => a - b).map(n => ({ value: n, title: t('agentTasks.dialog.minutes', { n }) })))
 const goalOk = computed(() => goal.value.trim().length >= 3)
 const dirty = computed(() => goal.value.trim().length > 0)
 
-// A preset brings its own defaults (commands, time limit); the person may still change them.
+// A preset brings its own defaults (commands, web); the person may still change them.
 watch(preset, (p) => {
   if (!p) return
   exec.value = p.exec
   web.value = p.web
-  timeout.value = p.timeoutMinutes
   fieldValues.value = Object.fromEntries(p.fields.map(f => [f.key, '']))
 })
 const isMeeting = computed(() => !!preset.value && !preset.value.id && (MEETING_AGENT_PRESETS as readonly string[]).includes(preset.value.key))
@@ -139,7 +135,6 @@ async function prepare() {
     if (p) {
       exec.value = p.exec
       web.value = p.web
-      timeout.value = p.timeoutMinutes
       format.value = p.formats[0] ?? null
     }
   } catch (e) {
@@ -173,7 +168,6 @@ async function submit() {
         ...(repoIds.value.length ? { repoIds: repoIds.value } : {}),
         exec: exec.value,
         web: web.value,
-        timeoutMinutes: timeout.value,
         ...(format.value ? { artifactFormat: format.value } : {}),
         ...(inputIds.value.length ? { attachmentIds: inputIds.value } : {}),
         ...(meeting.value && (isMeeting.value || props.agendaId) ? { agendaId: meeting.value } : {}),
@@ -333,7 +327,6 @@ async function submit() {
       data-testid="agent-repos"
     />
     <p v-else class="text-body-2 text-medium-emphasis mb-3" data-testid="agent-no-repos">{{ t('agentTasks.dialog.noRepos') }}</p>
-    <v-select v-model="timeout" :items="timeoutItems" :label="t('agentTasks.dialog.timeout')" class="agent-timeout mb-1" data-testid="agent-timeout" />
     <v-checkbox v-model="exec" :disabled="!!preset && !preset.exec" :label="t('agentTasks.dialog.exec')" hide-details class="mb-2" data-testid="agent-exec" />
     <v-checkbox v-model="web" :disabled="!!preset && !preset.web" :label="t('agentTasks.dialog.web')" hide-details class="mb-2" data-testid="agent-web" />
     <p v-if="preset && !preset.repos" class="text-caption text-medium-emphasis mb-1">
@@ -342,13 +335,12 @@ async function submit() {
     <p class="text-caption text-medium-emphasis d-flex ga-1 mb-0">
       <v-icon :icon="writes ? 'mdi-source-merge' : 'mdi-shield-lock-outline'" size="16" aria-hidden="true" />{{ writes ? t('agentTasks.dialog.writeNote') : t('agentTasks.dialog.readOnly') }}
     </p>
+    <p v-if="!preset || preset.repos || preset.exec || preset.formats.length" class="text-caption text-medium-emphasis d-flex ga-1 mt-1 mb-0" data-testid="agent-time-rule">
+      <v-icon icon="mdi-timer-sand" size="16" aria-hidden="true" />{{ t('agentTasks.dialog.timeRule', { idle: AGENT_RUN_IDLE_MINUTES, hours: AGENT_RUN_CEILING_MINUTES / 60, version: AGENT_IDLE_RULE_RUNNER_VERSION }) }}
+    </p>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="emit('update:modelValue', false)">{{ t('common.cancel') }}</v-btn>
       <v-btn color="primary" variant="flat" :loading="busy" :disabled="!presets.length || !project || (writes && (!writableRepos.length || (!canGrant && !workItemId)))" data-testid="agent-submit" @click="submit">{{ t('agentTasks.dialog.submit') }}</v-btn>
     </template>
   </AppDialog>
 </template>
-
-<style scoped>
-.agent-timeout { max-width: 220px; }
-</style>

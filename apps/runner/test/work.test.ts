@@ -979,7 +979,7 @@ describe('workTask (agent task)', () => {
     fake.capability = 'agent'
     fake.agent = { presetKey: 'investigate', outputs: ['report', 'patch'], exec: true, timeoutMinutes: 5, maxCostUsd: 3 }
     fake.code = { ...fake.code, branch: 'yoda/abcd1234-agent' }
-    let seen: { dir: string; prompt: string; timeoutMs: number; agent?: { exec: boolean }; head: string; files: string[] } | undefined
+    let seen: { dir: string; prompt: string; timeoutMs: number; idleMs?: number; agent?: { exec: boolean }; head: string; files: string[] } | undefined
     const report = 'Rows repeat because the query is not distinct.\n\n```diff\n-a\n+b\n```\n<!--yoda-result {"summary":"Missing DISTINCT","confidence":"high"}-->'
     const res = await workTask(
       {
@@ -997,7 +997,9 @@ describe('workTask (agent task)', () => {
     expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [], write: null, infraChange: false })
     expect(seen!.files).toEqual(['group-demo'])
     expect(seen!.head).toBe('HEAD')
-    expect(seen!.timeoutMs).toBe(5 * 60_000)
+    // The task's own 5 minutes (an older core sends one) does not stop it: the runner's ceiling and silence do.
+    expect(seen!.timeoutMs).toBe(480 * 60_000)
+    expect(seen!.idleMs).toBe(60 * 60_000)
     expect(seen!.prompt).toContain('READ-ONLY')
     expect(seen!.prompt).toContain('group/demo: ./group-demo')
     expect(seen!.prompt).toContain('Proposed patch')

@@ -609,6 +609,14 @@ wait`,
     expect(alive(child)).toBe(false)
   })
 
+  it.each(['claude', 'codex', 'opencode'] as const)('%s: silence past the idle limit stops the agent and says so', async (name) => {
+    stub(name, `case "$*" in *--version*) echo 1.2.26; exit 0;; esac\ncat > /dev/null\nsleep 30`)
+    const make = { claude: claudeExecutor, codex: codexExecutor, opencode: opencodeExecutor }[name]
+    const c = cfg({ codexHome: join(tmp.dir, 'codex-home') })
+    const r = await make(c, { env: { ...env(), OPENAI_API_KEY: 'test-only' }, killGraceMs: 200, allowRunDirInTemp: true }).run({ dir: clone, prompt: 'p', mcpConfigPath: '/x', timeoutMs: 20_000, idleMs: 500 })
+    expect(r).toMatchObject({ ok: false, summary: `${name} timed out: no output for 0 min` })
+  })
+
   it('stops when the signal aborts', async () => {
     stub('claude', 'cat > /dev/null\nsleep 30')
     const ac = new AbortController()

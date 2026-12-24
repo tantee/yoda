@@ -7,6 +7,7 @@ import PageHeader from '../app/components/PageHeader.vue'
 import PriorityMark from '../app/components/PriorityMark.vue'
 import StatusChip from '../app/components/StatusChip.vue'
 import StepTrack from '../app/components/StepTrack.vue'
+import { readFileSync } from 'node:fs'
 import RunChip from '../app/components/runner/RunChip.vue'
 import { errorKind, errorRequestId } from '../app/utils/stateView'
 import { defineComponent, h } from 'vue'
@@ -194,6 +195,29 @@ describe('RunChip', () => {
     expect(html).toContain('runners.run.chip(state=runners.state.failed,name=MacBook Claude)')
     expect(html).toContain('data-testid="run-error-toggle"')
     expect(html).toContain('runners.run.showReason')
+  })
+  // 1.117.38, owner report: "ดูสาเหตุ" was not on the line of the message, the retry button and the chip.
+  it('keeps "ดูสาเหตุ" with the chip, as a plain text link', async () => {
+    const html = await render(RunChip, { run: { ...run, error: 'opencode timed out: no output for 60 min' } })
+    const head = /<span class="run-chip__head"[^>]*>([\s\S]*?)<\/button><\/span>/.exec(html)?.[1] ?? ''
+    expect(head).toContain('status-chip__label')
+    expect(head).toMatch(/<button type="button" class="run-chip__toggle" aria-expanded="false" data-testid="run-error-toggle"/)
+    expect(html).not.toContain('v-btn')
+  })
+  it('its parts sit in the row of the page: one centred line, the opened reason under it', () => {
+    const read = (f: string) => readFileSync(new URL(`../app/${f}`, import.meta.url), 'utf8')
+    const chip = read('components/runner/RunChip.vue')
+    expect(chip).toContain('.run-chip { display: contents; }')
+    expect(chip).toMatch(/\.run-chip__toggle \{[^}]*padding: 0;[^}]*font: inherit;[^}]*white-space: nowrap;/)
+    expect(chip).toMatch(/\.run-chip__line \{ order: 1; flex: 0 0 100%; min-width: 0; contain: inline-size;/)
+    const todo = read('pages/todo/[id].vue')
+    expect(todo).toMatch(/\.task-status \{ display: flex; flex-wrap: wrap; align-items: center;/)
+    expect(todo).toContain('.task-status__part { display: contents; }')
+    for (const id of ['ai-status', 'run-status']) expect(todo).toMatch(new RegExp(`class="task-status__part" data-testid="${id}"`))
+    const item = read('pages/work-items/[id].vue')
+    expect(item).toMatch(/\.wi-task__run \{ display: flex; flex-wrap: wrap; align-items: center;/)
+    // The failure, then the run that failed.
+    expect(item).toMatch(/<AiStatus v-if="task\.aiStatus"[^\n]*\n\s*<RunnerRunChip v-if="task\.run"/)
   })
   it('shows no reason control without an error or for other states', async () => {
     expect(await render(RunChip, { run })).not.toContain('run-error-toggle')

@@ -14,7 +14,7 @@ import { claudeRules, networkFailure } from './claude.js'
 import { CODEX_HOOK_SOURCE, startGate, supervisorClient } from './gate.js'
 import { runProcess } from './process.js'
 import { runnerUserFiles, watchRun } from './tamper.js'
-import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, idleLimit, notStarted, readMarker, rmTree, tail, timedOutText, type Executor, type ExecutorOptions } from './types.js'
 
 /**
  * What the commands Codex runs never get (`shell_environment_policy.exclude`, glob patterns): the Yoda token, Codex's
@@ -315,6 +315,7 @@ export function codexExecutor(
           env: { ...withoutCodexSettings(guard?.env ?? env), HOME: runHome, CODEX_HOME: home, [TOKEN_ENV]: cfg.token },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
+          ...idleLimit(input, () => g.stats.calls),
           signal: input.signal ? AbortSignal.any([input.signal, stop.signal]) : stop.signal,
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
@@ -343,7 +344,7 @@ export function codexExecutor(
         const failure = watch.finish(g.stats.denied)
         if (failure) return failure
         if (bypassed) return { ok: false, summary: "codex was stopped: its tool calls did not reach the runner's gate (its hooks did not run), so nothing it does could be supervised", needsHuman: false }
-        if (p.timedOut) return { ok: false, summary: `codex timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
+        if (p.timedOut) return { ok: false, summary: timedOutText('codex', p, input), needsHuman: false }
         if (p.aborted) return stopped
         const events = readEvents(p.stdout)
         const last = await readFile(lastMessage, 'utf8').catch(() => '')

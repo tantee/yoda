@@ -1,5 +1,7 @@
 import type { AgentArtifact, AgentTask } from '@yoda/shared'
 import { AgentPresetKey, AgentTaskState, ArtifactFormat, ClaimRefusal, EventType, RequestEventKind, RunnerCapability, MEETING_AGENT_PRESETS, FILE_INPUT_AGENT_PRESETS, STAFF_AGENT_PRESETS } from '@yoda/shared'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { agentErrorText, agentReasonText, agentTasksFor, artifactPreview, canDecideAgentTask, canGrantAgentWrite, errorReason, fileSize, isLiveAgentTask, listedArtifacts, partialCodeKey } from '../app/utils/agentTasks'
 import en from '../i18n/locales/en.json'
@@ -108,5 +110,21 @@ describe('partialCodeKey', () => {
     expect(partialCodeKey('No file was changed, so no merge request was opened.')).toBe('agentTasks.card.partialCode.no_change')
     expect(partialCodeKey('ถึงเวลาที่กำหนด')).toBeNull()
     expect(partialCodeKey(null)).toBeNull()
+  })
+})
+
+describe('what stops a run (1.117.38)', () => {
+  const read = (f: string) => readFileSync(join(__dirname, '../app/components/agent', f), 'utf8')
+
+  it('no form or card offers a time limit for a task, and the dialog says the rule and the runner it needs', () => {
+    for (const f of ['TaskDialog.vue', 'PresetEditor.vue', 'TaskCard.vue']) expect(read(f), f).not.toMatch(/timeoutMinutes|TIMEOUT_MINUTES/)
+    expect(read('TaskDialog.vue')).toContain("t('agentTasks.dialog.timeRule'")
+    for (const l of [en, th]) for (const p of ['{idle}', '{hours}', '{version}']) expect(l.agentTasks.dialog.timeRule).toContain(p)
+  })
+
+  it('the amount is named a guide, never a cap, in both languages', () => {
+    expect(read('PresetEditor.vue')).toContain("t('agentPresets.maxCostHint')")
+    expect([en.agentPresets.maxCost, en.agentTasks.card.limits].join()).not.toMatch(/cap|up to/i)
+    expect([th.agentPresets.maxCost, th.agentTasks.card.limits].join()).not.toContain('สูงสุด')
   })
 })

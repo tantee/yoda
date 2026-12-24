@@ -1,4 +1,4 @@
-import { AGENT_PRESETS, UI_MOCKUP_RENDER_MINUTES, type Me } from '@yoda/shared'
+import { AGENT_PRESETS, AGENT_RUN_BACKSTOP_MINUTES, UI_MOCKUP_RENDER_MINUTES, type Me } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
@@ -9,7 +9,7 @@ import { agentHeartbeat, agentRelease, agentSubmit, claimAgentTask, getAgentCont
 import { cancelAgentTask, createAgentTask, decideAgentTask, getAgentTask, runOnGateway } from '../src/agent-tasks/service.js'
 import { queueWorkflowAgentTask } from '../src/agent-tasks/workflow.js'
 import { listAttachments } from '../src/attachments/service.js'
-import { agentTasks, attachments, knowledgeEntries, people, projectMembers, projects, runners, tasks, workItems } from '../src/db/schema.js'
+import { agentRuns, agentTasks, attachments, knowledgeEntries, people, projectMembers, projects, runners, tasks, workItems } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { listAvailableTasks, type RunnerCtx } from '../src/runners/claims.js'
 import { meFromPerson } from '../src/runners/records.js'
@@ -283,15 +283,18 @@ describe('the render time (M1)', () => {
     const d = { ...deps, now: () => clock }
     const id = await createAgentTask(deps, sa, itemId, { presetKey: 'ui-mockup', goal: 'ออกแบบหน้าขอเตียง' })
     const rc = await runner(pm, 'home')
+    await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
     const { runId } = await claimAgentTask(d, rc, id)
-    const timeout = (await row(id)).timeoutMinutes
-    // Rendering after the agent's time and the usual grace: the run goes on.
-    for (let m = 5; m <= timeout + TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES - 1; m += 5) {
-      clock = new Date(start.getTime() + m * 60_000)
-      await agentHeartbeat(d, rc, runId)
+    const limit = AGENT_RUN_BACKSTOP_MINUTES + TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES
+    const at = async (minutes: number) => {
+      clock = new Date(start.getTime() + minutes * 60_000)
+      await deps.db.update(agentRuns).set({ leaseExpiresAt: new Date(clock.getTime() + 60_000), holdUntil: new Date(clock.getTime() + 60_000) }).where(eq(agentRuns.id, runId))
     }
+    // Rendering after the agent's time and the usual grace: the run goes on.
+    await at(limit - 1)
+    await agentHeartbeat(d, rc, runId)
     expect(await row(id)).toMatchObject({ state: 'running' })
-    clock = new Date(start.getTime() + (timeout + TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES + 1) * 60_000)
+    await at(limit + 1)
     await expect(agentHeartbeat(d, rc, runId)).rejects.toMatchObject({ statusCode: 409 })
     expect(await row(id)).toMatchObject({ state: 'failed', reason: 'timeout' })
   })

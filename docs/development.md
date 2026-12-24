@@ -302,7 +302,8 @@ writes it; by hand it looks like this (placeholders only):
   "version": 2,
   "executor": "claude",
   "maxConcurrent": 3,
-  "maxTurnsMinutes": 60,
+  "maxTurnsMinutes": 480,
+  "idleMinutes": 60,
   "permissionMode": "acceptEdits",
   "extraArgs": ["--model", "sonnet"],
   "autoUpdate": true,
@@ -325,6 +326,19 @@ writes it; by hand it looks like this (placeholders only):
   ]
 }
 ```
+
+**Time limits (1.117.38).** An agent that keeps working is not stopped after an hour any more. `idleMinutes` (default 60)
+stops one that shows no sign of work for that long: no output and no tool call. Waiting for a person's approval does not
+count, nor does the time the machine sleeps. A command prints nothing until it ends, so keep it longer than your longest
+one. `maxTurnsMinutes` (default 480, at most 1440; it was 60 before) stops an agent however busy it is; a config that
+still says `60` keeps the old limit until you raise or remove it. Agent tasks (research, analysis, onboarding, UI mockups, …) follow the
+same rule on Claude Code, Codex and OpenCode: no task or preset has a time limit of its own any more. The failure reason names the limit: `timed out: no output for 60 min` or
+`timed out after 480 min`, and `yoda-runner doctor` shows both. Core has no limit of its own on a workflow task's run: it
+stays live while the runner's heartbeats arrive. It ends an agent task's run 24 hours (the most `maxTurnsMinutes` may be)
+plus 10 minutes after its start, a UI mockup's 20 minutes later still, in case a runner never did.
+
+The rule is the runner's, so **update the runner**. One older than 1.117.38 stops every agent at its own
+`maxTurnsMinutes`, 60 minutes unless its config says more, however busy the agent is.
 
 Everything outside `instances` is shared (agent, tool lists, `workRoot`, `pollSeconds` default); switch the agent
 with `yoda-runner agent <name>` (or `yoda-runner tui`, or by rerunning setup and accepting the offer) rather than
@@ -661,8 +675,11 @@ run the commands in `agentExecTools`, empty unless you set it, e.g.:
 "agentExecTools": ["Bash(pnpm test:*)", "Bash(pnpm vitest:*)"]
 ```
 
-A task has a time limit (5 to 120 minutes; the run ends at the limit plus 10 minutes' grace) and a cost cap
-the agent is told about; after 3 failed or expired runs it fails, and one no runner took in 7 days expires.
+A task has no time limit of its own (before 1.117.38: 5 to 120 minutes; a stored value and a `timeoutMinutes` sent by an
+older client are ignored): "Time limits" under Runners says when a run is stopped. Its amount (`maxCostUsd`) is a
+guide the agent is told about; no runner tool is stopped at it (Codex reports no cost at all, the others only when they
+end). The project's AI budget refuses new claims and does not stop a run that is going. The monthly runner minutes do:
+the run ends at its next heartbeat (`budget_exceeded`). After 3 failed or expired runs it fails, and one no runner took in 7 days expires.
 
 **Presets, light runs and workflow steps (1.22.0).** Admins and PMs add department and project presets (goal
 template, instructions, what the agent may do); a task records the preset's version and instructions, and the

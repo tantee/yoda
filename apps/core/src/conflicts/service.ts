@@ -633,7 +633,6 @@ export async function recheckResolution(deps: CodeHostDeps & WorkDeps, me: Me, i
       writeRepoId: cur.repoId,
       writeGrantedBy: me.id,
       writeBranch: cur.branch,
-      timeoutMinutes: 20,
     })
     const editors = [...new Set([...cur.editors, ...pushed])]
     await ctx.tx.update(conflictResolutions).set({ state: 'checking', checkTaskId, editors, reason: null, confirmation: null, updatedAt: sql`now()` }).where(eq(conflictResolutions.id, id))

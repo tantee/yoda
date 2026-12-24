@@ -96,7 +96,7 @@ afterEach(async () => {
 describe('codebase onboarding preset', () => {
   it('is a read-only knowledge preset with no web, bounded limits and rules against secrets and personal data', () => {
     const p = AGENT_PRESETS['codebase-onboarding']
-    expect(p).toMatchObject({ key: 'codebase-onboarding', outputs: ['report', 'knowledge'], exec: false, repos: true, web: false, timeoutMinutes: 30, maxCostUsd: 2, startableBy: [] })
+    expect(p).toMatchObject({ key: 'codebase-onboarding', outputs: ['report', 'knowledge'], exec: false, repos: true, web: false, maxCostUsd: 2, startableBy: [] })
     expect(p.title.th).toBeTruthy()
     expect(p.title.en).toBeTruthy()
     expect(p.description.th).toBeTruthy()
@@ -126,7 +126,6 @@ describe('automatic and manual onboarding tasks', () => {
       outputs: ['report', 'knowledge'],
       exec: false,
       web: false,
-      timeoutMinutes: 30,
       maxCostUsd: '2.00',
     })
     expect(new Set(row.repoIds)).toEqual(new Set([repoA, repoB]))
@@ -288,7 +287,7 @@ describe('onboarding runs and knowledge drafts', () => {
     const id = (await auto())!
     const { runId } = await claimAgentTask(deps, rc, id)
     const pack = await getAgentContextPack(deps, rc, runId)
-    expect(pack.agent).toMatchObject({ presetKey: 'codebase-onboarding', outputs: ['report', 'knowledge'], web: false, exec: false, timeoutMinutes: 30, maxCostUsd: 2 })
+    expect(pack.agent).toMatchObject({ presetKey: 'codebase-onboarding', outputs: ['report', 'knowledge'], web: false, exec: false, timeoutMinutes: 480, maxCostUsd: 2 })
     expect(pack.code.repos.map((r) => r.path).sort()).toEqual(['lab/api', 'lab/app'])
     expect(pack.text).toContain('Onboard knowledge from code')
     expect(pack.text).toContain('started automatically when this project')

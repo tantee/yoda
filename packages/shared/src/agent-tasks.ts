@@ -185,10 +185,18 @@ export const KNOWLEDGE_REFRESH_DAILY_MAX = 10
 export const RUNNER_MINUTES_BUDGET_DEFAULT = 600
 export const RUNNER_MINUTES_WARN_RATIO = 0.8
 
-/** The longest a task may run (D11: hard ceiling 2 h). */
-export const AGENT_MAX_TIMEOUT_MINUTES = 120
-export const AGENT_MIN_TIMEOUT_MINUTES = 5
-/** The highest cost cap a task may carry (D11). */
+/**
+ * When a runner stops an agent, whatever it works on (1.117.38; a task no longer has a time limit of its own): after
+ * this long with no output and no tool call, or at the ceiling however busy it is. These are the runner config's
+ * defaults (`idleMinutes`, `maxTurnsMinutes`); a runner's owner may set others.
+ */
+export const AGENT_RUN_IDLE_MINUTES = 60
+export const AGENT_RUN_CEILING_MINUTES = 8 * 60
+/** The most `maxTurnsMinutes` may be: core ends an agent task's run after this (plus a grace) if its runner did not. */
+export const AGENT_RUN_BACKSTOP_MINUTES = 24 * 60
+/** The first runner that follows the rule above; an older one stops an agent 60 minutes after it started. */
+export const AGENT_IDLE_RULE_RUNNER_VERSION = '1.117.38'
+/** The highest cost guide a task may carry (D11). The agent is told the amount; nothing stops a run at it. */
 export const AGENT_MAX_COST_USD = 10
 /** Failed or expired runs after which an agent task fails (as for workflow AI tasks). */
 export const AGENT_RUN_STRIKES = 3
@@ -206,7 +214,6 @@ export type AgentPreset = {
   exec: boolean
   /** Does the task read the project's repositories (a code preset)? Without, it can run on the gateway (§5.1). */
   repos: boolean
-  timeoutMinutes: number
   maxCostUsd: number
   /** The file formats it may hand back (the first is the default); empty: no file. */
   formats?: ArtifactFormat[]
@@ -244,7 +251,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report'],
     exec: false,
     repos: true,
-    timeoutMinutes: 20,
     maxCostUsd: 1,
   },
   investigate: {
@@ -262,7 +268,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'patch'],
     exec: true,
     repos: true,
-    timeoutMinutes: 45,
     maxCostUsd: 3,
   },
   custom: {
@@ -276,7 +281,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report'],
     exec: false,
     repos: true,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
   },
   refresh: {
@@ -297,7 +301,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'knowledge'],
     exec: false,
     repos: true,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
   },
   'codebase-onboarding': {
@@ -312,7 +315,7 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
       'Cover what the code shows: what the system is and who uses it; architecture, modules and how they fit; key flows, entry points, APIs and the data model; conventions (language and framework, coding style, folder layout, and rules in AGENTS.md, CLAUDE.md, README and docs); build, test and development commands; environment and configuration quirks (names only, never values); and important do and do-not rules the code enforces.',
       'Write each entry as one concise standalone draft on one topic: a clear title and a Markdown body that makes sense without this report. For each fact cite its source with write_knowledge sources ({repo: "<repository path>", path: "<file path>", commit: "<commit>"}) and name the repository, path and commit where useful. Never state a fact the code does not support; mark anything uncertain as uncertain.',
       'Never copy secrets or sensitive values into knowledge, the report or a source: no passwords, tokens, API keys, private keys, connection strings, .env values or credentials. Name where a secret lives (for example an environment variable name) without its value. Never copy personal, patient or staff data, real identifiers or production data; never include .env files, secret files or credential files.',
-      'A large repository may not fit within the time and cost limits: cover the most important parts and report what you could not cover (also in the result note as partial). Do not guess to fill gaps.',
+      'A large repository may not fit within the cost guide: cover the most important parts and report what you could not cover (also in the result note as partial). Do not guess to fill gaps.',
       'Use write_knowledge for each entry (type fact or document, with sources): every entry is a draft people confirm; never confirm or publish it yourself. Keep entries focused, at most 20.',
       'Report: what you covered (systems, modules, flows, commands, conventions), the draft titles, and what was left uncovered.',
     ].join('\n'),
@@ -320,7 +323,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     exec: false,
     repos: true,
     web: false,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     startableBy: [],
   },
@@ -339,7 +341,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: false,
     repos: false,
-    timeoutMinutes: 20,
     maxCostUsd: 1,
     formats: ['md', 'pdf', 'docx'],
   },
@@ -358,7 +359,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: false,
     repos: false,
-    timeoutMinutes: 20,
     maxCostUsd: 1,
     formats: ['md', 'docx', 'pdf'],
   },
@@ -378,7 +378,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: false,
     repos: false,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     formats: ['html', 'pptx', 'pdf'],
   },
@@ -397,7 +396,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: false,
     repos: true,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     formats: ['md', 'mermaid', 'svg', 'pdf', 'docx'],
   },
@@ -416,7 +414,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: false,
     repos: false,
-    timeoutMinutes: 20,
     maxCostUsd: 1,
     formats: ['md', 'docx', 'html'],
   },
@@ -435,7 +432,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report'],
     exec: false,
     repos: false,
-    timeoutMinutes: 20,
     maxCostUsd: 1,
   },
   analysis: {
@@ -453,7 +449,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: true,
     repos: false,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     formats: ['csv', 'xlsx', 'md'],
     needs: ['python'],
@@ -475,7 +470,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'merge_request'],
     exec: true,
     repos: true,
-    timeoutMinutes: 45,
     maxCostUsd: 3,
     write: true,
   },
@@ -498,7 +492,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'merge_request'],
     exec: true,
     repos: true,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     write: true,
   },
@@ -518,7 +511,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'merge_request'],
     exec: false,
     repos: true,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     write: true,
   },
@@ -543,7 +535,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'artifact'],
     exec: false,
     repos: true,
-    timeoutMinutes: 45,
     maxCostUsd: 3,
     formats: ['png', 'zip', 'md', 'webm'],
     needs: ['browser'],
@@ -567,7 +558,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report'],
     exec: false,
     repos: true,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
     startableBy: [],
   },
@@ -586,7 +576,6 @@ export const AGENT_PRESETS: Record<AgentPresetKey, AgentPreset> = {
     outputs: ['report', 'knowledge'],
     exec: false,
     repos: false,
-    timeoutMinutes: 30,
     maxCostUsd: 2,
   },
 }
@@ -629,7 +618,6 @@ export const AgentTaskCreate = z.object({
   repoIds: z.array(uuid).max(10).optional(),
   /** Run commands from the runner's allowed list; default: the preset's. */
   exec: z.boolean().optional(),
-  timeoutMinutes: z.number().int().min(AGENT_MIN_TIMEOUT_MINUTES).max(AGENT_MAX_TIMEOUT_MINUTES).optional(),
   /** May the agent search the web and read pages through core (D6); default on. The project and department switches still apply. */
   web: z.boolean().optional(),
   /** The file format to hand back, one of the preset's (default: its first). */
@@ -724,7 +712,6 @@ export const AgentPresetInput = z
     repos: z.boolean().default(true),
     exec: z.boolean().default(false),
     web: z.boolean().default(true),
-    timeoutMinutes: z.number().int().min(AGENT_MIN_TIMEOUT_MINUTES).max(AGENT_MAX_TIMEOUT_MINUTES).default(30),
     maxCostUsd: z.number().min(0.1).max(AGENT_MAX_COST_USD).multipleOf(0.01).default(2),
     startableBy: z.array(AgentPresetStarter).min(1).default(['staff', 'secretary', 'workflow']),
     /** With the `artifact` output: the formats it hands back, the first being the default. */
@@ -997,7 +984,6 @@ export const AgentTask = z.object({
   outputs: z.array(AgentOutput),
   exec: z.boolean(),
   web: z.boolean().default(false),
-  timeoutMinutes: z.number().int(),
   maxCostUsd: z.number(),
   state: AgentTaskState,
   /** Null for a task the knowledge-refresh schedule started. */
@@ -1085,7 +1071,6 @@ export const AgentPresetView = z.object({
   repos: z.boolean().default(true),
   exec: z.boolean(),
   web: z.boolean().default(true),
-  timeoutMinutes: z.number().int(),
   maxCostUsd: z.number(),
   startableBy: z.array(AgentPresetStarter).default(['staff', 'secretary', 'workflow']),
   /** The file formats it hands back (first = default); empty: no file. */

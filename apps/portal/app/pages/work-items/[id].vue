@@ -502,7 +502,10 @@ useLiveEvents((e) => {
                             {{ workingRunner(task) ? t('workItems.workingRunner', { name: workingRunner(task) }) : task.executor === 'ai' ? t('workItems.executorAi') : (task.assigneeName ?? task.proposedAssigneeName ?? t('task.unassigned')) }}
                           </span>
                           <span v-if="task.state === 'proposed' && task.proposedAssigneeName">{{ t('task.proposedAssignee') }}: {{ task.proposedAssigneeName }}</span>
-                          <RunnerRunChip v-if="task.run" :run="task.run" />
+                          <div v-if="task.aiStatus || task.run" class="wi-task__run">
+                            <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" :can-override="(canManage || isDev) && isActive" @retried="load" />
+                            <RunnerRunChip v-if="task.run" :run="task.run" />
+                          </div>
                           <v-btn
                             v-if="task.run"
                             size="x-small"
@@ -516,7 +519,6 @@ useLiveEvents((e) => {
                           <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-caption" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
                           <StatusChip v-else-if="waitingFor(task) === 'result'" kind="waiting" value="result" size="x-small" data-testid="waiting-result" />
                           <StatusChip v-else-if="waitingFor(task) === 'ai'" kind="waiting" value="ai" size="x-small" data-testid="waiting-ai" />
-                          <AiStatus v-if="task.aiStatus" :task="task" :can-retry="canManage && isActive" :can-override="(canManage || isDev) && isActive" @retried="load" />
                         </div>
                         <RunnerStepFilesNote
                           v-if="task.stepFiles"
@@ -654,7 +656,7 @@ useLiveEvents((e) => {
             <div class="wi-card-body d-flex flex-column ga-2">
               <div v-for="x in runningTasks" :key="x.id" class="text-body-2">
                 <NuxtLink :to="`/todo/${x.id}`">{{ localized(x.title, locale) }}</NuxtLink>
-                <div class="mt-1"><RunnerRunChip :run="x.run!" /></div>
+                <div class="mt-1 d-flex align-center flex-wrap ga-1"><RunnerRunChip :run="x.run!" /></div>
               </div>
             </div>
           </v-card>
@@ -839,6 +841,8 @@ useLiveEvents((e) => {
 .wi-task__title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-weight: 500; overflow-wrap: anywhere; }
 .wi-task__title a { color: inherit; }
 .wi-task__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 2px; }
+/* The AI's failure and its run stay on one line: the pair moves to the next line whole before it wraps inside. */
+.wi-task__run { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 .wi-task__side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .wi-task__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 @media (max-width: 599px) {

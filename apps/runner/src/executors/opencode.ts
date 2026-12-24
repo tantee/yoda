@@ -16,7 +16,7 @@ import { OPENCODE2_PLUGIN_SOURCE, OPENCODE_PLUGIN_SOURCE, startGate, supervisorC
 import { modelFromArgs } from './codex.js'
 import { runProcess } from './process.js'
 import { runnerUserFiles, watchRun } from './tamper.js'
-import { agentEnv, agentPath, childEnv, notStarted, readMarker, rmTree, tail, type Executor, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, idleLimit, notStarted, readMarker, rmTree, tail, timedOutText, type Executor, type ExecutorOptions } from './types.js'
 
 /** The variable OpenCode reads the Yoda token from (`{env:…}` in the run's config); the agent's commands get it empty. */
 const TOKEN_ENV = 'YODA_RUNNER_TOKEN'
@@ -290,6 +290,7 @@ export function opencodeExecutor(
           },
           stdin: input.prompt,
           timeoutMs: input.timeoutMs,
+          ...idleLimit(input, () => gate!.stats.calls),
           signal: input.signal ? AbortSignal.any([input.signal, stop.signal]) : stop.signal,
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
@@ -315,7 +316,7 @@ export function opencodeExecutor(
         const noSession = { ok: false, summary: `opencode has no session ${resumeId} to resume`, needsHuman: false, sessionLost: true }
         if (resumeId && gate.stats.lost) return noSession
         if (unguarded) return { ok: false, summary: "opencode was stopped before its first step: it did not load the runner's plugin, so nothing would have supervised its tools (yoda-runner doctor shows the installed version)", needsHuman: false }
-        if (p.timedOut) return { ok: false, summary: `opencode timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
+        if (p.timedOut) return { ok: false, summary: timedOutText('opencode', p, input), needsHuman: false }
         if (p.aborted) return stopped
         const ev = readOpencodeEvents(p.stdout)
         // v2: a session whose folder is gone (a removed worktree).

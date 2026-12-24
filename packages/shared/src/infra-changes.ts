@@ -65,8 +65,6 @@ export type RoutineInfraAction = z.infer<typeof RoutineInfraAction>
 /** Limits (D15). */
 export const INFRA_CHANGE_MAX_ASSETS = 20
 export const INFRA_PLAN_VALID_HOURS = 24
-export const INFRA_PLAN_TIMEOUT_MINUTES = 30
-export const INFRA_PLAN_MAX_TIMEOUT_MINUTES = 60
 export const INFRA_STEP_TIMEOUT_MINUTES = 30
 /** The first runner version that plans infra changes (`propose_infra_change`) and runs their steps. */
 export const INFRA_CHANGE_RUNNER_VERSION = '1.29.0'
@@ -354,8 +352,6 @@ export const InfraChangeRequest = z
     assetIds: z.array(uuid).min(1).max(INFRA_CHANGE_MAX_ASSETS),
     /** Level C: the ops or project repository to change (one the project lets agent tasks write). */
     repoId: uuid.optional(),
-    /** Plan time limit; default 30 minutes, ceiling 1 hour (D15). */
-    timeoutMinutes: z.number().int().min(5).max(INFRA_PLAN_MAX_TIMEOUT_MINUTES).optional(),
     /** An active work item of the project whose `infra-change` gate the change completes once done (workflow library §5.2). */
     workItemId: uuid.optional(),
   })

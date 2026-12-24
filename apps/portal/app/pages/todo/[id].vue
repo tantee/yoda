@@ -705,10 +705,10 @@ useLiveEvents((e) => {
 
           <PanelBoundary v-if="staff && (task.aiStatus || task.run || waitingFor(task) === 'runner')" :title="t('task.panelError.status')">
           <div class="task-status mb-4">
-            <div v-if="task.aiStatus" data-testid="ai-status">
+            <div v-if="task.aiStatus" class="task-status__part" data-testid="ai-status">
               <AiStatus :task="task" :can-retry="canManage" :can-override="canManage || (staff && isDev)" @retried="load" />
             </div>
-            <div v-if="task.run || waitingFor(task) === 'runner'" class="d-flex align-center flex-wrap ga-2" data-testid="run-status">
+            <div v-if="task.run || waitingFor(task) === 'runner'" class="task-status__part" data-testid="run-status">
               <RunnerRunChip v-if="task.run" :run="task.run" />
               <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" data-testid="waiting-runner" />
               <StatusChip v-else-if="waitingFor(task) === 'result'" kind="waiting" value="result" data-testid="waiting-result" />
@@ -1140,7 +1140,9 @@ useLiveEvents((e) => {
 .task-work__saved { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .task-input { scroll-margin-top: 72px; }
 .task-input__folded { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
-.task-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 16px; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
+.task-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; font-size: .875rem; line-height: 1.5; border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); border-radius: 8px; background: rgb(var(--v-theme-surface)); }
+/* One row for both parts, so the AI's failure and its runner's chip share a line and centre on it. */
+.task-status__part { display: contents; }
 .task-facts { display: flex; flex-direction: column; gap: 12px; }
 .task-facts__title { font-weight: 500; color: inherit; }
 .task-facts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 0; font-size: .875rem; }

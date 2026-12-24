@@ -159,7 +159,8 @@ const Outputs = {
         exec: z.boolean(),
         /** Core's web_search / fetch_url are allowed (core 1.19+). */
         web: z.boolean().default(false),
-        timeoutMinutes: z.number().int().positive(),
+        /** Sent for runners before 1.117.38; not used: the runner's own `idleMinutes` and `maxTurnsMinutes` apply. */
+        timeoutMinutes: z.number().int().positive().optional(),
         maxCostUsd: z.number(),
         /** Files (core 1.24+): the format to hand back, the tool tags it needs, its input files, its meeting. */
         artifactFormat: z.string().nullable().default(null),

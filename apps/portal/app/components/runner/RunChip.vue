@@ -10,6 +10,9 @@ import { heartbeatAgeMinutes, heldInfo } from '~/utils/runners'
  * reason the runner gave: in the chip's tooltip, and inline behind "ดูสาเหตุ" (touch screens have no hover). A
  * run held for its silent runner says since when and until when it waits, with "stop waiting" (core checks who
  * may: the project's PM, an admin or the runner's owner).
+ *
+ * 1.117.38: its parts are laid out by the row it is in (`display: contents`), so put it in a wrapping flex row. The chip
+ * and its "ดูสาเหตุ" stay together; the reason and the hold take a line of their own under the whole row.
  */
 const props = defineProps<{ run: TaskRunSummary }>()
 const { t, locale } = useI18n()
@@ -70,25 +73,16 @@ async function releaseHold() {
 </script>
 
 <template>
-  <span class="d-inline-flex align-center flex-wrap ga-1" data-testid="run-chip" :data-state="held ? 'held' : run.state">
-    <v-tooltip v-if="reason" :text="reason" location="bottom" max-width="420">
-      <template #activator="{ props: tip }">
-        <span v-bind="tip"><StatusChip kind="run" :value="run.state" :label="label" size="x-small" /></span>
-      </template>
-    </v-tooltip>
+  <span class="run-chip" data-testid="run-chip" :data-state="held ? 'held' : run.state">
+    <span v-if="reason" class="run-chip__head" data-testid="run-chip-head">
+      <v-tooltip :text="reason" location="bottom" max-width="420">
+        <template #activator="{ props: tip }">
+          <span v-bind="tip" class="run-chip__tip"><StatusChip kind="run" :value="run.state" :label="label" size="x-small" /></span>
+        </template>
+      </v-tooltip>
+      <button type="button" class="run-chip__toggle" :aria-expanded="showReason" data-testid="run-error-toggle" @click="showReason = !showReason">{{ showReason ? t('runners.run.hideReason') : t('runners.run.showReason') }}</button>
+    </span>
     <StatusChip v-else kind="run" :value="held ? 'expired' : run.state" :label="label" size="x-small" />
-    <v-btn
-      v-if="reason"
-      variant="text"
-      size="x-small"
-      density="compact"
-      class="text-caption px-1"
-      :aria-expanded="showReason"
-      data-testid="run-error-toggle"
-      @click="showReason = !showReason"
-    >
-      {{ showReason ? t('runners.run.hideReason') : t('runners.run.showReason') }}
-    </v-btn>
     <span v-if="run.state === 'running' && !held" class="text-caption text-medium-emphasis" data-testid="run-heartbeat">{{ t('runners.run.heartbeat', { n: age }) }}</span>
     <v-tooltip v-if="giveBack" :text="giveBack.message" location="bottom" max-width="420">
       <template #activator="{ props: tip }">
@@ -101,8 +95,8 @@ async function releaseHold() {
       </template>
     </v-tooltip>
     <span v-if="run.branch" class="text-caption text-medium-emphasis" data-testid="run-branch">· <code>{{ run.branch }}</code></span>
-    <span v-if="reason && showReason" class="d-block w-100 text-caption text-error text-wrap" style="word-break: break-word" data-testid="run-error">{{ reason }}</span>
-    <span v-if="held" class="d-flex w-100 align-center flex-wrap ga-1 text-caption text-medium-emphasis" data-testid="run-held">
+    <span v-if="reason && showReason" class="run-chip__line text-caption text-error" data-testid="run-error">{{ reason }}</span>
+    <span v-if="held" class="run-chip__line d-flex align-center flex-wrap ga-1 text-caption text-medium-emphasis" data-testid="run-held">
       <span>{{ t('runners.run.heldSince', { since: formatDateTime(held.since, locale), until: formatDateTime(held.until, locale) }) }}</span>
       <v-btn
         v-if="run.runId && !released"
@@ -122,3 +116,15 @@ async function releaseHold() {
     </span>
   </span>
 </template>
+
+<style scoped>
+.run-chip { display: contents; }
+.run-chip__head { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.run-chip__tip { display: inline-flex; min-width: 0; }
+/* A plain text link in the row's own font: a v-btn's height and padding put it off the line. */
+.run-chip__toggle { flex: none; padding: 0; border: 0; background: none; font: inherit; white-space: nowrap; color: rgb(var(--v-theme-primary)); cursor: pointer; }
+.run-chip__toggle:hover { text-decoration: underline; }
+/* After everything else in the row (`order`) and never what makes the row wide (`contain`), so opening the reason moves
+   nothing on the first line. */
+.run-chip__line { order: 1; flex: 0 0 100%; min-width: 0; contain: inline-size; overflow-wrap: anywhere; }
+</style>
