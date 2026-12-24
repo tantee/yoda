@@ -71,6 +71,7 @@ import { addAttachmentEntry, confirmEntry, createEntry } from '../knowledge/serv
 import { withdrawItemDiscussions } from '../discussions/service.js'
 import { lockProject, requireActiveProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
+import { reorderSteps } from '../workflow/reorder.js'
 import { holdingRule, skipFacts, skipRuleText, type SkipFacts } from '../workflow/skip.js'
 import { floorGaps, requiredTags } from '../workflow/policy.js'
 import { calibrationOf, projectWorkflows, settleSuggestion } from '../workflow/select.js'
@@ -491,6 +492,7 @@ export async function progressWorkItem(ctx: WorkCtx, workItemId: string): Promis
   for (;;) {
     const item = await lockItem(tx, workItemId)
     if (item.state !== 'active') return
+    if (item.adaptations?.added?.length && (await reorderSteps(ctx, item))) continue
     const status = await stepStatus(tx, item)
     const { step, next, latest, lastAttempt, active, satisfied } = status
     // Development phases: a phase item past its repeated step (a skip, a workflow edit) still finishes its phase.

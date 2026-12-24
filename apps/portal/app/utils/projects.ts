@@ -69,12 +69,14 @@ function templateOf(templates: WorkflowTemplateSummary[], w: WorkItem): Workflow
   return templates.find(x => x.key === w.templateKey && x.version === w.templateVersion)
 }
 
+/** The steps the item runs: its own when steps were added to it, else its workflow version's. */
+const stepsFor = (templates: WorkflowTemplateSummary[], w: WorkItem) => w.adaptedSteps ?? templateOf(templates, w)?.steps ?? []
+
 /** A list row's step track, by the same rule as the work item detail (done items: every step done). */
 export function itemSteps(templates: WorkflowTemplateSummary[], w: WorkItem): ItemStep[] {
-  const tpl = templateOf(templates, w)
-  if (!tpl) return []
-  const current = tpl.steps.findIndex(s => s.key === w.currentStepKey)
-  return tpl.steps.map((s, i) => ({
+  const steps = stepsFor(templates, w)
+  const current = steps.findIndex(s => s.key === w.currentStepKey)
+  return steps.map((s, i) => ({
     key: s.key,
     name: s.name,
     status: w.state === 'done' || (current >= 0 && i < current) ? 'done' : i === current ? 'current' : 'pending',
@@ -126,7 +128,7 @@ export function workItemFilterOptions(items: WorkItem[], templates: WorkflowTemp
   const steps = new Map<string, LocalizedText>()
   for (const w of items) {
     owners.set(w.ownerId, w.ownerName)
-    for (const s of templateOf(templates, w)?.steps ?? []) if (!steps.has(s.key)) steps.set(s.key, s.name)
+    for (const s of stepsFor(templates, w)) if (!steps.has(s.key)) steps.set(s.key, s.name)
   }
   return {
     owners: [...owners].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, 'th')),

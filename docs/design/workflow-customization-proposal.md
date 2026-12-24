@@ -456,6 +456,12 @@ e.g. a security review when a change touches sign-in). The same mode rules apply
 - `auto-assign`: applied only for `optional` steps whose `skipWhen` holds, never for floors, and never twice in a
   row on the same item without a person. Adding a step is always applied (it only makes the process heavier) but
   notifies the PM.
+- Placement (1.117.26): an added step runs at its place in the workflow, whichever step it was suggested in. In
+  `new-feature`: intake, ba, sa, **data check**, dev, **security review**, qc, **requester preview**,
+  **documentation**, release, close. `libraryAnchors` (`packages/shared/src/workflow-adaptive.ts`) finds the phases from
+  what the steps do; `addableSteps` offers a library step only from the step it follows until the next phase. Before,
+  a step went right after the current one, so a preview could come before development; `reorderAdaptations` corrects
+  those items without passing by a step they had not been through.
 - `quick-change` escalation (§5.2) is an "add steps" suggestion: a switch to `software-change` that keeps the work.
 
 **A library step that runs by itself (1.117.24).** The data impact check (`data-check`) is one `draft-text` AI task with

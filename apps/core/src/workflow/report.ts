@@ -46,7 +46,7 @@ export async function workflowReport(db: Db, me: Me, q: { projectId?: string | n
         .where(
           and(
             inArray(events.workItemId, itemIds),
-            inArray(events.type, ['work_item.step_advanced', 'work_item.step_skipped', 'work_item.done', 'work_item.workflow_switched', 'task.sla_breached']),
+            inArray(events.type, ['work_item.step_advanced', 'work_item.step_skipped', 'work_item.steps_reordered', 'work_item.done', 'work_item.workflow_switched', 'task.sla_breached']),
           ),
         )
         .orderBy(asc(events.seq))
@@ -113,6 +113,8 @@ export async function workflowReport(db: Db, me: Me, q: { projectId?: string | n
         enteredAt = e.createdAt
       } else if (e.type === 'work_item.step_skipped' && typeof p.step === 'string') {
         step(p.step).skipped++
+        enteredAt = e.createdAt
+      } else if (e.type === 'work_item.steps_reordered' && p.to !== p.from) {
         enteredAt = e.createdAt
       }
     }

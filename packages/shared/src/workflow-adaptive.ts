@@ -14,8 +14,8 @@ import {
  * library as an item moves on (D10), learning reads only a project's own choices (D13), and reports show how the
  * workflows run.
  *
- * An item's adaptations live on the item, never in its workflow: steps added from the library (inserted after the
- * step the item stood in) and optional steps a person (or, in `auto-assign`, a holding rule) agreed to skip.
+ * An item's adaptations live on the item, never in its workflow: steps added from the library (each at its place in
+ * the workflow, `libraryAnchors`, whatever step the item stood in) and optional steps a person (or, in `auto-assign`, a holding rule) agreed to skip.
  * `adaptDefinition` gives the definition the item runs; floors are never touched (added steps hold no approval and
  * change nothing in the system, and a step a floor approval sits in is never skipped).
  */
@@ -63,23 +63,10 @@ const DATA_CHECK_GOAL = text(
 
 /**
  * Steps the AI may add: people's tasks and reviews, and (1.117.24) the data impact check, which the deep AI model or a
- * runner does read-only. Nothing that changes the system or counts for a floor.
+ * runner does read-only. Nothing that changes the system or counts for a floor. In the order they run in a workflow
+ * (`libraryAnchors`): two added at the same place keep this order.
  */
 export const STEP_LIBRARY: { key: string; name: LocalizedText; description: LocalizedText; tasks: LibTask[] }[] = [
-  {
-    key: 'security-review',
-    name: text('ตรวจความปลอดภัย', 'Security review'),
-    description: text(
-      'เมื่องานแตะการเข้าสู่ระบบ สิทธิ์ ข้อมูลส่วนบุคคล หรือการเชื่อมต่อภายนอก',
-      'When the work touches sign-in, permissions, personal data or outside connections',
-    ),
-    tasks: [
-      task('check', 'review', 'SA', text('ตรวจด้านความปลอดภัย', 'Review security'), text(
-        'ตรวจการยืนยันตัวตน สิทธิ์ การเก็บและส่งข้อมูล และช่องโหว่ที่พบบ่อย บันทึกสิ่งที่ต้องแก้',
-        'Check authentication, permissions, how data is stored and sent, and common vulnerabilities; note what to fix',
-      )),
-    ],
-  },
   {
     key: 'data-check',
     name: text('ตรวจผลกระทบต่อข้อมูล', 'Data impact check'),
@@ -105,6 +92,20 @@ export const STEP_LIBRARY: { key: string; name: LocalizedText; description: Loca
         runBy: 'deep-or-runner',
         agent: { preset: 'explore', goal: DATA_CHECK_GOAL, web: false },
       },
+    ],
+  },
+  {
+    key: 'security-review',
+    name: text('ตรวจความปลอดภัย', 'Security review'),
+    description: text(
+      'เมื่องานแตะการเข้าสู่ระบบ สิทธิ์ ข้อมูลส่วนบุคคล หรือการเชื่อมต่อภายนอก',
+      'When the work touches sign-in, permissions, personal data or outside connections',
+    ),
+    tasks: [
+      task('check', 'review', 'SA', text('ตรวจด้านความปลอดภัย', 'Review security'), text(
+        'ตรวจการยืนยันตัวตน สิทธิ์ การเก็บและส่งข้อมูล และช่องโหว่ที่พบบ่อย บันทึกสิ่งที่ต้องแก้',
+        'Check authentication, permissions, how data is stored and sent, and common vulnerabilities; note what to fix',
+      )),
     ],
   },
   {
@@ -156,8 +157,13 @@ export function findTemplateTask(def: WorkflowTemplateDef | undefined, stepKey: 
 }
 
 export const ItemAdaptations = z.object({
-  /** Steps added from the library, after `after` (the step the item stood in when it was suggested). */
-  added: z.array(z.object({ after: z.string(), library: LibraryStepKey, step: TemplateStep })).max(10).default([]),
+  /**
+   * Steps added from the library. Where each runs is worked out from the workflow (`adaptDefinition`); `after` only
+   * records the step before it when it was added. Before 1.117.26 `after` was the step the item stood in and placed
+   * the step: `reorderAdaptations` finds and corrects those items. `late` is set only there: the item was already past
+   * the step's place and had not done it, so it runs after this workflow step instead of being passed by.
+   */
+  added: z.array(z.object({ after: z.string(), library: LibraryStepKey, step: TemplateStep, late: z.string().optional() })).max(10).default([]),
   /** Optional steps a PM agreed to skip (the engine skips each as the item reaches it). */
   skipped: z.array(z.string()).max(20).default([]),
   /**
@@ -172,20 +178,128 @@ export const NO_ADAPTATIONS: ItemAdaptations = { added: [], skipped: [], autoSki
 /** Steps already agreed to be skipped, by a PM or by auto-assign. */
 export const skipAgreed = (a: ItemAdaptations): string[] => [...a.skipped, ...a.autoSkipped]
 
+const ADDED_KEYS = new Map(STEP_LIBRARY.map((s, i) => [`added-${s.key}`, i]))
+/** The steps of the workflow itself, without the ones added to the item. */
+const ownSteps = (def: WorkflowTemplateDef) => def.steps.filter((s) => !ADDED_KEYS.has(s.key))
+
+const DESIGN_KEY = /^(ba|sa|design|analysis|analyze|requirements?)$/
+const DEV_KEY = /^(dev|develop|development|build|code|coding|implement|implementation)$/
+const TEST_KEY = /^(qc|qa|test|tests|testing|verify|verification|uat|check|confirm)$/
+const TEST_TASK = /(^|-)(verify|uat|retest)(-|$)/
+const RELEASE_KEY = /^(release|deploy|deployment|rollout|go-live)$/
+
+const isDesign = (s: TemplateStep) =>
+  DESIGN_KEY.test(s.key) ||
+  s.tasks.some((t) => !!t.workspace || t.produces === 'design' || t.produces === 'requirements' || t.view === 'design' || t.view === 'requirements')
+const isCode = (s: TemplateStep) => s.tasks.some((t) => t.capability === 'code-change')
+const isTest = (s: TemplateStep) =>
+  TEST_KEY.test(s.key) || s.tasks.some((t) => t.view === 'verify' || t.gate === 'test-deployment' || t.capability === 'run-tests' || TEST_TASK.test(t.key))
+/** A production deployment. An infrastructure change made through its gate is that workflow's work, not its release. */
+const isRelease = (s: TemplateStep) =>
+  !isCode(s) && !s.tasks.some((t) => t.gate === 'infra-change') && (RELEASE_KEY.test(s.key) || s.tasks.some((t) => t.view === 'deploy' || t.key === 'deploy-production'))
+
 /**
- * The definition an item runs: its workflow version with the steps added to it, each right after its anchor. An added
- * step runs as the library has it now, not as it was stored (1.117.24: a data impact check added earlier is automatic too).
+ * The workflow step each library step runs after, read from what the steps do (their tasks, views and usual keys), so
+ * it holds for any workflow:
+ *
+ * - `data-check`: the last design or requirements step before the development step, else the step just before it.
+ * - `security-review`: the development step (the one that changes code; in a workflow without code, the last step before
+ *   testing, the release or the closing step).
+ * - `requester-preview`, then `documentation`: the last test step before the release or the closing step; without a
+ *   test step, the last step before the release or the closing step.
+ *
+ * The last step always stays last. Null for a workflow of one step: nothing can be added to it.
+ */
+export function libraryAnchors(def: WorkflowTemplateDef): Record<string, string> | null {
+  const steps = ownSteps(def)
+  const last = steps.length - 1
+  if (last < 1) return null
+  const find = (from: number, to: number, is: (s: TemplateStep) => boolean) => steps.findIndex((s, i) => i >= from && i < to && is(s))
+  const findLast = (from: number, to: number, is: (s: TemplateStep) => boolean) => steps.findLastIndex((s, i) => i >= from && i < to && is(s))
+  let dev = findLast(0, last, isCode)
+  if (dev < 0) dev = find(0, last, (s) => DEV_KEY.test(s.key))
+  const releaseAt = find(Math.max(1, dev + 1), last, isRelease)
+  const end = releaseAt < 0 ? last : releaseAt
+  if (dev < 0) {
+    const test = find(1, end, isTest)
+    dev = (test < 0 ? end : test) - 1
+  }
+  const design = findLast(0, dev, isDesign)
+  const test = findLast(dev + 1, end, isTest)
+  const key = (i: number) => steps[i]!.key
+  const tested = key(test < 0 ? end - 1 : test)
+  return {
+    'data-check': key(design < 0 ? Math.max(0, dev - 1) : design),
+    'security-review': key(dev),
+    'requester-preview': tested,
+    documentation: tested,
+  }
+}
+
+/**
+ * The definition an item runs: its workflow version with the steps added to it, each at its place (`libraryAnchors`). An
+ * added step runs as the library has it now, not as it was stored (1.117.24: a data impact check added earlier is automatic too).
  */
 export function adaptDefinition(def: WorkflowTemplateDef, a: ItemAdaptations | null | undefined): WorkflowTemplateDef {
-  if (!a?.added.length) return def
-  const steps = [...def.steps]
-  for (const add of a.added) {
-    if (steps.some((s) => s.key === add.step.key)) continue
-    const at = steps.findIndex((s) => s.key === add.after)
-    if (at < 0 || at === steps.length - 1) continue
-    steps.splice(at + 1, 0, libraryStep(add.library) ?? add.step)
+  const anchors = a?.added.length ? libraryAnchors(def) : null
+  if (!a || !anchors) return def
+  const have = new Set(def.steps.map((s) => s.key))
+  const extra = new Map<string, TemplateStep[]>()
+  const added = [...a.added].sort((x, y) => LIBRARY_STEP_KEYS.indexOf(x.library) - LIBRARY_STEP_KEYS.indexOf(y.library))
+  const lastKey = def.steps.at(-1)!.key
+  for (const add of added) {
+    if (have.has(add.step.key)) continue
+    have.add(add.step.key)
+    const at = add.late && add.late !== lastKey && def.steps.some((s) => s.key === add.late) ? add.late : anchors[add.library]!
+    extra.set(at, [...(extra.get(at) ?? []), libraryStep(add.library) ?? add.step])
   }
-  return { ...def, steps }
+  return { ...def, steps: def.steps.flatMap((s) => [s, ...(extra.get(s.key) ?? [])]) }
+}
+
+/** The step before `key` in `def`: what an addition records as its `after`. */
+export function stepBefore(def: WorkflowTemplateDef, key: string): string {
+  return def.steps[def.steps.findIndex((s) => s.key === key) - 1]?.key ?? ''
+}
+
+/**
+ * Corrects an item whose steps were added before 1.117.26, right after the step it stood in at the time. Null when the
+ * steps already run in the order `adaptDefinition` gives (always so after a correction and for steps added since).
+ *
+ * `resume` is the step the item goes on at: the first one, in the corrected order, that it had not been through. A step
+ * it was at that now runs later comes in its turn, so nothing unfinished is passed by; steps it had been through stay
+ * done. An added step it had not reached whose place is already behind it runs after the step it is at (`late`).
+ */
+export function reorderAdaptations(def: WorkflowTemplateDef, a: ItemAdaptations, currentStep: string | null): { adaptations: ItemAdaptations; resume: string; steps: string[] } | null {
+  const anchors = a.added.length ? libraryAnchors(def) : null
+  if (!anchors || !currentStep) return null
+  const was = def.steps.map((s) => s.key)
+  for (const add of a.added) {
+    const at = was.indexOf(add.after)
+    if (was.includes(add.step.key) || at < 0 || at === was.length - 1) continue
+    was.splice(at + 1, 0, add.step.key)
+  }
+  const keysOf = (x: ItemAdaptations) => adaptDefinition(def, x).steps.map((s) => s.key)
+  const now = keysOf(a)
+  if (now.length === was.length && now.every((k, i) => k === was[i])) return null
+  const at = was.indexOf(currentStep)
+  if (at < 0) return null
+  const passed = new Set(was.slice(0, at))
+  const reached = def.steps.findLastIndex((s) => s.key === currentStep || passed.has(s.key))
+  const index = (key: string) => def.steps.findIndex((s) => s.key === key)
+  const placed: ItemAdaptations = {
+    ...a,
+    added: a.added.map((x) => (!x.late && !passed.has(x.step.key) && index(anchors[x.library]!) < reached ? { ...x, late: def.steps[reached]!.key } : x)),
+  }
+  const fixed = adaptDefinition(def, placed)
+  const steps = fixed.steps.map((s) => s.key)
+  return {
+    adaptations: {
+      ...placed,
+      added: placed.added.map((x) => ({ ...x, after: stepBefore(fixed, x.step.key) })).sort((x, y) => steps.indexOf(x.step.key) - steps.indexOf(y.step.key)),
+    },
+    resume: steps.find((k) => !passed.has(k))!,
+    steps,
+  }
 }
 
 /**
@@ -202,11 +316,23 @@ export function skippableSteps(def: WorkflowTemplateDef, currentStep: string): s
     .map((s) => s.key)
 }
 
-/** Library steps an item may still get: not added yet, and only before its last step. */
+/**
+ * Library steps an item standing in `currentStep` may get now (`def`: the definition it runs): not added yet, once the
+ * item has reached the step it runs after, and while its place is still ahead. So a data check is offered from the
+ * design step until development, a security review from development until testing, a requester preview and
+ * documentation from testing until the release.
+ */
 export function addableSteps(def: WorkflowTemplateDef, currentStep: string): string[] {
   const i = def.steps.findIndex((s) => s.key === currentStep)
-  if (i < 0 || i >= def.steps.length - 1) return []
-  return STEP_LIBRARY.map((s) => s.key).filter((k) => !def.steps.some((s) => s.key === `added-${k}`))
+  const anchors = libraryAnchors(def)
+  if (i < 0 || !anchors) return []
+  return LIBRARY_STEP_KEYS.filter((k, order) => {
+    if (def.steps.some((s) => s.key === `added-${k}`)) return false
+    const anchor = def.steps.findIndex((s) => s.key === anchors[k])
+    let place = anchor + 1
+    while ((ADDED_KEYS.get(def.steps[place]?.key ?? '') ?? Infinity) < order) place++
+    return i >= anchor && i < place
+  })
 }
 
 /** Whether an adaptation keeps every floor the item's workflow carries (it always should; checked anyway). */

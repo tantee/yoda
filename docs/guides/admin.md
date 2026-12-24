@@ -801,6 +801,18 @@ pair is shown as a possible duplicate, from **Similar from** (default 0.78) as s
   `by: auto-assign`). An AI answer of "no change" is recorded too, so a step entry is never asked twice. Adaptations live on the item
   (`work_items.adaptations`), never in the workflow; the adapted definition is checked to keep every floor before it
   is stored. "Do not send to AI" projects get none.
+- **Where an added step runs** (1.117.26) comes from the workflow, not from the step the item was in: the data impact
+  check after the design step (else just before development); the security review after development; the requester
+  preview, then documentation, after testing and before the release or the closing step. Steps are recognized by what
+  they do (a code change, a design workspace, a verify or UAT task, a production deployment) as well as their usual
+  keys, so department and project workflows work too; a workflow without one of these phases uses the nearest step
+  before the next one, and the last step always stays last. A library step is offered only from the step it follows
+  until the next phase. In a workflow whose design step is its first (bug fix, quick change), the data impact check
+  is therefore never suggested: suggestions start when an item enters its second step.
+- **Items with steps added before 1.117.26** are put in order when core starts (`work_item.steps_reordered` on the
+  timeline). An item that had reached an added step too early goes on at the first step it had not been through; the
+  early step's open task is closed and opens again in its turn. Finished steps stay finished. A step whose place
+  the item had already passed runs right after the step the item is at. Later starts change nothing.
 - **Learning stays inside a project** (D13): the workflow suggestion sees up to eight of the project's own corrected
   picks, and the step suggestion up to eight of its own decided step suggestions; rows marked `no_ai` or `sensitive`
   are never read.

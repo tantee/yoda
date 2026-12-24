@@ -865,6 +865,8 @@ export const WorkItem = z.object({
   breaking: z.boolean().default(false),
   /** Development phases (1.53.0): the work item this one is a phase of; null for an ordinary item. */
   parentId: uuid.nullable().default(null),
+  /** The item's own steps in order, when steps were added to it (else its workflow version's). */
+  adaptedSteps: z.array(z.object({ key: z.string(), name: LocalizedText })).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
 })
@@ -1007,8 +1009,13 @@ export const EventType = z.enum([
   'work_item.fast_tracked',
   /** An optional step was skipped by its rule (payload `{ step, rule }`; workflow customization §8.1). */
   'work_item.step_skipped',
-  /** A step from the library was added to the item (§8.2, payload `{ step, library, after, suggestionId }`). */
+  /** A step from the library was added to the item (§8.2, payload `{ step, library, after, suggestionId }`; `after`: the step before it). */
   'work_item.step_added',
+  /**
+   * 1.117.26: steps added before they had a fixed place were put in order (payload `{ from, to, steps }`: the step the
+   * item was at, the one it goes on at, and every step in the new order).
+   */
+  'work_item.steps_reordered',
   /** A person moved the open item to a newer version of its workflow (D8; payload `{ key, from, to }`). */
   'work_item.version_moved',
   /**
@@ -1266,7 +1273,7 @@ export type EventType = z.infer<typeof EventType>
 export const KEY_EVENT_TYPES = [
   'work_item.created', 'work_item.step_advanced', 'work_item.done', 'work_item.cancelled', 'work_item.reopened',
   'work_item.sent_back', 'work_item.returned', 'task.tests_overridden',
-  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
+  'work_item.workflow_switched', 'work_item.fast_tracked', 'work_item.step_skipped', 'work_item.step_added', 'work_item.steps_reordered', 'work_item.version_moved', 'work_item.priority_changed', 'work_item.target_date_changed', 'work_item.intake_by_ai',
   'work_item.moved',
   'work_item.phase_plan_confirmed', 'work_item.phases_changed', 'work_item.phase_plan_single', 'work_item.phase_done', 'work_item.phase_held', 'work_item.phase_cancelled', 'work_item.phase_mr_closed',
   'work_item.mr_closed', 'work_item.branch_deleted', 'work_item.branch_kept', 'work_item.mr_left_open', 'work_item.cleanup_abandoned',
