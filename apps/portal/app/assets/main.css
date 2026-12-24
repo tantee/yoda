@@ -56,6 +56,10 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
   background: rgb(var(--v-theme-neutral-soft)); color: rgb(var(--v-theme-neutral));
 }
 .v-tab--selected .count-pill, .v-btn--active .count-pill { background: rgb(var(--v-theme-primary-soft)); color: rgb(var(--v-theme-on-primary-soft)); }
+/* Cards placed one under the other: the stack holds the one gap between them, not a margin on each card, so the gap is
+   the same whichever cards are hidden. Cards in it carry no mb-* or mt-*. test/cardStack.test.ts. */
+:root { --card-gap: 16px; }
+.card-stack { display: flex; flex-direction: column; gap: var(--card-gap); }
 /* Table title cell: 500 weight link, never underlined until hover (§6.3). */
 .row-link { color: inherit; font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
 .row-link:hover { text-decoration: underline; }

@@ -91,7 +91,7 @@ onMounted(load)
 </script>
 
 <template>
-  <v-card v-if="canStart || tasks.length" class="mb-4" data-testid="knowledge-onboarding">
+  <v-card v-if="canStart || tasks.length" data-testid="knowledge-onboarding">
     <div class="card-head">
       <h2 class="d-flex align-center ga-2">
         <v-icon icon="mdi-book-plus-outline" size="18" aria-hidden="true" />{{ t('knowledge.onboarding.title') }}

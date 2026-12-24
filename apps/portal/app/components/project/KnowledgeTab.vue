@@ -338,34 +338,36 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
         </div>
       </aside>
 
-      <div class="kb__main">
-        <div class="kb__toolbar">
-          <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details :loading="searching" class="kb__search" data-testid="knowledge-search" />
-          <div class="kb__actions">
-            <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
-            <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
+      <div class="kb__main card-stack">
+        <div>
+          <div class="kb__toolbar">
+            <v-text-field v-model="q" :placeholder="t('knowledge.search')" :aria-label="t('knowledge.search')" prepend-inner-icon="mdi-magnify" clearable hide-details :loading="searching" class="kb__search" data-testid="knowledge-search" />
+            <div class="kb__actions">
+              <v-btn variant="outlined" prepend-icon="mdi-upload-outline" data-testid="upload-open" @click="uploadOpen = true">{{ t('knowledge.uploadFile') }}</v-btn>
+              <v-btn color="primary" prepend-icon="mdi-plus" data-testid="add-entry" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
+            </div>
           </div>
-        </div>
-        <div class="kb__filters">
-          <v-select v-model="type" :items="typeItems" :label="t('knowledge.type')" clearable hide-details class="kb__filter" data-testid="knowledge-type" />
-          <v-select v-if="type === 'decision'" v-model="decision" :items="decisionItems" :label="t('decisionRecords.filter')" clearable hide-details class="kb__filter" data-testid="knowledge-decision-state" />
-          <v-select v-model="status" :items="statusItems" :label="t('knowledge.status')" clearable hide-details class="kb__filter" data-testid="knowledge-status" />
-          <v-select v-if="repoItems.length" v-model="repo" :items="repoItems" :label="t('knowledge.list.repo')" clearable hide-details class="kb__filter" data-testid="knowledge-repo" />
-          <v-select v-model="author" :items="authorItems" :label="t('knowledge.list.author')" clearable hide-details class="kb__filter" data-testid="knowledge-author" />
-          <v-spacer class="d-none d-md-block" />
-          <v-select v-if="!hits" v-model="sort" :items="sortItems" :label="t('knowledge.list.sort')" hide-details class="kb__filter" data-testid="knowledge-sort" />
-          <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details class="kb__filter" data-testid="knowledge-group-by" />
+          <div class="kb__filters">
+            <v-select v-model="type" :items="typeItems" :label="t('knowledge.type')" clearable hide-details class="kb__filter" data-testid="knowledge-type" />
+            <v-select v-if="type === 'decision'" v-model="decision" :items="decisionItems" :label="t('decisionRecords.filter')" clearable hide-details class="kb__filter" data-testid="knowledge-decision-state" />
+            <v-select v-model="status" :items="statusItems" :label="t('knowledge.status')" clearable hide-details class="kb__filter" data-testid="knowledge-status" />
+            <v-select v-if="repoItems.length" v-model="repo" :items="repoItems" :label="t('knowledge.list.repo')" clearable hide-details class="kb__filter" data-testid="knowledge-repo" />
+            <v-select v-model="author" :items="authorItems" :label="t('knowledge.list.author')" clearable hide-details class="kb__filter" data-testid="knowledge-author" />
+            <v-spacer class="d-none d-md-block" />
+            <v-select v-if="!hits" v-model="sort" :items="sortItems" :label="t('knowledge.list.sort')" hide-details class="kb__filter" data-testid="knowledge-sort" />
+            <v-select v-if="!hits" v-model="groupBy" :items="groupItems" :label="t('knowledge.list.group')" hide-details class="kb__filter" data-testid="knowledge-group-by" />
+          </div>
         </div>
 
         <ProjectKnowledgeOnboarding ref="onboarding" :project-id="projectId" :can-start="!!(isMember || canManage)" :can-manage="canManage ?? false" @changed="onChanged" />
         <ProjectKnowledgeRefresh ref="refresh" :project-id="projectId" :can-manage="canManage ?? false" @changed="onChanged" />
 
-        <ErrorState v-if="loadFailure && !all.length" :error="loadFailure" class="mb-4" data-testid="knowledge-load-error" @retry="loadEntries" />
-        <v-card v-else-if="loading && !all.length" class="mb-6"><SkeletonList :rows="4" quiet /></v-card>
+        <ErrorState v-if="loadFailure && !all.length" :error="loadFailure" data-testid="knowledge-load-error" @retry="loadEntries" />
+        <v-card v-else-if="loading && !all.length"><SkeletonList :rows="4" quiet /></v-card>
         <EmptyState v-else-if="!all.length" icon="mdi-book-open-page-variant-outline" :title="t('knowledge.empty')" :text="t('knowledge.list.emptyHint')" data-testid="knowledge-empty">
           <v-btn color="primary" prepend-icon="mdi-plus" @click="open(null)">{{ t('knowledge.add') }}</v-btn>
         </EmptyState>
-        <template v-else>
+        <div v-else>
           <!-- Needs a person: AI drafts, proposed versions, entries that may be out of date. -->
           <section v-if="review.length" class="kb__review" data-testid="knowledge-review">
             <div class="kb__section-head">
@@ -403,9 +405,9 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
             </div>
             <p v-if="partial" class="kb__section-hint text-center">{{ t('knowledge.list.partial', { n: all.length, total }) }}</p>
           </div>
-        </template>
+        </div>
 
-        <v-card class="mt-6">
+        <v-card>
           <div class="card-head">
             <h2>{{ t('knowledge.attachments') }} <span class="count-pill ml-1">{{ attachments.length }}</span></h2>
           </div>
@@ -468,7 +470,7 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
 .kb__toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 10px; }
 .kb__search { flex: 1 1 280px; min-width: 200px; }
 .kb__actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.kb__filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) 8px; margin-bottom: 16px; }
+.kb__filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--field-gap) 8px; }
 .kb__filter { flex: 0 1 170px; min-width: 140px; }
 .kb__review { padding: 14px 16px 16px; margin-bottom: 20px; border: 1px solid rgba(var(--v-theme-warning), .35); border-radius: 10px; background: rgba(var(--v-theme-warning), .04); }
 .kb__section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
