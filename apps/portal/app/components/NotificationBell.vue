@@ -36,6 +36,8 @@ onBeforeUnmount(() => {
 onMounted(load)
 useLiveEvents((e) => {
   if (e.type === 'notification.created' && (!e.personId || e.personId === me.value?.id)) loadSoon()
+  // Acknowledging a bulletin post reads its notice; deleting the post removes it.
+  if (e.type === 'bulletin.acknowledged' || e.type === 'bulletin.deleted') loadSoon()
 }, loadSoon)
 
 async function markAll() {

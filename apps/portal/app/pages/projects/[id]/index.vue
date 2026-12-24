@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
+import type { BulletinSummary, KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
 import { canArchiveProject, canRestoreProject, projectArchiveBody, projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
@@ -27,8 +27,12 @@ const overdueRequest = ref(0)
 const TABS = ['status', 'items', 'requests', 'calendar', 'streams', 'releases', 'overview', 'repos', 'relations', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
 // Only staff reach project pages (a staff path), so the status tab is the default.
 const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
-const statusTab = ref<{ onLive: (e: LiveEvent) => void } | null>(null)
+const statusTab = ref<{ onLive: (e: LiveEvent) => void; reloadBulletins: () => void } | null>(null)
 watch(tab, (v) => router.replace({ query: { ...route.query, tab: v } }))
+// A link to another tab of this page (a bulletin notice in the bell) while it is open.
+watch(() => route.query.tab, (v) => {
+  if (v !== tab.value && TABS.includes(v as never)) tab.value = v as string
+})
 
 const isMember = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id))
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
@@ -68,6 +72,7 @@ async function setArchived(archived: boolean) {
     project.value = updated
     archiveOpen.value = false
     restoreOpen.value = false
+    reloadBulletins()
     await Promise.all([loadBot(), loadInboxCount()])
   } catch (e) {
     archiveError.value = t(errorKey(e))
@@ -127,6 +132,20 @@ function onMoved(r: MoveWorkItemsResult) {
 }
 const pmNames = computed(() => project.value?.members.filter(m => m.roles.includes('PM')).map(m => m.displayName) ?? [])
 const activeItems = computed(() => workItems.value?.filter(w => w.state === 'active').length ?? null)
+
+/** ประกาศ: the posts waiting for the reader's acknowledgement, on the status tab, where the board is. */
+const unackedBulletins = ref(0)
+async function loadBulletinCount() {
+  try {
+    unackedBulletins.value = (await api<BulletinSummary>(`/projects/${id}/bulletins/summary`)).unacked
+  } catch {
+    // the count stays as it was
+  }
+}
+function reloadBulletins() {
+  if (statusTab.value) statusTab.value.reloadBulletins()
+  else void loadBulletinCount()
+}
 
 let itemsSeq = 0
 async function loadItems() {
@@ -213,11 +232,19 @@ onMounted(() => {
   loadStatus()
   loadKnowledgeTotal()
   loadInboxCount()
+  // The open status tab brings its own count.
+  if (tab.value !== 'status') loadBulletinCount()
 })
 
 const QUIET = ['run.heartbeat', 'message.created', 'notification.created', 'status.weekly_summary_outcome']
 useLiveEvents((e) => {
   if (e.projectId !== id) return
+  // A post is not work: only the board and its count follow it. Others' edits and acknowledgements change no count.
+  if (e.type.startsWith('bulletin.')) {
+    if (statusTab.value) statusTab.value.onLive(e)
+    else if (e.type !== 'bulletin.changed') void loadBulletinCount()
+    return
+  }
   loadItemsSoon()
   statusTab.value?.onLive(e)
   if (!QUIET.includes(e.type)) loadStatusSoon()
@@ -226,6 +253,7 @@ useLiveEvents((e) => {
 }, () => {
   loadItemsSoon()
   loadStatusSoon()
+  reloadBulletins()
 })
 </script>
 
@@ -292,7 +320,9 @@ useLiveEvents((e) => {
         </template>
         <template #tabs>
           <v-tabs v-model="tab" density="compact" color="primary" show-arrows data-testid="project-tabs">
-            <v-tab value="status" data-testid="tab-status">{{ t('projects.tabs.status') }}</v-tab>
+            <v-tab value="status" data-testid="tab-status">
+              {{ t('projects.tabs.status') }}<span v-if="unackedBulletins" class="count-pill ml-2" :title="t('bulletin.unackedCount', { n: unackedBulletins })" :aria-label="t('bulletin.unackedCount', { n: unackedBulletins })" role="img" data-testid="tab-status-bulletins">{{ unackedBulletins }}</span>
+            </v-tab>
             <v-tab value="items" data-testid="tab-items">
               {{ t('projects.tabs.items') }}<span v-if="activeItems !== null" class="count-pill ml-2">{{ activeItems }}</span>
             </v-tab>
@@ -347,6 +377,7 @@ useLiveEvents((e) => {
             :can-manage="canManageActive"
             @refresh="loadStatusSoon"
             @show-overdue="overdueRequest++; tab = 'items'"
+            @bulletins="c => (unackedBulletins = c.unacked)"
           />
         </v-window-item>
         <v-window-item value="items">

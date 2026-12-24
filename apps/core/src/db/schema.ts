@@ -7134,3 +7134,39 @@ export const xpQuestions = pgTable(
     index('xp_questions_asked_by_idx').on(t.askedBy, t.createdAt),
   ],
 )
+
+/** A project's bulletin board (ประกาศ): updates its members post for the others to acknowledge; not work items. */
+export const projectBulletins = pgTable(
+  'project_bulletins',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    projectId: uuid('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => people.id),
+    title: text('title').notNull(),
+    body: text('body').notNull(),
+    pinned: boolean('pinned').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /** When its author last changed the text; null when never. */
+    editedAt: timestamp('edited_at', { withTimezone: true }),
+  },
+  (t) => [index('project_bulletins_project_idx').on(t.projectId, t.pinned, t.createdAt)],
+)
+
+/** Who acknowledged a post, and when; the author has no row (posting it is enough). */
+export const projectBulletinAcks = pgTable(
+  'project_bulletin_acks',
+  {
+    bulletinId: uuid('bulletin_id')
+      .notNull()
+      .references(() => projectBulletins.id, { onDelete: 'cascade' }),
+    personId: uuid('person_id')
+      .notNull()
+      .references(() => people.id),
+    ackedAt: timestamp('acked_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.bulletinId, t.personId] })],
+)

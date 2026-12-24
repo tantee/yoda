@@ -30,6 +30,7 @@ import type { SourceDeps } from './agent-baseline/source.js'
 import { agentBaselineRoutes } from './routes/agent-baseline.js'
 import { peopleRoutes } from './routes/people.js'
 import { projectRoutes } from './routes/projects.js'
+import { bulletinRoutes } from './routes/bulletins.js'
 import { meRoutes } from './routes/me.js'
 import { streamRoutes } from './routes/stream.js'
 import { workRoutes } from './routes/work.js'
@@ -281,6 +282,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   meRoutes(app)
   peopleRoutes(app)
   projectRoutes(app)
+  bulletinRoutes(app)
   workRoutes(app)
   stepRoutes(app)
   phaseRoutes(app)

@@ -379,6 +379,21 @@ Yoda now drafts project knowledge at the stable points of the work, not only whe
 
   ![The workflow editor: Record knowledge on the scope sign-off task](../images/workflow-editor-capture.webp)
 
+### Bulletin (1.117.31)
+
+**Bulletin**, at the top of a project's **Status** tab, is for telling its members something: progress, a planned
+shutdown, a date to remember. It is not a task, so nothing appears in anyone's to-do.
+
+- **New post** takes a title and a message (Markdown works). Any member can post, and every other member gets a notice
+  in the bell. Choose email, LINE or Telegram for *Project bulletin posts* in your notification settings if you want them there too.
+- Press **Acknowledge** once you have read a post. The number on the tab is how many still wait for you, and **Not
+  acknowledged** shows only those. An acknowledgement cannot be taken back.
+- **n of m acknowledged** opens the names. The author, the project's PMs and admins also see who has not. The count
+  follows the project's current members: someone who joins later is asked too, someone who left no longer counts.
+- You can edit or delete your own post. An edit keeps the acknowledgements and notifies nobody, so write a new post when
+  everyone must read the change. PMs and admins can delete any post, and pin one to the top.
+- In an archived project the board can only be read. Requesters never see it.
+
 ### Workflows (1.34)
 
 Each work item runs one **workflow**: the steps it goes through and who does what. Yoda ships thirteen:

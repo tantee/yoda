@@ -34,6 +34,7 @@ export const NOTIFICATION_ICONS: Record<NotificationKind, string> = {
   hr_result: 'mdi-certificate-outline',
   workspace_team: 'mdi-account-multiple-plus-outline',
   project_relation: 'mdi-link-variant',
+  bulletin: 'mdi-bullhorn-outline',
 }
 
 /** True for a ⌘K / Ctrl K press (the search shortcut). */

@@ -1,6 +1,7 @@
 export * from './people.js'
 export * from './accounts.js'
 export * from './projects.js'
+export * from './bulletins.js'
 export * from './work.js'
 export * from './task-views.js'
 export * from './workspace.js'

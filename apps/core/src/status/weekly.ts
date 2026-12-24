@@ -68,8 +68,8 @@ const sendable: SQL[] = [
   sql`coalesce(${knowledgeEntries.sourceRef}, '') not like 'weekly:%'`,
 ]
 
-/** Events about the summary itself (its own events, its entry's knowledge events) are not activity. */
-const notSummaryEvent = sql`${events.type} not like 'status.%' and not (${events.type} like 'knowledge.%' and exists (
+/** Events about the summary itself (its own events, its entry's knowledge events) are not activity; nor are bulletin posts. */
+const notSummaryEvent = sql`${events.type} not like 'status.%' and ${events.type} not like 'bulletin.%' and not (${events.type} like 'knowledge.%' and exists (
   select 1 from knowledge_entries k where k.id::text = ${events.payload}->>'entryId' and k.source_ref like 'weekly:%'
 ))`
 

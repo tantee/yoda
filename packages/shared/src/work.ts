@@ -1263,6 +1263,13 @@ export const EventType = z.enum([
    * read an entry (payload `{ entryId, share }`).
    */
   'xp_question.asked', 'xp_question.answered', 'xp_question.converted', 'xp_question.withdrawn', 'knowledge.shared',
+  /** The project's bulletin board: a member posted an update, or it was deleted (payload `{ bulletinId }`, never its text). */
+  'bulletin.posted', 'bulletin.deleted',
+  /**
+   * Live-only (never stored in `events`): a post was edited, pinned or acknowledged by someone, to the project's staff;
+   * and `bulletin.acknowledged`, to the person who acknowledged it only (their count and bell in other windows).
+   */
+  'bulletin.changed', 'bulletin.acknowledged',
 ])
 export type EventType = z.infer<typeof EventType>
 
