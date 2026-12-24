@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify'
-import type { Task, WorkItemDetail } from '@yoda/shared'
+import type { Task, TaskWithContext, WorkItemDetail } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { events, notifications, tasks, workItems } from '../src/db/schema.js'
 import { resetDb, testDb } from './helpers.js'
 import { acceptStepAdvance, auth, login, makeApp, timelineOf, type Who } from './support.js'
 
-// D14: a review/approval that asks for changes on a step with nothing of its own left to redo sends the work item
-// back to the earlier step its workflow allows, with the comment as the reason, instead of another attempt of itself.
+// D14: a review/approval that asks for changes as the first task of its step sends the work item back to the earlier
+// step its workflow allows, with the comment as the reason. Any other one is redone in its step, unless the person
+// chooses a step to send it back to.
 
 let app: FastifyInstance
 let admin: Who
@@ -177,7 +178,7 @@ describe('review asking for changes sends the item back (D14)', () => {
     expect((await detail(id)).state).toBe('done')
   })
 
-  it('document: both the PM review and the requester acceptance send back to draft; the requester rejection is not a second notice', async () => {
+  it('document: the PM review sends back to draft by itself, the requester acceptance when they choose it; no second notice', async () => {
     const p = await project()
     const id = await createItem(p, 'document', 'จัดทำคู่มือ')
     await drive(id, 'accept-intake', pm, approve)
@@ -206,9 +207,9 @@ describe('review asking for changes sends the item back (D14)', () => {
     ])
     await drive(id, 'review-document', pm, approve)
 
-    // The requester's acceptance depends only on the review (a decision): asking for changes is a send-back too.
+    // The requester's acceptance is not the step's first task: it goes back to draft because they choose it.
     const requesterFeedback = 'ขอให้แก้ถ้อยคำในบทนำ'
-    expect((await submitLatest(id, 'accept-delivery', nurse, { text: requesterFeedback, decision: 'changes' })).statusCode).toBe(200)
+    expect((await submitLatest(id, 'accept-delivery', nurse, { text: requesterFeedback, decision: 'changes', sendBackToStep: 'draft' })).statusCode).toBe(200)
     d = await detail(id)
     expect(d.currentStepKey).toBe('draft')
     expect(d.sendBack).toMatchObject({ from: 'close', to: 'draft', reason: requesterFeedback, byId: nurse.id })
@@ -332,6 +333,132 @@ describe('review asking for changes sends the item back (D14)', () => {
     expect(await latest(id, 'review-feasibility')).toMatchObject({ attempt: 2, state: 'open', feedback: 'ขาดแผนย้ายข้อมูล' })
   })
 
+  /** A research item at its closing step; with `reviewed`, the review is approved and the requester's acceptance is open. */
+  async function researchAtClose(reviewed: boolean): Promise<{ p: string; id: string }> {
+    const p = await project()
+    const id = await createItem(p, 'research', 'ศึกษาคำถาม')
+    await drive(id, 'accept-intake', pm, approve)
+    await drive(id, 'research', sa, { text: 'ผลการศึกษา' })
+    await drive(id, 'findings', sa, { text: 'ข้อสรุป' })
+    if (reviewed) await drive(id, 'review-findings', pm, approve)
+    expect((await detail(id)).currentStepKey).toBe('close')
+    return { p, id }
+  }
+  const page = async (who: Who, id: string, key: string): Promise<TaskWithContext> => (await call(who, 'GET', `/tasks/${(await latest(id, key)).id}`)).json()
+  const sentBack = async (id: string) => (await timelineOf(app, pm, id)).filter((e) => e.type === 'work_item.sent_back')
+
+  it('a decision after another decision stays in its step when nothing is chosen (research: accept-delivery)', async () => {
+    const { id } = await researchAtClose(true)
+    const feedback = 'ยังไม่ตอบคำถามข้อ 2'
+    const res = await submitLatest(id, 'accept-delivery', nurse, { text: feedback, decision: 'changes' })
+    expect(res.statusCode, res.body).toBe(200)
+    const same = await detail(id)
+    expect(same).toMatchObject({ currentStepKey: 'close', sendBack: null })
+    expect(await sentBack(id)).toEqual([])
+    expect((await attempts(id, 'review-findings')).map((t) => [t.attempt, t.state, t.feedback])).toEqual([
+      [1, 'accepted', null],
+      [2, 'open', feedback],
+    ])
+    expect(await attempts(id, 'findings')).toHaveLength(1)
+  })
+
+  it('a chosen step sends the item back once, with the comment as the reason; the choice is not kept in the result', async () => {
+    const { id } = await researchAtClose(true)
+    const feedback = 'ขอข้อมูลปีล่าสุด'
+    const res = await submitLatest(id, 'accept-delivery', nurse, { text: feedback, decision: 'changes', sendBackToStep: 'study' })
+    expect(res.statusCode, res.body).toBe(200)
+    const back = await detail(id)
+    expect(back.currentStepKey).toBe('study')
+    expect(back.sendBack).toMatchObject({ from: 'close', to: 'study', reason: feedback, byId: nurse.id })
+    expect(await attempts(id, 'review-findings')).toHaveLength(1)
+    const findings = await latest(id, 'findings')
+    expect(findings).toMatchObject({ attempt: 2, state: 'open' })
+    expect(findings.feedback).toContain(feedback)
+    const rejected = await latest(id, 'accept-delivery')
+    expect(rejected).toMatchObject({ state: 'rejected', result: { decision: 'changes', text: feedback } })
+    expect(rejected.result).not.toHaveProperty('sendBackToStep')
+    expect(await sentBack(id)).toHaveLength(1)
+    expect((await timelineOf(app, pm, id)).filter((e) => e.type === 'task.rejected' && e.reason === feedback)).toHaveLength(1)
+    const notes = await (await testDb()).select().from(notifications).where(eq(notifications.link, `/work-items/${id}`))
+    expect(notes.filter((n) => n.title.includes('ผู้ขอขอให้แก้ไข'))).toEqual([])
+    expect(notes.filter((n) => n.personId === sa.id && n.body === feedback)).toHaveLength(1)
+  })
+
+  it.each([null, ''])('sendBackToStep %j keeps the first review in its step', async (sendBackToStep) => {
+    const { id } = await researchAtClose(false)
+    const res = await submitLatest(id, 'review-findings', pm, { text: 'ตรวจใหม่เองพรุ่งนี้', decision: 'changes', sendBackToStep })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(await detail(id)).toMatchObject({ currentStepKey: 'close', sendBack: null })
+    expect(await sentBack(id)).toEqual([])
+    expect((await attempts(id, 'review-findings')).map((t) => [t.attempt, t.state])).toEqual([
+      [1, 'rejected'],
+      [2, 'open'],
+    ])
+  })
+
+  it('a step the current one does not send back to is refused, and nothing is written', async () => {
+    const { id } = await researchAtClose(false)
+    for (const sendBackToStep of ['intake', 'close', 'nope']) {
+      const res = await submitLatest(id, 'review-findings', pm, { text: 'ขอแก้ไข', decision: 'changes', sendBackToStep })
+      expect(res.statusCode, sendBackToStep).toBe(422)
+      expect(res.json()).toMatchObject({ reason: 'not_a_send_back_step' })
+    }
+    expect(await latest(id, 'review-findings')).toMatchObject({ attempt: 1, state: 'open', result: null })
+    expect(await sentBack(id)).toEqual([])
+  })
+
+  it('only the person holding the task chooses, and not on an archived project', async () => {
+    const { p, id } = await researchAtClose(false)
+    await assign(id, 'review-findings', pm)
+    const review = await latest(id, 'review-findings')
+    const body = { text: 'ขอแก้ไข', decision: 'changes', sendBackToStep: 'study' }
+    expect((await call(dev, 'POST', `/tasks/${review.id}/submit`, body)).statusCode).toBe(403)
+    expect((await call(nurse, 'POST', `/tasks/${review.id}/submit`, body)).statusCode).toBeGreaterThanOrEqual(403)
+    expect((await call(admin, 'POST', `/projects/${p}/archive`, { reason: 'ปิดโครงการชั่วคราว' })).statusCode).toBe(200)
+    const res = await call(pm, 'POST', `/tasks/${review.id}/submit`, body)
+    expect(res.statusCode).toBe(409)
+    expect(res.json()).toMatchObject({ reason: 'project_archived' })
+    const [row] = await (await testDb()).select().from(tasks).where(eq(tasks.id, review.id))
+    expect(row).toMatchObject({ state: 'open', result: null })
+  })
+
+  it('the task page lists the steps with their names and the default; none on a step without send-back or a done task', async () => {
+    const { id } = await researchAtClose(false)
+    const option = { key: 'study', name: { th: expect.any(String), en: expect.any(String) }, used: 0, max: 3 }
+    await assign(id, 'review-findings', pm)
+    expect((await page(pm, id, 'review-findings')).sendBack).toEqual({ options: [option], auto: 'study' })
+    expect((await page(pm, id, 'accept-intake')).sendBack).toBeUndefined()
+    await drive(id, 'review-findings', pm, approve)
+    expect((await page(pm, id, 'review-findings')).sendBack).toBeUndefined()
+    await assign(id, 'accept-delivery', nurse)
+    expect((await page(nurse, id, 'accept-delivery')).sendBack).toEqual({ options: [option], auto: null })
+  })
+
+  it('a code review may be sent to a chosen earlier step instead of redoing the code', async () => {
+    const p = await project()
+    const id = await createItem(p, 'new-feature', 'ระบบนัดหมาย')
+    const db = await testDb()
+    await db.delete(tasks).where(eq(tasks.workItemId, id))
+    await db.update(workItems).set({ currentStepKey: 'dev' }).where(eq(workItems.id, id))
+    const row = (stepKey: string, templateTaskKey: string, type: string, role: string, state: string, assigneeId: string) =>
+      ({ workItemId: id, projectId: p, stepKey, templateTaskKey, executor: 'human', type, role, state, assigneeId, attempt: 1 })
+    await db.insert(tasks).values([
+      row('ba', 'clarify-requirements', 'human', 'BA', 'accepted', ba.id),
+      row('dev', 'implement', 'human', 'DEV', 'accepted', dev.id),
+      row('dev', 'draft-tests', 'human', 'QC', 'accepted', qc.id),
+      row('dev', 'review-code', 'review', 'DEV', 'open', dev.id),
+    ])
+    const shown = (await page(dev, id, 'review-code')).sendBack
+    expect(shown?.options.map((o) => o.key)).toEqual(['ba', 'sa'])
+    expect(shown?.auto).toBeNull()
+
+    const res = await submitLatest(id, 'review-code', dev, { text: 'กติกาไม่ชัด', decision: 'changes', sendBackToStep: 'ba' })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(await detail(id)).toMatchObject({ currentStepKey: 'ba', sendBack: { from: 'dev', to: 'ba', reason: 'กติกาไม่ชัด', byId: dev.id } })
+    expect(await latest(id, 'clarify-requirements')).toMatchObject({ attempt: 2, state: 'open' })
+    expect(await attempts(id, 'implement')).toHaveLength(1)
+  })
+
   it('a non-PM reviewer may send back from the review within the edge limit; past it only a PM does', async () => {
     const p = await project()
     const id = await createItem(p, 'research', 'ศึกษาคำถาม')
@@ -367,6 +494,8 @@ describe('review asking for changes sends the item back (D14)', () => {
     expect(held.sendBack).toBeNull()
     expect(await latest(id, 'review-findings')).toMatchObject({ attempt: 4, state: 'open', result: null })
     expect((await timelineOf(app, pm, id)).filter((e) => e.type === 'work_item.sent_back')).toHaveLength(3)
+    // ... the same when they choose the step ...
+    expect((await submitLatest(id, 'review-findings', sa, { text: 'รอบที่ 4', decision: 'changes', sendBackToStep: 'study' })).json()).toMatchObject({ reason: 'send_back_limit' })
     // ... while the PM still may.
     const pmBack = await submitLatest(id, 'review-findings', pm, { text: 'รอบที่ 4 โดย PM', decision: 'changes' })
     expect(pmBack.statusCode, pmBack.body).toBe(200)

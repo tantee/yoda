@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.25 — 2026-12-24
+
+**When you ask for changes on a review or approval, you choose which step the work goes back to.** Since 1.117.9 the item
+went back by itself more often than wanted. No migration.
+
+- **Back by itself only from the first task of a step.** Research's ตรวจผลการศึกษา still returns the item to the study. A
+  later decision in the step, such as the requester's acceptance after that review (Research, Document), now stays in
+  its step: the review before it opens again with the comment. Code reviews and other reviews of work in their own step
+  are redone in place as before.
+- **A choice in the dialog.** When the step may send back, **ขอให้แก้ไข…** (and the requester's *Not yet*) has **ส่งกลับไปขั้นตอน /
+  Send back to step**: the step's send-back steps, and **แก้ในขั้นตอนนี้ / Redo in this step**. The default above is chosen
+  already. So a code review can now go back to the analysis, for example.
+- **Same rules as before.** The comment is the reason, one notice is sent, and the limit per edge holds: past it only a PM
+  sends back, the dialog says so, and others can redo in this step.
+- **API.** `POST /tasks/:id/submit` takes `sendBackToStep` with `changes`: a step key (422 `not_a_send_back_step` when the
+  step does not send back there), `null` to redo in the step, or nothing for the default. `GET /tasks/:id` has
+  `sendBack` (`options`, `auto`) on an open review or approval whose step sends back.
+
 ## 1.117.24 — 2026-12-24
 
 **The data impact check runs by itself.** The step *ตรวจผลกระทบต่อข้อมูล* that Yoda adds to an item used to wait for QC to

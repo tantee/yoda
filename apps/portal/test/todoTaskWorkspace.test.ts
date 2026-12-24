@@ -92,6 +92,9 @@ let answer: ((url: string, opts?: { method?: string; body?: Record<string, unkno
 const project = { id: 'p1', name: 'T-HIS', members: [{ personId: ME.id, roles: ['BA'] }] }
 const workItem = { id: 'w1', title: 'T-HIS', steps: [], description: '' }
 
+/** The dialog's content in place, without the overlay. */
+const AppDialog = vue.defineComponent({ props: ['modelValue'], setup: (p, { slots }) => () => (p.modelValue ? vue.h('div', [slots.default?.(), slots.actions?.()]) : null) })
+
 async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: string[] = ['BA']) {
   const api = vi.fn(async (url: string, _opts?: unknown) => {
     const own = answer?.(url, _opts as never)
@@ -133,7 +136,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
-      components: { TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
+      components: { AppDialog, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
       config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
@@ -324,6 +327,69 @@ describe('the task page with the AI draft’s requirements as input', () => {
     expect(errors).toEqual([])
     expect(w.get('[data-testid="task-workspace"]').text()).toContain('workspace.design.taskCard.reviewHint')
     expect(w.get('[data-testid="open-workspace"]').text()).toContain('workspace.design.taskCard.open')
+    w.unmount()
+  })
+})
+
+describe('asking for changes: which step the item goes back to', () => {
+  const sendBack = { options: [{ key: 'study', name: { th: 'ศึกษา', en: 'Study' }, used: 0, max: 3 }], auto: 'study' as string | null }
+  const review = (o: Partial<TaskWithContext> = {}) =>
+    clarifyTask({ type: 'review', role: 'PM', view: 'approval', workspace: undefined, inputs: [], sendBack, ...o } as never)
+  type Page = { openChanges: () => void; sendChanges: () => Promise<void>; changesReason: string; changesStep: string; changesSteps: { value: string; title: string }[]; changesError: string }
+
+  async function open(task: TaskWithContext) {
+    const sent: Record<string, unknown>[] = []
+    answer = (url, opts) => {
+      if (url !== '/tasks/t-clarify/submit') return undefined
+      sent.push(opts!.body!)
+      return { ...task, state: 'rejected' }
+    }
+    const { w, errors } = await mountPage(task)
+    const page = w.vm as unknown as Page
+    page.openChanges()
+    await flushPromises()
+    page.changesReason = 'fix it'
+    return { w, page, sent, errors }
+  }
+
+  it.each(['review', 'approval'] as const)('%s: the first task starts on its earlier step and sends it', async (type) => {
+    const { w, page, sent, errors } = await open(review({ type }))
+    expect(errors).toEqual([])
+    expect(page.changesSteps.map(s => s.value)).toEqual(['study', ''])
+    expect(page.changesStep).toBe('study')
+    await page.sendChanges()
+    expect(sent).toMatchObject([{ decision: 'changes', text: 'fix it', sendBackToStep: 'study' }])
+    w.unmount()
+  })
+
+  it('another task starts on redo in this step, sent as null; the requester may choose too', async () => {
+    const { w, page, sent } = await open(review({ role: 'REQUESTER', viewerIsRequester: true, sendBack: { ...sendBack, auto: null } } as never))
+    expect(page.changesStep).toBe('')
+    await page.sendChanges()
+    expect(sent[0]!.sendBackToStep).toBeNull()
+    w.unmount()
+  })
+
+  it('no choice and no field when the step sends nothing back', async () => {
+    const { w, page, sent } = await open(review({ sendBack: undefined }))
+    expect(page.changesSteps).toEqual([])
+    await page.sendChanges()
+    expect(sent[0]).not.toHaveProperty('sendBackToStep')
+    w.unmount()
+  })
+
+  it('the select shows only with steps to choose, and says when the limit is used up', async () => {
+    const none = await open(review({ sendBack: undefined }))
+    expect(none.w.find('[data-testid="changes-reason"]').exists()).toBe(true)
+    expect(none.w.find('[data-testid="changes-step"]').exists()).toBe(false)
+    none.w.unmount()
+    const { w, page } = await open(review({ sendBack: { ...sendBack, options: [{ ...sendBack.options[0]!, used: 3 }] } }))
+    expect(w.get('[data-testid="changes-step"]').text()).toContain('task.sendBackToStep')
+    expect(w.find('[data-testid="changes-limit"]').exists()).toBe(true)
+    page.changesStep = ''
+    await flushPromises()
+    expect(w.find('[data-testid="changes-limit"]').exists()).toBe(false)
+    expect(w.get('[data-testid="changes-step"]').text()).toContain('task.redoInStep')
     w.unmount()
   })
 })

@@ -1,6 +1,6 @@
 {
   "name": "@yoda/shared",
-  "version": "1.117.24",
+  "version": "1.117.25",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",

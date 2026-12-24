@@ -21,6 +21,8 @@ import {
   DEFAULT_MAX_SEND_BACKS,
   RunTests,
   type SendBackOption,
+  type TaskSendBack,
+  type TemplateStep,
   WorkItemEventsPage,
   type Attachment,
   type Me,
@@ -49,7 +51,7 @@ import { requestSharesFor } from '../agent-tasks/shares.js'
 import type { Db, Tx } from '../db/client.js'
 import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
-import { sendBackCount } from './send-back.js'
+import { reviewSendBack, sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
 import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItemPhases, workItemRequesters, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
@@ -845,13 +847,26 @@ async function sendBackOptions(db: Conn, def: WorkflowTemplateDef, w: { id: stri
   if (w.state !== 'active' || !w.currentStepKey) return []
   const step = def.steps.find((s) => s.key === w.currentStepKey)
   if (!step?.sendBackTo?.length) return []
+  return sendBackEdges(db, w.id, step, step.sendBackTo.flatMap((key) => def.steps.find((s) => s.key === key) ?? []))
+}
+
+async function sendBackEdges(db: Conn, workItemId: string, step: TemplateStep, targets: TemplateStep[]): Promise<SendBackOption[]> {
   const out: SendBackOption[] = []
-  for (const key of step.sendBackTo) {
-    const to = def.steps.find((s) => s.key === key)
-    if (!to) continue
-    out.push({ key, name: to.name, used: await sendBackCount(db, w.id, step.key, key), max: step.maxSendBacks ?? DEFAULT_MAX_SEND_BACKS })
+  for (const to of targets) {
+    out.push({ key: to.key, name: to.name, used: await sendBackCount(db, workItemId, step.key, to.key), max: step.maxSendBacks ?? DEFAULT_MAX_SEND_BACKS })
   }
   return out
+}
+
+/** Where asking for changes on this open review or approval may send its item; null when it only redoes its own step. */
+async function taskSendBack(db: Conn, t: TaskWithContext): Promise<TaskSendBack | null> {
+  if ((t.type !== 'review' && t.type !== 'approval') || (t.state !== 'open' && t.state !== 'in_progress')) return null
+  const [r] = await workItemQuery(db).where(eq(workItems.id, t.workItemId))
+  if (r?.w.state !== 'active' || r.w.currentStepKey !== t.stepKey) return null
+  const def = adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations)
+  const step = def.steps.find((s) => s.key === t.stepKey)
+  const back = reviewSendBack(def, t.stepKey, t.templateTaskKey, !!r.w.parentId)
+  return step && back ? { options: await sendBackEdges(db, t.workItemId, step, back.targets), auto: back.auto } : null
 }
 
 function eventEntry(e: typeof events.$inferSelect, actorName: string | null) {
@@ -913,9 +928,11 @@ export async function listWorkItems(db: Conn, me: Me, projectId: string): Promis
 
 /** Staff see tasks of their projects; anyone sees a REQUESTER task assigned to them (the requester view). */
 export async function getTask(db: Conn, me: Me, id: string): Promise<TaskWithContext> {
-  const [t] = await tasksWithContext(db, eq(tasks.id, id), [], me)
-  if (!t) throw notFound()
-  if (!(await staffSeesProject(db, me, t.projectId)) && !ownRequesterTask(me, t)) throw notFound()
+  const [found] = await tasksWithContext(db, eq(tasks.id, id), [], me)
+  if (!found) throw notFound()
+  if (!(await staffSeesProject(db, me, found.projectId)) && !ownRequesterTask(me, found)) throw notFound()
+  const sendBack = await taskSendBack(db, found)
+  const t = sendBack ? { ...found, sendBack } : found
   // Requesters never see runs.
   if (t.viewerIsRequester) return t
   const runs = await latestRuns(db, [t.id])
