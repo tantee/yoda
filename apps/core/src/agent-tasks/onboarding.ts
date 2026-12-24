@@ -1,4 +1,4 @@
-import { AGENT_PRESETS, KNOWLEDGE_READ_MAX_REPOS, KNOWLEDGE_REVIEW_MAX, KNOWLEDGE_TOPICS, knowledgeReadLimits, LIVE_AGENT_TASK_STATES, type KnowledgeReadRequest, type KnowledgeTopic, type Me } from '@yoda/shared'
+import { AGENT_PRESETS, KNOWLEDGE_READ_MAX_REPOS, KNOWLEDGE_REVIEW_MAX, KNOWLEDGE_TOPICS, knowledgeReadCostGuide, LIVE_AGENT_TASK_STATES, type KnowledgeReadRequest, type KnowledgeTopic, type Me } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { HttpError, invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
@@ -58,8 +58,9 @@ async function coveredRepos(tx: Tx, projectId: string): Promise<Set<string>> {
 }
 
 /**
- * The entries a read checks (at most `KNOWLEDGE_REVIEW_MAX`, the longest unchecked first; `left`: how many wait for the
- * next one): the project's live facts and documents that cite a repository read with `review`, confirmed or still an
+ * The entries a read checks (at most `KNOWLEDGE_REVIEW_MAX`; `left`: how many wait for the next one). First the ones that
+ * came due since a read had them, then the longest since a check or a read: one a read had and left open (a proposal
+ * waits, or it could not tell) goes behind those that waited, so the next read takes what this one had no room for. They are the project's live facts and documents that cite a repository read with `review`, confirmed or still an
  * earlier read's draft; entries with no source at all when every linked repository is read; and the design document
  * when the design system is looked for. Never decisions (people's, not the code's), memory, uploads, "do not send to
  * AI", nor an entry for which something else's proposal waits for a person.
@@ -78,11 +79,18 @@ async function entriesToReview(tx: Tx, projectId: string, targets: ReadTarget[],
   if (!wanted.length) return { ids: [], left: 0 }
   // Rewriting the design document takes the design topic's instructions: other reads leave it alone.
   const scope = design ? sql`true` : sql`${k.topic} is null`
+  // When a finished read last had the entry on its list.
+  const hadAt = sql`(select max(o.read_at) from knowledge_onboardings o join agent_tasks t on t.id = o.agent_task_id where t.project_id = ${projectId} and ${k.id} = any(t.knowledge_ids))`
   const rows = await tx
     .select({ id: k.id })
     .from(k)
     .where(and(reviewable(projectId), sql`(${sql.join(wanted, sql` or `)})`, scope, noOtherProposal()))
-    .orderBy(sql`${k.topic} is null`, sql`not ${isDue()}`, sql`coalesce(${k.checkedAt}, ${k.createdAt})`, asc(k.id))
+    .orderBy(
+      sql`${k.topic} is null`,
+      sql`not (${isDue()} and (${hadAt} is null or coalesce(${k.dueAt} > ${hadAt}, false)))`,
+      sql`greatest(${k.checkedAt}, ${k.createdAt}, ${hadAt})`,
+      asc(k.id),
+    )
   return { ids: rows.slice(0, KNOWLEDGE_REVIEW_MAX).map((r) => r.id), left: Math.max(0, rows.length - KNOWLEDGE_REVIEW_MAX) }
 }
 
@@ -199,14 +207,15 @@ export async function queueCodebaseOnboarding(
       if (chosen && missing.length > room) throw invalidState('too_many_repos')
       targets.push(...missing.slice(0, room))
       await saveTargets(tx, live.id, projectId, targets)
-      const { ids } = await entriesToReview(tx, projectId, targets, linked.length)
+      const { ids, left } = await entriesToReview(tx, projectId, targets, linked.length)
       await tx
         .update(agentTasks)
         .set({
           repoIds: targets.map((r) => r.id),
           knowledgeIds: ids,
+          knowledgeLeft: left,
           goal: goalOf(targets, [...new Set([...notesOf(live.goal), ...notes])]),
-          ...limitsOf(targets),
+          maxCostUsd: costGuideOf(targets),
           updatedAt: sql`now()`,
         })
         .where(eq(agentTasks.id, live.id))
@@ -230,11 +239,12 @@ export async function queueCodebaseOnboarding(
         goal: goalOf(targets, notes),
         repoIds: targets.map((r) => r.id),
         knowledgeIds: ids,
+        knowledgeLeft: left,
         outputs: PRESET.outputs,
         exec: PRESET.exec,
         // The onboarding agent reads the code only: no outside web lookups of internal names or code.
         web: PRESET.web ?? false,
-        ...limitsOf(targets),
+        maxCostUsd: costGuideOf(targets),
         createdBy: manual ? me.id : null,
         origin: manual ? 'person' : 'schedule',
         route: 'runner',
@@ -266,10 +276,7 @@ export async function queueCodebaseOnboarding(
   })
 }
 
-function limitsOf(targets: ReadTarget[]): { timeoutMinutes: number; maxCostUsd: string } {
-  const l = knowledgeReadLimits(topicsOf(targets.flatMap((t) => t.topics)).length)
-  return { timeoutMinutes: l.timeoutMinutes, maxCostUsd: l.maxCostUsd.toFixed(2) }
-}
+const costGuideOf = (targets: ReadTarget[]): string => knowledgeReadCostGuide(topicsOf(targets.flatMap((t) => t.topics)).length).toFixed(2)
 
 async function saveTargets(tx: Tx, taskId: string, projectId: string, targets: ReadTarget[]): Promise<void> {
   if (!targets.length) return

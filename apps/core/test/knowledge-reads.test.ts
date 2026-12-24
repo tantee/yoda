@@ -1,4 +1,5 @@
-import { splitDesignDoc, type KnowledgeDecide, type KnowledgeReadRequest, type Me } from '@yoda/shared'
+import { randomUUID } from 'node:crypto'
+import { KNOWLEDGE_REVIEW_MAX, splitDesignDoc, type KnowledgeDecide, type KnowledgeReadRequest, type Me } from '@yoda/shared'
 import { and, eq, isNull } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -13,6 +14,7 @@ import { decideProposals } from '../src/knowledge/decide.js'
 import { projectDesignSystem } from '../src/knowledge/reads.js'
 import { acceptVersion, confirmEntry, createEntry, discardDraft, getEntry, restoreEntry, updateEntry } from '../src/knowledge/service.js'
 import { meFromPerson } from '../src/runners/records.js'
+import { getAgentTask } from '../src/agent-tasks/service.js'
 import { newRunnerToken } from '../src/runners/tokens.js'
 import { runWork } from '../src/work/context.js'
 import { startFakeGitLab, type FakeGitLab } from './fake-gitlab.js'
@@ -74,10 +76,10 @@ afterEach(async () => {
 })
 
 describe('starting a read', () => {
-  it('takes the chosen repositories, topics and note, and the limits follow the topics', async () => {
+  it('takes the chosen repositories, topics and note, and the cost guide follows the topics', async () => {
     const id = (await read({ repoIds: [repoA], topics: ['design', 'overview'], note: 'Look at\nthe forms' }))!
     const t = await taskRow(id)
-    expect(t).toMatchObject({ repoIds: [repoA], timeoutMinutes: 45, maxCostUsd: '3.00', createdBy: pm.id, exec: false, web: false })
+    expect(t).toMatchObject({ repoIds: [repoA], maxCostUsd: '3.00', knowledgeLeft: 0, createdBy: pm.id, exec: false, web: false })
     expect(t.goal).toContain('Note from the person who asked: Look at the forms')
     const [row] = await db.select().from(knowledgeOnboardings)
     expect(row).toMatchObject({ repoId: repoA, topics: ['overview', 'design'], review: true, readAt: null })
@@ -86,7 +88,7 @@ describe('starting a read', () => {
   it('a queued read takes a second request in; a running one refuses what it does not cover', async () => {
     const id = (await read({ repoIds: [repoA] }))!
     expect(await read({ repoIds: [repoB], topics: ['api'], review: false, note: 'and the API' })).toBe(id)
-    expect(await taskRow(id)).toMatchObject({ timeoutMinutes: 45, goal: expect.stringContaining('and the API') })
+    expect(await taskRow(id)).toMatchObject({ maxCostUsd: '3.00', goal: expect.stringContaining('and the API') })
     const rows = await db.select().from(knowledgeOnboardings)
     expect(rows.find((r) => r.repoId === repoA)).toMatchObject({ topics: ['overview'], review: true })
     expect(rows.find((r) => r.repoId === repoB)).toMatchObject({ topics: ['api'], review: false })
@@ -111,6 +113,34 @@ describe('starting a read', () => {
     expect((await taskRow((await read({ repoIds: [repoA] }))!)).knowledgeIds).toEqual([mine])
     // Every repository: the ones without a source too.
     expect(new Set((await taskRow((await read())!)).knowledgeIds)).toEqual(new Set([mine, other, bare]))
+  })
+})
+
+describe('more entries than one read checks', () => {
+  it('counts what is left, tells the agent, and the next read takes those first', async () => {
+    const total = KNOWLEDGE_REVIEW_MAX + 3
+    await db.insert(knowledgeEntries).values(
+      Array.from({ length: total }, (_, i) => ({
+        lineageId: randomUUID(), version: 1, scope: 'project', projectId, type: 'fact', title: `Entry ${i}`, body: 'x', status: 'confirmed', sourceKind: 'person', createdBy: pm.id,
+        sources: [{ repo: 'lab/app', path: `src/${i}.ts` }], createdAt: new Date(Date.UTC(2026, 11, 1, 0, i)),
+      })) as never,
+    )
+    const { taskId, runId } = await start({ repoIds: [repoA] })
+    const first = await taskRow(taskId)
+    expect(first.knowledgeIds).toHaveLength(KNOWLEDGE_REVIEW_MAX)
+    expect(await getAgentTask(db, pm, taskId)).toMatchObject({ knowledgeLeft: 3 })
+    const { text } = await getAgentContextPack(deps, rc, runId)
+    expect(text).toContain('3 more entries wait for the next read')
+    expect(text).toMatch(/no output and no tool call, or after 8 hours/)
+    expect(text).toContain('Cost: aim to stay within about $2.00')
+    // The agent left every entry open; the ones without room still go first, and one that came due since goes before all.
+    await finish(runId)
+    const again = first.knowledgeIds.at(-1)!
+    await db.update(knowledgeEntries).set({ dueAt: new Date(Date.now() + 60_000), dueReason: 'source_changed' }).where(eq(knowledgeEntries.id, again))
+    const second = await taskRow((await read({ repoIds: [repoA] }))!)
+    expect(second.knowledgeLeft).toBe(3)
+    expect(second.knowledgeIds[0]).toBe(again)
+    expect(second.knowledgeIds.slice(1, 4).some((id) => first.knowledgeIds.includes(id))).toBe(false)
   })
 })
 

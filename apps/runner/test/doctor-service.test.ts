@@ -50,6 +50,7 @@ describe('doctor', () => {
     expect(text).toContain('claude CLI: 2.1.332')
     expect(text).toContain('[a] token: https://a.example.invalid/api: runner "laptop"')
     expect(text).toContain('[a] clock: within 2 s of core')
+    expect(text).toContain('time limit: an agent is stopped after 60 min without output (idleMinutes), and after 480 min in any case (maxTurnsMinutes)')
     // Off is the default: said with how to turn it on, not a warning.
     expect(text).toContain('ok    allowSetupScan: off — enable with yoda-runner baseline allow on')
     writeFileSync(env.YODA_RUNNER_CONFIG, JSON.stringify({ ...JSON.parse(readFileSync(env.YODA_RUNNER_CONFIG, 'utf8')), allowSetupScan: true }))

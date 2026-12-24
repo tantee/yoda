@@ -199,7 +199,6 @@ export async function reviseMockup(deps: WorkDeps, me: Me, id: string, input: Ag
       repoIds: row.repoIds,
       exec: row.exec,
       web: row.web,
-      timeoutMinutes: row.timeoutMinutes,
       createdBy: row.createdBy,
       origin: row.origin as AgentOrigin,
       artifactFormat: 'png',

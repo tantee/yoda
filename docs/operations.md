@@ -1777,7 +1777,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   has one across all projects (**System settings → AI → Runner minutes**, empty = no limit). At 80% the project's
   PMs (and, for the department budget, the admins) get one notification a month; at 100% no new agent run starts
   (claims are refused `budget_exceeded`, queued tasks wait) and a running one is stopped at its next heartbeat (the
-  task fails `budget_exceeded`). Minutes count from each run's start to its end (or last heartbeat), rounded up,
+  task fails `budget_exceeded`). A run may last 8 hours since 1.117.38, so one run can use 480 of the 600. Minutes count from each run's start to its end (or last heartbeat), rounded up,
   per Asia/Bangkok month.
 - **Knowledge refresh** (1.21.0, D7): every day at 02:00 the `knowledge-refresh` job gives each project's knowledge
   that is due for review (confirmed and not checked for the project's review period, 90 days to start, or citing a
@@ -1791,16 +1791,16 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
 - **Knowledge onboarding** (1.117.13): linking a repository (`POST /projects/:id/repos`) queues the stately
   `knowledge-onboarding` job for that project (one running, one queued behind it). It creates or extends the
   project's one live `codebase-onboarding` task for the linked repositories: read-only, no commands, no web, 10
-  repositories and 30 minutes / 2 USD per task, with `knowledge_onboardings` recording each repository and default
+  repositories and a cost guide of 2 USD per task, with `knowledge_onboardings` recording each repository and default
   branch a handed-in task covered. Repositories linked while a run is running, new repositories and changed default
   branches get a later task; no-AI, archived, over-budget and no-repository projects get none. Staff who see the
   project may start or re-run it with `POST /projects/:id/knowledge/onboarding` (1.118.0: chosen repositories and topics,
-  and a check of existing knowledge; 15 minutes / 1 USD more per topic beyond the first); drafts wait for people to confirm
+  and a check of at most 60 existing entries; the cost guide is 1 USD more per topic beyond the first); drafts wait for people to confirm
   and secrets/personal data are refused (`knowledge_refused`, `report_refused`).
 - **Presets, the assistant and workflow steps** (1.22.0, agent tasks phase 3, migration `0039_agent_presets`):
   - *Presets* (D3): admins add department presets in **AI**, PMs project presets in **Settings → General**: a goal
     template with form boxes, instructions, outputs (report, optional patch), whether it reads the code, commands,
-    web, time limit, cost cap and who may start it. A project preset above the project's policy is refused
+    web, cost guide and who may start it. A project preset above the project's policy is refused
     (`above_project_policy`); a department preset is narrowed per project. PMs turn commands off for a project's
     agent tasks with **Runner commands** (`projects.agent_exec`, on by default). An edit bumps the preset's version;
     each task keeps the version, title and instructions it started with (`agent_tasks.preset_*`, `instructions`).
@@ -1955,7 +1955,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   run folder; `--network none` while rendering, the network only for the `npm install playwright@<mockupPlaywright>`
   step when `verifyInstallNetwork` allows it, so pre-pull an image with Playwright to skip it; pages may load only
   `file:` and `data:` URLs; only regular files the capture named are taken). Core adds the render time (10 + 10
-  minutes) to a UI mockup run's timeout grace. It hands back `<screen>-desktop.png`, `<screen>-phone.png`, `prototype.zip` (mock/),
+  minutes) to the grace after its own 24 hour stop for a UI mockup run. It hands back `<screen>-desktop.png`, `<screen>-phone.png`, `prototype.zip` (mock/),
   `flow.webm` and the agent's `design-note.md`, up to 30 files a task. The task needs the `browser` tool tag
   (`"agentTools": { "browser": [] }` in the runner config, which runners 1.99+ set themselves when the engine really
   renders: **Tool tags detected**, below) and a runner 1.52+; with no container engine (or
@@ -1973,7 +1973,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
 - **Held runs** (1.25): past the lease, a run is held for its runner for `RUNNER_HOLD_HOURS` (24) from its last
   contact (network down, the machine asleep, the runner restarting). The task stays in progress and no other
   runner takes it; the same runner continues it when it is back (runners 1.25 or later resume the agent session).
-  Held time is kept in `agent_runs.held_seconds` and left out of runner minutes and agent-task time limits. The
+  Held time is kept in `agent_runs.held_seconds` and left out of runner minutes and of core's 24 hour stop. The
   task page shows "รอรันเนอร์กลับมา" with since when and until when; PM or admin can release it early
   (`POST /runs/:id/release-hold`, recorded as `run.released`, reason `hold_released`). Past the hold the sweep
   expires the run as before, and the next run's context pack lists the previous attempts.

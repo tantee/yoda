@@ -335,7 +335,8 @@ cancelled items have their own columns after the steps. Each shows the day it cl
   personal data are refused.
 - **Reading the code again** (1.118.0): the same card shows when each repository was last read and whether its code changed
   since. **Read the code** lets you pick repositories, what to look for (overview, design system, API, data model,
-  conventions), whether to check existing knowledge, and add a note.
+  conventions), whether to check existing knowledge, and add a note. One read checks at most 60 entries; when there are
+  more, the card shows how many are left, and reading again takes those first.
 - **Waiting for a decision** (1.118.0) lists the results: *new*, *changed* and *no longer true*, each with its reason. Tick
   entries, or **Select all** for everything your filters show, then **Confirm** or **Discard**. Replacing confirmed text and
   taking entries out of use need their own tick in the dialog. An entry taken out of use can be restored from its page.
@@ -839,7 +840,7 @@ The design step can ask a runner to design the screens and show them as pictures
   screens) that people confirm, like other knowledge a runner writes.
 - **Guard rails.** Mockups use invented sample data only, never patient or staff data, and Thai labels when the
   project is Thai. Nothing runs in a "do not send to AI" project, the rounds count against the project's runner
-  minutes and cost cap, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
+  minutes, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
   engine. Without a container the runner hands back the prototype and the note only, and says why.
 
 ### Development in phases (1.53)
@@ -2774,7 +2775,9 @@ On a work item, or on one of its tasks, **Ask a runner** sends a request to a ru
 (how something works, where it is, what a change would affect), **Investigate a bug** (the root cause and a
 proposed fix), or **Other** and write your own goal. Choose the repositories to read (default: the work item's),
 whether the agent may run commands such as tests, whether it may search the web and read public pages (on by
-default; public terms only, every lookup logged), and a time limit. The agent only reads: it never edits files,
+default; public terms only, every lookup logged). There is no time limit to choose: the runner goes on while the AI works,
+and stops it after 60 minutes with no output and no tool call, or after 8 hours in all (a runner older than 1.117.38 stops
+after 60 minutes). It also stops when the project's runner minutes for the month are used up; the card says which. The agent only reads: it never edits files,
 pushes, or opens a merge request.
 
 The request shows under **Runner agent tasks** while it waits and runs (with the agent's latest progress), then

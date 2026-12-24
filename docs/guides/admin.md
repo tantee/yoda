@@ -190,7 +190,8 @@ searches count toward the AI budget. Details: [operations guide, section 8a](../
 Since 1.21.0 runner agent tasks have a monthly budget of runner minutes: 600 per project to start (change it, or
 clear it for no limit, in the project's **Settings → AI & budget** tab) and an optional department-wide one in **System settings → AI
 → Runner minutes**. PMs (and admins, for the department) are told at 80%; at 100% no new agent run starts and a
-running one stops. Runner agents also refresh knowledge that may be out of date, up to 10 entries per project a
+running one stops; its card says so. Since 1.117.38 a run may go on for up to 8 hours, so **one such run alone uses 480
+of the 600 minutes**: raise the budget of a project that gives runners long work. Runner agents also refresh knowledge that may be out of date, up to 10 entries per project a
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
 [operations guide, section 8](../operations.md#8-runners).
 
@@ -217,8 +218,10 @@ as draft entries with their sources (repository, file, commit). People confirm, 
   patient data and production identifiers into knowledge or the report. Draft knowledge writes and submitted reports
   are screened with the secret/personal-data filter; a hit is refused (`knowledge_refused` / `report_refused`) before
   anything is stored.
-- **Limits.** An onboarding task reads code only: no commands and no web, at most 30 minutes and 2 USD (15 minutes
-  and 1 USD more for each topic beyond the first), at most 10 repositories and 60 existing entries to check. Its runs show on the Knowledge tab card and the project's
+- **Limits.** An onboarding task reads code only: no commands and no web, at most 10 repositories and 60
+  existing entries to check; the card shows how many entries are left for the next read. Its cost guide is 2 USD, and
+  1 USD more for each topic beyond the first: the agent is told the amount, and it does not stop a run. Time follows the
+  rule for every agent task (60 minutes of silence, 8 hours in all). Its runs show on the Knowledge tab card and the project's
   task list; it is not offered in the generic agent-task dialog and never runs on the built-in AI gateway.
 
 ### Step-by-step drafting (1.63)
@@ -293,7 +296,7 @@ Since 1.60 the coordinator has another AI review each phase's merge request befo
 [staff guide](staff.md#the-ai-coordinator-the-independent-review-160) describes it.
 
 - **On a runner.** Each round is an agent task with the built-in **Independent review** preset (`independent-review`;
-  reads the code, no commands, no web, 30 minutes, 2 USD). People cannot start it. A runner that ran the phase's code
+  reads the code, no commands, no web, a cost guide of 2 USD). People cannot start it. A runner that ran the phase's code
   tasks may not list or claim it (`runner_wrote_code`), so a project needs a second runner with repository access for
   reviews to run. It never approves and never counts as the person's code review.
 - **The gate (D3).** While the coordinator watches an item, a phase's code review task opens only after the independent
@@ -365,11 +368,23 @@ Since 1.61 the coordinator proposes plan changes, a merge order and a release pl
 - **Audit.** Migration `0076_coordinator_release`. Every proposal, answer and branch update is in the decision log and on
   the item's timeline.
 
+### When a run is stopped (1.117.38)
+
+A runner stops an agent after 60 minutes with no output and no tool call, or after 8 hours in all; time spent waiting for
+an approval does not count. This holds for workflow tasks and for every agent task and preset, which no longer have a
+time limit of their own. The rule is the runner's: **update the runners**, since one older than 1.117.38 still stops an agent
+after 60 minutes. For the cost, know what each amount does:
+
+- **The amount on a preset or task** is a guide the agent is told about. It does not stop a run.
+- **The project's AI budget** keeps new runs from starting. It does not stop a run that is going, and a run's cost counts
+  only when it ends (Codex reports none).
+- **The runner minutes budget** (above) stops a running agent task.
+
 ### Agent presets
 
 Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that
 uses a few form boxes, instructions for the agent, whether it reads the code, may propose a patch, run commands or
-use the web, a time limit and cost cap, and who may start it (any staff, PMs, developers, the assistant, workflow
+use the web, a cost guide, and who may start it (any staff, PMs, developers, the assistant, workflow
 steps). PMs add their project's own in **Settings → General**. A preset never goes beyond a project's settings: a
 project preset that asks for commands or the web the project turned off is refused, and a department preset is
 narrowed per project. PMs can now turn commands off for agent tasks of their project (**Runner commands** in **Settings → AI & budget**). Edits

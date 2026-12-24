@@ -13,7 +13,9 @@ repository (at most ten) for the overview and checks existing knowledge.
 - **Per repository.** `knowledge_onboardings` keeps the topics, whether existing knowledge is checked, the commit the
   branch was at when the run got its brief, and when the read was handed in. `GET /projects/:id/knowledge/repos` compares
   that commit with the branch now: `never`, `current`, `moved`, or `unknown` when the code host does not answer.
-- **Limits.** 30 minutes and $2 for one topic; each further topic adds 15 minutes and $1.
+- **Time and cost.** A read has no time limit of its own: like every agent task it stops after 60 minutes with no output
+  and no tool call, or after 8 hours. The cost guide is $2 for one topic and $1 more for each further one. The agent is
+  told the amount; it does not stop a run.
 
 Topics: overview, design system, API, data model, conventions. Left out until they can be done well: security and
 permissions, infrastructure and deployment, tests and quality, business glossary. The first two need live systems to be
@@ -21,10 +23,14 @@ trusted, and the others mostly repeat the overview.
 
 ## What it checks
 
-The brief lists entries to check, at most 60 per read, the longest unchecked first: live project facts and documents that
+The brief lists entries to check, at most 60 per read: live project facts and documents that
 cite a chosen repository. Entries without a source are checked only when every repository is read. It never includes
 decisions (people's, not the code's), shared memory, uploads, "do not send to AI" entries, or an entry whose proposal from
 elsewhere still waits.
+
+Entries that came due since a read last had them go first, then those longest without a check or a read. An entry a read
+left open goes behind the ones that waited, so the next read takes what this one had no room for. The number left is kept
+on the task (`knowledgeLeft`), told to the agent, and shown on the *Knowledge from code* card.
 
 | The agent finds | What happens |
 |---|---|

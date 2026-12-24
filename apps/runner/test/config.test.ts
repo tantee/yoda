@@ -23,7 +23,8 @@ describe('loadConfig', () => {
       executor: 'claude',
       workRoot: '/w',
       pollSeconds: 30,
-      maxTurnsMinutes: 60,
+      maxTurnsMinutes: 480,
+      idleMinutes: 60,
       permissionMode: 'acceptEdits',
       extraArgs: [],
     })

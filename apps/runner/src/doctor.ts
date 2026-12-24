@@ -262,6 +262,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
   const g = run('git', ['--version'])
   out.push(g.status === 0 ? { level: 'ok', what: 'git', detail: firstLine(g.stdout) } : { level: 'fail', what: 'git', detail: 'not found: install git' })
   out.push(...executorChecks(resolved.instances[0]!, deps.env, run))
+  const { maxTurnsMinutes: max, idleMinutes: idle } = resolved.instances[0]!
+  out.push({ level: 'ok', what: 'time limit', detail: `an agent is stopped ${idle < max ? `after ${idle} min without output (idleMinutes), and ` : ''}after ${max} min in any case (maxTurnsMinutes)` })
   out.push({ level: 'ok', what: 'autoUpdate', detail: autoUpdateStatus({ env: deps.env }, resolved.instances[0]!) })
   const auto = autoReposSettings(deps.env, resolved.instances[0]!)
   out.push({ level: 'ok', what: 'autoRepos', detail: auto.on ? 'on: the background service adds repositories linked to its projects' : `off (${auto.why}); add them with yoda-runner setup` })

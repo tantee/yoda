@@ -1,3 +1,4 @@
+ALTER TABLE "agent_tasks" ADD COLUMN "knowledge_left" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE "knowledge_entries" ADD COLUMN "proposes" text;--> statement-breakpoint
 ALTER TABLE "knowledge_entries" ADD COLUMN "proposal_reason" text;--> statement-breakpoint
 ALTER TABLE "knowledge_entries" ADD COLUMN "topic" text;--> statement-breakpoint

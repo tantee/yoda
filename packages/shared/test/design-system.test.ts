@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { closesItself, DesignSystem, designSources, KnowledgeDecide, KnowledgeReadRequest, knowledgeProposalKind, knowledgeReadLimits, joinDesignDoc, kitSource, splitDesignDoc } from '../src/index.js'
+import { closesItself, DesignSystem, designSources, KnowledgeDecide, KnowledgeReadRequest, knowledgeProposalKind, knowledgeReadCostGuide, joinDesignDoc, kitSource, splitDesignDoc } from '../src/index.js'
 
 const source = { repo: 'lab/app', path: './src/theme.ts', line: 3 }
 const app = (over: Record<string, unknown> = {}) => ({ repo: 'lab/app', name: 'Portal', colors: [{ name: 'primary', value: '#0b2545', role: 'primary', source }], ...over })
@@ -56,7 +56,7 @@ describe('knowledge reads', () => {
     expect(KnowledgeReadRequest.parse({})).toEqual({ topics: ['overview'], review: true })
     expect(KnowledgeReadRequest.safeParse({ topics: [], review: false }).success).toBe(false)
     expect(KnowledgeReadRequest.safeParse({ topics: ['secrets'] }).success).toBe(false)
-    expect([0, 1, 3].map(knowledgeReadLimits)).toEqual([{ timeoutMinutes: 30, maxCostUsd: 2 }, { timeoutMinutes: 30, maxCostUsd: 2 }, { timeoutMinutes: 60, maxCostUsd: 4 }])
+    expect([0, 1, 3].map(knowledgeReadCostGuide)).toEqual([2, 2, 4])
   })
 
   it('tells proposals apart, and accepts only new ones by default', () => {

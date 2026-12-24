@@ -9,7 +9,7 @@ import { isolatedSettingsArgs } from '../agent-settings.js'
 import { AUTO_GATE_MATCHER, PRE_TOOL_MATCHER, checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { runProcess } from './process.js'
-import { agentEnv, agentPath, childEnv, notStarted, readMarker, tail, type Executor, type ExecutorInput, type ExecutorOptions } from './types.js'
+import { agentEnv, agentPath, childEnv, idleLimit, notStarted, readMarker, tail, timedOutText, type Executor, type ExecutorInput, type ExecutorOptions } from './types.js'
 
 type ClaudeResult = ClaudeResultEvent & {
   /** The HTTP status of the API error that ended the session, when one did (Claude Code 2.1+). */
@@ -313,6 +313,7 @@ export function claudeExecutor(
         env: guard?.env ?? env,
         stdin: input.prompt,
         timeoutMs: input.timeoutMs,
+        ...idleLimit(input),
         signal: input.signal,
         killGraceMs: opts.killGraceMs,
         onStdoutLine: stream.line,
@@ -323,7 +324,7 @@ export function claudeExecutor(
         await saverLink?.cleanup()
       })
       if (p.spawnError) return notStarted('claude', p.spawnError)
-      if (p.timedOut) return { ok: false, summary: `claude timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
+      if (p.timedOut) return { ok: false, summary: timedOutText('claude', p, input), needsHuman: false }
       if (p.aborted) return { ok: false, summary: 'claude was stopped', needsHuman: false }
       // The stream keeps the whole result event, fields this type adds included.
       const r = (stream.result as ClaudeResult | null) ?? parseResult(p.stdout)

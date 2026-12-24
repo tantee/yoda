@@ -7,7 +7,7 @@ import { queueRefresh, requestEntryRefresh, scheduleKnowledgeRefresh } from '../
 import { agentHeartbeat, claimAgentTask, getAgentContextPack } from '../src/agent-tasks/runs.js'
 import { createAgentTask, listProjectAgentTasks } from '../src/agent-tasks/service.js'
 import { reserveWeb, AGENT_WEB_LIMITS } from '../src/agent-tasks/web.js'
-import { agentRuns, agentTasks, departmentSettings, knowledgeEntries, notifications, people, projectMembers, projectRepos, projects, runners, workItems } from '../src/db/schema.js'
+import { agentRuns, agentTasks, aiCalls, departmentSettings, knowledgeEntries, notifications, people, projectMembers, projectRepos, projects, runners, workItems } from '../src/db/schema.js'
 import { handleGitHubWebhook } from '../src/github/webhook.js'
 import { handleWebhook } from '../src/gitlab/webhook.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -372,6 +372,27 @@ describe('runner minutes budget', () => {
     // No limit: runs again; the scheduled refresh also waits for the budget.
     await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
     await expect(claimAgentTask(deps, rc, next)).resolves.toMatchObject({ runId: expect.any(String) })
+  })
+
+  it("counts a running run's own minutes: one long run is stopped when it uses up the budget by itself", async () => {
+    await deps.db.update(projects).set({ runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
+    const { runId } = await claimAgentTask(deps, rc, await queued())
+    const started = async (minutesAgo: number) =>
+      deps.db.update(agentRuns).set({ startedAt: new Date(Date.now() - minutesAgo * 60_000), heartbeatAt: new Date() }).where(eq(agentRuns.id, runId))
+    await started(20)
+    await agentHeartbeat(deps, rc, runId)
+    await started(31)
+    await refused(agentHeartbeat(deps, rc, runId), 'budget_exceeded')
+  })
+
+  it("a used-up AI budget refuses the next run and lets the running one finish; the task's amount stops nothing", async () => {
+    const running = await claimAgentTask(deps, rc, await queued())
+    const next = await queued()
+    await deps.db.update(projects).set({ aiBudgetUsd: '5.00' }).where(eq(projects.id, projectId))
+    // Far more than the 1 USD the task was given.
+    await deps.db.insert(aiCalls).values({ projectId, job: 'agent', ok: true, costUsd: '6.000000' })
+    await expect(agentHeartbeat(deps, rc, running.runId)).resolves.toMatchObject({ leaseExpiresAt: expect.any(String) })
+    await refused(claimAgentTask(deps, rc, next), 'budget_exceeded')
   })
 
   it('the department budget applies to every project; 80% warns admins', async () => {

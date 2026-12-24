@@ -1,5 +1,4 @@
 import {
-  AGENT_MAX_TIMEOUT_MINUTES,
   FILE_INPUT_AGENT_PRESETS,
   MEETING_AGENT_PRESETS,
   artifactNeeds,
@@ -75,7 +74,6 @@ export type AgentTaskSpec = {
   repoIds: string[]
   exec?: boolean
   web?: boolean
-  timeoutMinutes?: number
   createdBy: string | null
   origin: AgentOrigin
   /** `proposed`: a card a person confirms first (the secretary, D12). */
@@ -144,7 +142,6 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
   const state = writeRepoId && !granted ? 'approval' : (spec.state ?? 'queued')
   const id = randomUUID()
   const writeBranch = writeRepoId ? (spec.writeBranch ?? agentWriteBranch(id, spec.goal, p.presetKey)) : null
-  const timeoutMinutes = Math.min(spec.timeoutMinutes ?? p.timeoutMinutes, AGENT_MAX_TIMEOUT_MINUTES)
   const [row] = await tx
     .insert(agentTasks)
     .values({
@@ -163,7 +160,6 @@ export async function insertAgentTask(ctx: WorkCtx, spec: AgentTaskSpec): Promis
       outputs,
       exec,
       web,
-      timeoutMinutes,
       maxCostUsd: p.maxCostUsd.toFixed(2),
       createdBy: spec.createdBy,
       origin: spec.origin,
@@ -319,7 +315,6 @@ export async function createAgentTask(deps: WorkDeps, me: Me, workItemId: string
       repoIds: await taskRepos(tx, ref.projectId, workItemId, body.repoIds),
       exec: body.exec,
       web: body.web ?? true,
-      timeoutMinutes: body.timeoutMinutes,
       createdBy: me.id,
       origin: 'person',
       writeRepoId: body.writeRepoId ?? null,
@@ -363,7 +358,6 @@ export async function createProjectAgentTask(deps: WorkDeps, me: Me, projectId: 
       repoIds: await taskRepos(tx, projectId, null, body.repoIds),
       exec: body.exec,
       web: body.web ?? true,
-      timeoutMinutes: body.timeoutMinutes,
       createdBy: me.id,
       origin: 'person',
       writeRepoId: body.writeRepoId ?? null,
@@ -491,12 +485,12 @@ export async function toViews(db: Conn, rows: AgentTaskRow[]): Promise<AgentTask
       outputs: r.outputs,
       exec: r.exec,
       web: r.web,
-      timeoutMinutes: r.timeoutMinutes,
       maxCostUsd: Number(r.maxCostUsd),
       state: r.state,
       createdById: r.createdBy,
       createdByName: r.createdBy ? (nameOf.get(r.createdBy) ?? '') : '',
       knowledgeIds: r.knowledgeIds,
+      knowledgeLeft: r.knowledgeLeft,
       artifactFormat: r.artifactFormat,
       needs: r.needs,
       attachments: r.attachmentIds.flatMap((id) => (inputName.has(id) ? [{ id, fileName: inputName.get(id)! }] : [])),

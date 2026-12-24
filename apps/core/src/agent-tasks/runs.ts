@@ -2,6 +2,9 @@ import {
   AGENT_PRESETS,
   LIGHT_CONTEXT_CHARS,
   AGENT_QUEUE_DAYS,
+  AGENT_RUN_BACKSTOP_MINUTES,
+  AGENT_RUN_CEILING_MINUTES,
+  AGENT_RUN_IDLE_MINUTES,
   AGENT_RUN_STRIKES,
   AvailableTask,
   INFRA_CHANGE_RUNNER_VERSION,
@@ -67,7 +70,7 @@ type RunRow = typeof agentRuns.$inferSelect
 export type AgentRunRow = RunRow & { agentTaskId: string }
 
 const LIST_LIMIT = 20
-/** A run still running this long past its task's timeout is ended by the sweep (the runner kills it at the timeout). */
+/** Core's own stop for a run its runner did not end: this long past the longest ceiling a runner may set. */
 export const TIMEOUT_GRACE_MINUTES = 10
 const NOTE_EXCERPT = 300
 
@@ -454,7 +457,8 @@ export async function getAgentContextPack(
       outputs: a.outputs,
       exec: a.exec,
       web: brief.web,
-      timeoutMinutes: a.timeoutMinutes,
+      // Runners before 1.117.38 need a limit here and stop at the lower of it and their own (60 minutes by default).
+      timeoutMinutes: AGENT_RUN_CEILING_MINUTES,
       maxCostUsd: Number(a.maxCostUsd),
       artifactFormat: a.artifactFormat,
       needs: a.needs,
@@ -539,7 +543,8 @@ export async function agentBrief(
           a.exec
             ? '- Commands: you may run the commands this runner allows (for example the test suite) inside the repositories; nothing else.'
             : '- Commands: do not run commands other than reading files and git history.',
-          `- Time: about ${a.timeoutMinutes} minutes; the run is stopped after that. Cost cap: about $${Number(a.maxCostUsd).toFixed(2)}.`,
+          `- Time: take what the work needs. The run is stopped after about ${AGENT_RUN_IDLE_MINUTES} minutes with no output and no tool call, or after ${AGENT_RUN_CEILING_MINUTES / 60} hours in all; avoid single commands that run silently for that long.`,
+          `- Cost: aim to stay within about $${Number(a.maxCostUsd).toFixed(2)}. When you get near it, finish with what you have and say what is left.`,
           `- Hand back: a report${writeRepo ? ' (the merge request is opened from your changes)' : ''}${withPatch ? ' and, when you have one, a proposed patch as a \`\`\`diff block (not applied)' : ''}${writesKnowledge ? '; knowledge goes through the yoda write_knowledge and mark_knowledge_checked tools only (drafts people confirm)' : ''}${file ? `; and the file (${file}) described under "Files to hand back"` : ''}.`,
         ]),
     web
@@ -733,16 +738,18 @@ export async function agentSearch(deps: RunnerWorkDeps, rc: RunnerCtx, input: Se
   return hits
 }
 
-/** Has the run passed its task's timeout plus the grace? */
-/** Past the task's timeout (plus the grace), not counting the time the run was held (its runner silent). */
-const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'timeoutMinutes' | 'presetKey'>, now: Date) =>
-  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (task.timeoutMinutes + graceMinutes(task)) * 60_000
+/**
+ * Past the longest a runner may let an agent work (plus the grace), not counting the time the run was held (its runner
+ * silent). The runner applies the real rule (silence, and its ceiling); this only catches one that did not.
+ */
+const timedOut = (run: Pick<RunRow, 'startedAt' | 'heldSeconds' | 'holdUntil' | 'leaseExpiresAt'>, task: Pick<AgentTaskRow, 'presetKey'>, now: Date) =>
+  now.getTime() > run.startedAt.getTime() + heldSecondsAt(run, now) * 1000 + (AGENT_RUN_BACKSTOP_MINUTES + graceMinutes(task)) * 60_000
 
-/** The grace after a task's timeout: a UI mockup renders after its agent (1.52), so it gets the render time too. */
+/** The grace after that limit: a UI mockup renders after its agent (1.52), so it gets the render time too. */
 export const graceMinutes = (task: Pick<AgentTaskRow, 'presetKey'>): number => TIMEOUT_GRACE_MINUTES + (task.presetKey === 'ui-mockup' ? UI_MOCKUP_RENDER_MINUTES : 0)
 
 /**
- * Extends a live agent run's lease. A task no longer `running` (cancelled) or a run past its timeout ends the
+ * Extends a live agent run's lease. A task no longer `running` (cancelled) or a run past core's time limit ends the
  * run (`released` / `failed: timeout`) and refuses `run_not_active`, so the runner stops.
  */
 export async function agentHeartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: string): Promise<{ leaseExpiresAt: string; holdUntil: string }> {
@@ -968,7 +975,6 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
       leaseExpiresAt: agentRuns.leaseExpiresAt,
       holdUntil: agentRuns.holdUntil,
       heldSeconds: agentRuns.heldSeconds,
-      timeout: agentTasks.timeoutMinutes,
       presetKey: agentTasks.presetKey,
     })
     .from(agentRuns)
@@ -977,7 +983,7 @@ export async function sweepAgentTasks(deps: RunnerDeps): Promise<void> {
   for (const r of running) {
     const expired = !isLive(r, now)
     // A held run is not working (its runner is silent): its timeout waits until it is back.
-    const late = !isHeld(r, now) && timedOut(r, { timeoutMinutes: r.timeout, presetKey: r.presetKey }, now)
+    const late = !isHeld(r, now) && timedOut(r, r, now)
     if (!expired && !late) continue
     try {
       await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {

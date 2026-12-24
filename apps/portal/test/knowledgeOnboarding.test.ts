@@ -106,7 +106,9 @@ describe('KnowledgeOnboarding', () => {
     ;(pick('read-topic-design') as any).vm.$emit('update:modelValue', ['overview', 'design'])
     ;(pick('read-note') as any).vm.$emit('update:modelValue', ' the forms ')
     await flushPromises()
-    expect(document.querySelector('[data-testid="read-limits"]')).toBeTruthy()
+    // The amount is a guide and the time is the runner's shared rule: a read has no limit of its own.
+    expect(document.querySelector('[data-testid="read-cost"]')!.textContent).toContain('knowledge.read.costGuide')
+    expect(document.querySelector('[data-testid="read-time-rule"]')!.textContent).toContain('agentTasks.dialog.timeRule')
     document.querySelector<HTMLElement>('[data-testid="read-start"]')!.click()
     await flushPromises()
     expect(api).toHaveBeenCalledWith('/projects/p1/knowledge/onboarding', { method: 'POST', body: { repoIds: ['r-app'], topics: ['overview', 'design'], review: true, note: 'the forms' } })
@@ -150,6 +152,23 @@ describe('KnowledgeOnboarding', () => {
     expect(done.w.get('[data-testid="onboarding-done"]').text()).toContain('knowledge.onboarding.doneHint')
     expect(done.w.get('[data-testid="knowledge-onboard"]').text()).toContain('knowledge.onboarding.rerun')
     done.w.unmount()
+  })
+
+  it('says how many entries are left for the next read, and nothing when all had room', async () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `k${i}`)
+    for (const [state, left, key] of [['running', 24, 'leftLive'], ['submitted', 24, 'leftDone'], ['accepted', 0, null]] as const) {
+      // A later read that checked no entries does not hide the count.
+      const { w } = mountWith({ canStart: true, lists: [[task('accepted', { id: 'auto', knowledgeIds: [], knowledgeLeft: 0 }), task(state, { knowledgeIds: ids, knowledgeLeft: left })]] })
+      await flushPromises()
+      const line = w.find('[data-testid="read-left"]')
+      expect(line.exists() ? line.text() : null).toBe(key && `knowledge.read.${key}`)
+      w.unmount()
+    }
+    for (const f of ['en', 'th']) {
+      const { read } = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), `../i18n/locales/${f}.json`), 'utf8')).knowledge
+      for (const k of ['leftLive', 'leftDone']) expect(read[k]).toMatch(/\{n\}.*\{left\}/)
+      expect(read.costGuide).toContain('{cost}')
+    }
   })
 
   it('shows a refusal in words (no-AI project) and stays startable', async () => {

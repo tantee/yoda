@@ -45,10 +45,12 @@ export const KnowledgeReadRequest = z
   .refine((v) => v.review || v.topics.length > 0, { message: 'nothing to read for', path: ['topics'] })
 export type KnowledgeReadRequest = z.infer<typeof KnowledgeReadRequest>
 
-/** The time and cost limits of one read: each topic past the first adds to the preset's (30 minutes, $2). */
-export function knowledgeReadLimits(topics: number): { timeoutMinutes: number; maxCostUsd: number } {
-  const more = Math.max(0, topics - 1)
-  return { timeoutMinutes: 30 + more * 15, maxCostUsd: 2 + more }
+/**
+ * The cost guide of one read in USD: $2, and $1 more for each topic past the first. The agent is told the amount; it does
+ * not stop a run. A read has no time limit of its own (`AGENT_RUN_IDLE_MINUTES`, `AGENT_RUN_CEILING_MINUTES`).
+ */
+export function knowledgeReadCostGuide(topics: number): number {
+  return 2 + Math.max(0, topics - 1)
 }
 
 /** Has the default branch moved since the last read? `unknown`: the code host or the commit read is not known. */

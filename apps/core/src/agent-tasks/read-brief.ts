@@ -38,6 +38,7 @@ export async function readBrief(db: Db, task: AgentTaskRow): Promise<string> {
     lines.push(
       `# Existing knowledge to check (${review.length})`,
       '',
+      ...(task.knowledgeLeft ? [`${task.knowledgeLeft} more entries wait for the next read: do not look for them, and say in the report that they were not checked.`, ''] : []),
       'list_stale_knowledge gives the full text and sources, 20 at a time (use offset for the next page). Do not trust an entry: check every claim against the code, then do exactly one of these for it:',
       '- Still correct: mark_knowledge_checked with the commit. People see nothing. A better wording is not a reason to change it.',
       '- Something in it is wrong or missing: write_knowledge with supersedes, the full corrected text, sources, and `reason` (what changed in the code, one or two sentences). Keep every part that is still right word for word, so people see only the real difference.',

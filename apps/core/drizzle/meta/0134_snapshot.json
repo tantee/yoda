@@ -1,5 +1,5 @@
 {
-  "id": "1c8c220e-6f4d-48f1-afd0-9cd826169b06",
+  "id": "bb95bf15-5e89-459f-96cb-db52c3e114cc",
   "prevId": "5309a65a-067d-4e56-ad8d-88bbc782e1f7",
   "version": "7",
   "dialect": "postgresql",
@@ -1839,6 +1839,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::uuid[]"
+        },
+        "knowledge_left": {
+          "name": "knowledge_left",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "preset_id": {
           "name": "preset_id",

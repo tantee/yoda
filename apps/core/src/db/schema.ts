@@ -3410,7 +3410,8 @@ export const agentPresets = pgTable(
     repos: boolean('repos').notNull().default(true),
     exec: boolean('exec').notNull().default(false),
     web: boolean('web').notNull().default(true),
-    timeoutMinutes: integer('timeout_minutes').notNull(),
+    /** Not read since 1.117.38 (an agent has no time limit of its own); kept so that an older version still runs on this database. */
+    timeoutMinutes: integer('timeout_minutes').notNull().$default(() => 120),
     maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
     startableBy: text('startable_by').array().notNull(),
     /** With the `artifact` output: the file formats (the first is the default). */
@@ -3456,7 +3457,8 @@ export const agentTasks = pgTable(
     exec: boolean('exec').notNull().default(false),
     /** May the agent use core's web_search / fetch_url (D6). */
     web: boolean('web').notNull().default(false),
-    timeoutMinutes: integer('timeout_minutes').notNull(),
+    /** Not read since 1.117.38 (an agent has no time limit of its own); kept so that an older version still runs on this database. */
+    timeoutMinutes: integer('timeout_minutes').notNull().$default(() => 120),
     maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
     state: text('state').notNull().default('queued'),
     result: jsonb('result').$type<AgentResult>(),
@@ -3464,8 +3466,10 @@ export const agentTasks = pgTable(
     reason: text('reason'),
     /** Null for a task the knowledge-refresh schedule started. */
     createdBy: uuid('created_by').references(() => people.id),
-    /** The knowledge entries a `refresh` task reviews. */
+    /** The knowledge entries a `refresh` task or a read of the code checks. */
     knowledgeIds: uuid('knowledge_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** Entries a read of the code had no room for (1.118.0): they wait for the next read. */
+    knowledgeLeft: integer('knowledge_left').notNull().default(0),
     /** A department or project preset it started from, with the version, title and instructions it used then. */
     presetId: uuid('preset_id').references(() => agentPresets.id, { onDelete: 'set null' }),
     presetVersion: integer('preset_version'),

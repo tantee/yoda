@@ -1283,7 +1283,7 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     expect(read('README.md')).toContain('curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh\n')
     expect(sh).toContain(`oneliner="curl -fsSL $origin/releases/latest/download/install.sh | sh -s -- --yes --base-url '$origin/releases/{version}/'"`)
     expect(sh).toContain('docker exec -u deploy ')
-    expect(sh).toContain('docker run -d --privileged --network host')
+    expect(sh).toContain('docker run -d --privileged -v /var/lib/docker')
     expect(sh).toContain('"$image" sleep infinity')
     expect(sh).toContain('--no-install-recommends curl ca-certificates sudo')
     expect(sh).toContain("dockerd > /tmp/dockerd.log 2>&1")
@@ -1302,6 +1302,14 @@ describe('.github/workflows/release.yml (GitHub Releases + GHCR)', () => {
     ]) expect(sh, line).toContain(line)
     // Never a real release: no secret, no environment, no write permission.
     expect(JSON.stringify(job)).not.toMatch(/secrets\./)
+  })
+
+  // Some GitHub runners listen on 127.0.0.2:443 themselves (their outbound proxy). On the runner's network the
+  // installer rightly refused that port, at random; the test host has ports 80 and 443 of its own.
+  it.each(['one-line-install', 'proxy-install', 'upgrade', 'keycloak-install'])('%s installs on a host with its own ports, not the runner\'s', (name) => {
+    const sh = read(`.github/scripts/${name}-e2e.sh`)
+    expect(sh).not.toMatch(/--network[ =]host/)
+    expect(sh).toContain('/host-ports.py" "$(docker inspect -f \'{{.State.Pid}}\' "$name")"')
   })
 
   it('upgrades a 1.2.0 install without the proxy with the one-liner on dry runs only: new files, the proxy, .env and the data kept', () => {

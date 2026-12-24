@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { AGENT_MAX_COST_USD, AGENT_MAX_TIMEOUT_MINUTES, AGENT_MIN_TIMEOUT_MINUTES, AgentPresetStarter, ArtifactFormat, type AgentPresetField, type AgentPresetView, type FileTemplateList } from '@yoda/shared'
+import { AGENT_MAX_COST_USD, AgentPresetStarter, ArtifactFormat, type AgentPresetField, type AgentPresetView, type FileTemplateList } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 import { agentErrorText } from '~/utils/agentTasks'
 
@@ -29,7 +29,6 @@ type Form = {
   repos: boolean
   exec: boolean
   web: boolean
-  timeoutMinutes: number
   maxCostUsd: number
   startableBy: AgentPresetStarter[]
   formats: ArtifactFormat[]
@@ -49,7 +48,6 @@ const blank = (): Form => ({
   repos: true,
   exec: false,
   web: true,
-  timeoutMinutes: 30,
   maxCostUsd: 2,
   startableBy: ['staff', 'secretary', 'workflow'],
   formats: [],
@@ -111,7 +109,6 @@ function edit(p: AgentPresetView | null) {
         repos: p.repos,
         exec: p.exec,
         web: p.web,
-        timeoutMinutes: p.timeoutMinutes,
         maxCostUsd: p.maxCostUsd,
         startableBy: [...p.startableBy],
         formats: [...p.formats],
@@ -141,7 +138,6 @@ async function save() {
     repos: f.repos,
     exec: f.exec,
     web: f.web,
-    timeoutMinutes: Number(f.timeoutMinutes),
     maxCostUsd: Math.round(Number(f.maxCostUsd) * 100) / 100,
     startableBy: f.startableBy,
     fileTemplate: f.fileTemplate,
@@ -185,7 +181,7 @@ onMounted(load)
           <div class="preset-row__main">
             <div class="font-weight-medium">{{ localized(p.title, locale) }} <code class="text-caption">{{ p.key }}</code> <span class="text-caption text-medium-emphasis">v{{ p.version }}</span></div>
             <div class="text-caption text-medium-emphasis">
-              {{ [p.repos ? t('agentPresets.reads') : t('agentPresets.noRepos'), p.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), p.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), t('agentTasks.dialog.minutes', { n: p.timeoutMinutes }), `$${p.maxCostUsd.toFixed(2)}`].join(' · ') }}
+              {{ [p.repos ? t('agentPresets.reads') : t('agentPresets.noRepos'), p.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), p.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), t('agentPresets.costGuide', { cost: p.maxCostUsd.toFixed(2) })].join(' · ') }}
             </div>
           </div>
           <v-btn variant="text" size="small" @click="edit(p)">{{ t('agentPresets.edit') }}</v-btn>
@@ -239,9 +235,8 @@ onMounted(load)
       />
       <v-checkbox v-model="form.exec" :label="t('agentTasks.dialog.exec')" density="compact" hide-details />
       <v-checkbox v-model="form.web" :label="t('agentTasks.dialog.web')" density="compact" hide-details />
-      <div class="d-flex flex-wrap ga-2 mt-2">
-        <v-text-field v-model.number="form.timeoutMinutes" type="number" :min="AGENT_MIN_TIMEOUT_MINUTES" :max="AGENT_MAX_TIMEOUT_MINUTES" :label="t('agentTasks.dialog.timeout')" class="num" />
-        <v-text-field v-model.number="form.maxCostUsd" type="number" min="0.1" :max="AGENT_MAX_COST_USD" step="0.5" :label="t('agentPresets.maxCost')" class="num" />
+      <div class="mt-2 mb-3">
+        <v-text-field v-model.number="form.maxCostUsd" type="number" min="0.1" :max="AGENT_MAX_COST_USD" step="0.5" :label="t('agentPresets.maxCost')" :hint="t('agentPresets.maxCostHint')" persistent-hint />
       </div>
       <v-select v-model="form.startableBy" :items="starters.map(s => ({ value: s, title: t(`agentPresets.starter.${s}`) }))" multiple chips :label="t('agentPresets.startableBy')" />
       <p class="text-caption text-medium-emphasis mb-0">{{ t('agentPresets.ceiling') }}</p>
@@ -259,5 +254,4 @@ onMounted(load)
 .preset-row:first-child { border-top: 0; }
 .preset-row__main { flex: 1 1 240px; min-width: 0; }
 .field-key { max-width: 140px; }
-.num { max-width: 180px; }
 </style>

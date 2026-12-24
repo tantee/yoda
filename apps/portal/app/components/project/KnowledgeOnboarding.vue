@@ -34,6 +34,11 @@ const live = computed(() => tasks.value.some(isLiveAgentTask))
 /** Past the queue: its scope is fixed until it ends. */
 const running = computed(() => tasks.value.some((x) => isLiveAgentTask(x) && x.state !== 'queued'))
 const ready = computed(() => tasks.value.some((x) => x.state === 'submitted'))
+/** The newest read that checks existing knowledge, when it had no room for all of it. */
+const partial = computed(() => {
+  const x = tasks.value.find((r) => r.knowledgeIds?.length && (isLiveAgentTask(r) || r.state === 'submitted' || r.state === 'accepted'))
+  return x?.knowledgeLeft ? { live: isLiveAgentTask(x), n: x.knowledgeIds.length, left: x.knowledgeLeft } : null
+})
 const hasHistory = computed(() => tasks.value.some((x) => x.state === 'submitted' || x.state === 'accepted'))
 
 async function load() {
@@ -123,6 +128,7 @@ onMounted(reload)
       <v-alert v-if="notice" type="info" variant="tonal" density="compact" class="mb-3" data-testid="onboarding-notice">{{ notice }}</v-alert>
       <v-alert v-if="ready" type="info" variant="tonal" density="compact" class="mb-3" data-testid="onboarding-ready">{{ t('knowledge.onboarding.readyHint') }}</v-alert>
       <v-alert v-else-if="hasHistory && !live" type="success" variant="tonal" density="compact" class="mb-3" data-testid="onboarding-done">{{ t('knowledge.onboarding.doneHint') }}</v-alert>
+      <v-alert v-if="partial" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="read-left">{{ t(partial.live ? 'knowledge.read.leftLive' : 'knowledge.read.leftDone', { n: partial.n, left: partial.left }) }}</v-alert>
       <ul v-if="repos.length" class="ko__repos" data-testid="read-repos">
         <li v-for="r in repos" :key="r.repoId" class="ko__repo" :data-state="r.state" data-testid="read-repo-row">
           <a :href="r.webUrl" target="_blank" rel="noopener noreferrer" class="ko__path">{{ r.path }}</a>

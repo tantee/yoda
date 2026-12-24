@@ -16,14 +16,40 @@ linked, and each draft was confirmed alone. Migration `0134_knowledge_reads`. De
   and sources) or *no longer true*. Confirmed knowledge stays in force until a person accepts, and unchanged entries stay silent.
 - **Confirm or discard many.** Select some, or everything the filters show. Changed and no-longer-true proposals need their
   own tick. Entries that could not be decided are listed with the reason; the rest go through.
-- **Topics.** Overview, design system, API, data model and conventions. Each topic beyond the first adds 15 minutes and $1 to
-  the read's limits.
+- **Topics.** Overview, design system, API, data model and conventions. The cost guide told to the agent is $2, and $1 more for
+  each topic beyond the first; it does not stop a read. Time follows the rule for every agent task (1.117.38).
+- **60 entries per read.** When there are more, the card says how many are left, and the next read takes those first.
 - **Design system (DESIGN.md).** One document per project with colours, type, spacing, components, controls, layout and
   wording, each value with its source and guesses marked. People correct values in place and download the file.
   Other features can use the [typed values](docs/design/design-system-structure.md).
 - **Take out of use and restore.** An entry that is no longer true leaves the lists and search and can be restored. A single
   draft can now be discarded from its page.
 - **Fixed: duplicates.** Reading a repository again no longer drafts entries that Yoda already has.
+
+## 1.117.38 — 2026-12-24
+
+**An AI that is still working is no longer stopped after an hour, and "ดูสาเหตุ" sits on the line it belongs to.** No migration.
+Update the runners: the time limit is theirs.
+
+- **Stopped for silence, not for working long.** A runner stopped every agent (Claude Code, Codex, OpenCode) 60 minutes
+  after it started, whatever it was doing, and the task showed *AI ร่างงานนี้ไม่ได้*. Now an agent is stopped when it shows no
+  sign of work for 60 minutes: no output and no tool call (`idleMinutes` in the runner's config). Waiting for a person's
+  approval does not count, nor does the time the machine sleeps.
+- **A ceiling of 8 hours.** `maxTurnsMinutes` still ends an agent however busy it is. Its default is now 480 minutes (it was
+  60; at most 1440). A runner whose config sets it keeps its own value.
+- **Agent tasks follow the same rule.** Research, analysis, codebase onboarding, UI mockups, infrastructure plans and
+  your own presets used to end at their own limit of 20 to 120 minutes. That limit is gone from the forms, and a value
+  stored on a task or preset is ignored. The start dialog says when a run is stopped.
+- **The amounts say what they do.** *Cost cap* on a preset is now *Cost guide for the agent*: the agent is told the
+  amount, and nothing ever stopped a run at it. The project's AI budget keeps new runs from starting.
+- **Check the runner minutes budget.** It still stops a running agent task, and the card now says so and where to raise
+  it. The default is 600 minutes a month for a project: one run of 8 hours uses 480 of it.
+- **A runner older than 1.117.38** still stops every agent after 60 minutes. Update it.
+- **The reason says which limit it was**: `timed out: no output for 60 min` or `timed out after 480 min`.
+  `yoda-runner doctor` shows both limits.
+- **The failed banner is one line.** On the task page and in the work item's task list, the message, **ให้ AI ลองใหม่**, the
+  runner's chip and **ดูสาเหตุ** share one centred line. **ดูสาเหตุ** is a plain link in the text's own size beside the chip, and the
+  reason opens under the line without moving it. On a phone each part wraps whole.
 
 ## 1.117.37 — 2026-12-24
 

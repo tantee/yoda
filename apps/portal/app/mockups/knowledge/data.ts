@@ -89,7 +89,7 @@ function answer(url: string, opts: { method?: string; body?: unknown; query?: { 
     if (!d) throw Object.assign(new Error('not found'), { statusCode: 404 })
     return { entryId: d.id, version: d.version, status: d.status, title: d.title, markdown: d.body, design: splitDesignDoc(d.body).design, updatedAt: d.createdAt, noAi: false, proposalId: null }
   }
-  if (url.endsWith('/agent-tasks')) return { tasks: queued && opts.query?.preset === 'codebase-onboarding' ? [{ id: 't1', projectId: PROJECT, presetKey: 'codebase-onboarding', state: 'queued', origin: 'person', route: 'runner', createdAt: ago(0), createdById: me.id, createdByName: me.displayName, goal: 'Read demo/clinic-web (read-only).', repos: [{ id: 'r1', path: WEB }], outputs: ['report', 'knowledge'], artifacts: [], shares: [] }] : [], monthMinutes: 42, monthBudget: 600 }
+  if (url.endsWith('/agent-tasks')) return { tasks: queued && opts.query?.preset === 'codebase-onboarding' ? [{ id: 't1', projectId: PROJECT, presetKey: 'codebase-onboarding', state: 'queued', origin: 'person', route: 'runner', createdAt: ago(0), createdById: me.id, createdByName: me.displayName, goal: 'Read demo/clinic-web (read-only).', repos: [{ id: 'r1', path: WEB }], outputs: ['report', 'knowledge'], knowledgeIds: Array.from({ length: 60 }, (_, i) => `k${i}`), knowledgeLeft: 24, maxCostUsd: 2, artifacts: [], shares: [] }] : [], monthMinutes: 42, monthBudget: 600 }
   if (url.endsWith('/repos')) return REPOS
   if (url.endsWith('/attachments')) return []
   const one = /^\/knowledge\/([^/]+)(\/[a-z-]+)?$/.exec(url)
