@@ -17,6 +17,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   now 40 px: work item filters, knowledge, request labels, deploy links, results done outside, checklist editor, chat
   proposals and queued prompts, workspace diagrams and sequences, meetings and their answers, timesheet suggestions,
   and the staff directory, plans, portfolios and applications.
+- **The first click is no longer lost.** A character counter showed only while its field had focus, so its line went away
+  as the mouse went down on the button below, and the button moved. All 36 fields with a counter now always show it.
 - **Labels cut short** are whole on the portfolio search and retention, the exam place, the skill's track and
   the paste box for an outside result (on a phone).
 
