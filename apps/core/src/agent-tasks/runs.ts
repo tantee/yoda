@@ -563,6 +563,10 @@ export async function agentBrief(
       '',
     )
   }
+  // A design review a person sent to a runner: the design, the findings and the thread, before the rest is cut to size.
+  // Loaded here: it reads the design workspace, which imports this module.
+  const review = opts.light ? null : await (await import('../work/design-review-runner.js')).designReviewBrief(deps.db, a)
+  if (review) lines.push(review)
   if (a.workItemId) {
     const [item] = await deps.db.select().from(workItems).where(eq(workItems.id, a.workItemId))
     if (item) {
@@ -591,7 +595,7 @@ export async function agentBrief(
       }
       // 1.50.0: a person's (or the assistant's) task on a work item knows the item's current step, so its result can
       // finish that step's open tasks directly ("ใช้ผลนี้กับงาน"); a workflow step's own task already has its task above.
-      if (a.origin !== 'workflow') {
+      if (a.origin !== 'workflow' && !review) {
         const block = await currentStepBrief(deps.db, item, hidden.has(item.id))
         if (block) lines.push(block)
       }

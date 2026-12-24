@@ -631,11 +631,16 @@ export const TaskResult = z.object({
   data: TaskViewData.optional(),
   /** 1.89.0: the requirements workspace version the result was made from (set by the hand-off only, never a client). */
   workspace: WorkspaceRef.optional(),
+  /**
+   * 1.117.41: what the design review settled (docs/design/design-review-qa.md), as Markdown, on the decision of a design
+   * approval. Written by core only, never a client; later tasks of the work item read it as an input.
+   */
+  agreements: z.string().optional(),
 })
 export type TaskResult = z.infer<typeof TaskResult>
 
 /** POST /tasks/:id/submit: a result, and the language the view's fields are written in as text (default Thai). */
-export const TaskSubmit = TaskResult.omit({ workspace: true }).extend({
+export const TaskSubmit = TaskResult.omit({ workspace: true, agreements: true }).extend({
   lang: z.enum(['th', 'en']).optional(),
   /** With an approval: ทำได้ดี for the people whose work it approves (requester: ขอบคุณทีม). Never stored in the result. */
   kudos: KudosInput.optional(),

@@ -132,6 +132,9 @@ import {
   type TaskResult,
   type StoredProposal,
   type TaskViewData,
+  type DesignReviewBody,
+  type DesignReviewQuestion,
+  type DesignReviewGap,
   type TaskAskTurn,
   type TaskBriefing,
   type BriefingSource,
@@ -1156,6 +1159,103 @@ export const taskAiDrafts = pgTable('task_ai_drafts', {
   requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }),
 })
+
+/** A runner review of a design a person asked for, beside the deep model's own (`design_reviews.runner`). */
+export type DesignRunnerRun = {
+  /** `running` until its agent task ends. */
+  state: 'running' | 'done' | 'outdated' | 'failed' | 'stopped'
+  reason: string | null
+  note: string
+  at: string
+  basis: string
+  designN: number | null
+  /** What runners found that is in the review now, and the design it is about; a later run that fails keeps it. */
+  found: { body: DesignReviewBody; basis: string; designN: number | null } | null
+  /** What an `outdated` run handed back, until a person adds it or asks again. */
+  late: { body: DesignReviewBody; questions: Pick<DesignReviewQuestion, 'question' | 'why' | 'area' | 'severity' | 'options' | 'source'>[] } | null
+}
+
+/**
+ * The AI's deep review of a design under approval (docs/design/design-review-qa.md): one row per approval task, so per
+ * attempt. `state`: `pending` while the AI reads, `ready`, `stopped`, `failed` or `skipped` with `reason`; a new run
+ * keeps the last `body` until its own is ready. `basis` is the hash of the design and requirements it read (another
+ * value now: stale). `requested_at` names the run: a run whose row has moved on writes nothing.
+ */
+export const designReviews = pgTable('design_reviews', {
+  taskId: uuid('task_id')
+    .primaryKey()
+    .references(() => tasks.id, { onDelete: 'cascade' }),
+  state: text('state').notNull(),
+  reason: text('reason'),
+  body: jsonb('body').$type<DesignReviewBody>(),
+  gaps: jsonb('gaps').$type<DesignReviewGap[]>().notNull().default([]),
+  basis: text('basis'),
+  designN: integer('design_n'),
+  model: text('model'),
+  day: text('day').notNull(),
+  runs: integer('runs').notNull().default(1),
+  /** Who asked for the run; null: Yoda, when the task got its assignee. */
+  requestedBy: uuid('requested_by').references(() => people.id, { onDelete: 'set null' }),
+  requestedAt: timestamp('requested_at', { withTimezone: true }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }),
+  /** The last runner review a person asked for, who asked, and its agent task. */
+  runner: jsonb('runner').$type<DesignRunnerRun>(),
+  runnerBy: uuid('runner_by').references(() => people.id, { onDelete: 'set null' }),
+  agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'set null' }),
+})
+
+/** A question of a design review: `open`, `checking` (an answer waits for the AI), `resolved`, or `dropped` by a later review. */
+export const designReviewQuestions = pgTable(
+  'design_review_questions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => designReviews.taskId, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    question: text('question').notNull(),
+    /** What is asked now: the question, or the AI's last follow-up. */
+    ask: text('ask').notNull(),
+    why: text('why').notNull().default(''),
+    area: text('area').notNull(),
+    severity: text('severity').notNull(),
+    options: jsonb('options').$type<string[]>().notNull().default([]),
+    source: text('source').notNull().default(''),
+    byRunner: boolean('by_runner').notNull().default(false),
+    state: text('state').notNull().default('open'),
+    resolution: text('resolution'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('design_review_questions_state_check', sql`${t.state} in ('open', 'checking', 'resolved', 'dropped')`),
+    uniqueIndex('design_review_questions_n_idx').on(t.taskId, t.n),
+  ],
+)
+
+/** Every answer to a design review's question, and every conclusion a person wrote (`settle`): never changed or removed. */
+export const designReviewAnswers = pgTable(
+  'design_review_answers',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    questionId: uuid('question_id')
+      .notNull()
+      .references(() => designReviewQuestions.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    kind: text('kind').notNull(),
+    ask: text('ask').notNull(),
+    text: text('text').notNull(),
+    personId: uuid('person_id').references(() => people.id, { onDelete: 'set null' }),
+    day: text('day').notNull(),
+    /** The AI's word on it (`resolved`, `follow_up`), or why it was not checked. */
+    verdict: text('verdict'),
+    failed: text('failed'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('design_review_answers_kind_check', sql`${t.kind} in ('answer', 'settle')`),
+    uniqueIndex('design_review_answers_seq_idx').on(t.questionId, t.seq),
+  ],
+)
 
 /**
  * One question to ถาม AI (task views phase B), recorded before the model is called so parallel requests cannot pass

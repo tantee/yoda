@@ -1,5 +1,5 @@
 {
-  "id": "bb95bf15-5e89-459f-96cb-db52c3e114cc",
+  "id": "234a106c-a6c1-4184-9776-412db831e9fb",
   "prevId": "5309a65a-067d-4e56-ad8d-88bbc782e1f7",
   "version": "7",
   "dialect": "postgresql",
@@ -1839,13 +1839,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::uuid[]"
-        },
-        "knowledge_left": {
-          "name": "knowledge_left",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
         },
         "preset_id": {
           "name": "preset_id",
@@ -9060,6 +9053,450 @@
           ]
         }
       },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.design_review_answers": {
+      "name": "design_review_answers",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "question_id": {
+          "name": "question_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "seq": {
+          "name": "seq",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ask": {
+          "name": "ask",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "day": {
+          "name": "day",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "failed": {
+          "name": "failed",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "design_review_answers_seq_idx": {
+          "name": "design_review_answers_seq_idx",
+          "columns": [
+            {
+              "expression": "question_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "seq",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "design_review_answers_question_id_design_review_questions_id_fk": {
+          "name": "design_review_answers_question_id_design_review_questions_id_fk",
+          "tableFrom": "design_review_answers",
+          "tableTo": "design_review_questions",
+          "columnsFrom": [
+            "question_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "design_review_answers_person_id_people_id_fk": {
+          "name": "design_review_answers_person_id_people_id_fk",
+          "tableFrom": "design_review_answers",
+          "tableTo": "people",
+          "columnsFrom": [
+            "person_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "design_review_answers_kind_check": {
+          "name": "design_review_answers_kind_check",
+          "value": "\"design_review_answers\".\"kind\" in ('answer', 'settle')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.design_review_questions": {
+      "name": "design_review_questions",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "n": {
+          "name": "n",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "question": {
+          "name": "question",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ask": {
+          "name": "ask",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "why": {
+          "name": "why",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "area": {
+          "name": "area",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "options": {
+          "name": "options",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "by_runner": {
+          "name": "by_runner",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "resolution": {
+          "name": "resolution",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "design_review_questions_n_idx": {
+          "name": "design_review_questions_n_idx",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "n",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "design_review_questions_task_id_design_reviews_task_id_fk": {
+          "name": "design_review_questions_task_id_design_reviews_task_id_fk",
+          "tableFrom": "design_review_questions",
+          "tableTo": "design_reviews",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "task_id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "design_review_questions_state_check": {
+          "name": "design_review_questions_state_check",
+          "value": "\"design_review_questions\".\"state\" in ('open', 'checking', 'resolved', 'dropped')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.design_reviews": {
+      "name": "design_reviews",
+      "schema": "",
+      "columns": {
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "gaps": {
+          "name": "gaps",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "basis": {
+          "name": "basis",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "design_n": {
+          "name": "design_n",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "day": {
+          "name": "day",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "runs": {
+          "name": "runs",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_at": {
+          "name": "requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runner": {
+          "name": "runner",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runner_by": {
+          "name": "runner_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "agent_task_id": {
+          "name": "agent_task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "design_reviews_task_id_tasks_id_fk": {
+          "name": "design_reviews_task_id_tasks_id_fk",
+          "tableFrom": "design_reviews",
+          "tableTo": "tasks",
+          "columnsFrom": [
+            "task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "design_reviews_requested_by_people_id_fk": {
+          "name": "design_reviews_requested_by_people_id_fk",
+          "tableFrom": "design_reviews",
+          "tableTo": "people",
+          "columnsFrom": [
+            "requested_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "design_reviews_runner_by_people_id_fk": {
+          "name": "design_reviews_runner_by_people_id_fk",
+          "tableFrom": "design_reviews",
+          "tableTo": "people",
+          "columnsFrom": [
+            "runner_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "design_reviews_agent_task_id_agent_tasks_id_fk": {
+          "name": "design_reviews_agent_task_id_agent_tasks_id_fk",
+          "tableFrom": "design_reviews",
+          "tableTo": "agent_tasks",
+          "columnsFrom": [
+            "agent_task_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
@@ -17060,43 +17497,9 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'none'"
-        },
-        "proposes": {
-          "name": "proposes",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "proposal_reason": {
-          "name": "proposal_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "topic": {
-          "name": "topic",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         }
       },
       "indexes": {
-        "knowledge_entries_design_idx": {
-          "name": "knowledge_entries_design_idx",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"knowledge_entries\".\"topic\" is not null and \"knowledge_entries\".\"superseded_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "knowledge_entries_shared_idx": {
           "name": "knowledge_entries_shared_idx",
           "columns": [
@@ -17300,14 +17703,6 @@
       },
       "policies": {},
       "checkConstraints": {
-        "knowledge_entries_proposes_check": {
-          "name": "knowledge_entries_proposes_check",
-          "value": "\"knowledge_entries\".\"proposes\" is null or (\"knowledge_entries\".\"proposes\" = 'retire' and \"knowledge_entries\".\"status\" = 'draft')"
-        },
-        "knowledge_entries_topic_check": {
-          "name": "knowledge_entries_topic_check",
-          "value": "\"knowledge_entries\".\"topic\" is null or \"knowledge_entries\".\"topic\" = 'design'"
-        },
         "knowledge_entries_scope_check": {
           "name": "knowledge_entries_scope_check",
           "value": "\"knowledge_entries\".\"scope\" in ('department', 'project', 'work_item')"
@@ -17378,38 +17773,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
-        },
-        "topics": {
-          "name": "topics",
-          "type": "text[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{overview}'::text[]"
-        },
-        "review": {
-          "name": "review",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "commit_sha": {
-          "name": "commit_sha",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "commit_run_id": {
-          "name": "commit_run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "read_at": {
-          "name": "read_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -17510,12 +17873,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "knowledge_onboardings_topics_check": {
-          "name": "knowledge_onboardings_topics_check",
-          "value": "\"knowledge_onboardings\".\"topics\" <@ array['overview', 'design', 'api', 'data', 'conventions']::text[]"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.legacy_results": {

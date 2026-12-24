@@ -24,6 +24,7 @@ import { requiredTags } from '../workflow/policy.js'
 import { queueRefreshFor } from '../agent-tasks/refresh.js'
 import { definitionOf, memberRoles } from '../work/engine.js'
 import { canSeeProject } from '../work/queries.js'
+import { DESIGN_REVIEW_INPUT_TITLE } from '../work/design-agreements.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { fence, SYSTEM_ME } from './context-pack.js'
 import { searchKnowledge } from './search.js'
@@ -328,7 +329,9 @@ async function captureMaterial(db: Db, item: ItemRow, c: CaptureRow): Promise<Ma
       if (staffResult) prov.qcStaffResults++
     }
   }
-  const result = task?.result as { text?: string } | null | undefined
+  const result = task?.result as { text?: string; agreements?: string } | null | undefined
+  // 1.117.41: what the design review settled comes first: it corrects the design document where they differ.
+  if (c.kind === 'design' && result?.agreements) parts.unshift(`## ${DESIGN_REVIEW_INPUT_TITLE.en}\n${clip(result.agreements, 3000)}`)
   if (task && c.kind !== 'code' && result?.text?.trim()) {
     parts.push(`## Reviewer's note on accepting\n${clip(result.text, 1500)}`)
     if (task.role === 'REQUESTER') prov.requesterText = true

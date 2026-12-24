@@ -347,7 +347,7 @@ and is locked in the UI, and a key set here also locks that provider's type and 
 | `AI_CUSTOM_API_KEY` | API key of the second provider (not needed for Ollama) | AI | live (reconnects) | optional | `<from the provider console>` |
 | `AI_MODEL_DRAFT` | Model for drafting, briefs and the secretary, `provider:model`: the id of a provider in the list (the slots above are `anthropic`, `openai` and `custom`) | AI | live (reconnects) | optional (`anthropic:claude-opus-5-5`) | `anthropic:claude-opus-5-5` |
 | `AI_MODEL_FAST` | Model for quick jobs and weekly summaries | AI | live (reconnects) | optional (`anthropic:claude-haiku-5-5`) | `anthropic:claude-haiku-5-5` |
-| `AI_MODEL_DEEP` | Model for heavy one-shot generation (system designs, the SRS, mock UI sketches; 1.91.0), the AI drafts of people's tasks (1.117.28) and the data impact check (1.117.24); empty = the drafting model, and a runner does the data impact check. A project may have its own (admins, the project's AI budget tab) | AI | live (reconnects) | optional | `anthropic:claude-opus-5-5` |
+| `AI_MODEL_DEEP` | Model for heavy one-shot generation (system designs, the SRS, mock UI sketches; 1.91.0), the AI drafts of people's tasks (1.117.28), the review of a design before its approval (1.117.41) and the data impact check (1.117.24); empty = the drafting model, and a runner does the data impact check. A project may have its own (admins, the project's AI budget tab) | AI | live (reconnects) | optional | `anthropic:claude-opus-5-5` |
 | `AI_EMBEDDING_MODEL` | Embedding model; empty = trigram search only | AI | live (reconnects) | optional | `openai:text-embedding-3-small` |
 | `AI_WORKERS` | AI jobs run at once | AI | restart | optional (`2`) | `2` |
 | `DAILY_TASK_CAP` | Most automatic assignments per person per day (Asia/Bangkok) | General | live | optional (`8`) | `8` |
@@ -1777,7 +1777,7 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   has one across all projects (**System settings → AI → Runner minutes**, empty = no limit). At 80% the project's
   PMs (and, for the department budget, the admins) get one notification a month; at 100% no new agent run starts
   (claims are refused `budget_exceeded`, queued tasks wait) and a running one is stopped at its next heartbeat (the
-  task fails `budget_exceeded`). A run may last 8 hours since 1.117.38, so one run can use 480 of the 600. Minutes count from each run's start to its end (or last heartbeat), rounded up,
+  task fails `budget_exceeded`). A run may last 8 hours since 1.117.41, so one run can use 480 of the 600. Minutes count from each run's start to its end (or last heartbeat), rounded up,
   per Asia/Bangkok month.
 - **Knowledge refresh** (1.21.0, D7): every day at 02:00 the `knowledge-refresh` job gives each project's knowledge
   that is due for review (confirmed and not checked for the project's review period, 90 days to start, or citing a
@@ -2405,6 +2405,15 @@ count toward the project's budget: **expect more deep-model use after this upgra
 redrafts per task per day. There is no separate switch: a project's "does not use AI" or a spent budget stops it. The row's
 `state` and `reason` say how a draft ended (`no_helper`, `budget`, `unavailable`, `failed`, `runner_failed`); a failure never
 holds up the task. Rules: [design/task-ai-draft.md](design/task-ai-draft.md).
+
+**Deep review of a design (1.117.41).** The job `design-review` (id = task id) reviews the design under *อนุมัติการออกแบบ* once
+it has an assignee, and checks the team's answers to its questions. It uses the deep model only (the project's, else the
+department's, else `AI_MODEL_DEEP`); without one the card says so and offers a runner. Tables: `design_reviews`,
+`design_review_questions`, `design_review_answers` (migration `0134_design_reviews`). Calls are in `ai_calls` as `feature`
+`design-review` (at most 10 per task per day) and `design-review-answer` (one per check, at most 300 answers per task per
+day), job `deep`, and count toward the project's budget. `design_reviews.state` and `reason` say how a review ended. A failure
+never holds up the approval. A person can also send the design to a runner: a read-only agent task (origin `step`,
+at most 10 per task per day) that counts toward the project's runner minutes, with the time rule of every agent task and a cost guide of 5 USD; `design_reviews.runner` holds its outcome. Rules: [design/design-review-qa.md](design/design-review-qa.md).
 
 **Wave 3 (1.67.0).** The phase coordinator's re-plan (`replan`; 25 steps / 480 s / 500,000 tokens / 2 check rounds)
 runs as an agentic step inside the item's `coordinator-tick` (whose job now expires like the other step jobs, and whose

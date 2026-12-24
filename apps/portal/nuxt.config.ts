@@ -123,6 +123,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/project-tabs/ProjectTabsMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // 1.117.39: the real infrastructure pages and dialogs with sample data (form spacing checks).
+        pages.push({
+          name: 'mockup-infra',
+          path: '/_mockups/infra/:view/:id',
+          file: fileURLToPath(new URL('./app/mockups/infra/InfraMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         // docs/design/knowledge-refresh.md: the real Knowledge tab with proposals to decide on and a design document.
         pages.push({
           name: 'mockup-knowledge',

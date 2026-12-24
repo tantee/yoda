@@ -1,6 +1,7 @@
 import {
   aiDraftView,
   cleanViewData,
+  isDesignApproval,
   LIVE_AGENT_TASK_STATES,
   machineNotes,
   NOTE_ESCAPE_RULE,
@@ -75,7 +76,8 @@ async function mayDraft(db: Db | Tx, task: TaskRow): Promise<boolean> {
   if (!ctx || ctx.noAi || ctx.status !== 'active' || ctx.item.state !== 'active') return false
   const def = await taskDefinition(db, task, ctx.item)
   const tt = def?.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
-  return !!tt && !tt.gate && !(task.type === 'human' && tt.workspace)
+  // The approval of a design has the deep review with its questions instead (design-review.ts).
+  return !!tt && !tt.gate && !(task.type === 'human' && tt.workspace) && !isDesignApproval({ ...tt, type: task.type })
 }
 
 async function taskRow(db: Db | Tx, taskId: string): Promise<TaskRow | null> {

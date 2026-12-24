@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskDraftResponse, type TaskInput, type TaskTeam, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail, type WorkspaceCandidate } from '@yoda/shared'
+import { APPROVAL_REASONS, approvalReasonLabel, composeResultText, isDesignApproval, type ApprovalReason, type Attachment, type Conversation, type ProjectDetail, type RequirementsData, type TaskDraftResponse, type TaskInput, type TaskTeam, type TaskViewData, type TaskWithContext, type VerifyData, type WorkItemDetail, type WorkspaceCandidate } from '@yoda/shared'
 import { workspaceErrorKey } from '~/utils/workspace'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
@@ -111,6 +111,7 @@ const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const canManage = computed(() => staff.value && (!!me.value?.isAdmin || isPm.value))
 const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].includes(task.value?.state ?? ''))
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
+const designApproval = computed(() => staff.value && !!task.value && isDesignApproval({ ...task.value, key: task.value.templateTaskKey }))
 const isDecision = computed(() => task.value?.type === 'review' || task.value?.type === 'approval')
 /**
  * 1.106.0: the task's people (owner and teammates). A teammate contributes (the workspace, the chat, discussions,
@@ -198,7 +199,8 @@ async function load() {
     loadError.value = ''
     loadFailure.value = null
     notFound.value = false
-    if (loaded.type !== 'ai' && workable.value) void aiDraft.load()
+    if (designApproval.value) void designReview.load()
+    else if (loaded.type !== 'ai' && workable.value) void aiDraft.load()
     if (!staff.value) void loadIntake()
     else {
       // Staff only: the project (members, PM role) and the work item (steps, dates) for the side panel.
@@ -399,6 +401,18 @@ async function setUpWork() {
  * preview), wait for their click. The person always submits.
  */
 const aiDraft = useTaskAiDraft(id)
+/** The approval of a design has the deep review with its questions instead of a draft (docs/design/design-review-qa.md). */
+const designReview = useDesignReview(id)
+/** Said beside the decision, never in its way: what the design review still has open. */
+const designOpen = computed(() => {
+  const r = designApproval.value ? designReview.data.value : null
+  if (!r) return ''
+  const say = (key: string, n?: number) => t(`taskView.designReview.beforeApprove.${key}`, { n })
+  return [
+    r.state === 'pending' ? say('pending') : r.openCount ? say('open', r.openCount) : r.stale ? say('stale') : '',
+    ['queued', 'running'].includes(r.runner.state) ? say('runner') : '',
+  ].filter(Boolean).join(' ')
+})
 const workReady = ref(false) // the work card is filled: what the person had saved is known
 type Work = { data: TaskViewData | null; text: string }
 /** The work card as it stood when set up empty; null once there was something of the person's in it. */
@@ -849,7 +863,23 @@ useLiveEvents((e) => {
           </PanelBoundary>
           <TaskKudosList v-if="!active" :task-id="task.id" />
 
-          <PanelBoundary v-if="task.type !== 'ai' && workable && aiDraft.data.value" :title="t('taskView.aiDraft.title')">
+          <PanelBoundary v-if="designApproval && designReview.data.value" :title="t('taskView.designReview.title')">
+            <TaskDesignReview
+              :help="designReview.data.value"
+              :busy="designReview.busy.value"
+              :error="designReview.error.value"
+              class="mb-4"
+              @redo="designReview.redo"
+              @stop="designReview.stop"
+              @answer="designReview.answer"
+              @settle="designReview.settle"
+              @runner-send="designReview.sendToRunner"
+              @runner-stop="designReview.stopRunner"
+              @runner-add="designReview.addRunner"
+            />
+          </PanelBoundary>
+
+          <PanelBoundary v-if="task.type !== 'ai' && !designApproval && workable && aiDraft.data.value" :title="t('taskView.aiDraft.title')">
             <TaskAiDraft
               :help="aiDraft.data.value"
               :decision="isDecision"
@@ -934,6 +964,7 @@ useLiveEvents((e) => {
               </template>
             </div>
             <TaskKudosForm v-if="canPraise" v-model="kudos" :kind="kudosKind" :disabled="busy" class="mx-4" />
+            <v-alert v-if="designOpen" type="info" variant="tonal" density="compact" class="mx-4 mb-4" data-testid="design-open-questions">{{ designOpen }}</v-alert>
             <div class="task-card-actions">
               <span v-if="draft.savedAt.value || draft.failed.value" class="task-work__saved me-auto" role="status" data-testid="draft-saved">
                 <template v-if="draft.failed.value">{{ t('taskView.draft.failed') }}</template>

@@ -182,7 +182,7 @@ async function submit() {
     <v-alert v-if="siteId && !keys.length" type="warning" variant="tonal" density="compact" class="mb-4">{{ t('infra.vault.import.noKeys') }}</v-alert>
     <template v-else-if="keys.length">
       <v-alert v-if="keyMismatch" type="error" variant="tonal" density="compact" class="mb-2" data-testid="infra-import-key-mismatch">{{ t('infra.vault.import.keyMismatch', { name: keyMismatch }) }}</v-alert>
-      <p class="text-caption text-medium-emphasis mb-1">{{ t('infra.vault.import.sealToKeys') }}</p>
+      <p class="text-caption text-medium-emphasis mt-2 mb-1">{{ t('infra.vault.import.sealToKeys') }}</p>
       <ul class="text-caption mb-2 seal-keys" data-testid="infra-import-seal-keys">
         <li v-for="k in keys" :key="k.runnerId">
           {{ k.runnerName }} · <code :title="k.fingerprint">{{ k.fingerprint }}</code>
@@ -240,8 +240,8 @@ async function submit() {
     <v-text-field v-else v-model="secret" type="password" autocomplete="new-password" :label="kind === 'sudo' ? t('infra.vault.import.sudoPassword') : t('infra.vault.import.password')" data-testid="infra-import-secret" />
     <p v-if="keyInfo?.problem" class="text-caption text-error mt-1" data-testid="infra-import-problem">{{ t(`infra.vault.import.problem.${keyInfo.problem}`) }}</p>
     <p v-else-if="keyInfo?.fingerprint" class="text-caption text-medium-emphasis mt-1">{{ t('infra.vault.import.keyFingerprint', { fp: keyInfo.fingerprint }) }}</p>
-    <p v-if="!replacing && kind === 'password'" class="text-caption text-warning">{{ t('infra.vault.import.passwordNote') }}</p>
-    <p v-if="!replacing && kind !== 'ssh_key'" class="text-caption text-medium-emphasis" data-testid="infra-import-targets-note">{{ t('infra.vault.import.importTargetsNote') }}</p>
+    <p v-if="!replacing && kind === 'password'" class="text-caption text-warning mt-1">{{ t('infra.vault.import.passwordNote') }}</p>
+    <p v-if="!replacing && kind !== 'ssh_key'" class="text-caption text-medium-emphasis mt-1" data-testid="infra-import-targets-note">{{ t('infra.vault.import.importTargetsNote') }}</p>
     <template #actions>
       <v-btn variant="text" :disabled="busy" @click="open = false">{{ t('common.cancel') }}</v-btn>
       <v-btn color="primary" :disabled="!canSubmit" :loading="busy" data-testid="infra-import-submit" @click="submit">{{ t('infra.vault.import.submit') }}</v-btn>

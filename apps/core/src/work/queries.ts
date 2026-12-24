@@ -45,6 +45,7 @@ import { phaseRef } from './phases.js'
 import { giveBackView } from '../runners/give-back.js'
 import { alias } from 'drizzle-orm/pg-core'
 import { forbidden, notFound } from '../auth/plugin.js'
+import { DESIGN_REVIEW_INPUT_KEY, DESIGN_REVIEW_INPUT_TITLE, itemAgreements } from './design-agreements.js'
 import { liveCheckRun } from './auto-check.js'
 import { attachmentsByTask } from '../attachments/service.js'
 import { requestSharesFor } from '../agent-tasks/shares.js'
@@ -380,7 +381,7 @@ export async function tasksWithContext(
   viewer?: Me,
 ): Promise<TaskWithContext[]> {
   const rows = await db
-    .select({ t: tasks, templateId: workItems.templateId, adaptations: workItems.adaptations, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, itemState: workItems.state, currentStepKey: workItems.currentStepKey, projectName: projects.name })
+    .select({ t: tasks, templateId: workItems.templateId, adaptations: workItems.adaptations, workItemTitle: workItems.title, workItemPriority: workItems.priority, intake: workItems.intake, itemState: workItems.state, parentId: workItems.parentId, currentStepKey: workItems.currentStepKey, projectName: projects.name })
     .from(tasks)
     .innerJoin(workItems, eq(workItems.id, tasks.workItemId))
     .innerJoin(projects, eq(projects.id, tasks.projectId))
@@ -439,6 +440,8 @@ export async function tasksWithContext(
     const cur = latestAccepted.get(k)
     if (!cur || a.attempt > cur.attempt) latestAccepted.set(k, a)
   }
+  // 1.117.41: what the design review settled, for the staff tasks made after its decision (a phase reads its parent's).
+  const agreed = await itemAgreements(db, rows.filter((r) => !restricted.has(r.t.projectId) && r.t.role !== 'REQUESTER').flatMap((r) => [r.t.workItemId, ...(r.parentId ? [r.parentId] : [])]))
   const files = await attachmentsByTask(db, [...rows.map((r) => r.t.id), ...[...latestAccepted.values()].map((a) => a.id)])
   const delivery = await deliveries(db, rows.filter((r) => inferTaskView(templateTask(defOf(r), r.t)) === 'acceptance').map((r) => r.t.workItemId))
   // 1.90.3: the workspace turned on for a task of an item on an older workflow version, and the one a draft seeds.
@@ -470,6 +473,18 @@ export async function tasksWithContext(
         executor: 'ai',
         byViewer: false,
         result: { text: r.intake.text, attachmentIds: [], confidence: r.intake.confidence, missing: r.intake.missing },
+        attachments: [],
+      })
+    }
+    const settled = requesterView || r.t.role === 'REQUESTER' ? undefined : (agreed.get(r.t.workItemId) ?? (r.parentId ? agreed.get(r.parentId) : undefined))
+    if (settled && settled.taskId !== r.t.id && r.t.createdAt >= settled.decidedAt) {
+      inputs.push({
+        templateTaskKey: DESIGN_REVIEW_INPUT_KEY,
+        kind: null,
+        title: DESIGN_REVIEW_INPUT_TITLE,
+        executor: 'human',
+        byViewer: false,
+        result: { text: settled.text, attachmentIds: [] },
         attachments: [],
       })
     }
@@ -557,10 +572,10 @@ function forRequester(list: Attachment[], viewerId: string, opts: { onlyOwn?: bo
  * A task result as a requester sees it: without the AI drafter's internal `confidence` / `missing` notes, the test
  * marks and the view's structured fields (`data`); the text, composed from them, is what they read.
  */
-function forRequesterResult<T extends { confidence?: unknown; missing?: unknown; cases?: unknown; data?: unknown }>(
+function forRequesterResult<T extends { confidence?: unknown; missing?: unknown; cases?: unknown; data?: unknown; agreements?: unknown }>(
   result: T,
-): Omit<T, 'confidence' | 'missing' | 'cases' | 'data'> {
-  const { confidence: _confidence, missing: _missing, cases: _cases, data: _data, ...rest } = result
+): Omit<T, 'confidence' | 'missing' | 'cases' | 'data' | 'agreements'> {
+  const { confidence: _confidence, missing: _missing, cases: _cases, data: _data, agreements: _agreements, ...rest } = result
   return rest
 }
 

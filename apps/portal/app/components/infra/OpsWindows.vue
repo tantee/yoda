@@ -106,7 +106,7 @@ const valid = computed(() => form.days.length > 0 && /^\d\d:\d\d$/.test(form.sta
         <v-text-field v-model="form.start" type="time" :label="t('infra.ops.window.start')" />
         <v-text-field v-model="form.end" type="time" :label="t('infra.ops.window.end')" />
       </div>
-      <div class="text-caption text-medium-emphasis mb-2">{{ t('infra.ops.window.bangkok') }}</div>
+      <div class="text-caption text-medium-emphasis mt-1 mb-2">{{ t('infra.ops.window.bangkok') }}</div>
       <v-text-field v-model="form.note" :label="t('infra.ops.window.note')" maxlength="200" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
       <template #actions>

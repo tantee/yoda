@@ -39,6 +39,7 @@ const api = useApi()
 
 const access = ref<InfraSshMe | null>(null)
 const sites = ref<InfraSite[]>([])
+const sitesLoaded = ref(false)
 const projects = ref<Project[]>([])
 const step = ref<1 | 2 | 3 | 4>(1)
 const busy = ref(false)
@@ -52,13 +53,26 @@ const siteItems = computed(() => sites.value.map((s) => ({ value: s.id, title: s
 const projectItems = computed(() => projects.value.map((p) => ({ value: p.id, title: p.name })))
 const envItems = computed(() => AssetEnvironment.options.map((v) => ({ value: v, title: t(`infra.env.${v}`) })))
 const critItems = computed(() => AssetCriticality.options.map((v) => ({ value: v, title: t(`infra.addServer.criticality.${v}`) })))
-const canStart = computed(() => !!form.siteId && !!form.projectId && /^[A-Za-z0-9.:-]{1,253}$/.test(form.address.trim()) && form.port >= 1 && form.port <= 65535 && !!site.value?.fromAddresses.length)
+/** A field the step cannot go on without says so in its label, like the other forms (1.117.39). */
+const required = (label: string) => t('infra.addServer.required', { label })
+const addressOk = computed(() => /^[A-Za-z0-9.:-]{1,253}$/.test(form.address.trim()))
+const portOk = computed(() => Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535)
+/** What still keeps ต่อไป (Next) disabled, named beside it. */
+const startMissing = computed(() => [
+  ...(form.siteId ? [] : [t('infra.vault.site')]),
+  ...(site.value && !site.value.fromAddresses.length ? [t('infra.addServer.missingFrom')] : []),
+  ...(addressOk.value ? [] : [t('infra.addServer.address')]),
+  ...(portOk.value ? [] : [t('infra.addServer.port')]),
+  ...(form.projectId ? [] : [t('infra.addServer.project')]),
+])
+const canStart = computed(() => !startMissing.value.length)
 
 onMounted(async () => {
   access.value = await api<InfraSshMe>('/infra/ssh/me').catch(() => null)
   if (!access.value?.canManage) return
   const [s, p] = await Promise.all([api<InfraSite[]>('/infra/sites').catch(() => []), api<Project[]>('/projects').catch(() => [])])
   sites.value = s
+  sitesLoaded.value = true
   projects.value = p.filter((x) => x.status === 'active')
   if (s.length === 1) form.siteId = s[0]!.id
 })
@@ -143,9 +157,17 @@ const keyReady = computed(() => key.value?.status === 'active' && !!key.value.fi
 const otherLogin = computed(() => (started.value?.credential && started.value.credential.id !== key.value?.credentialId ? started.value.credential : null))
 /** Re-check of #233, N-B: never yoda-ops itself (the run would end its own login). */
 const loginIsOps = computed(() => loginUser.value.trim() === OPS_USER)
-const canBootstrap = computed(
-  () => !loginIsOps.value && keyReady.value && (siteKeyState.value === 'same' || siteKeyAck.value) && (!otherLogin.value || replace.value) && !!keys.value.length && !keyMismatch.value && (!keyChanges.value.changed.length || keysAck.value) && /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !!password.value && (!otherSudo.value || !!sudoPassword.value),
-)
+const loginUserOk = computed(() => /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !loginIsOps.value)
+/** What still keeps the create button disabled, in the order of the form. A pending key and a runner problem have their own message above. */
+const bootstrapMissing = computed(() => [
+  ...(otherLogin.value && !replace.value ? [t('infra.addServer.missingReplace')] : []),
+  ...(keyReady.value && siteKeyState.value !== 'same' && !siteKeyAck.value ? [t('infra.addServer.missingSiteKeyAck')] : []),
+  ...(loginUserOk.value ? [] : [t('infra.addServer.loginUser')]),
+  ...(password.value ? [] : [t('infra.addServer.password')]),
+  ...(otherSudo.value && !sudoPassword.value ? [t('infra.vault.import.sudoPassword')] : []),
+  ...(keyChanges.value.changed.length && !keysAck.value ? [t('infra.addServer.missingRunnerKeysAck')] : []),
+])
+const canBootstrap = computed(() => keyReady.value && !!keys.value.length && !keyMismatch.value && !bootstrapMissing.value.length)
 async function bootstrap() {
   if (!canBootstrap.value || !host.value?.hostKey.fingerprint || !key.value?.fingerprint) return
   await run(async () => {
@@ -260,23 +282,24 @@ async function run(fn: () => Promise<unknown>) {
       </ol>
 
       <!-- 1. where -->
-      <v-card v-if="step === 1" class="pa-4" data-testid="add-server-where">
-        <v-select v-model="form.siteId" :items="siteItems" :label="t('infra.vault.site')" />
+      <v-card v-if="step === 1" class="pa-4 field-stack" data-testid="add-server-where">
+        <v-select v-model="form.siteId" :items="siteItems" :label="required(t('infra.vault.site'))" :hint="sitesLoaded && !sites.length ? t('infra.ssh.access.noSite') : ''" persistent-hint data-testid="add-server-site" />
         <v-alert v-if="site && !site.fromAddresses.length" type="warning" variant="tonal" density="compact" class="mb-4">{{ t('infra.addServer.noFrom') }}</v-alert>
         <div class="row">
-          <v-text-field v-model="form.address" :label="t('infra.addServer.address')" spellcheck="false" autocapitalize="off" data-testid="add-server-address" />
-          <v-text-field v-model.number="form.port" type="number" :label="t('infra.addServer.port')" class="port" />
+          <v-text-field v-model="form.address" :label="required(t('infra.addServer.address'))" :hint="t('infra.addServer.addressHint')" persistent-hint :error-messages="form.address.trim() && !addressOk ? [t('infra.addServer.addressBad')] : []" spellcheck="false" autocapitalize="off" data-testid="add-server-address" />
+          <v-text-field v-model.number="form.port" type="number" :label="required(t('infra.addServer.port'))" :error-messages="portOk ? [] : [t('infra.addServer.portBad')]" class="port" />
         </div>
-        <v-text-field v-model="form.name" :label="t('infra.addServer.name')" :hint="t('infra.addServer.nameHint')" persistent-hint maxlength="120" class="mb-2" />
-        <v-select v-model="form.projectId" :items="projectItems" :label="t('infra.addServer.project')" :hint="t('infra.addServer.projectHint')" persistent-hint class="mb-2" />
+        <v-text-field v-model="form.name" :label="t('infra.addServer.name')" :hint="t('infra.addServer.nameHint')" persistent-hint maxlength="120" />
+        <v-select v-model="form.projectId" :items="projectItems" :label="required(t('infra.addServer.project'))" :hint="t('infra.addServer.projectHint')" persistent-hint data-testid="add-server-project" />
         <div class="row2">
           <v-select v-model="form.environment" :items="envItems" :label="t('infra.field.environment')" />
           <v-select v-model="form.criticality" :items="critItems" :label="t('infra.addServer.criticalityLabel')" />
         </div>
         <v-checkbox v-model="form.holdsPatientData" :label="t('infra.addServer.patientData')" density="compact" hide-details />
         <v-checkbox v-model="form.noAi" :label="t('infra.addServer.noAi')" density="compact" hide-details />
-        <div class="d-flex justify-end mt-4">
-          <v-btn color="primary" :disabled="!canStart" :loading="busy" data-testid="add-server-start" @click="start">{{ t('infra.addServer.next') }}</v-btn>
+        <div class="next-row mt-4">
+          <p v-if="startMissing.length" id="add-server-missing" class="next-row__why" data-testid="add-server-missing">{{ t('infra.addServer.missing', { items: startMissing.join(', ') }) }}</p>
+          <v-btn color="primary" :aria-describedby="startMissing.length ? 'add-server-missing' : undefined" :disabled="!canStart" :loading="busy" data-testid="add-server-start" @click="start">{{ t('infra.addServer.next') }}</v-btn>
         </div>
       </v-card>
 
@@ -318,7 +341,7 @@ async function run(fn: () => Promise<unknown>) {
       </v-card>
 
       <!-- 3. the login -->
-      <v-card v-else-if="step === 3" class="pa-4" data-testid="add-server-login">
+      <v-card v-else-if="step === 3" class="pa-4 field-stack" data-testid="add-server-login">
         <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.trusted', { fp: host?.hostKey.fingerprint ?? '' }) }}</p>
         <v-select v-model="sudoMode" :items="(['full', 'none'] as const).map((v) => ({ value: v, title: t(`infra.addServer.sudo.${v}`) }))" :label="t('infra.addServer.sudoLabel')" :hint="t(`infra.addServer.sudoHint.${sudoMode}`)" persistent-hint class="mb-2" />
         <v-checkbox v-if="otherLogin" v-model="replace" density="compact" hide-details :label="t('infra.addServer.replace', { name: otherLogin.name })" class="mb-2" data-testid="add-server-replace" />
@@ -345,14 +368,14 @@ async function run(fn: () => Promise<unknown>) {
               data-testid="add-server-site-key-ack"
             />
           </template>
-          <v-text-field v-model="loginUser" :label="t('infra.addServer.loginUser')" :hint="t('infra.addServer.loginUserHint')" persistent-hint :error-messages="loginIsOps ? [t('infra.addServer.loginIsOps')] : []" spellcheck="false" autocapitalize="off" class="mb-2" data-testid="add-server-login-user" />
-          <v-text-field v-model="password" type="password" autocomplete="new-password" :label="t('infra.addServer.password')" data-testid="add-server-password" />
+          <v-text-field v-model="loginUser" :label="required(t('infra.addServer.loginUser'))" :hint="t('infra.addServer.loginUserHint')" persistent-hint :error-messages="loginIsOps ? [t('infra.addServer.loginIsOps')] : []" spellcheck="false" autocapitalize="off" class="mb-2" data-testid="add-server-login-user" />
+          <v-text-field v-model="password" type="password" autocomplete="new-password" :label="required(t('infra.addServer.password'))" data-testid="add-server-password" />
           <v-checkbox v-model="otherSudo" density="compact" hide-details :label="t('infra.addServer.otherSudo')" />
-          <v-text-field v-if="otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="t('infra.vault.import.sudoPassword')" />
+          <v-text-field v-if="otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="required(t('infra.vault.import.sudoPassword'))" />
           <v-alert v-if="!keys.length" type="warning" variant="tonal" density="compact" class="my-2">{{ t('infra.vault.import.noKeys') }}</v-alert>
           <template v-else>
             <v-alert v-if="keyMismatch" type="error" variant="tonal" density="compact" class="mb-2">{{ t('infra.vault.import.keyMismatch', { name: keyMismatch }) }}</v-alert>
-            <p class="text-caption text-medium-emphasis mb-1">{{ t('infra.vault.import.sealToKeys') }}</p>
+            <p class="text-caption text-medium-emphasis mt-2 mb-1">{{ t('infra.vault.import.sealToKeys') }}</p>
             <ul class="text-caption mb-2 seal-keys">
               <li v-for="k in keys" :key="k.runnerId">{{ k.runnerName }} · <code>{{ k.fingerprint }}</code></li>
             </ul>
@@ -370,8 +393,9 @@ async function run(fn: () => Promise<unknown>) {
               <v-expansion-panel-text><pre class="cmd snippet" data-testid="add-server-script">{{ BOOTSTRAP_SCRIPT }}</pre></v-expansion-panel-text>
             </v-expansion-panel>
           </v-expansion-panels>
-          <div class="d-flex justify-end mt-4">
-            <v-btn color="primary" :disabled="!canBootstrap" :loading="busy" data-testid="add-server-bootstrap" @click="bootstrap">{{ t('infra.addServer.create') }}</v-btn>
+          <div class="next-row mt-4">
+            <p v-if="bootstrapMissing.length" id="add-server-login-missing" class="next-row__why" data-testid="add-server-login-missing">{{ t('infra.addServer.missing', { items: bootstrapMissing.join(', ') }) }}</p>
+            <v-btn color="primary" :aria-describedby="bootstrapMissing.length ? 'add-server-login-missing' : undefined" :disabled="!canBootstrap" :loading="busy" data-testid="add-server-bootstrap" @click="bootstrap">{{ t('infra.addServer.create') }}</v-btn>
           </div>
         </template>
 
@@ -424,8 +448,11 @@ async function run(fn: () => Promise<unknown>) {
 .steps li::before { content: counter(s) '. '; }
 .steps li.step-current { color: rgb(var(--v-theme-primary)); font-weight: 600; }
 .steps li.step-done { color: rgb(var(--v-theme-success)); }
-.row { display: grid; grid-template-columns: 1fr 120px; gap: 12px; }
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: var(--field-gap) 12px; }
+.row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 12px; }
+@media (max-width: 599px) { .row { grid-template-columns: minmax(0, 1fr); } }
+.next-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
+.next-row__why { flex: 1 1 240px; margin: 0; font-size: .8125rem; color: rgb(var(--v-theme-warning)); }
 .fp { word-break: break-all; }
 .cmd { background: rgba(var(--v-theme-on-surface), .05); padding: 8px 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
 .snippet { max-height: 280px; overflow: auto; }
