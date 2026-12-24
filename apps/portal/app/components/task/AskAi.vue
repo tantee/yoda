@@ -189,7 +189,7 @@ function handoff(q: string) {
                   size="small"
                   variant="tonal"
                   color="primary"
-                  class="mt-2"
+                  class="ask__handoff mt-2"
                   prepend-icon="mdi-robot-outline"
                   data-testid="ask-handoff"
                   @click="handoff(x.question)"
@@ -236,20 +236,26 @@ function handoff(q: string) {
 
 <style scoped>
 .ask { border-top: 3px solid rgb(var(--v-theme-ai)) !important; }
-.ask__steps { margin-top: 6px; }
-.ask__steps-toggle { display: inline-flex; align-items: center; gap: 4px; background: none; border: 0; padding: 0; cursor: pointer; }
+.ask__steps { margin-top: 6px; min-width: 0; }
+.ask__steps-toggle { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; background: none; border: 0; padding: 0; cursor: pointer; text-align: start; }
 .ask__steps-list { margin: 4px 0 0; padding-left: 1.2em; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .ask__working { display: flex; align-items: center; margin: 6px 0; overflow-wrap: anywhere; }
 .ask__fab { position: fixed; right: 16px; bottom: calc(88px + env(safe-area-inset-bottom)); z-index: 5; }
 .ask__suggest { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-.ask__suggest :deep(.v-chip) { height: auto; min-height: 28px; white-space: normal; padding-block: 4px; }
-.ask__turns { max-height: 50vh; overflow-y: auto; display: grid; gap: 10px; }
-.ask__q { justify-self: end; margin-left: 24px; padding: 6px 10px; border-radius: 10px 10px 2px 10px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: .875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ask__a { margin-right: 12px; padding: 8px 10px; border-radius: 10px 10px 10px 2px; background: rgb(var(--v-theme-surface-light)); font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
+.ask__suggest :deep(.v-chip) { max-width: 100%; height: auto; min-height: 28px; white-space: normal; padding-block: 4px; }
+/* The card is 340px wide in the side column: tracks may shrink below their content, so one long source or word wraps
+   instead of widening every turn past the card, which clips it. */
+.ask__turns { max-height: 50vh; overflow: hidden auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ask__q { justify-self: end; min-width: 0; margin-left: 24px; padding: 6px 10px; border-radius: 10px 10px 2px 10px; background: rgb(var(--v-theme-primary)); color: rgb(var(--v-theme-on-primary)); font-size: .875rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask__a { min-width: 0; margin-right: 12px; padding: 8px 10px; border-radius: 10px 10px 10px 2px; background: rgb(var(--v-theme-surface-light)); font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
 .ask__a p { margin: 0 0 6px; white-space: pre-wrap; }
 .ask__a p:last-of-type { margin-bottom: 0; }
-.ask__turn { display: grid; gap: 6px; }
+.ask__turn { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
 .ask__sources { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.ask__src { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: .6875rem; padding: 1px 6px; border-radius: 4px; background: rgb(var(--v-theme-ai-soft)); color: rgb(var(--v-theme-ai)); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask__src { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; font-size: .6875rem; padding: 1px 6px; border-radius: 4px; background: rgb(var(--v-theme-ai-soft)); color: rgb(var(--v-theme-ai)); text-decoration: none; overflow-wrap: anywhere; }
+.ask__src :deep(.v-icon) { flex: none; }
+.ask__handoff { max-width: 100%; height: auto; min-height: 28px; padding-block: 4px; }
+.ask__handoff :deep(.v-btn__content) { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
 .ask__form { display: flex; align-items: flex-end; gap: 6px; margin-top: 10px; }
+.ask__form :deep(.v-textarea) { min-width: 0; }
 </style>

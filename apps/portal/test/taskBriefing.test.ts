@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import type { BriefingSource, TaskBriefingResponse } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import AskAi from '../app/components/task/AskAi.vue'
@@ -90,5 +91,14 @@ describe('AskAi', () => {
     expect(html).toContain('data-testid="ask-fab"')
     expect(html).toContain('taskView.ask.title')
     expect(html).not.toContain('data-testid="task-ask"')
+  })
+
+  // Owner report: in the 340px side column one long source title widened every turn, and the card clipped the answers.
+  it('wraps long content instead of widening the card', () => {
+    const css = readFileSync(new URL('../app/components/task/AskAi.vue', import.meta.url), 'utf8').split('<style scoped>')[1]!
+    const rule = (cls: string) => css.match(new RegExp(`^\\.${cls} \\{([^}]*)\\}`, 'm'))?.[1] ?? ''
+    for (const grid of ['ask__turns', 'ask__turn']) expect(rule(grid), grid).toContain('grid-template-columns: minmax(0, 1fr)')
+    for (const text of ['ask__q', 'ask__a', 'ask__src']) expect(rule(text), text).toContain('overflow-wrap: anywhere')
+    expect(css).not.toContain('nowrap')
   })
 })

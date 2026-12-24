@@ -4,6 +4,13 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.23 — 2026-12-24
+
+**ถาม AI no longer cuts off its text in the side column.** On a task page, one long source title made every question and answer
+wider than the card, and the right-hand part was hidden. No migration.
+
+- **Long text wraps.** Questions, answers, source titles, the steps and the hand-off button stay inside the card, in the side column and in the sheet on a phone. A long source title now shows in full on several lines.
+
 ## 1.117.22 — 2026-12-24
 
 **AI work goes on when you leave the page.** Leaving a page, closing the tab or losing the connection used to stop the AI
