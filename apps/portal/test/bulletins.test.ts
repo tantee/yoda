@@ -229,12 +229,11 @@ describe('project bulletin board', () => {
 
 describe('project page', () => {
   const read = (f: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../app', f), 'utf8')
-  it('has the board on top of the status tab, not a tab of its own, and its count on that tab', () => {
+  it('has the board on top of the overview, not a tab of its own (its count: projectPage.test.ts)', () => {
     const status = read('components/status/ProjectTab.vue')
     expect(status.indexOf('<ProjectBulletinPanel')).toBeGreaterThan(0)
     expect(status.indexOf('<ProjectBulletinPanel')).toBeLessThan(status.indexOf('<StatusKpiTiles'))
     const page = read('pages/projects/[id]/index.vue')
     expect(page).not.toContain('value="bulletin"')
-    expect(page).toMatch(/v-if="unackedBulletins"[^>]*data-testid="tab-status-bulletins"/)
   })
 })

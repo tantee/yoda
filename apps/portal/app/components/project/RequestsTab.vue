@@ -15,16 +15,18 @@ const router = useRouter()
 
 // Work across projects (1.109.0): the inbox, or the incoming / outgoing panels of requests between projects.
 // 1.112.0: and the questions between projects (คำถาม).
-const view = ref<'inbox' | 'incoming' | 'outgoing' | 'questions'>(route.query.xp === 'out' ? 'outgoing' : route.query.xp === 'in' ? 'incoming' : route.query.xp === 'questions' ? 'questions' : 'inbox')
+// The address names the view, so a link to another one works while this tab is open.
+const XP = { incoming: 'in', outgoing: 'out', questions: 'questions' } as const
+type View = 'inbox' | keyof typeof XP
+const view = computed<View>({
+  get: () => (Object.keys(XP) as (keyof typeof XP)[]).find(v => XP[v] === route.query.xp) ?? 'inbox',
+  set: (v) => { void router.replace({ query: { ...route.query, xp: v === 'inbox' ? undefined : XP[v] } }) },
+})
 const xpCounts = ref<{ incoming: number; outgoing: number } | null>(null)
 const questionsOpen = ref<number | null>(null)
-watch(view, (v) => {
-  router.replace({ query: { ...route.query, xp: v === 'inbox' ? undefined : v === 'incoming' ? 'in' : v === 'outgoing' ? 'out' : 'questions' } })
-})
 const inbox = ref<{ load: () => Promise<void> } | null>(null)
 async function openFromPanel(requestId: string) {
   await router.replace({ query: { ...route.query, xp: undefined, request: requestId } })
-  view.value = 'inbox'
 }
 const sendOpen = ref(false)
 const importOpen = ref(false)

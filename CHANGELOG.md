@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.32 — 2026-12-24
+
+**The project page has seven tabs instead of sixteen.** Daily work comes first, setup last; nothing was removed. No migration.
+Plan: [project tabs](docs/design/project-tabs-consolidation.md).
+
+- **The tabs.** ภาพรวม / Overview, งาน / Work (board, list), คำขอ / Requests, แผนงาน / Plan (calendar, streams, releases, time), ความรู้ /
+  Knowledge, โค้ดและระบบ / Code & systems (repository, app URLs, infrastructure, relations) and ตั้งค่า / Settings, with a side
+  menu: members, general, AI & budget, project bot, agent baseline. Everyone starts on Overview.
+- **The board is under งาน → บอร์ด / Work → Board**, which งาน opens first, with its owner filter; the list is beside it. The
+  bulletin stays on top of Overview, and that tab counts the posts you have not acknowledged.
+- **Members and settings are two pages.** The member list is Settings → Members, which *N members* under the project's name
+  also opens; the project's settings are Settings → General.
+- **Old links work.** Every `?tab=` value opens the same content as before (`status` no longer has the board); `board` and `general` are new. Permissions are unchanged.
+- **Moving around.** A tab opens the sub-tab you used last, Back returns to the tab before, and phones swipe the tab row.
+- **Fixed: links between tabs.** A link or notification to another tab, request view or request of the project you are on
+  now opens it. Before, nothing happened.
+- **Fixed: empty pages.** A link to a tab you may not open goes to Overview.
+- **Fixed: leftover filters.** `overdue`, `xp`, `request`, `layout` and `entry` leave the address with their tab.
+
 ## 1.117.31 — 2026-12-24
 
 **A project has a bulletin board, ประกาศ / Bulletin.** Any member posts an update or a note, and the others acknowledge that

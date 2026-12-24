@@ -125,7 +125,7 @@ gave it is dropped. The line under the brief says how many sources it used and w
   confirmed knowledge it cites) and someone opens the task, or on the refresh button. A task gets at most **three
   briefs a day**; after that the last one stays, marked with its time.
 - It is billed to the project's AI budget. When the budget is spent, AI is not set up, or the call fails, the page
-  keeps the plain brief and says why; the work never waits for it. The project's **AI** tab shows briefs and Ask AI
+  keeps the plain brief and says why; the work never waits for it. The project's **Settings → AI & budget** tab shows briefs and Ask AI
   on their own lines under the month's usage.
 - Projects that do not use AI, sensitive defect reports and restricted requests (patient data, access) never go to
   the AI: their brief is the plain one, tagged **No AI**, and there is no Ask AI.
@@ -279,13 +279,26 @@ development, testing, close), and each step holds tasks for people and AI.
   (*the runner that pushed it … is older than 1.110.0*). Ask an admin to run `yoda-runner upgrade` on it, then delete
   the branch by hand.
 
-**Projects** lists the projects you can see. A project page has tabs for **Status**, **Work items**, **Members
-& settings**, **Repository**, **Knowledge** and **AI budget**.
+**Projects** lists the projects you can see. A project page has seven tabs; some have sub-tabs (tab names
+in this guide are the sub-tabs):
 
-The board under **Status** shows every active work item of the project, whoever owns it, in the column of its current
+| Tab | What is in it |
+|---|---|
+| **Overview** (*ภาพรวม*) | the bulletin, health, numbers, the weekly summary, recent events; every project opens here |
+| **Work** (*งาน*) | **Board**, the active work items by step, and **List**, all of them with filters |
+| **Requests** (*คำขอ*) | the request inbox, requests between projects, questions |
+| **Plan** (*แผนงาน*) | **Calendar**, **Streams**, **Releases**, **Time** (its PM and admins) |
+| **Knowledge** (*ความรู้*) | the project's knowledge |
+| **Code & systems** (*โค้ดและระบบ*) | **Repository**, **App URLs**, **Infrastructure**, **Relations** |
+| **Settings** (*ตั้งค่า*) | **Members**, **General**, **AI & budget**, **Project bot**, **Agent baseline** (its PM and admins) |
+
+A tab opens the sub-tab you used last, and the browser's Back returns to the one before.
+Links and bookmarks to the older tabs still work.
+
+**Work → Board** shows every active work item of the project, whoever owns it, in the column of its current
 step. Steps the AI added to an item have their own column, and an item whose step is no longer known is under *No step*.
 A card says when it waits: *Awaiting assignment*, *Awaiting step move* or *Awaiting PM*. **Owner** above the board
-narrows it to your own items or one person's. Done and cancelled items are under **Work items**.
+narrows it to your own items or one person's. Done and cancelled items are under **List**.
 
 ![Project members, roles and the autonomy setting](../images/staff-project-members.webp)
 
@@ -303,7 +316,7 @@ narrows it to your own items or one person's. Done and cancelled items are under
   from chat stay drafts until a person confirms them.
 - **May be out of date** (1.21): confirmed knowledge nobody has checked for the project's review period (90 days
   to start), or whose cited file changed in the repository, shows this chip; the AI is told too. Open it and
-  choose **Still correct** if it is. With **Knowledge refresh** on (**Members & settings**: on by default in
+  choose **Still correct** if it is. With **Knowledge refresh** on (**Settings → General**: on by default in
   auto-assign projects, off in propose projects until a PM turns it on), a runner agent reviews up to 10 such
   entries a day: it marks the ones still correct and proposes new versions of the others. A proposed version
   shows as **Proposed new version**: open it to see the current and the proposed text side by side, then
@@ -381,7 +394,7 @@ Yoda now drafts project knowledge at the stable points of the work, not only whe
 
 ### Bulletin (1.117.31)
 
-**Bulletin**, at the top of a project's **Status** tab, is for telling its members something: progress, a planned
+**Bulletin**, at the top of a project's **Overview**, is for telling its members something: progress, a planned
 shutdown, a date to remember. It is not a task, so nothing appears in anyone's to-do.
 
 - **New post** takes a title and a message (Markdown works). Any member can post, and every other member gets a notice
@@ -432,7 +445,7 @@ Each work item runs one **workflow**: the steps it goes through and who does wha
   once; anyone else on the project asks, and the PMs decide. Finished work with the same task carries over;
   approvals and reviews never do, they are done again. The timeline keeps the work done under the old workflow. A
   switch never drops an approval the request needed when it was filed.
-- **Project settings** (*Members & settings → Project workflows*): PMs and admins choose which workflows the project
+- **Project settings** (*Settings → General → Project workflows*): PMs and admins choose which workflows the project
   uses and the default for each request type. Only an admin marks a project as a clinical system.
 
 ### Editing workflows (1.36)
@@ -544,7 +557,7 @@ machine's files or logins ([development guide, Runners](../development.md#runner
 
 - **Dev profile.** Each repository may have `.yoda/dev.yml` on its default branch with the commands to run
   (`install`, `test`, `testChanged`, `lint`, `typecheck`, `coverage`, `start` and `url` for screenshots, `seed`, and
-  `ui`: the folders with screens). Without one, a PM sets the same commands in **Members & settings → Repositories
+  `ui`: the folders with screens). Without one, a PM sets the same commands in **Code & systems → Repository
   → Dev profile**; the file wins. `{files}` stands for the changed files and `{port}` for the port the checks use. The runner
   reads the profile from the default branch, never from the agent's copy, so an agent cannot loosen its checks. The
   app address (`url`) must be `localhost` or the project's test environment; a production address is refused.
@@ -1198,7 +1211,7 @@ to open every phase to see what is stuck. This is phase A of
 never started, retried, moved or cancelled anything; since 1.59 it also acts within limits (see below).
 
 - **Where it runs.** Only on items developed in phases (a confirmed plan or a started phase), in projects where a PM or an
-  admin switched it on (project → **AI** tab → **ผู้ประสานงาน AI**). It is off by default. Sensitive items are never
+  admin switched it on (project → **Settings → AI & budget** → **ผู้ประสานงาน AI**). It is off by default. Sensitive items are never
   watched.
 - **The panel.** On the item, above the phases card, staff who can see the project get the coordinator panel:
   - its state (watching, paused, stopped by an admin, or not watched once the item or project is closed) and when it
@@ -1415,7 +1428,7 @@ like a project (work items, workflows, knowledge, agent tasks, the chat's focus)
   side menu opens it.
 - **Coordinators take its requests.** Its PMs are called **Shared work coordinators** (*ผู้ดูแลงานส่วนกลาง*). They
   accept new requests, assign the work and move items on. Administrators are its coordinators to start with; an
-  administrator or a coordinator makes someone else one with **Edit roles** on its **Members & settings** tab.
+  administrator or a coordinator makes someone else one with **Edit roles** on its **Settings → Members** tab.
   Everyone else holds the **Member (no role)** role there, so no task goes to them automatically. Like any PM, a
   coordinator also sees the department's proposals that have no project yet. Only staff are in it: someone who stops
   being staff leaves it, and their tasks there go back to the coordinators.
@@ -1496,7 +1509,7 @@ The **note for the team** stays inside the team.
 **Waiting requests on To-do.** People who triage see **Requests to triage** on **To-do**, with the number waiting in
 each project and how long the oldest has waited.
 
-**Turning it off.** **Members & settings** → **Request triage**. Off: requests become work items as before
+**Turning it off.** **Settings → General** → **Request triage**. Off: requests become work items as before
 (proposals for the PM where the project proposes). New projects have it on.
 
 The shared space (*งานส่วนกลาง*) has an inbox too; requests that match no project wait there, and **Make it work**
@@ -1556,7 +1569,7 @@ The person joins only by pressing the button. **Yes, join this request** adds th
 request instead of filing a new one, and they follow it on **My requests**; the team sees *… has the same request* in
 the request's history. **No, mine is different** files theirs as usual.
 
-**What may start without triage (1.117.2).** **Members & settings** → **Triage rules and labels** has two switches that
+**What may start without triage (1.117.2).** **Settings → General** → **Triage rules and labels** has two switches that
 every member can see and the PM can change. **Confirmed requests may start at once** is off by default; on, a PM's or
 admin's own confirmed request becomes a work item straight away, and so do the requests the AI may take on itself in an
 auto-assign project. **Incidents start at once** is on by default and alerts the PMs. Turn it off to hold incidents
@@ -1846,7 +1859,7 @@ have their own threads too.
 - **Web lookup.** In your own and team threads the secretary may search the web and read public pages when the
   answer needs outside facts (a library, a standard, an error message); the pages it used are listed under the
   answer as **Web sources**. It searches with public terms only and never for patient data, people or internal
-  names. A PM can turn this off for a project (project **Members & settings** tab), and it is never used in
+  names. A PM can turn this off for a project (project **Settings → General** tab), and it is never used in
   threads a requester reads or in projects marked "Do not send to AI".
 
 ### Thinking and steps (1.41)
@@ -1918,7 +1931,7 @@ looks it up in the list of every project (names, other names and repositories on
 
 You do not need to be a member of a project to **send it a request**: the request goes to that project's PM. A
 project's own data (status, knowledge, code) still stays with its members. A PM adds the names people use for a
-project under **Other names for this project** on its **Members & settings** tab.
+project under **Other names for this project** on its **Settings → General** tab.
 
 ### Reading the code
 
@@ -2554,7 +2567,7 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   edits the record (an imported asset only in Yoda's own fields: change its facts at the source); **สำรวจใหม่** asks
   its source to collect again; **ปลดระวาง** retires it.
 - **Holds patient data** keeps its name and location from the AI (it sees an alias, no title or notes); **Do not send to AI** hides it from the AI entirely. The
-  project's **AI** tab can send the AI a summary only (aliases, no addresses).
+  project's **Settings → AI & budget** tab can send the AI a summary only (aliases, no addresses).
 - The assistant answers questions like "ระบบทดสอบรันอยู่เครื่องไหน" or "ใบรับรองใดใกล้หมดอายุ" from the same data.
 - **Add server** (Infrastructure, admins and infra operators, since 1.115.0) adds a server for operations over SSH in
   four steps: where it is (address, port, the owning project, production or not, patient data); its host key, which
@@ -2861,7 +2874,7 @@ the files sit beside the repository, never in it, so they are never committed. T
 go to the runner.
 
 **File templates.** An admin keeps **department templates** in **AI**, and a PM keeps **project templates** in
-**Members & settings**: upload a file once (Word, Excel, PowerPoint, Markdown, …) with a name and a description. A
+**Settings → General**: upload a file once (Word, Excel, PowerPoint, Markdown, …) with a name and a description. A
 workflow step or a preset that names a template gives the agent a copy to fill in, keeping its layout; the filled
 file comes back as the step's result file (or the agent task's draft file).
 

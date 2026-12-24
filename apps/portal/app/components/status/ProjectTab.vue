@@ -3,8 +3,8 @@ import type { BulletinSummary, LiveEvent, ProjectStatus } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
 
 /**
- * The project status tab (proposal §8.2, mockup §9.3): the bulletin board, KPI tiles, the reasons callout, the step board, then the
- * weekly summary and recent events beside member load and open discussions. The page owns loading and live reloads.
+ * The project status tab (proposal §8.2, mockup §9.3): the bulletin board, KPI tiles, the reasons callout, then the weekly
+ * summary and recent events beside member load and open discussions. The page owns loading and live reloads.
  */
 const props = defineProps<{ projectId: string; status: ProjectStatus | null; noAi: boolean; canManage: boolean }>()
 const emit = defineEmits<{ refresh: []; showOverdue: []; bulletins: [BulletinSummary] }>()
@@ -47,8 +47,6 @@ defineExpose({ onLive, reloadBulletins })
         @show-overdue="emit('showOverdue')"
       />
       <StatusReasons :reasons="status.reasons" :health="status.health" callout class="mb-6" />
-
-      <StatusBoardSection :columns="status.board" class="mb-6" />
 
       <div class="status-grid">
         <div class="status-grid__main">
