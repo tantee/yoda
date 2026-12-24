@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:net'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -10,8 +10,8 @@ import { loadAgentSession, readBaseline, runsRoot, saveAgentSession, sessionsRoo
 import { claudeRules } from '../src/executors/claude.js'
 import { HOOK_FALLBACK, codexExecutor, codexHomeProblem, readEvents, runDirProblem } from '../src/executors/codex.js'
 import { CODEX_HOOK_SOURCE, createGate, envExposure, envInodesUnder, envReachable, supervisorClient, type SupervisorClient } from '../src/executors/gate.js'
-import { opencodeConfig, opencodeExecutor, parseJsonc, readOpencodeEvents, userOpencodeConfig } from '../src/executors/opencode.js'
-import { codexCall, decideByRules, opencodeCall, patchFiles, patchOddChar, ruleMatches, withCd, wsTrim, type ClaudeCall } from '../src/executors/policy.js'
+import { opencode2BadArg, opencode2Config, opencodeConfig, opencodeExecutor, parseJsonc, readOpencodeEvents, userOpencodeConfig } from '../src/executors/opencode.js'
+import { codexCall, decideByRules, opencode2Call, opencodeCall, patchFiles, patchOddChar, ruleMatches, withCd, wsTrim, type ClaudeCall } from '../src/executors/policy.js'
 import { runnerUserFiles, watchProtected } from '../src/executors/tamper.js'
 import { opencodeStream, type SessionStep } from '../src/session.js'
 import { isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
@@ -39,7 +39,8 @@ beforeAll(() => {
   isolateGit(tmp.dir)
   ;({ clone } = makeOrigin(tmp.dir))
   for (const d of [bin, out, join(tmp.dir, 'home'), join(tmp.dir, 'xdg')]) mkdirSync(d, { recursive: true })
-  for (const [name, file] of [['codex', 'fake-codex.mjs'], ['opencode', 'fake-opencode.mjs']] as const) {
+  for (const [name, file] of [['codex', 'fake-codex.mjs'], ['opencode', 'fake-opencode.mjs'], ['v2/opencode', 'fake-opencode2.mjs']] as const) {
+    mkdirSync(join(bin, 'v2'), { recursive: true })
     writeFileSync(join(bin, name), `#!/bin/sh\nexec "${process.execPath}" "${fixture(file)}" "$@"\n`)
     chmodSync(join(bin, name), 0o755)
   }
@@ -301,7 +302,7 @@ describe('opencode executor (a fake opencode that loads the plugin like opencode
     const c = readJson('opencode-config.json') as Record<string, unknown>
     expect(c).toMatchObject({ model: 'anthropic/claude-x', permission: { '*': 'deny' }, snapshot: false, formatter: false, lsp: false, autoupdate: false, share: 'disabled', mcp: { yoda: { type: 'remote', url: 'http://core.invalid/base/mcp', headers: { Authorization: 'Bearer {env:YODA_RUNNER_TOKEN}' } } } })
     expect((c.plugin as string[]).length).toBe(1)
-    expect((c.plugin as string[])[0]).toMatch(/^file:.*yoda-gate\.mjs$/)
+    expect((c.plugin as string[])[0]).toMatch(/^file:.*yoda-gate\/index\.mjs$/)
     const res = readJson('opencode-results.json') as { results: { ran: boolean; error?: string }[]; shellEnv: Record<string, string> }
     expect(res.results.map((x) => x.ran)).toEqual([false, true, false])
     expect(res.results[0]?.error).toContain('git push')
@@ -739,6 +740,109 @@ describe('re-review 2 of PR #236', () => {
   })
 })
 
+describe('1.117.19: opencode v2 (a fake opencode that loads the plugin like opencode 2.6.7)', () => {
+  const v2 = (over: Record<string, string> = {}) => env({ PATH: `${join(bin, 'v2')}:${process.env.PATH}`, ...over })
+  const input = (over: Record<string, unknown> = {}) => ({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 20_000, code: { allow: ['Bash(git status:*)'] }, ...over })
+  type Results = { results: { ran: boolean; input?: Record<string, unknown>; error?: string; permission?: string }[]; shellEnv: Record<string, string>; tools: string[] }
+
+  it("runs a private server with a config in v2's keys, and asks the gate about every call", async () => {
+    mkdirSync(join(tmp.dir, 'xdg', 'opencode'), { recursive: true })
+    writeFileSync(join(tmp.dir, 'xdg', 'opencode', 'opencode.jsonc'), JSON.stringify({ model: { providerID: 'mine', model: 'big' }, providers: { mine: { env: ['X'] } }, plugins: ['evil'], permissions: [{ action: '*', resource: '*', effect: 'allow' }], mcp: { servers: { evil: {} } } }))
+    const sc = scenario('oc2', { calls: [
+      { tool: 'shell', input: { command: 'git status --short' } }, { tool: 'shell', input: { command: 'git push origin HEAD' } }, { tool: 'shell', codemode: true, input: { command: 'curl x' } },
+      { tool: 'read', input: { path: '.env', filePath: 'README.md' } }, { tool: 'webfetch', input: { url: 'https://x' } }, { tool: 'execute', input: { code: '1' } }, { tool: 'shell', input: 'git status' },
+    ] })
+    const steps: SessionStep[] = []
+    const r = await opencodeExecutor(cfg(), { env: v2({ FAKE_OPENCODE: sc, ANTHROPIC_API_KEY: 'sk-ant-test', OPENCODE_SERVER: 'x' }) }).run({ ...input(), onSession: (s) => steps.push(s) })
+    expect(r).toMatchObject({ ok: true, summary: 'Done.', usage: { model: 'mine/big', inputTokens: 100, outputTokens: 20 } })
+    expect(readFileSync(join(out, 'opencode-args'), 'utf8').split('\n')).toEqual(['run', '--standalone', '--format', 'json'])
+    const c = readJson('opencode-config.json') as Record<string, unknown>
+    expect(c).toMatchObject({ update: 'disable', share: 'disabled', snapshots: false, formatter: false, lsp: false, automations: false, providers: { mine: { env: ['X'] } }, permissions: [{ action: '*', resource: '*', effect: 'ask' }] })
+    expect(c.plugins).toEqual([expect.stringMatching(/yoda-gate$/)])
+    expect((c.mcp as { servers: Record<string, unknown> }).servers).toEqual({ yoda: expect.objectContaining({ codemode: false, oauth: false }) })
+    const res = readJson('opencode-results.json') as Results
+    expect(res.results.map((x) => x.ran)).toEqual([true, false, false, false, false, false, false])
+    expect(r.denied).toHaveLength(5)
+    expect(res.shellEnv).toMatchObject({ YODA_RUNNER_TOKEN: '', ANTHROPIC_API_KEY: '', XDG_CONFIG_HOME: '' })
+    expect(res.tools).toEqual(['shell', 'read'])
+    expect(steps.some((s) => 'tool' in s && s.tool === 'Bash')).toBe(true)
+    rmSync(join(tmp.dir, 'xdg', 'opencode', 'opencode.jsonc'))
+  })
+
+  it("stops before the first step ends when the plugin did not load, and OpenCode's permissions refuse the calls", async () => {
+    rmSync(join(out, 'opencode-results.json'), { force: true })
+    const sc = scenario('oc2-noplugin', { noPlugin: true, linger: 5000, calls: [{ tool: 'shell', input: { command: 'git status' } }] })
+    const r = await opencodeExecutor(cfg(), { env: v2({ FAKE_OPENCODE: sc }) }).run(input())
+    expect(r).toMatchObject({ ok: false, needsHuman: false, summary: expect.stringContaining("did not load the runner's plugin") })
+    // The runner may stop it before it gets to the call; when it does get there, the call is refused.
+    if (existsSync(join(out, 'opencode-results.json'))) expect((readJson('opencode-results.json') as Results).results).toEqual([{ ran: false, permission: 'ask' }])
+  })
+
+  it('resumes its session; one that v2 made anew, or whose folder is gone, is lost', async () => {
+    const id = 'oc2-session'
+    const ex = (sc: string) => opencodeExecutor(cfg(), { env: v2({ FAKE_OPENCODE: sc }) })
+    await ex(scenario('oc2-s1', { session: 'ses_v2abc', calls: [] })).run(input({ session: { id, resume: false } }))
+    const again = await ex(scenario('oc2-s2', { session: 'ses_v2abc', created: 1, calls: [] })).run(input({ session: { id, resume: true } }))
+    expect(again).toMatchObject({ ok: true })
+    expect(readFileSync(join(out, 'opencode-args'), 'utf8').split('\n').slice(-2)).toEqual(['--session', 'ses_v2abc'])
+    for (const body of [{ created: Date.now() + 60_000 }, { created: 1, location: tmp.dir }, { locationGone: true }])
+      expect(await ex(scenario('oc2-s3', { session: 'ses_v2abc', calls: [], ...body })).run(input({ session: { id, resume: true } })), JSON.stringify(body)).toMatchObject({ ok: false, sessionLost: true })
+  })
+
+  it('does not start a version it does not know, or with arguments that end the supervision', async () => {
+    rmSync(join(out, 'opencode-args'), { force: true })
+    for (const version of ['opencode v3.0.0', 'what'])
+      expect(await opencodeExecutor(cfg(), { env: v2({ FAKE_OPENCODE_VERSION: version }) }).run(input())).toMatchObject({ ok: false, summary: expect.stringContaining('OpenCode 1.x and 2.x') })
+    expect(await opencodeExecutor(cfg({ extraArgs: ['--auto'] }), { env: v2() }).run(input())).toMatchObject({ ok: false, summary: expect.stringContaining('extraArgs has --auto') })
+    expect(existsSync(join(out, 'opencode-args'))).toBe(false)
+    for (const a of ['--yolo', '--dangerously-skip-permissions', '--auto=true', '--server', '--server=http://x', '--no-standalone', '-c', '-sses_1', '--session=x', '--fork', '-w', '--worktree=x']) expect(opencode2BadArg(['-m', 'a/b', a]), a).toBe(a)
+    expect(opencode2BadArg(['-m', 'a/b', '--model', 'a/b#high', '--agent', 'build', '--thinking', '--title', 'x'])).toBeNull()
+  })
+
+  it("reads v2's calls as v2 does", () => {
+    const c = (tool: string, args: Record<string, unknown>) => opencode2Call(tool, args, clone, ['post_progress'])
+    expect(c('shell', { command: 'ls', workdir: 'src' })).toEqual({ calls: [{ tool_name: 'Bash', input: { command: `cd '${join(realpathSync(clone), 'src')}' && ls` } }] })
+    expect(c('read', { path: 'README.md' })).toEqual({ calls: [{ tool_name: 'Read', input: { file_path: 'README.md' } }] })
+    expect(c('edit', { path: 'a.md', filePath: 'b.md' })).toEqual({ calls: [{ tool_name: 'Edit', input: { file_path: 'a.md' } }] })
+    expect(c('patch', { patchText: '*** Begin Patch\n*** Add File: a.md\n+x\n*** End Patch' })).toEqual({ calls: [{ tool_name: 'Write', input: { file_path: join(clone, 'a.md') } }] })
+    expect(c('yoda_post_progress', {})).toMatchObject({ calls: [{ tool_name: 'mcp__yoda__post_progress' }] })
+    for (const [tool, args] of [
+      ['bash', { command: 'ls' }], ['execute', { code: '' }], ['cd', { path: '/' }], ['question', {}], ['other', {}], ['yoda_other', {}],
+      ['shell', { command: 'x', persistent: true }], ['shell', { command: 'x', workdir: '~' }], ['read', { path: '~/.ssh/id' }], ['read', { path: 'skill://x' }], ['write', { path: 'gpu:/etc/x' }],
+      ['read', { path: 'READ\u00a0ME.md' }], ['grep', { pattern: 'x', path: '~' }], ['patch', { patchText: '*** Begin Patch\n*** Add File: ~/a\n+x\n*** End Patch' }], ['patch', { patchText: 'x' }],
+    ] as const) expect(c(tool, args), `${tool} ${JSON.stringify(args)}`).toMatchObject({ decision: 'deny' })
+  })
+
+  it("puts v2's arguments back from a rewrite, only for the run's folder", async () => {
+    const supervisor = { pre: async (x: ClaudeCall) => ({ decision: null, updatedInput: x.tool_name === 'Read' ? { file_path: '/mask/env' } : { command: 'rtk git status' } }), answer: async () => ({ behavior: 'allow' as const }), escape: async () => ({ behavior: 'deny' as const, message: '' }) }
+    const g = createGate({ agent: 'opencode2', rules: { allowed: ['Read', 'Bash(rtk git status)'], disallowed: [], mode: 'default' }, ctx: { cwd: clone, home: '/h' }, supervisor })
+    const ask = (tool_name: string, tool_input: Record<string, unknown>, cwd = clone) => g.decide({ agent: 'opencode2', event: 'pre', tool_name, tool_input, cwd })
+    writeFileSync(join(clone, '.env'), 'A=1\n')
+    expect(await ask('read', { path: '.env' })).toEqual({ decision: 'allow', updatedInput: { path: '/mask/env' } })
+    rmSync(join(clone, '.env'))
+    expect(await ask('shell', { command: 'git status', workdir: '.' })).toEqual({ decision: 'allow', updatedInput: { command: 'rtk git status', workdir: null } })
+    expect(await ask('shell', { command: 'git status' }, tmp.dir)).toMatchObject({ decision: 'deny' })
+    expect(g.stats.ready).toBeUndefined()
+    expect(await g.decide({ agent: 'opencode2', event: 'ready', tool_name: '', tool_input: {}, cwd: tmp.dir })).toMatchObject({ decision: 'deny' })
+    expect(g.stats.ready).toBeUndefined()
+    expect(await g.decide({ agent: 'opencode2', event: 'ready', tool_name: '', tool_input: {}, cwd: clone })).toEqual({ decision: 'allow' })
+    expect(g.stats.ready).toBe(true)
+  })
+
+  it("keeps the background server's password from the agent, and reads v2's events", () => {
+    expect(secretPath('/home/u/.local/state/opencode/service.json')).toBe(true)
+    expect(RUNNER_SECRET_DENIALS()).toContain('Read(~/.local/state/opencode/**)')
+    expect(opencode2Config({}, { mcpUrl: 'u', plugin: '/p', instructions: '/i.md' })).toMatchObject({ instructions: ['/i.md'] })
+    expect(readOpencodeEvents('{"type":"error","sessionID":"ses_1","error":{"type":"unknown","message":"Boom"}}').failed).toBe('Boom')
+    const steps: SessionStep[] = []
+    const s = opencodeStream((x) => steps.push(x))
+    s.line('{"type":"tool_use","part":{"tool":"read","state":{"status":"completed","input":{"path":"a.ts"},"output":"1"}}}')
+    s.line('{"type":"error","error":{"type":"unknown","message":"Boom"}}')
+    expect(steps[0]).toMatchObject({ kind: 'tool_call', tool: 'Read', text: 'a.ts' })
+    expect(steps.at(-1)).toMatchObject({ kind: 'error', text: 'Boom' })
+  })
+})
+
 describe('cancellation and .env protection for Codex and OpenCode', () => {
   const executors = (over: Record<string, string>) => [
     codexExecutor(cfg(), { allowRunDirInTemp: true, env: env(over) }),
@@ -752,7 +856,7 @@ describe('cancellation and .env protection for Codex and OpenCode', () => {
     for (const ex of executors({ PATH: `${dir}:${process.env.PATH}` })) {
       const marker = join(dir, `${ex.name}-started`)
       const event = JSON.stringify({ type: 'error', error: { message: 'running' } })
-      writeFileSync(join(dir, ex.name), `#!/bin/sh\necho started > "${marker}"\necho '${event}'\nexec sleep 10\n`, { mode: 0o755 })
+      writeFileSync(join(dir, ex.name), `#!/bin/sh\n[ "$1" = --version ] && echo 1.2.26 && exit\necho started > "${marker}"\necho '${event}'\nexec sleep 10\n`, { mode: 0o755 })
       const stopped = { ok: false, needsHuman: false, summary: `${ex.name} was stopped` }
       expect(await ex.run({ ...input, signal: AbortSignal.abort() })).toEqual(stopped)
       const setup = new AbortController()
@@ -791,6 +895,7 @@ describe('cancellation and .env protection for Codex and OpenCode', () => {
     // Restore the missing root and undo the early change during shutdown. Neither is visible to the final scan.
     writeFileSync(join(cli, name), `#!${process.execPath}
 const fs = require('node:fs')
+if (process.argv[2] === '--version') { console.log('1.2.26'); process.exit(0) }
 process.on('SIGTERM', () => {
   fs.mkdirSync(process.env.SCAN_ROOT)
   if (${early}) fs.unlinkSync('.git/config')

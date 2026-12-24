@@ -477,7 +477,7 @@ describe('workTask', () => {
     const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOME: tmp.dir, XDG_CONFIG_HOME: tmp.dir, SCAN_ROOT: root, MARKER: marker }
     const agent = createExecutor(c, { env, allowRunDirInTemp: true })
     const event = name === 'codex' ? 'turn.completed' : 'step_finish'
-    writeFileSync(join(bin, name), `#!/bin/sh\necho started > "$MARKER"\nrmdir "$SCAN_ROOT"\necho '{"type":"${event}"}'\n`, { mode: 0o755 })
+    writeFileSync(join(bin, name), `#!/bin/sh\n[ "$1" = --version ] && echo 2.6.7 && exit\necho started > "$MARKER"\nrmdir "$SCAN_ROOT"\necho '{"type":"${event}"}'\n`, { mode: 0o755 })
     fake.session = (id) => ({ id, resume: false })
     for (const phase of ['preflight', 'running']) {
       if (phase === 'running') mkdirSync(root)

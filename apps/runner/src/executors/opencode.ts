@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { RunUsage } from '@yoda/shared'
+import { AGENT_PACKAGES, opencodeMajor } from '../agent-info.js'
 import { YODA_TOOLS, mcpUrl, type RunnerConfig } from '../config.js'
 import { opencodeStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
@@ -11,7 +12,7 @@ import { checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { agentRunDir, copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
 import { claudeRules, networkFailure } from './claude.js'
-import { OPENCODE_PLUGIN_SOURCE, startGate, supervisorClient } from './gate.js'
+import { OPENCODE2_PLUGIN_SOURCE, OPENCODE_PLUGIN_SOURCE, startGate, supervisorClient } from './gate.js'
 import { modelFromArgs } from './codex.js'
 import { runProcess } from './process.js'
 import { runnerUserFiles, watchRun } from './tamper.js'
@@ -26,7 +27,7 @@ export function withoutOpencodeSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessE
 }
 
 /** What of the runner user's OpenCode config a run keeps: how OpenCode reaches its model, nothing else. */
-const KEEP = ['model', 'small_model', 'provider', 'enabled_providers', 'disabled_providers'] as const
+const KEEP = ['model', 'small_model', 'provider', 'enabled_providers', 'disabled_providers', 'providers', 'identities'] as const
 
 /** JSON with comments (`opencode.jsonc`): line and block comments and trailing commas out, strings kept. */
 export function parseJsonc(text: string): unknown {
@@ -84,6 +85,49 @@ export function opencodeConfig(user: Record<string, unknown>, o: { mcpUrl: strin
   }
 }
 
+/**
+ * The run's config for OpenCode v2 (exported for tests; checked with 2.6.7). The user's part may be in v2's keys or
+ * 1.x's (v2 reads both); the runner's own is in v2's.
+ */
+export function opencode2Config(user: Record<string, unknown>, o: { mcpUrl: string; plugin: string; instructions: string | null }): Record<string, unknown> {
+  return {
+    ...user,
+    update: 'disable',
+    share: 'disabled',
+    snapshots: false,
+    formatter: false,
+    lsp: false,
+    // Timed prompts and commands of their own: nothing of the run may outlive it.
+    automations: false,
+    // Nobody answers an "ask" in a headless run (it is refused): nothing runs until the runner's plugin has loaded,
+    // which answers for the gate (OPENCODE2_PLUGIN_SOURCE).
+    permissions: [{ action: '*', resource: '*', effect: 'ask' }],
+    // The user's own saved "allow always" answers are in OpenCode's database: they do not count here.
+    policies: [{ action: 'experimental.permission.save', resource: '*', effect: 'deny' }],
+    // A folder: v2 skips a plugin that is a file.
+    plugins: [o.plugin],
+    // `codemode: false`: Yoda's tools are offered as tools, not only inside Code Mode programs (which the gate refuses).
+    mcp: { servers: { yoda: { type: 'remote', url: o.mcpUrl, headers: { Authorization: `Bearer {env:${TOKEN_ENV}}` }, oauth: false, codemode: false } } },
+    ...(o.instructions ? { instructions: [o.instructions] } : {}),
+  }
+}
+
+/**
+ * An operator's `extraArgs` that would take an OpenCode v2 run out of the runner's hands: approve what nobody judged,
+ * use another server (whose config and plugins are not the run's), or another session or folder. Null when none.
+ */
+export function opencode2BadArg(args: readonly string[]): string | null {
+  const bad = /^(--(no-)?(auto|yolo|dangerously-skip-permissions|server|standalone|continue|session|fork|worktree)(=.*)?|-[csw].*)$/
+  return args.find((a) => bad.test(a)) ?? null
+}
+
+/** The user's model as OpenCode's `provider/model`, whether a string or v2's object. */
+function modelName(m: unknown): string | null {
+  if (typeof m === 'string') return m || null
+  const o = m as { providerID?: unknown; model?: unknown } | null | undefined
+  return typeof o?.providerID === 'string' && typeof o.model === 'string' ? `${o.providerID}/${o.model}` : null
+}
+
 type OpencodeEvent = {
   type?: string
   sessionID?: string
@@ -133,6 +177,10 @@ export function readOpencodeEvents(stdout: string): { session: string | null; te
  * own (`XDG_CONFIG_HOME` a private folder): the user's model and providers only, Yoda's MCP server, the baseline's
  * instructions, skills and agents, and the runner's plugin, which sends every tool call to the runner's gate (gate.ts)
  * before it runs. A project's own `.opencode/`, opencode.json, AGENTS.md and Claude Code files are not loaded.
+ *
+ * 1.117.19: OpenCode v2 (the pinned 2.6.7) too; which one is installed is asked before each run, as its config, tools
+ * and plugin API are others. v2 runs `--standalone`: without it, `opencode run` hands the prompt to the user's
+ * background server when one is up, which has the user's config and not the runner's gate.
  */
 export function opencodeExecutor(
   cfg: Pick<RunnerConfig, 'coreUrl' | 'token' | 'extraArgs' | 'disallowedTools' | 'allowedTools' | 'permissionMode' | 'workRoot'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'infra'>>,
@@ -176,16 +224,32 @@ export function opencodeExecutor(
           mcpTools: YODA_TOOLS,
         })
         const base = input.agent || input.code ? agentEnv(source, 'opencode') : childEnv(source)
-        const providerVars = Object.keys(base).filter((k) => /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI|TOGETHER|FIREWORKS|CEREBRAS|AZURE|GITHUB_COPILOT|AWS)_/.test(k))
-        const plugin = join(tmp, 'yoda-gate.mjs')
-        await writeFile(plugin, OPENCODE_PLUGIN_SOURCE(gate.socket, [TOKEN_ENV, ...providerVars]), { mode: 0o400 })
-        const user = userOpencodeConfig(source)
-        await writeFile(join(cfgDir, 'opencode.json'), JSON.stringify(opencodeConfig(user, { mcpUrl: mcpUrl(cfg), plugin: pathToFileURL(plugin).href, instructions: baseline?.instructionsFile ?? null }), null, 2), { mode: 0o600 })
-
         const env = base
         env.PATH = agentPath(env.PATH ?? '', [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)])
         if (input.code?.pathDirs?.length) env.PATH = [...input.code.pathDirs, env.PATH ?? ''].join(delimiter)
         if (input.agent?.pathDirs?.length) env.PATH = [...input.agent.pathDirs, env.PATH ?? ''].join(delimiter)
+        // Which OpenCode the run's own PATH finds.
+        const ask = await runProcess('opencode', ['--version'], { cwd: tmp, env: withoutOpencodeSettings(env), stdin: '', timeoutMs: 30_000, signal: input.signal })
+        if (ask.spawnError) return notStarted('opencode', ask.spawnError)
+        if (input.signal?.aborted) return stopped
+        const major = opencodeMajor(ask.stdout)
+        if (!major) return { ok: false, summary: `opencode was not started: this runner supervises OpenCode 1.x and 2.x, and \`opencode --version\` says "${tail(ask.stdout || ask.stderr).trim().slice(0, 100)}" (install ${AGENT_PACKAGES.opencode})`, needsHuman: false }
+        const v2 = major === 2
+        const badArg = v2 ? opencode2BadArg(cfg.extraArgs) : null
+        if (badArg) return { ok: false, summary: `opencode was not started: extraArgs has ${badArg}, which would take the run out of the runner's supervision (remove it from the runner's config)`, needsHuman: false }
+
+        const providerVars = Object.keys(base).filter((k) => /^(ANTHROPIC|OPENAI|OPENROUTER|GEMINI|GOOGLE_GENERATIVE_AI|GROQ|MISTRAL|DEEPSEEK|XAI|TOGETHER|FIREWORKS|CEREBRAS|AZURE|GITHUB_COPILOT|AWS)_/.test(k))
+        const blank = [TOKEN_ENV, ...providerVars]
+        const pluginDir = join(tmp, 'yoda-gate')
+        await mkdir(pluginDir, { mode: 0o700 })
+        const plugin = join(pluginDir, 'index.mjs')
+        await writeFile(plugin, v2 ? OPENCODE2_PLUGIN_SOURCE(gate.socket, blank, resumeId ? { id: resumeId, since: Date.now() } : null) : OPENCODE_PLUGIN_SOURCE(gate.socket, blank), { mode: 0o400 })
+        const user = userOpencodeConfig(source)
+        const userModel = modelName(user.model)
+        const own = { mcpUrl: mcpUrl(cfg), instructions: baseline?.instructionsFile ?? null }
+        const config = v2 ? opencode2Config(user, { ...own, plugin: pluginDir }) : opencodeConfig(user, { ...own, plugin: pathToFileURL(plugin).href })
+        await writeFile(join(cfgDir, 'opencode.json'), JSON.stringify(config, null, 2), { mode: 0o600 })
+
         const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
         saverLink = saver ? await installSaverLink(saver) : null
         if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
@@ -194,9 +258,10 @@ export function opencodeExecutor(
         if (input.signal?.aborted) return stopped
         if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')
 
-        const args = ['run', '--format', 'json', ...(resumeId ? ['--session', resumeId] : []), ...cfg.extraArgs]
+        const args = ['run', ...(v2 ? ['--standalone'] : []), '--format', 'json', ...(resumeId ? ['--session', resumeId] : []), ...cfg.extraArgs]
         const stream = opencodeStream(input.onSession)
         let saved = false
+        let unguarded = false
         // Re-review 2 of PR #236, L4: the same watch as for Codex, after every step and at the end.
         const stop = new AbortController()
         const watch = watchRun('opencode', stop, {
@@ -214,7 +279,7 @@ export function opencodeExecutor(
             ...withoutOpencodeSettings(guard?.env ?? env),
             XDG_CONFIG_HOME: join(tmp, 'config'),
             // With a model named, nothing needs models.dev's list during a run (no network for it).
-            ...(typeof user.model === 'string' && user.model ? { OPENCODE_DISABLE_MODELS_FETCH: '1' } : {}),
+            ...(userModel ? { OPENCODE_DISABLE_MODELS_FETCH: '1' } : {}),
             OPENCODE_TEST_HOME: emptyHome,
             OPENCODE_DISABLE_PROJECT_CONFIG: '1',
             OPENCODE_DISABLE_CLAUDE_CODE: '1',
@@ -229,6 +294,11 @@ export function opencodeExecutor(
           killGraceMs: opts.killGraceMs,
           onStdoutLine: (line) => {
             stream.line(line)
+            // v2's plugin says it loaded before the first step starts. Without it nothing may run: stop at once.
+            if (v2 && !gate!.stats.ready && !gate!.stats.lost && /"type":"step_start"/.test(line)) {
+              unguarded = true
+              stop.abort()
+            }
             if (/"type":"step_finish"/.test(line)) watch.onTurn()
             if (saved || resumeId || !input.session) return
             const m = /"sessionID":"(ses_[A-Za-z0-9]+)"/.exec(line)
@@ -242,12 +312,17 @@ export function opencodeExecutor(
         if (p.spawnError) return notStarted('opencode', p.spawnError)
         const failure = watch.finish(gate.stats.denied)
         if (failure) return failure
+        const noSession = { ok: false, summary: `opencode has no session ${resumeId} to resume`, needsHuman: false, sessionLost: true }
+        if (resumeId && gate.stats.lost) return noSession
+        if (unguarded) return { ok: false, summary: "opencode was stopped before its first step: it did not load the runner's plugin, so nothing would have supervised its tools (yoda-runner doctor shows the installed version)", needsHuman: false }
         if (p.timedOut) return { ok: false, summary: `opencode timed out after ${Math.round(input.timeoutMs / 60_000)} min`, needsHuman: false }
         if (p.aborted) return stopped
         const ev = readOpencodeEvents(p.stdout)
-        if (resumeId && /session not found|NotFoundError/i.test(`${ev.failed ?? ''}\n${p.stderr}`)) return { ok: false, summary: `opencode has no session ${resumeId} to resume`, needsHuman: false, sessionLost: true }
+        // v2: a session whose folder is gone (a removed worktree).
+        if (resumeId && v2 && !ev.steps && /location not found/i.test(ev.failed ?? '')) return noSession
+        if (resumeId && /session not found|NotFoundError/i.test(`${ev.failed ?? ''}\n${p.stderr}`)) return noSession
         const { needsHuman, summary } = readMarker(ev.text)
-        const model = modelFromArgs(cfg.extraArgs, typeof user.model === 'string' ? user.model : 'opencode')
+        const model = modelFromArgs(cfg.extraArgs, userModel ?? 'opencode')
         const usage = RunUsage.safeParse({ model, inputTokens: ev.inputTokens, outputTokens: ev.outputTokens, ...(ev.costUsd > 0 ? { costUsd: Math.min(ev.costUsd, 1000) } : {}) })
         const ok = p.code === 0 && !ev.failed && summary.length > 0
         input.onSession?.(ok ? { kind: 'result', text: summary, ok } : { kind: 'error', text: ev.failed ?? `opencode exited with ${p.code ?? p.signal}`, ok })

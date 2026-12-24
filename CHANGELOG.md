@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.19 — 2026-12-24
+
+**OpenCode 2.x runs under the runner's gate, and is the pinned version (2.6.7).** OpenCode 1.x keeps working. No
+migration. **If a runner's machine has OpenCode 2.x, upgrade the runner.**
+
+- **Security: a run no longer joins the user's OpenCode background service.** OpenCode 2.x's `opencode run` sends its
+  work to the service the user has running, which has the user's own config: Yoda's rules, plugin and gate were ignored
+  and commands ran unasked. The runner now starts 2.x with a private server (`--standalone`), and refuses `extraArgs`
+  that would undo that or approve calls. The service's password file is among the files no agent may read.
+- **OpenCode 2.x works.** Without a service, 2.x skipped the runner's plugin and offered the model no tools, and the run
+  still counted as done. The runner now asks `opencode --version` and writes the config, plugin and gate rules of that
+  major: 2.x's keys and tool names, its Code Mode and subagents under the gate too. A run whose plugin does not report
+  before the first step is stopped. A major other than 1 and 2 is not started.
+- **Resuming.** 2.x makes an empty session for an id it does not know, and runs a known one in the folder it was made in;
+  the runner treats both as a lost session before the model is asked, and the round runs fresh with the digest.
+- **Installer, runner image and hints** install `@opencode/cli@2.6.7`. An upgrade leaves an installed OpenCode alone; to
+  move from 1.x, remove `opencode-ai` first ([install guide](docs/guides/install.md)). Doctor names the tested version
+  when another 1.x or 2.x is installed, without a warning, and fails for any other major.
+
 ## 1.117.18 — 2026-12-24
 
 **Place the workspace chat where the work needs it.** Buttons at the top right of the design workspace and the

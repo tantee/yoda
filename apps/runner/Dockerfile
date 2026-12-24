@@ -14,12 +14,12 @@ FROM node:22.23.5-slim@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b
 ARG CLAUDE_CODE_VERSION=2.1.332
 # 1.117.0: Codex and OpenCode, pinned to the versions the runner's gate (its hooks and plugin) was checked against.
 ARG CODEX_VERSION=0.179.0
-ARG OPENCODE_VERSION=1.2.26
+ARG OPENCODE_VERSION=2.6.7
 # openssh-client: an infra runner's SSH jobs (ssh, ssh-agent, ssh-keyscan; 1.101.0).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends git ca-certificates openssh-client \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" \
+ && npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" "@opencode/cli@${OPENCODE_VERSION}" \
  && npm cache clean --force
 # Git asks this for clone / push credentials: YODA_GIT_USERNAME / YODA_GIT_PASSWORD from the environment
 # (the runner removes both from the agent's environment). Or mount a credential helper instead.

@@ -164,7 +164,7 @@ describe('TUI rendering (pure)', () => {
     expect(fake).toContain('Current executor: fake')
     expect(fake).toContain('yoda-runner agent claude|codex|opencode')
     const opencode = tuiGuidanceLines(sampleStatus({ executor: 'opencode' })).join('\n')
-    expect(opencode).toContain('opencode-ai@1.2.26')
+    expect(opencode).toContain('@opencode/cli@2.6.7')
     expect(opencode).toContain('opencode auth login')
     const claude = tuiGuidanceLines(sampleStatus({ executor: 'claude' })).join('\n')
     expect(claude).toContain('@anthropic-ai/claude-code@2.1.332')

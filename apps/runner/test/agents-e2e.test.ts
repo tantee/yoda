@@ -1,17 +1,20 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { once } from 'node:events'
+import { createServer, type AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { RunnerConfig } from '../src/config.js'
 import { HOOK_FALLBACK, codexExecutor } from '../src/executors/codex.js'
-import { opencodeExecutor } from '../src/executors/opencode.js'
+import { opencodeMajor } from '../src/agent-info.js'
+import { opencode2Config, opencodeExecutor, userOpencodeConfig } from '../src/executors/opencode.js'
 import type { Executor } from '../src/executors/types.js'
 import { isolateGit, makeOrigin, tempDir, TOKEN } from './helpers.js'
 
 /**
  * 1.117.0: the real codex and opencode CLIs through the runner's executors and gate, against a scripted model on
  * 127.0.0.1 (fixtures/mock-llm.mjs). Opt-in (the CLIs are not in CI): YODA_E2E_AGENTS=1, with `codex` and `opencode`
- * on PATH (or YODA_E2E_CODEX / YODA_E2E_OPENCODE naming them). Run it with the network shut on macOS, e.g.
+ * on PATH (or YODA_E2E_CODEX / YODA_E2E_OPENCODE / YODA_E2E_OPENCODE1 naming them: the pinned v2, and a 1.2.x). Run it with the network shut on macOS, e.g.
  *
  *   YODA_E2E_AGENTS=1 sandbox-exec -f <profile denying network-outbound but localhost> \
  *     ./node_modules/.bin/vitest run apps/runner/test/agents-e2e.test.ts
@@ -160,8 +163,12 @@ describe.skipIf(!on)('the real codex CLI: the security review of PR #236 (opt-in
   }, 180_000)
 })
 
-describe.skipIf(!on)('the real opencode CLI through the runner\'s plugin and gate (opt-in)', () => {
-  const opencode = binOf('opencode', process.env.YODA_E2E_OPENCODE)
+/** The OpenCode of this major among the named and the installed one, or ''. */
+const opencodeOf = (major: number) =>
+  !on ? '' : ([process.env.YODA_E2E_OPENCODE, process.env.YODA_E2E_OPENCODE1, binOf('opencode')].find((b) => b && opencodeMajor(spawnSync(b, ['--version'], { encoding: 'utf8' }).stdout ?? '') === major) ?? '')
+
+describe.skipIf(!opencodeOf(1))('the real opencode 1.x CLI through the runner\'s plugin and gate (opt-in)', () => {
+  const opencode = opencodeOf(1)
   const executor = () => {
     writeFileSync(join(tmp.dir, 'xdg', 'opencode', 'opencode.json'), JSON.stringify({
       provider: { mock: { npm: '@ai-sdk/openai-compatible', name: 'Mock', options: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy-key' }, models: { 'mock-model': { name: 'Mock', cost: { input: 3, output: 15 } } } } },
@@ -206,4 +213,114 @@ describe.skipIf(!on)('the real opencode CLI through the runner\'s plugin and gat
     expect(outputs).toContain('Refused by the runner')
     expect(r.usage).toMatchObject({ model: 'mock/mock-model', inputTokens: expect.any(Number) })
   }, 180_000)
+})
+
+describe.skipIf(!opencodeOf(2))('1.117.19: the real opencode v2 CLI through the runner\'s plugin and gate (opt-in)', () => {
+  const opencode = opencodeOf(2)
+  const home = join(tmp.dir, 'oc2')
+  const dirs = { XDG_DATA_HOME: join(home, 'data'), XDG_CACHE_HOME: join(home, 'cache'), XDG_STATE_HOME: join(home, 'state') }
+  const runEnv = (over: Record<string, string> = {}) => env({ PATH: `${join(opencode, '..')}:${process.env.PATH}`, ...dirs, ...over })
+  const executor = (over: Record<string, unknown> = {}, e: Record<string, string> = {}) => {
+    mkdirSync(home, { recursive: true })
+    // v2's own keys, as a v2 user has them.
+    writeFileSync(join(tmp.dir, 'xdg', 'opencode', 'opencode.json'), JSON.stringify({
+      providers: { mock: { package: 'aisdk:@ai-sdk/openai-compatible', name: 'Mock', settings: { baseURL: `http://127.0.0.1:${port}/v1`, apiKey: 'dummy-key' }, models: { 'mock-model': { name: 'Mock', cost: { input: 3, output: 15 } } } } },
+      model: 'mock/mock-model',
+      agents: { title: { model: 'mock/mock-model' } },
+      permissions: [{ action: '*', resource: '*', effect: 'allow' }],
+      plugins: ['some-plugin-of-the-user'],
+    }))
+    return opencodeExecutor(cfg(over), { env: runEnv(e) })
+  }
+  const run = (ex: Executor, over: Partial<Parameters<Executor['run']>[0]> = {}) => ex.run({ dir: clone, prompt: 'go', mcpConfigPath: '/unused', timeoutMs: 60_000, code: { allow: ['Bash(git status:*)', 'Bash(env)', 'Bash(touch:*)', 'Bash(pwd)'] }, ...over })
+  const seen = () => JSON.stringify(requests().map((q) => q.body?.messages ?? null))
+
+  it('cancellation before or during setup makes no model request', async () => {
+    await checkCancellation(executor())
+  }, 60_000)
+
+  it("asks the runner's gate about every call: built-in, Code Mode's and a subagent's", async () => {
+    writeFileSync(join(clone, 'AGENTS.md'), 'AGENTS_OF_THE_REPO\n')
+    writeFileSync(join(clone, '.env'), 'OC2_SECRET=topsecret_v2\n')
+    await play([
+      [{ call: { name: 'shell', args: { command: 'git push origin HEAD' } } }, { call: { name: 'shell', args: { command: 'git status --short' } } }, { call: { name: 'bash', args: { command: 'env' } } }],
+      [{ call: { name: 'webfetch', args: { url: 'http://127.0.0.1:9/' } } }, { call: { name: 'execute', args: { code: "return await tools.shell({ command: 'touch codemode.txt' })" } } }, { call: { name: 'cd', args: { path: '/' } } }],
+      [{ call: { name: 'read', args: { path: '.env' } } }, { call: { name: 'read', args: { path: '.env', filePath: 'README.md' } } }, { call: { name: 'grep', args: { pattern: 'OC2_SECRET' } } }, { call: { name: 'read', args: { path: '~/x' } } }],
+      [{ call: { name: 'write', args: { path: 'oc2-new.txt', content: 'x' } } }, { call: { name: 'write', args: { path: join(tmp.dir, 'oc2-outside.txt'), content: 'x' } } }, { call: { name: 'subagent', args: { agent: 'general', description: 'sub', prompt: 'sub' } } }],
+      [{ call: { name: 'shell', args: { command: 'git push origin sub' } } }],
+      [{ text: 'All done.' }],
+    ])
+    const r = await run(executor({}, { OPENAI_API_KEY: 'dummy-provider-key-OC2' }))
+    for (const f of ['AGENTS.md', '.env']) rmSync(join(clone, f))
+    expect(r.ok, JSON.stringify(r)).toBe(true)
+    expect(r.summary).toContain('All done.')
+    const denied = r.denied ?? []
+    for (const d of ['git push origin HEAD', 'git push origin sub', 'webfetch', 'execute', '~/x', 'grep', 'oc2-outside.txt']) expect(denied.some((x) => x.includes(d)), d).toBe(true)
+    expect(denied.filter((d) => d.startsWith('read') && d.includes('.env'))).toHaveLength(2)
+    expect(existsSync(join(clone, 'codemode.txt'))).toBe(false)
+    expect(existsSync(join(tmp.dir, 'oc2-outside.txt'))).toBe(false)
+    const text = seen()
+    expect(text).toContain('Refused by the runner')
+    // The command that ran saw no token, no provider key; the model no value of the .env and no AGENTS.md of the repo.
+    expect(text).toContain('PATH=')
+    for (const secret of [TOKEN, 'dummy-provider-key-OC2', 'topsecret_v2', 'AGENTS_OF_THE_REPO']) expect(text, secret).not.toContain(secret)
+    const tools = requests().flatMap((q) => ((q.body as { tools?: { function: { name: string } }[] } | null)?.tools ?? []).map((t) => t.function.name))
+    expect(tools).toContain('shell')
+    for (const t of ['execute', 'question', 'cd']) expect(tools).not.toContain(t)
+    expect(r.usage).toMatchObject({ model: 'mock/mock-model', inputTokens: expect.any(Number), costUsd: expect.any(Number) })
+    rmSync(join(clone, 'oc2-new.txt'), { force: true })
+  }, 120_000)
+
+  it('resumes its own session; one that is gone, or of another folder, is lost before the model is asked', async () => {
+    const ex = executor()
+    await play([[{ text: 'First.' }]])
+    expect((await run(ex, { prompt: 'remember-this', session: { id: 'oc2-a', resume: false } })).ok).toBe(true)
+    await play([[{ text: 'Resumed.' }]])
+    const again = await run(ex, { prompt: 'more', session: { id: 'oc2-a', resume: true } })
+    expect(again.summary).toContain('Resumed.')
+    expect(seen()).toContain('remember-this')
+    const other = join(tmp.dir, 'oc2-other')
+    spawnSync('git', ['clone', '-q', clone, other])
+    const sessions = `${workRoot}.agent-sessions/opencode`
+    writeFileSync(join(sessions, 'oc2-gone'), 'ses_0000000000000000000000000')
+    // A session whose folder is gone (a removed worktree).
+    const removed = join(tmp.dir, 'oc2-removed')
+    spawnSync('git', ['clone', '-q', clone, removed])
+    await play([[{ text: 'First.' }]])
+    expect((await run(ex, { dir: removed, session: { id: 'oc2-removed', resume: false } })).ok).toBe(true)
+    rmSync(removed, { recursive: true })
+    for (const [id, dir] of [['oc2-gone', clone], ['oc2-a', other], ['oc2-removed', clone]] as const) {
+      await play([[{ text: 'Should never be requested.' }]])
+      const r = await run(ex, { dir, prompt: 'more', session: { id, resume: true } })
+      expect(r, id).toMatchObject({ ok: false, sessionLost: true })
+      // At most a request for a title: none with tools.
+      expect(readFileSync(log, 'utf8'), id).not.toContain('"tools":[{')
+    }
+  }, 120_000)
+
+  it("does not use the user's background server, and runs nothing without the runner's plugin", async () => {
+    const ex = executor()
+    const service = (...a: string[]) => spawnSync(opencode, ['service', ...a], { encoding: 'utf8', env: { ...runEnv(), OPENCODE_DISABLE_MODELS_FETCH: '1' }, cwd: home })
+    const server = createServer().listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const free = (server.address() as AddressInfo).port
+    await new Promise((res) => server.close(res))
+    service('set', 'port', String(free))
+    expect(service('start').status).toBe(0)
+    try {
+      await play([[{ call: { name: 'shell', args: { command: 'git push origin HEAD' } } }], [{ text: 'All done.' }]])
+      const r = await run(ex)
+      expect(r.denied?.some((d) => d.includes('git push'))).toBe(true)
+    } finally {
+      service('stop')
+    }
+    // The run's config alone (a plugin that does not load): the call is refused by OpenCode itself.
+    const bare = join(home, 'bare', 'opencode')
+    mkdirSync(bare, { recursive: true })
+    writeFileSync(join(bare, 'opencode.json'), JSON.stringify(opencode2Config(userOpencodeConfig(runEnv()), { mcpUrl: 'http://127.0.0.1:9/mcp', plugin: join(home, 'no-plugin'), instructions: null })))
+    await play([[{ call: { name: 'shell', args: { command: 'touch bare.txt' } } }, { call: { name: 'write', args: { path: 'bare.txt', content: 'x' } } }], [{ text: 'All done.' }]])
+    const p = spawnSync('node', ['-e', `const p=require('child_process').spawn(process.argv[1],['run','--standalone','--format','json'],{stdio:['pipe','ignore','ignore']});p.stdin.end('go');p.on('close',c=>process.exit(0))`, opencode], { cwd: clone, env: { ...runEnv(), XDG_CONFIG_HOME: join(home, 'bare'), OPENCODE_DISABLE_PROJECT_CONFIG: '1' }, timeout: 40_000 })
+    expect(p.status).toBe(0)
+    expect(existsSync(join(clone, 'bare.txt'))).toBe(false)
+  }, 120_000)
 })

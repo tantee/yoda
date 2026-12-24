@@ -223,8 +223,8 @@ export function codexStream(emit: SessionListener = () => undefined) {
 
 type OpencodePart = { type?: string; text?: string; tool?: string; reason?: string; state?: { status?: string; input?: unknown; output?: string; error?: string } }
 
-/** OpenCode's tool names as the task page shows them (Claude Code's where they are the same tool). */
-const OPENCODE_TOOL_NAMES: Record<string, string> = { bash: 'Bash', read: 'Read', write: 'Write', edit: 'Edit', multiedit: 'MultiEdit', glob: 'Glob', grep: 'Grep', list: 'LS', webfetch: 'WebFetch', todowrite: 'TodoWrite', task: 'Task', skill: 'Skill' }
+/** OpenCode's tool names (1.x, and v2's `shell` and `subagent`) as the task page shows them (Claude Code's where they are the same tool). */
+const OPENCODE_TOOL_NAMES: Record<string, string> = { bash: 'Bash', read: 'Read', write: 'Write', edit: 'Edit', multiedit: 'MultiEdit', glob: 'Glob', grep: 'Grep', list: 'LS', webfetch: 'WebFetch', todowrite: 'TodoWrite', task: 'Task', skill: 'Skill', shell: 'Bash', subagent: 'Task' }
 const OPENCODE_ARG_NAMES: Record<string, string> = { filePath: 'file_path', include: 'glob' }
 
 /** Reads `opencode run --format json` events: the agent's text, each tool call with its result, errors. */
@@ -233,7 +233,7 @@ export function opencodeStream(emit: SessionListener = () => undefined) {
     line(raw: string): void {
       const s = raw.trim()
       if (!s.startsWith('{')) return
-      let e: { type?: string; part?: OpencodePart; error?: { name?: string; data?: { message?: string } } }
+      let e: { type?: string; part?: OpencodePart; error?: { name?: string; message?: string; data?: { message?: string } } }
       try {
         e = JSON.parse(s)
       } catch {
@@ -241,7 +241,7 @@ export function opencodeStream(emit: SessionListener = () => undefined) {
       }
       if (!e || typeof e !== 'object') return
       if (e.type === 'error') {
-        emit({ kind: 'error', text: e.error?.data?.message ?? e.error?.name ?? 'error' })
+        emit({ kind: 'error', text: e.error?.data?.message ?? e.error?.message ?? e.error?.name ?? 'error' })
         return
       }
       const p = e.part
@@ -249,7 +249,9 @@ export function opencodeStream(emit: SessionListener = () => undefined) {
       if (e.type === 'text' && p.text?.trim()) emit({ kind: 'text', text: p.text })
       else if (e.type === 'tool_use' && p.tool) {
         const tool = OPENCODE_TOOL_NAMES[p.tool] ?? (p.tool.startsWith('yoda_') ? `mcp__yoda__${p.tool.slice(5)}` : p.tool)
-        const input = p.state?.input && typeof p.state.input === 'object' ? Object.fromEntries(Object.entries(p.state.input as Record<string, unknown>).map(([k, v]) => [OPENCODE_ARG_NAMES[k] ?? k, v])) : p.state?.input
+        // v2 names the file of read, write and edit `path` (as grep and glob name their folder).
+        const file = ['read', 'write', 'edit'].includes(p.tool)
+        const input = p.state?.input && typeof p.state.input === 'object' ? Object.fromEntries(Object.entries(p.state.input as Record<string, unknown>).map(([k, v]) => [file && k === 'path' ? 'file_path' : (OPENCODE_ARG_NAMES[k] ?? k), v])) : p.state?.input
         emit({ kind: 'tool_call', tool, text: summarizeArgs(tool, input) })
         const ok = p.state?.status === 'completed'
         emit({ kind: 'tool_result', tool, ok, text: summarizeResult(tool, ok ? (p.state?.output ?? '') : (p.state?.error ?? p.state?.status ?? ''), ok) })

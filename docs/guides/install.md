@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.117.18 --dir /srv/yoda
+  sh -s -- --version 1.117.19 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.117.18` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.117.19` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.18/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.18/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.18/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.19/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.19/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.117.19/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.18' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.117.19' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.117.18 --dir /srv/yoda
+  sh install.sh --version 1.117.19 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.117.18`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.117.19`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -177,7 +177,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.117.18`: a mirror has no "latest")
+`--version 1.117.19`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -322,12 +322,18 @@ instance's token and clock, the agent CLI and its login, and git access to each 
 OpenCode sign-in is detected with `opencode auth list --format json` on v2.x (any provider with a non-empty
 `connections` list; doctor keeps only a boolean, never a credential value or account label), or from the text
 `opencode auth list` (1.2.x `N credentials`, or v2.x rows ending in `stored`). The runner and installer pin
-**opencode 1.2.26**, the version the gate was checked against. A different installed major/minor (for example
-v2.6.7) still logs in and is not a warning: doctor's `ok opencode version` line names the tested version and, if a
-run fails, how to install it: `npm install -g --prefix ~/.local opencode-ai@1.2.26` or `install-runner.sh --executor opencode`. v2.6.7
-accepts `opencode run --format json --session` and Yoda's run config keys (`autoupdate`, `share`, `snapshot`,
-`formatter`, `lsp`, `permission`, `plugin`, `mcp`, `instructions`), so there is no known incompatibility to fix;
-if a run fails on another version, the pinned one is the supported choice.
+**opencode 2.6.7** (`@opencode/cli`), the version the gate was checked against; OpenCode 1.x (`opencode-ai`, checked with
+1.2.26) still works. Doctor names the tested version when another 1.x or 2.x is installed, which needs no action while
+runs work; any other major is a failed check and the runner does not start it. To move from 1.x to the pinned version:
+
+```sh
+npm uninstall -g --prefix ~/.local opencode-ai      # both own the `opencode` command; npm refuses 2.x beside it
+npm install -g --prefix ~/.local @opencode/cli@2.6.7
+```
+
+OpenCode 2.x imports the 1.x sign-in on its first start. Use it with runner 1.117.19 or later only: an earlier runner can
+join your own OpenCode background service, whose commands Yoda's gate does not see
+([details](../design/coding-agents-parity.md#5-opencode-2x-and-1x-111719)).
 
 To switch the coding agent later, `yoda-runner agent` shows the current agent and each agent's CLI and sign-in
 status, then asks which to use; `yoda-runner agent codex|opencode|claude` switches directly. It prints the pinned
@@ -554,7 +560,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.117.18` to pin one):
+   there and upgrades it to the latest release (add `--version 1.117.19` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

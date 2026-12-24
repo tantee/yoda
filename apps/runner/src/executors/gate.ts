@@ -8,7 +8,7 @@ import { basename, isAbsolute, relative, resolve, sep } from 'node:path'
 import { envFilesUnder, isEnvFileName } from '../env-mask.js'
 import { canon, globCouldMatchEnv } from '../supervisor.js'
 import { gateCommand } from '../tool-sandbox.js'
-import { codexCall, decideByRules, opencodeArgs, opencodeCall, type ClaudeCall, type RuleContext, type Rules, type Translated } from './policy.js'
+import { codexCall, decideByRules, opencode2Args, opencode2Call, opencodeArgs, opencodeCall, type ClaudeCall, type RuleContext, type Rules, type Translated } from './policy.js'
 
 /**
  * 1.117.0: the runner's gate for Codex and OpenCode (docs/design/coding-agents-parity.md, section 3).
@@ -27,13 +27,15 @@ import { codexCall, decideByRules, opencodeArgs, opencodeCall, type ClaudeCall, 
  *    run; refused otherwise (Claude Code's `dontAsk`, and what headless Claude Code does without a prompt tool).
  *
  * A gate that does not answer is a refusal (the hook and the plugin fail closed); OpenCode's own permissions are
- * "deny" until the plugin has loaded, so without the plugin no tool runs at all.
+ * "deny" (1.x) or "ask" with nobody to answer (v2) until the plugin has loaded, so without the plugin no tool runs.
  */
 
-export type GateAgent = 'codex' | 'opencode'
+/** `opencode2`: OpenCode v2, whose tools and arguments differ from 1.x's. */
+export type GateAgent = 'codex' | 'opencode' | 'opencode2'
+const GATE_AGENTS: readonly unknown[] = ['codex', 'opencode', 'opencode2'] satisfies GateAgent[]
 
 /** What the hook or plugin sends: the agent's own tool name and arguments. */
-export type GateRequest = { agent: GateAgent; event: 'pre' | 'permission'; tool_name: string; tool_input: Record<string, unknown>; cwd?: string | null; tool_use_id?: string; model?: string }
+export type GateRequest = { agent: GateAgent; event: 'pre' | 'permission' | 'ready' | 'lost'; tool_name: string; tool_input: Record<string, unknown>; cwd?: string | null; tool_use_id?: string; model?: string }
 /** The gate's answer, in the agent's own argument names. */
 export type GateReply = { decision: 'allow' | 'deny'; reason?: string; updatedInput?: Record<string, unknown> }
 
@@ -277,7 +279,15 @@ export type GateOptions = {
 }
 
 /** `acting`: Codex PreToolUse calls of tools that show as items (a command, a patch, an MCP call), allowed or not. */
-export type GateStats = { calls: number; acting: number; denied: string[]; model?: string }
+export type GateStats = {
+  calls: number
+  acting: number
+  denied: string[]
+  model?: string
+  /** OpenCode v2's plugin: loaded in the run's own folder (`ready`), or the session to resume is not there (`lost`). */
+  ready?: boolean
+  lost?: boolean
+}
 
 /** Codex tools whose call shows in `codex exec --json` as a command_execution, file_change or mcp_tool_call item. */
 export const CODEX_ACTING = (tool: string) => ['Bash', 'exec_command', 'shell', 'local_shell', 'unified_exec', 'apply_patch'].includes(tool) || tool.startsWith('mcp__')
@@ -322,10 +332,22 @@ export function createGate(o: GateOptions) {
   const translate = (req: GateRequest): Translated =>
     req.agent === 'codex'
       ? codexCall(req.tool_name, req.tool_input, o.ctx.cwd, req.cwd ?? null, req.tool_use_id)
-      : opencodeCall(req.tool_name, req.tool_input, o.ctx.cwd, o.mcpTools ?? [], req.tool_use_id)
+      : (req.agent === 'opencode2' ? opencode2Call : opencodeCall)(req.tool_name, req.tool_input, o.ctx.cwd, o.mcpTools ?? [], req.tool_use_id)
 
   const decide = async (req: GateRequest): Promise<GateReply> => {
+    // OpenCode v2 opens one instance per folder, and a resumed session brings its own: only the run's is supervised, as
+    // every relative path is judged against it.
+    const here = req.agent !== 'opencode2' || (!!req.cwd && canon(req.cwd) === canon(o.ctx.cwd))
+    if (req.event === 'ready') {
+      if (here) stats.ready = true
+      return here ? { decision: 'allow' } : { decision: 'deny', reason: 'not the run\'s folder' }
+    }
+    if (req.event === 'lost') {
+      stats.lost = true
+      return { decision: 'deny', reason: 'the session is lost' }
+    }
     stats.calls++
+    if (!here) return refuse('the session is not in this run\'s folder', req.tool_name)
     if (req.agent === 'codex' && req.event === 'pre' && CODEX_ACTING(req.tool_name)) stats.acting++
     if (req.model && !stats.model) stats.model = req.model.slice(0, 100)
     const shown = `${req.tool_name} ${JSON.stringify(req.tool_input).slice(0, 200)}`
@@ -363,7 +385,7 @@ export function createGate(o: GateOptions) {
       // Codex takes a new `command` only (a .env read or the token saver); the cd the runner judged is part of it.
       return typeof changed.command === 'string' ? { decision: 'allow', updatedInput: { ...req.tool_input, command: changed.command } } : { decision: 'allow' }
     }
-    return { decision: 'allow', updatedInput: opencodeArgs(req.tool_name, changed) }
+    return { decision: 'allow', updatedInput: (req.agent === 'opencode2' ? opencode2Args : opencodeArgs)(req.tool_name, changed) }
   }
   return { decide, stats }
 }
@@ -398,10 +420,10 @@ export async function startGate(o: GateOptions): Promise<GateServer> {
       let req: GateRequest
       try {
         const raw = JSON.parse(line) as Partial<GateRequest>
-        if ((raw.agent !== 'codex' && raw.agent !== 'opencode') || typeof raw.tool_name !== 'string') throw new Error('bad request')
+        if (!GATE_AGENTS.includes(raw.agent) || typeof raw.tool_name !== 'string') throw new Error('bad request')
         req = {
-          agent: raw.agent,
-          event: raw.event === 'permission' ? 'permission' : 'pre',
+          agent: raw.agent as GateAgent,
+          event: raw.event === 'permission' || raw.event === 'ready' || raw.event === 'lost' ? raw.event : 'pre',
           tool_name: raw.tool_name,
           tool_input: raw.tool_input && typeof raw.tool_input === 'object' ? (raw.tool_input as Record<string, unknown>) : {},
           cwd: typeof raw.cwd === 'string' ? raw.cwd : null,
@@ -491,14 +513,8 @@ process.stdin.on('end', () => {
 })
 `
 
-/**
- * OpenCode's plugin, written per run with the gate's socket in it. `config` turns OpenCode's own permissions from
- * "deny" (the run's opencode.json) to "allow" once the plugin is loaded, so a plugin that failed to load leaves the
- * agent with no tools; `tool.execute.before` asks the gate about every call (built-in and MCP tools, a subagent's
- * too) and throws its refusal, or puts the call as it runs instead into the arguments. `shell.env` keeps the run's
- * private config folder, the Yoda token and the model provider's keys away from the commands the agent runs.
- */
-export const OPENCODE_PLUGIN_SOURCE = (socket: string, blank: string[]) => String.raw`
+/** What OpenCode's plugins (1.x and v2) share: one question to the gate, null when it does not answer. */
+const ASK_GATE = (socket: string) => String.raw`
 import { createConnection } from 'node:net'
 
 const SOCKET = ${JSON.stringify(socket)}
@@ -519,10 +535,22 @@ function ask(message) {
     sock.on('error', () => finish(null))
     sock.on('close', () => finish(null))
   })
-}
+}`
+
+/** The run's own OpenCode settings: no use to the agent's commands. */
+const OPENCODE_PRIVATE_ENV = ['XDG_CONFIG_HOME', 'OPENCODE_TEST_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT']
+
+/**
+ * OpenCode's plugin, written per run with the gate's socket in it. `config` turns OpenCode's own permissions from
+ * "deny" (the run's opencode.json) to "allow" once the plugin is loaded, so a plugin that failed to load leaves the
+ * agent with no tools; `tool.execute.before` asks the gate about every call (built-in and MCP tools, a subagent's
+ * too) and throws its refusal, or puts the call as it runs instead into the arguments. `shell.env` keeps the run's
+ * private config folder, the Yoda token and the model provider's keys away from the commands the agent runs.
+ */
+export const OPENCODE_PLUGIN_SOURCE = (socket: string, blank: string[]) => String.raw`${ASK_GATE(socket)}
 export const YodaRunnerGate = async () => ({
   config: async (cfg) => { cfg.permission = { '*': 'allow' } },
-  'shell.env': async (_input, output) => { output.env = { ...(output.env || {}), ...Object.fromEntries(${JSON.stringify(['XDG_CONFIG_HOME', 'OPENCODE_TEST_HOME', 'OPENCODE_CONFIG', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG_CONTENT', ...blank])}.map((k) => [k, ''])) } },
+  'shell.env': async (_input, output) => { output.env = { ...(output.env || {}), ...Object.fromEntries(${JSON.stringify([...OPENCODE_PRIVATE_ENV, ...blank])}.map((k) => [k, ''])) } },
   'tool.execute.before': async (input, output) => {
     const args = output && output.args && typeof output.args === 'object' ? output.args : {}
     const a = await ask({ agent: 'opencode', event: 'pre', tool_name: String(input.tool), tool_input: args, tool_use_id: typeof input.callID === 'string' ? input.callID : undefined })
@@ -532,4 +560,51 @@ export const YodaRunnerGate = async () => ({
     }
   },
 })
+`
+
+/**
+ * OpenCode v2's plugin (checked with 2.6.7; `@opencode/plugin`'s Promise API). The run's config leaves every
+ * permission at "ask", which `opencode run` answers with a refusal, and this plugin's `permission.evaluate` turns it to
+ * "allow": a plugin that did not load leaves the agent with no tools. (1.x's way, "deny" turned to "allow", does not
+ * work: v2 applies the config's rules after a plugin's, and asks no hook about a "deny".) `tool.execute.before` asks the
+ * gate about every call: built-in and MCP tools, a subagent's, and those a Code Mode program makes.
+ *
+ * It also tells the gate that it loaded (`ready`, with its folder; the executor stops a run whose first step starts
+ * without it), and that a session to resume is not there (`lost`): `--session` with an unknown id makes a new, empty
+ * session of that id, and a known one runs in its own folder. Both stop before the model is asked.
+ */
+export const OPENCODE2_PLUGIN_SOURCE = (socket: string, blank: string[], resume: { id: string; since: number } | null) => String.raw`${ASK_GATE(socket)}
+const RESUME = ${JSON.stringify(resume)}
+const BLANK = ${JSON.stringify([...OPENCODE_PRIVATE_ENV, ...blank])}
+export default {
+  id: 'yoda.runner.gate',
+  setup: async (ctx) => {
+    const cwd = ctx.location.directory
+    const tell = (event, more) => ask({ agent: 'opencode2', event, tool_name: '', tool_input: {}, cwd, ...more })
+    await ctx.tool.hook('execute.before', async (e) => {
+      if (!e.input || typeof e.input !== 'object' || Array.isArray(e.input)) throw new Error('The runner could not read the call: not run.')
+      const input = { ...e.input }
+      const a = await tell('pre', { tool_name: String(e.tool), tool_input: input, tool_use_id: typeof e.id === 'string' ? e.id : undefined })
+      if (!a || a.decision !== 'allow') throw new Error(String((a && a.reason) || "Not run: the runner's gate did not answer."))
+      if (a.updatedInput && typeof a.updatedInput === 'object') {
+        for (const [k, v] of Object.entries(a.updatedInput)) { if (v === undefined || v === null) delete input[k]; else input[k] = v }
+      }
+      // What runs is the copy the gate judged.
+      e.input = input
+    })
+    await ctx.shell.hook('create.before', (e) => { for (const k of BLANK) e.env[k] = '' })
+    await ctx.session.hook('context', async (e) => {
+      // Tools the gate always refuses: not offered, so the model wastes no step on them.
+      for (const t of ['execute', 'question', 'cd']) delete e.tools[t]
+      if (!RESUME || e.sessionID !== RESUME.id) return
+      const s = await ctx.session.get({ sessionID: e.sessionID }).catch(() => null)
+      if (s && s.time.created < RESUME.since && (await tell('ready'))?.decision === 'allow') return
+      await tell('lost')
+      throw new Error('Session not found: ' + e.sessionID)
+    })
+    // Last: everything above is in place.
+    const ready = await tell('ready')
+    if (ready && ready.decision === 'allow') await ctx.permission.hook('evaluate', (e) => { if (e.effect === 'ask') e.effect = 'allow' })
+  },
+}
 `

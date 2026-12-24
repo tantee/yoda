@@ -249,13 +249,13 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   installed (with its version) and signed in (doctor's checks); with no argument on a terminal it asks which to use.
   A name switches `executor` in the runner config (`YODA_RUNNER_CONFIG` honoured; 0600, atomic, schema-validated,
   everything else kept) with no reinstall or upgrade. A missing CLI prints the pinned install
-  (`@openai/codex@0.179.0`, `opencode-ai@1.2.26`, `@anthropic-ai/claude-code@2.1.332`, or
+  (`@openai/codex@0.179.0`, `@opencode/cli@2.6.7`, `@anthropic-ai/claude-code@2.1.332`, or
   `install-runner.sh --executor NAME`); a terminal offers the npm install, default no, and non-interactive runs
   print instructions only. Prints the sign-in step (`CODEX_HOME=<codexHome> codex login` or an API key;
   `opencode auth login` or a provider key; `claude` then `/login` or its key), restarts an installed background
   service and prints `doctor` for the new agent. OpenCode login is read from `opencode auth list --format json`
-  (v2.x, boolean only) or its text output (1.2.x `N credentials`, v2.x `stored` rows); a major/minor other than the
-  pinned 1.2.x prints an informational `ok opencode version` line (no warning) with the tested version and its install command.
+  (v2.x, boolean only) or its text output (1.2.x `N credentials`, v2.x `stored` rows); another 1.x or 2.x than
+  the pinned version prints an `ok opencode version` line with the pinned install command, any other major a `fail`.
 - `yoda-runner tui`: a dependency-free terminal menu (also bare `yoda-runner` on a terminal; scripts and
   non-terminals keep the usage) showing version, configured instances, current agent with each CLI/sign-in,
   service state and doctor summary, with actions to switch agent, show sign-in/install guidance, run doctor,
@@ -780,13 +780,13 @@ starts the agent. `sync`, `status`, `hand-back` and `release` work from inside t
 runner config or runner token. Design: [code agent handoff](design/code-agent-handoff.md).
 
 **Codex and OpenCode (1.117.0).** `"executor": "codex"` runs `codex exec --json` (codex-cli 0.179.0) and
-`"executor": "opencode"` runs `opencode run --format json` (opencode 1.2.26; v2.6.7 accepts the flags and config keys
-and doctor only advises the pin), each with the yoda MCP server and the
+`"executor": "opencode"` runs `opencode run --format json` (opencode 2.6.7 with `--standalone`, or
+1.x: the runner asks `opencode --version` first and refuses other majors), each with the yoda MCP server and the
 token in the child environment only. Neither has Claude Code's rule flags, so every tool call goes to the runner's
 gate first (`apps/runner/src/executors/gate.ts`): Codex through `PreToolUse` / `PermissionRequest` hooks given as
 session flags (`--dangerously-bypass-hook-trust`, with the runner's own `CODEX_HOME`, config key `codexHome`,
-default `~/.config/yoda-runner/codex-home`), OpenCode through a plugin written per run (`tool.execute.before`), with
-OpenCode's own permissions `"*": "deny"` until that plugin loads. The gate decides each call by the same rule lists
+default `~/.config/yoda-runner/codex-home`), OpenCode through a plugin written per run (`execute.before`), with
+OpenCode's own permissions refusing everything until that plugin loads. The gate decides each call by the same rule lists
 the Claude executor passes (`claudeRules`), the tool sandbox's hook and the run's supervisor. Codex also keeps its
 own sandbox (`workspace-write`, `read-only` for a read-only agent task). The baseline maps to Codex's
 `developer_instructions`, skills and roles, and to OpenCode's `instructions`, `skills/` and `agents/`. The full
@@ -794,10 +794,11 @@ matrix, what is not possible and why: [coding agents parity](design/coding-agent
 `allowExperimentalCodex` is no longer read. `yoda-runner agent [claude|codex|opencode]` shows each CLI and
 sign-in and switches the runner's `executor` without editing the JSON; `yoda-runner tui` opens the same actions in
 a terminal menu. Tests: `apps/runner/test/agents.test.ts` (fake CLIs in `test/fixtures`), `agent.test.ts` and
-`tui.test.ts`, and, opt-in with the real CLIs and a model on 127.0.0.1, `agents-e2e.test.ts` (`YODA_E2E_AGENTS=1`).
+`tui.test.ts`, and, opt-in with the real CLIs and a model on 127.0.0.1, `agents-e2e.test.ts` (`YODA_E2E_AGENTS=1`;
+`YODA_E2E_OPENCODE` / `YODA_E2E_OPENCODE1` name a 2.x / 1.x binary).
 
 **Server runner container.** `apps/runner/Dockerfile` (node:22-slim, git, a pinned
-`@anthropic-ai/claude-code`, `@openai/codex` and `opencode-ai`, non-root `node` user, no secrets in the image) runs `yoda-runner start`.
+`@anthropic-ai/claude-code`, `@openai/codex` and `@opencode/cli`, non-root `node` user, no secrets in the image) runs `yoda-runner start`.
 With the prod overlay on a deploy host: `dc --profile runner up -d --no-build runner` (`dc` as in
 `docs/operations.md`, section 4).
 Environment (from the deploy environment only):
