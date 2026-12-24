@@ -1,7 +1,7 @@
 # Project page tabs: review and consolidation
 
 2026-12-24. Reviewed at `origin/main` 13ed3240 (1.117.25). Approved the same day; phase 1 is built in 1.117.32,
-with the board of 1.117.30 in งาน and the bulletin of 1.117.31 on top of ภาพรวม.
+with the board of 1.117.30 in งาน and the bulletin of 1.117.31 on top of ภาพรวม, and phase 2 in 1.117.37.
 
 ## สรุปสำหรับเจ้าของ
 
@@ -159,6 +159,9 @@ Rules: hide a section with no visible sub-tab; hide the sub-tab row when only on
 
 **Phase 2: tidy the contents (small to medium, separate PRs).**
 
+Built in 1.117.37, in one PR. The language stayed in General: it is also what people read and the commit messages, not
+only how the AI works. Restore stayed in the page header: it is the one action of an archived project.
+
 - Move web lookup, language, knowledge refresh, runner commands, auto mode and code changes from General to AI และงบประมาณ.
 - Move the release branch switch from Releases to General.
 - Move Archive from the page header to the bottom of General.
@@ -176,6 +179,9 @@ Rules: hide a section with no visible sub-tab; hide the sub-tab row when only on
 | Work in progress | The board (1.117.30) and the bulletin (1.117.31) were merged first; phase 1 is built on both. |
 
 ## 5. Also worth fixing
+
+Fixed: the first three (phase 1 renamed the AI tab and commented the code name; phase 2 the last *Repositories*). Open: the
+repeated repo list.
 
 - **Label mismatch:** the tab says งบประมาณ AI but messages and the guide say งบ AI; the English tab says Repository but a message says Repositories.
 - **AI budget is the wrong name:** the tab also holds models, assistant limits and the coordinator.

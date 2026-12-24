@@ -155,6 +155,12 @@
       "noPm": "No PM yet",
       "members": "{n} members"
     },
+    "aiWork": "What the AI may do",
+    "import": {
+      "action": "Import",
+      "issueHint": "Starts a work item from an issue number",
+      "requestsHint": "Pick open issues; they go to the request inbox for triage"
+    },
     "archivedBanner": "This project is archived and cannot be edited",
     "archive": {
       "action": "Archive project",
@@ -5301,7 +5307,7 @@
       "writeRepo": "Repository to change",
       "writeRepoHint": "The runner pushes a yoda/agent-… branch here and opens a merge request for review; never the default branch.",
       "writeRepoMissing": "Choose the repository to change",
-      "noWriteRepo": "This project lets agent tasks change no repository yet. A PM can allow one under “Runner code changes” in the project settings.",
+      "noWriteRepo": "This project lets agent tasks change no repository yet. A PM can allow one in the project’s Settings → AI & budget, under “Runner code changes”.",
       "needsApproval": "A DEV or PM of the project must approve the code change first",
       "writeNote": "Changes one repository only: a yoda/agent-… branch and a merge request people review in GitLab or GitHub. Other repositories stay read-only."
     },
@@ -8024,6 +8030,7 @@
   "releases": {
     "intro": "Yoda proposes the merge order, the version and the changelog; a person confirms or changes them, then Yoda merges, cuts branches and tags through GitLab/GitHub. Every action records who did it.",
     "new": "New release",
+    "branchesLabel": "Release branches",
     "branchesSetting": "Cut a release/x.y branch at freeze",
     "branchesHint": "Off: every release ships from main (trunk-based). On: test a release apart from new work still merging into main",
     "empty": "No releases yet",
@@ -8391,7 +8398,7 @@
     "noMr": "No merge request from this branch yet (the runner opens one after its first push).",
     "author": "Written by",
     "counts": "{commits} commit(s), {files} file(s) changed",
-    "notWritable": "The project does not let the AI write this repository, so runners will not take this item's code tasks: people push to the branch. A PM can allow it in the project settings (repositories agent tasks may write).",
+    "notWritable": "The project does not let the AI write this repository, so runners will not take this item's code tasks: people push to the branch. A PM can allow it in the project’s Settings → AI & budget, under “Runner code changes”.",
     "workflow": "Workflow",
     "itemTitle": "Work item title",
     "startStep": "Start from step",
@@ -14069,13 +14076,12 @@
         }
       },
       "import": {
-        "button": "Import issues",
         "title": "Import issues as requests",
         "help": "Open issues of a linked repository. The ones you tick become requests in this inbox for triage.",
         "repo": "Repository",
         "search": "Search issues",
         "none": "No open issues",
-        "noRepo": "Link a repository on the Repository tab first.",
+        "noRepo": "Link a repository in Code & systems → Repository first.",
         "asRequest": "Already {number}",
         "asWork": "Already in a work item",
         "open": "Open",

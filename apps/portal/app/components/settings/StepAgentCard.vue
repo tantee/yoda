@@ -56,7 +56,8 @@ function fromValue(): void {
   ask.value = v.ask ?? (project.value ? null : true)
   logDays.value = 'logDays' in v ? String(v.logDays) : ''
 }
-watch(() => props.value, fromValue, { immediate: true, deep: true })
+// By content: a reload with the same saved values keeps what is typed.
+watch(() => JSON.stringify(props.value), fromValue, { immediate: true })
 
 const num = (s: string): number | null => (s.trim() === '' ? null : Number(s))
 const ok = (s: string, min: number, max: number) => {

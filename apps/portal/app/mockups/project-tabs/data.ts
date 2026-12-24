@@ -1,4 +1,4 @@
-import { ProjectDetail, type BoardColumn, type ClosedBoardItem, type ClosedBoardPage, type Bulletin, type BulletinList, type ProjectStatus } from '@yoda/shared'
+import { ProjectDetail, type BoardColumn, type ClosedBoardItem, type ClosedBoardPage, type Bulletin, type BulletinList, type ProjectStatus, type Repo } from '@yoda/shared'
 import { me } from '../project-bots/data'
 import { items, mockApi as inboxApi, templates } from '../request-inbox/data'
 
@@ -11,6 +11,13 @@ export const IDS = { pm: uuid(1), member: uuid(2), shared: uuid(3) }
 
 export const projectName = (id: string) => (id === IDS.shared ? 'งานส่วนกลาง' : 'ระบบรายงานผลแล็บ')
 
+/** What the settings saved in this visit, so a switch stays where it was put. */
+const saved: Record<string, Record<string, unknown>> = {}
+const repos = (id: string): Repo[] => (id === IDS.shared ? [] : ['lab/report-api', 'lab/report-web']).map((path, n) => ({
+  id: uuid(301 + n), projectId: id, externalId: 301 + n, gitlabProjectId: 301 + n, pathWithNamespace: path, webUrl: `https://gitlab.example.org/${path}`,
+  defaultBranch: 'main', connection: { id: uuid(300), slug: 'gitlab', name: 'GitLab', type: 'gitlab' }, createdAt: '2026-11-24T02:00:00.000Z',
+}) as unknown as Repo)
+
 const project = (id: string) =>
   ProjectDetail.parse({
     id, name: projectName(id), description: '', kind: id === IDS.shared ? 'shared' : 'project', autonomy: 'propose', noAi: false,
@@ -20,6 +27,7 @@ const project = (id: string) =>
       { personId: uuid(12), displayName: 'ประยุทธ์ ศรีสุข', roles: id === IDS.pm ? ['DEV'] : ['PM'], openTasks: 5 },
       { personId: uuid(13), displayName: 'สมหญิง ใจดี', roles: ['BA', 'QC'], openTasks: 2 },
     ],
+    ...saved[id],
   })
 
 const card = (n: number, title: string, o: Partial<BoardColumn['items'][number]> = {}): BoardColumn['items'][number] =>
@@ -74,16 +82,21 @@ const status = (id: string): ProjectStatus => ({
 })
 
 /** The mock API: the project's own reads, else the request inbox mockup's. */
-export async function mockApi(path: string, opts: { method?: string; query?: { filter?: string } & Parameters<typeof closedPage>[0] } = {}): Promise<unknown> {
+export async function mockApi(path: string, opts: { method?: string; body?: unknown; query?: { filter?: string } & Parameters<typeof closedPage>[0] } = {}): Promise<unknown> {
   const [, id, rest] = path.split('?')[0]!.match(/^\/projects\/([^/]+)(\/.*)?$/) ?? []
   if (rest?.startsWith('/bulletins')) return bulletins(rest, opts.query?.filter === 'unacked')
-  if (id && (opts.method ?? 'GET').toUpperCase() === 'GET') {
+  const method = (opts.method ?? 'GET').toUpperCase()
+  if (id && !rest && method === 'PATCH') return Object.assign((saved[id] ??= {}), opts.body) && project(id)
+  if (id && rest === '/archive') return Object.assign((saved[id] ??= {}), { status: 'archived' }) && project(id)
+  if (id && rest === '/restore') return Object.assign((saved[id] ??= {}), { status: 'active' }) && project(id)
+  if (id && method === 'GET') {
+    if (rest === '/repos') return repos(id)
     if (!rest) return project(id)
     if (rest === '/status') return status(id)
     if (rest === '/board/closed') return closedPage(opts.query ?? {})
     if (rest === '/work-items') return structuredClone(items)
     if (rest === '/requests' && id === IDS.shared) throw Object.assign(new Error('not found'), { statusCode: 404, data: { error: 'not_found' } })
-    if (/^\/(repos|app-urls|streams|releases|release-trains)$/.test(rest)) return []
+    if (/^\/(app-urls|streams|releases|release-trains)$/.test(rest)) return []
     if (rest === '/test-environment') return { environment: null }
   }
   if (path.startsWith('/workflow-templates')) return structuredClone(templates)

@@ -3,11 +3,10 @@ import type { Release, ReleaseState, ReleaseView } from '@yoda/shared'
 
 /**
  * Large projects D6: the project's releases (รุ่น). The PM starts one (Yoda suggests the next version); its page
- * shows what is ready, Yoda's merge order, version and changelog, for a person to confirm. The PM also chooses whether
- * a freeze cuts a `release/x.y` branch (off by default: trunk-based).
+ * shows what is ready, Yoda's merge order, version and changelog, for a person to confirm. Whether a freeze
+ * cuts a `release/x.y` branch is set in Settings › General.
  */
-const props = defineProps<{ projectId: string; canManage: boolean; releaseBranches: boolean }>()
-const emit = defineEmits<{ changed: [] }>()
+const props = defineProps<{ projectId: string; canManage: boolean }>()
 
 const { t } = useI18n()
 const { date } = useDateFormat()
@@ -20,8 +19,6 @@ const name = ref('')
 const version = ref('')
 const createError = ref('')
 const busy = ref(false)
-const branches = ref(props.releaseBranches)
-watch(() => props.releaseBranches, (v) => (branches.value = v))
 const STATE_COLOR: Record<ReleaseState, string> = { planning: 'default', frozen: 'info', testing: 'warning', released: 'success' }
 
 async function load() {
@@ -51,16 +48,6 @@ async function create() {
   }
 }
 
-async function toggleBranches(v: boolean | null) {
-  try {
-    await api(`/projects/${props.projectId}`, { method: 'PATCH', body: { releaseBranches: !!v } })
-    emit('changed')
-  } catch (e) {
-    branches.value = !v
-    error.value = t(errorKey(e))
-  }
-}
-
 watch(createOpen, (v) => {
   if (v) {
     name.value = ''
@@ -78,19 +65,6 @@ defineExpose({ reload: load })
       <p class="text-body-2 text-medium-emphasis mb-0 releases-intro">{{ t('releases.intro') }}</p>
       <v-btn v-if="canManage" color="primary" prepend-icon="mdi-plus" data-testid="release-new" @click="createOpen = true">{{ t('releases.new') }}</v-btn>
     </div>
-    <v-switch
-      v-if="canManage"
-      v-model="branches"
-      :label="t('releases.branchesSetting')"
-      :hint="t('releases.branchesHint')"
-      persistent-hint
-      color="primary"
-      density="compact"
-      inset
-      class="mb-3"
-      data-testid="release-branches-toggle"
-      @update:model-value="toggleBranches"
-    />
     <ProjectTrainsCard :project-id="projectId" :can-manage="canManage" />
     <v-alert v-if="error && releases" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>
     <ErrorState v-if="error && !releases" @retry="load" />

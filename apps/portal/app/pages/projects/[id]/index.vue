@@ -63,6 +63,9 @@ async function setArchived(archived: boolean) {
     project.value = updated
     archiveOpen.value = false
     restoreOpen.value = false
+    // The button was at the bottom of a long page; what changed, and Restore, are at its top. The closing dialog first
+    // puts the page back where it was.
+    if (archived) setTimeout(() => window.scrollTo({ top: 0 }), 50)
     reloadBulletins()
     await Promise.all([loadBot(), loadInboxCount()])
   } catch (e) {
@@ -274,14 +277,6 @@ useLiveEvents((e) => {
             data-testid="project-bot-chat"
           >{{ t('bot.chatWith', { name: bot.name }) }}</v-btn>
           <v-btn
-            v-if="canArchive"
-            variant="text"
-            color="error"
-            prepend-icon="mdi-archive-outline"
-            data-testid="project-archive"
-            @click="openArchive"
-          >{{ t('projects.archive.action') }}</v-btn>
-          <v-btn
             v-if="canRestore"
             variant="tonal"
             color="primary"
@@ -319,7 +314,10 @@ useLiveEvents((e) => {
           </v-tabs>
         </template>
       </PageHeader>
-      <ProjectSubNav v-if="section && section.tabs.length > 1 && section.key !== 'settings'" :section="section" :tab="tab" :to="tabTo" :counts="tabCounts" />
+      <div v-if="section && section.tabs.length > 1 && section.key !== 'settings'" class="project-nav-row">
+        <ProjectSubNav :section="section" :tab="tab" :to="tabTo" :counts="tabCounts" />
+        <ProjectImportMenu v-if="section.key === 'work'" :project-id="id" :can-work="canCreate" :can-request="inboxShown && project.status !== 'archived'" @requests="loadInboxCount" />
+      </div>
       <v-alert v-if="project.status === 'archived'" type="info" variant="tonal" class="mb-4" data-testid="archived-banner">{{ t('projects.archivedBanner') }}</v-alert>
       <v-alert v-if="shared" type="info" variant="tonal" density="compact" :icon="SHARED_SPACE_ICON" class="mb-4" data-testid="shared-banner">{{ t('shared.about') }}</v-alert>
       <v-alert v-if="unitHint" type="warning" variant="tonal" density="compact" icon="mdi-domain-plus" class="mb-4" data-testid="owner-unit-hint">
@@ -368,7 +366,7 @@ useLiveEvents((e) => {
             />
           </v-window-item>
           <v-window-item value="requests">
-            <ProjectRequestsTab v-if="tab === 'requests'" :project-id="id" :templates="templates" :items="workItems" @changed="loadItems(); loadInboxCount()" />
+            <ProjectRequestsTab v-if="tab === 'requests'" :project-id="id" :templates="templates" :items="workItems" :can-import="canCreate" :archived="project.status === 'archived'" @changed="loadItems(); loadInboxCount()" />
           </v-window-item>
           <v-window-item value="calendar">
             <MeetingsCalendarView v-if="tab === 'calendar' && !shared" scope="project" :project-id="id" />
@@ -377,16 +375,23 @@ useLiveEvents((e) => {
             <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManageActive" :me-id="me?.id ?? null" @changed="loadItems" />
           </v-window-item>
           <v-window-item value="releases">
-            <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManageActive" :release-branches="project.releaseBranches" @changed="load" />
+            <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManageActive" />
           </v-window-item>
           <v-window-item value="overview">
             <ProjectMembersTab :project="project" :people="people" :can-manage="canManageActive" @changed="load" />
           </v-window-item>
           <v-window-item value="general">
             <ProjectGeneralTab :project="project" :can-manage="canManageActive" @changed="load" />
+            <v-card v-if="canArchive" class="mt-4" data-testid="project-archive-card">
+              <div class="card-head"><h2>{{ t('projects.archive.action') }}</h2></div>
+              <div class="card-body">
+                <p class="text-body-2 text-medium-emphasis mb-3">{{ t('projects.archive.message') }}</p>
+                <v-btn variant="outlined" color="error" prepend-icon="mdi-archive-outline" data-testid="project-archive" @click="openArchive">{{ t('projects.archive.action') }}</v-btn>
+              </div>
+            </v-card>
           </v-window-item>
           <v-window-item value="repos">
-            <ProjectReposTab :project-id="id" :can-manage="canManageActive" :can-import="canCreate" @changed="loadStatusSoon" />
+            <ProjectReposTab :project-id="id" :can-manage="canManageActive" @changed="loadStatusSoon" />
           </v-window-item>
           <v-window-item value="relations">
             <XpRelationsTab v-if="tab === 'relations' && !shared" :project-id="id" :members="project.members" />
@@ -402,6 +407,7 @@ useLiveEvents((e) => {
             <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManageActive" />
           </v-window-item>
           <v-window-item value="ai">
+            <ProjectAiWorkSettings :project="project" :can-manage="canManageActive" class="mb-4" @changed="load" />
             <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin && project.status !== 'archived'" :can-tune="canManageActive" @changed="load" />
             <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
           </v-window-item>
@@ -474,6 +480,10 @@ useLiveEvents((e) => {
 .project-window { overflow: clip; min-width: 0; }
 .project-members-link { color: inherit; text-decoration: none; }
 .project-members-link:hover { text-decoration: underline; }
+/* A section's sub-tabs with its one action, as tall as they are. */
+.project-nav-row { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: space-between; gap: 8px; margin-bottom: 16px; }
+.project-nav-row > :deep(.sub-nav) { margin-bottom: 0; }
+.project-nav-row :deep(.import-menu > .v-btn) { height: auto; }
 /* Settings: the side menu beside the open part; a row of chips above it on narrow screens (ProjectSubNav). */
 .project-settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
 @media (max-width: 959px) { .project-settings { grid-template-columns: minmax(0, 1fr); gap: 8px; } }

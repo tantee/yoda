@@ -1783,8 +1783,8 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   that is due for review (confirmed and not checked for the project's review period, 90 days to start, or citing a
   file a push to the default branch changed) to a runner agent: one `refresh` task per project, at most 10 entries
   a day, oldest first, reading every repository of the project (and the web if the project allows it). It is on in
-  `auto-assign` projects unless a PM turns it off, and off in `propose` projects until a PM turns it on (**Members
-  & settings → Knowledge refresh**); never for no-AI projects or over the runner-minutes budget. The agent marks an
+  `auto-assign` projects unless a PM turns it off, and off in `propose` projects until a PM turns it on (**Settings
+  → AI & budget → Knowledge refresh**); never for no-AI projects or over the runner-minutes budget. The agent marks an
   entry still correct, or proposes a new version that people compare side by side and confirm, keep or edit; it
   never changes knowledge by itself. Refresh tasks have no work item: only runners 1.21.0 or later take them (older
   runners never see them). Push events on the code-host webhook (section 7) make cited-file changes count at once.
@@ -1985,7 +1985,7 @@ It is **on by default**; set it in **System settings → AI → Web search and p
 
 - **Let staff-facing AI use the web** turns it off for the whole department. It is always off for anything a
   requester reads, and for projects marked "Do not send to AI". A PM can turn it off for one project, and add
-  that project's own blocked or allowed sites, in the project's **Settings → General** tab. That holds in
+  that project's own blocked or allowed sites, in the project's **Settings → AI & budget** tab. That holds in
   personal chats too: once an answer reads a project's data (its context, knowledge, work items or to-dos), that
   project's switch and lists apply for the rest of the answer. It covers what the answer reads; an earlier reply
   in the same chat is not traced back to its projects.
