@@ -7,8 +7,8 @@
 # with UBUNTU_IMAGE (ubuntu:24.04, pinned by digest) and YODA_RELEASE_PUBKEY (the dry run's throwaway public key).
 # The release directory (install.sh, yoda-<version>.tar.gz, SHA256SUMS, SHA256SUMS.minisig) is served from a local
 # HTTP server on the runner, laid out like GitHub's: releases/<version>/<file>, releases/latest/download/install.sh,
-# and releases/latest redirecting to releases/tag/v<version>. A privileged container of that image, on the host
-# network, starts as an Ubuntu server does: curl, ca-certificates and sudo, and a user `deploy` with sudo. As
+# and releases/latest redirecting to releases/tag/v<version>. A privileged container of that image, on its
+# own network (host-ports.py), starts as an Ubuntu server does: curl, ca-certificates and sudo, and a user `deploy` with sudo. As
 # `deploy`, never as root, it runs exactly the one-liner with --yes:
 #
 #   curl -fsSL <server>/releases/latest/download/install.sh | sh -s -- --yes --base-url '<server>/releases/{version}/'
@@ -24,7 +24,7 @@
 # That is where a dry run ends: its images were never pushed, so deploy.sh's pull fails (exit 3) and install.sh
 # stops with "deploy of <version> failed". The check asserts the run got exactly to that boundary and no further
 # (release.env still holds only install.sh's image prefix: deploy.sh pins nothing before its pull succeeded).
-# Needs docker and python3 on the runner.
+# Needs docker, python3 and sudo on the runner.
 set -eu
 
 [ $# -eq 3 ] || { echo 'usage: one-line-install-e2e.sh <version> <release dir> <image prefix>' >&2; exit 2; }
@@ -100,7 +100,9 @@ origin="http://localhost:$(cat "$work/port")"
 # --- a fresh Ubuntu server ------------------------------------------------------------------------------------
 say "a fresh $image: curl, ca-certificates and sudo only, and the user deploy with sudo"
 # Privileged for the dockerd started below; /var/lib/docker on a volume, so it may use overlay2.
-docker run -d --privileged --network host -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+docker run -d --privileged -v /var/lib/docker --name "$name" "$image" sleep infinity > /dev/null
+sudo python3 -I "$(dirname "$0")/host-ports.py" "$(docker inspect -f '{{.State.Pid}}' "$name")" "${origin##*:}" ||
+  fail 'the container cannot reach the ports of the runner'
 docker exec "$name" sh -c 'apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends curl ca-certificates sudo > /dev/null' ||
   fail 'cannot prepare the container (apt-get install curl ca-certificates sudo)'
 docker exec "$name" sh -c 'useradd -m -s /bin/bash deploy && echo "deploy ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/deploy && chmod 440 /etc/sudoers.d/deploy'
