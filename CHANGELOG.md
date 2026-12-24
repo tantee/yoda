@@ -58,6 +58,16 @@ be restored, deleted or added again. Migration `0137_infra_audit_keeps_deleted`.
   methods the server offers, so it offers both ways. A keyboard-interactive run is not given to an older runner
   (`runner_old`), the result list has no self-check lines, and removing `yoda-ops` is refused with `runner_old`, so the
   page says to upgrade or remove it by hand.
+- **Re-check of the security review.** Removing `yoda-ops` stays within one site, notices the same machine under
+  another address by its pinned key, waits for a removal that is running (restore and add again answer
+  `409 remove_ops_running`), alerts when a runner never reports one, and counts the key line and the sudo file only
+  when the runner checked they are gone (a full disk or a read-only `.ssh` is a failure, never a false *removed*).
+  `POST …/remove-ops` checks the rights and that the asset is retired first. Changing a server's SSH access waits for
+  a password job. The key check keeps its budget when the wait is started again and follows the project rule. Password
+  requests for one address are taken one at a time. Address checks cover every form of a loopback or link-local
+  address (`127.1`, `2130706433`, `0x7f000001`, `::ffff:7f00:1`, `ip6-localhost`, …), and the runner resolves a name
+  itself, refuses it when it points at loopback or link-local, and connects to the address it checked (`address_refused`).
+  The runner tick now says to compare each fingerprint with that runner's own log, not with a page in Yoda.
 
 ## 1.119.0 — 2026-12-24
 

@@ -2956,10 +2956,19 @@ name, never the password), `infra.bootstrap.done` (`created: false` when the acc
   (reported `removed` with `accountRemoving`, shown as "being removed"). A `yoda-ops` made by hand keeps its account
   and home: only the sudoers file and the site key line go (`account_kept`). Without sudo, it removes only the site
   key line (`key_removed`). Other outcomes: `unreachable`, `auth_failed`, `host_key_changed`, `no_login`, `failed`.
-  A job no runner took within `REMOVE_OPS_TTL_MINUTES` (60) ends `expired`. A queued job is cancelled by a restore or
-  by adding the address again (`infra.remove_ops.cancelled`), and dropped at claim time when an active server has that
-  address and port. Runners older than 1.120.0 are not offered these jobs, so they never fill their claim window.
-  `POST /infra/assets/:id/remove-ops` tries again. Each outcome is audited; when anything is left on the server, the
+  The runner counts a step only when it checked it: the key line comes off through a file written with `umask 077`
+  and moved in place only when the cut copy is complete (a full disk or a `.ssh` it cannot write leaves the file as
+  it was and reports a failure). Core counts `removed` and `account_kept` only with `keyRemoved` and `sudoRemoved`;
+  anything else alerts. `removed` means the sudo file and the key are gone, the password is locked and the account
+  deletes itself; Yoda does not check that afterwards, as it no longer has a login there.
+  A job no runner took within `REMOVE_OPS_TTL_MINUTES` (60) ends `expired`; one a runner took and never reported ends
+  `timed_out` with the same alert. A queued job is cancelled by a restore or by adding the address again in the same
+  site (`infra.remove_ops.cancelled`). While a runner is doing it, restore and adding the address again answer
+  `409 remove_ops_running`. It is dropped at claim time when an active server of the same site has that address and
+  port, or has the same pinned host key under another address. Runners older than 1.120.0 are not offered these jobs, so they never fill their claim window.
+  `POST /infra/assets/:id/remove-ops` tries again: it needs the rights retiring needs and a retired asset (`not_retired`),
+  and says `no_ops` (nothing of Yoda's to remove) before `not_allowed`. Retire, remove-ops and delete check the rights
+  before they say a bootstrap is live. `PUT` and `DELETE /infra/assets/:id/ssh` answer `409 bootstrap_running` too. Each outcome is audited; when anything is left on the server, the
   person who asked and every admin and infra operator get a security alert. `GET /infra/remove-ops/:id` shows the
   result.
 - **Expiry without a runner:** the job queue's runner-lease sweep (every minute) also expires queued one-time

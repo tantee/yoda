@@ -83,6 +83,7 @@ export class HttpError extends Error {
         | 'plan_refused'
         | 'add_server_refused'
         | 'bootstrap_running'
+        | 'remove_ops_running'
         | 'peer_refused'
         | 'conflict'
       /** The alias an `alias_taken` error is about. */

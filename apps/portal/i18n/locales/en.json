@@ -544,7 +544,8 @@
     "rateLimited": "Too many in a short time. Try again in a minute.",
     "draftChanged": "New files reached your draft. Check them below, then send again.",
     "draftFileGone": "A file in your draft was removed, maybe in another tab. Check the files below, then send again.",
-    "bootstrapRunning": "Yoda is still using the one-time password on this server: wait until it finishes (a few minutes), then try again"
+    "bootstrapRunning": "Yoda is still using the one-time password on this server: wait until it finishes (a few minutes), then try again",
+    "removeOpsRunning": "Yoda is still taking yoda-ops off this server: wait until it finishes (a minute or two), then try again"
   },
   "todo": {
     "myTasks": "My tasks",
@@ -7187,12 +7188,13 @@
         "facts_failed": "The first fact run did not work.",
         "timed_out": "The runner did not finish in time.",
         "failed": "That did not work.",
-        "too_many_wrong_passwords": "Too many wrong passwords for this account in the last hour"
+        "too_many_wrong_passwords": "Too many wrong passwords for this account in the last hour",
+        "address_refused": "The site's runner found that this address leads to itself or to a link-local address, so it sent nothing. Use the address of the server itself."
       },
       "addressRefused": "Not this computer or a link-local address (127.x, localhost, 169.254.x, fe80::): use the address of the server itself",
       "addressMoved": "Yoda shows {shown}, but you typed {typed}, so the password was not sent. Press the button again: Yoda reads the server at the address you typed.",
-      "runnerKeysFirst": "This browser sends a password to this site for the first time. Only these runners will be able to open it: {list}. They are our site's runners (asked once, so that a runner key added behind our back cannot read the password)",
-      "runnerKeysNew": "This site has a runner key this browser has not seen: {list}. Only listed runners can open the password. It is our runner (asked because a key added behind our back could read the password)",
+      "runnerKeysFirst": "This browser sends a password to this site for the first time; only these runners can open it. Compare with the fingerprint in each runner's own log on that machine (yoda-runner prints it at start), not with a page in Yoda: {list}",
+      "runnerKeysNew": "This site has a runner key this browser has not seen; only listed runners can open the password. Compare with the fingerprint in each runner's own log on that machine (yoda-runner prints it at start), not with a page in Yoda: {list}",
       "siteKeyMoved": "The site key or its runner addresses changed since this browser last added a server here: key {fp}, from {from}. If nobody changed the site's runners or its key, stop and ask an admin.",
       "siteKeyMovedAck": "I know why it changed (a runner or the site key was changed)",
       "checkNow": "I ran it, check now",
@@ -7205,13 +7207,13 @@
     },
     "delete": {
       "title": "Delete {name} for good?",
-      "text": "Its links, projects and access settings are deleted. Its history stays in the audit. This cannot be undone.",
+      "text": "Its links, projects and access settings are deleted. Its history stays in the audit. This cannot be undone. If this address is added again later, it is a new server: set patient data and no AI again then.",
       "confirmName": "Type the name to confirm"
     },
     "removeOps": {
       "ask": "Also take yoda-ops and its key off the server",
       "waiting": "Taking yoda-ops off the server…",
-      "removed": "The sudo and the key of yoda-ops were taken off the server; the account is being removed (it is gone within a minute).",
+      "removed": "The sudo and the key of yoda-ops were taken off the server, its password was locked, and the account was set to delete itself within a minute. Yoda does not check that afterwards (it no longer has a login there): to be sure, run id yoda-ops on the server.",
       "key_removed": "The key of yoda-ops was taken off; the account stays (it had no sudo to remove itself). Root can delete it: userdel -r yoda-ops",
       "failed": "{why}: yoda-ops and its key are STILL on the server. Remove them by hand: userdel -r yoda-ops and rm /etc/sudoers.d/yoda-ops",
       "why": {

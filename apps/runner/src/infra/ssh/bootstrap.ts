@@ -21,6 +21,7 @@ import {
 } from '@yoda/shared'
 import { deniedMethods, loginFailure, openHost, shQuote, type HostSession } from './exec.js'
 import { bundleHostProblem, open, reason, restrictedLine, type SshJobDeps } from './jobs.js'
+import { checkedAddress } from './resolve.js'
 
 /**
  * Servers → Add server (1.115.0, design 2026-12-21 §4.4, E7–E9): log in once with an existing account's password,
@@ -97,6 +98,14 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     deps.log('yoda-runner: ssh bootstrap refused: the runner addresses are not plain addresses or networks')
     return fail(job, 'failed', 'check')
   }
+  // Re-check of #280, A9: the password goes only to an address resolved and checked here (not this machine or a
+  // link-local service), and every login below connects to that address.
+  const target = await checkedAddress(job.host.address, deps.resolve, deps.addressRefused)
+  if (!target.ok) {
+    deps.log(`yoda-runner: ssh bootstrap ${job.bootstrapId} refused: ${target.detail}`)
+    return fail(job, target.reason, 'check')
+  }
+  const connectTo = target.ip
   let hostKey: string
   try {
     hostKey = await sha256Fingerprint(b64Decode(job.host.hostKey.key))
@@ -158,7 +167,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     return !!u && /@@undone@@/.test(u.stdout)
   }
   try {
-    const login = (method: Method) => openHost(asHost(job, { id: job.bootstrapId, kind: 'password', loginUser: job.loginUser, publicKey: null, generation: 1, blob: '' }), { password: pw.password }, { tools: deps.tools, lifetimeSeconds: 300, authMethod: method })
+    const login = (method: Method) => openHost(asHost(job, { id: job.bootstrapId, kind: 'password', loginUser: job.loginUser, publicKey: null, generation: 1, blob: '' }), { password: pw.password }, { tools: deps.tools, lifetimeSeconds: 300, authMethod: method, connectTo })
     let method: Method = job.authMethod ?? 'password'
     first = await login(method)
     let hello = await first.exec('id -u', { timeoutMs: 30_000 })
@@ -208,7 +217,7 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     }
 
     // The new login, with the site key and the same pin; sudo -n for full.
-    second = await openHost(asHost(job, { id: job.key.id, kind: 'ssh_key', loginUser: OPS_USER, publicKey: pub, generation: job.key.generation, blob: '' }), { privateKey }, { tools: deps.tools, lifetimeSeconds: 120 })
+    second = await openHost(asHost(job, { id: job.key.id, kind: 'ssh_key', loginUser: OPS_USER, publicKey: pub, generation: job.key.generation, blob: '' }), { privateKey }, { tools: deps.tools, lifetimeSeconds: 120, connectTo })
     const check = await second.exec('/bin/sh -c true', { timeoutMs: 30_000 })
     let outcome: BootstrapOutcome = 'ok'
     let sudoOk: boolean | null = null

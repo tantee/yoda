@@ -5,8 +5,8 @@ import { z } from 'zod'
 import { HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { infraSources, projects } from '../db/schema.js'
 import { createSource, deleteSource, listSources, requestCollect, updateSource } from '../infra/collect.js'
-import { addLink, confirmAsset, createAsset, deleteAssetForever, getAsset, graphFor, importAssets, linksAmong, listAssets, projectCounts, removeLink, restoreAsset, retireAsset, updateAsset } from '../infra/service.js'
-import { bootstrapLive, cancelRemoveOps } from '../infra/ssh/add-server.js'
+import { addLink, assertMayRetire, confirmAsset, createAsset, deleteAssetForever, getAsset, graphFor, importAssets, linksAmong, listAssets, projectCounts, removeLink, restoreAsset, retireAsset, updateAsset } from '../infra/service.js'
+import { bootstrapLive, cancelRemoveOps, removeOpsRunning } from '../infra/ssh/add-server.js'
 import { requestRemoveOps } from '../infra/ssh/add-server-flow.js'
 import type { WorkCtx } from '../work/context.js'
 import { runWork } from '../work/context.js'
@@ -94,6 +94,10 @@ export function infraRoutes(app: FastifyInstance): void {
   const noBootstrap = async (ctx: WorkCtx, id: string) => {
     if (await bootstrapLive(ctx.tx, id)) throw new HttpError(409, { error: 'bootstrap_running' })
   }
+  /** A removal of yoda-ops a runner is doing now would take the login off a restored server (re-check A3). */
+  const noRemovalRunning = async (ctx: WorkCtx, id: string) => {
+    if (await removeOpsRunning(ctx.tx, { assetId: id })) throw new HttpError(409, { error: 'remove_ops_running' })
+  }
 
   // 1.120.0: `removeOps` also takes yoda-ops and its key off the server (the answer says when it cannot, and, when the
   // person may not run it, whom to ask: `removeBy`).
@@ -103,6 +107,8 @@ export function infraRoutes(app: FastifyInstance): void {
     const { removeOps } = AssetRemoveInput.parse(request.body ?? {})
     const me = request.me
     const removed = await asPerson(me.id, async (ctx) => {
+      // Rights first (re-check A4): an outsider learns nothing about a password job.
+      await assertMayRetire(ctx, me, id)
       await noBootstrap(ctx, id)
       await retireAsset(ctx, me, id)
       return removeOps ? requestRemoveOps(ctx, me, id, 'retire') : { jobId: null, reason: null, removeBy: [] as string[] }
@@ -116,6 +122,8 @@ export function infraRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const me = request.me
     const removed = await asPerson(me.id, async (ctx) => {
+      // Re-check A4: the rights retiring needs, on a retired asset, before anything else.
+      await assertMayRetire(ctx, me, id, { retired: true })
       await noBootstrap(ctx, id)
       return requestRemoveOps(ctx, me, id, 'retry')
     })
@@ -127,6 +135,8 @@ export function infraRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const me = request.me
     await asPerson(me.id, async (ctx) => {
+      await assertMayRetire(ctx, me, id)
+      await noRemovalRunning(ctx, id)
       await restoreAsset(ctx, me, id)
       // A removal still queued would take the login off the server in use again (security review of #280, M4).
       await cancelRemoveOps(ctx, { assetId: id }, 'restored')
@@ -141,6 +151,7 @@ export function infraRoutes(app: FastifyInstance): void {
     const { removeOps } = AssetRemoveInput.parse(request.body ?? {})
     const me = request.me
     return asPerson(me.id, async (ctx) => {
+      await assertMayRetire(ctx, me, id, { retired: true })
       await noBootstrap(ctx, id)
       const removed = removeOps ? await requestRemoveOps(ctx, me, id, 'delete') : { jobId: null, reason: null, removeBy: [] as string[] }
       await deleteAssetForever(ctx, me, id)

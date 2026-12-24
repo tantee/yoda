@@ -264,6 +264,54 @@ describe('bootstrap (Add server) on the runner', () => {
     expect(await run(once.deps, once.job)).toMatchObject({ ok: false, outcome: 'already_used' })
   })
 
+  it('resolves the name itself, refuses loopback and link-local answers, and connects to the address it checked (re-check A9)', async () => {
+    const named = (address: string, answers: string[]) => async () => {
+      const s = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' }, { target: { address } })
+      const asked: string[] = []
+      s.deps.resolve = async (name) => (asked.push(name), answers)
+      return { ...s, job: { ...s.job, host: { ...s.job.host, address } }, asked }
+    }
+    // A name that resolves to this machine (or partly): refused before the password is opened or anything connects.
+    for (const answers of [['127.0.0.1'], ['10.0.0.8', '127.0.0.53'], ['169.254.169.254'], ['::1'], ['::ffff:127.0.0.1']]) {
+      const s = await named('db.hospital.test', answers)()
+      expect(await run(s.deps, s.job), answers.join()).toMatchObject({ ok: false, outcome: 'address_refused', step: 'check' })
+      expect(s.asked).toEqual(['db.hospital.test'])
+      expect(() => readFileSync(s.log, 'utf8')).toThrow()
+      expect(s.generations.seen(s.job.bootstrapId).generation ?? 0).toBe(0)
+    }
+    // Forms of 127.0.0.1 that are not plain IP addresses are refused as written, whatever a resolver says.
+    for (const address of ['127.1', '0x7f000001', '2130706433']) {
+      const s = await named(address, ['10.0.0.9'])()
+      expect(await run(s.deps, s.job), address).toMatchObject({ ok: false, outcome: 'address_refused' })
+    }
+    // A name that does not resolve.
+    const none = await named('gone.hospital.test', [])()
+    expect(await run(none.deps, none.job)).toMatchObject({ ok: false, outcome: 'unreachable', step: 'check' })
+    // A private address is fine; ssh connects to the checked address, never to the name, and matches the pin by alias.
+    const ok = await named('db.hospital.test', ['10.0.0.7', '10.0.0.8'])()
+    expect(await run(ok.deps, ok.job)).toMatchObject({ ok: true })
+    const args = readFileSync(ok.log, 'utf8')
+    expect(args).toMatch(/--\n10\.0\.0\.7\n/)
+    expect(args).not.toContain('db.hospital.test')
+    expect(args).toContain('HostKeyAlias=yoda-checked-host')
+    expect(ok.asked).toEqual(['db.hospital.test'])
+  })
+
+  it('Add server\'s scan goes only to a checked address (re-check A9)', async () => {
+    const log = join(tmp.dir, 'keyscan.log')
+    const keyscan = join(tmp.dir, 'fake-keyscan')
+    writeFileSync(keyscan, `#!/bin/sh\nfor last; do :; done\necho "$last" >> ${JSON.stringify(log)}\n`)
+    chmodSync(keyscan, 0o755)
+    const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'scan-key.json'))
+    const deps: SshJobDeps = { key, tools: { ssh: 'false', keyscan, agent: 'ssh-agent' }, parallel: 1, log: () => undefined, resolve: async (name) => (name === 'self.hospital.test' ? ['127.0.0.1'] : ['10.0.0.7']) }
+    const scan = (address: string, probeUser?: string) => runSshJob(deps, { id: ID(21), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address, port: 22, ...(probeUser ? { probeUser } : {}) }] }) as Promise<Extract<ReportSshJobInput, { kind: 'scan_host_key' }>>
+    expect((await scan('self.hospital.test', 'admin')).hosts[0]).toMatchObject({ keys: [], error: 'address_refused' })
+    expect((await scan('0x7f000001', 'admin')).hosts[0]).toMatchObject({ error: 'address_refused' })
+    expect(() => readFileSync(log, 'utf8')).toThrow()
+    await scan('db.hospital.test', 'admin')
+    expect(readFileSync(log, 'utf8')).toBe('10.0.0.7\n')
+  })
+
   it('refuses a site key whose public half is not the one to install', async () => {
     const other = newKey('other')
     const s = await setup({ sudoPw: PASSWORD, script: 'ok' }, { keyLine: other.line })

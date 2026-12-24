@@ -231,7 +231,7 @@ export function addServerKeyGate(siteId: string, keys: readonly SealKey[], store
 
 /** Add server: the plain reason for a failure code (an i18n key under `infra.addServer.fail`). */
 export function addServerFailKey(reason: string): string {
-  const known = ['too_many_wrong_passwords', 'wrong_password', 'auth_failed', 'passwords_off', 'prompt_refused', 'refused', 'timeout', 'unreachable', 'sudo_refused', 'script_failed', 'new_login_failed', 'new_sudo_failed', 'expired', 'key_wait_expired', 'runner_old', 'host_key_unconfirmed', 'host_key_changed', 'site_key_unverified', 'sealed_mismatch', 'login_is_ops', 'no_login', 'facts_failed', 'timed_out']
+  const known = ['too_many_wrong_passwords', 'wrong_password', 'auth_failed', 'passwords_off', 'prompt_refused', 'address_refused', 'refused', 'timeout', 'unreachable', 'sudo_refused', 'script_failed', 'new_login_failed', 'new_sudo_failed', 'expired', 'key_wait_expired', 'runner_old', 'host_key_unconfirmed', 'host_key_changed', 'site_key_unverified', 'sealed_mismatch', 'login_is_ops', 'no_login', 'facts_failed', 'timed_out']
   return known.includes(reason) ? reason : 'failed'
 }
 

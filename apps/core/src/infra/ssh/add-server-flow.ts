@@ -159,11 +159,11 @@ type CheckRow = { status: string; createdAt: Date; finishedAt: Date | null; resu
 const gotIn = (j: CheckRow) => j.status === 'done' && (j.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome === 'ok'
 
 /** When the next login check may run: a minute after the wait began, `GAP_MS` after the last, within the 10-minute budget. */
-function nextCheckAt(w: KeyWait, checks: CheckRow[], now = Date.now()): number {
+function nextCheckAt(w: KeyWait, budget: CheckRow[], now = Date.now()): number {
   let at = w.at.getTime() + FIRST_MS
-  const last = checks[0]
+  const last = budget[0]
   if (last) at = Math.max(at, last.createdAt.getTime() + GAP_MS)
-  const recent = checks.filter((j) => now - j.createdAt.getTime() < WINDOW_MS)
+  const recent = budget.filter((j) => now - j.createdAt.getTime() < WINDOW_MS)
   // The oldest of the last `KEY_WAIT_TRIES_PER_10_MIN` checks must leave the window first.
   if (recent.length >= KEY_WAIT_TRIES_PER_10_MIN) at = Math.max(at, recent[KEY_WAIT_TRIES_PER_10_MIN - 1]!.createdAt.getTime() + WINDOW_MS)
   return at
@@ -178,6 +178,18 @@ async function waitChecks(db: Conn, assetId: string, w: KeyWait): Promise<CheckR
 }
 
 /**
+ * Every key-only login check of the server in the last 10 minutes, whichever wait it belongs to (security re-check of
+ * #280, A6: starting the wait again does not reset the budget a ban tool on the server counts).
+ */
+async function budgetChecks(db: Conn, assetId: string): Promise<CheckRow[]> {
+  return db
+    .select({ status: infraSshJobs.status, createdAt: infraSshJobs.createdAt, finishedAt: infraSshJobs.finishedAt, result: infraSshJobs.result })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'test_login'), has(assetId), sql`${infraSshJobs.payload}->>'keyWait' = 'true'`, gte(infraSshJobs.createdAt, new Date(Date.now() - WINDOW_MS))))
+    .orderBy(desc(infraSshJobs.createdAt))
+}
+
+/**
  * The key-only wait goes on while the page is open: one more login check when it is time (`now`: the person pressed
  * "I ran it, check now", which skips the regular gap but not the 10-minute budget). Safe to call often. Returns when the
  * next check may run, or null when the wait is over.
@@ -186,18 +198,21 @@ export async function keyWaitTick(ctx: WorkCtx, me: Me, assetId: string, now = f
   await requireManager(ctx.tx, me)
   const { a, h } = await hostOf(ctx.tx, assetId)
   if (a.state !== 'active') return { nextAt: null }
+  // Re-check A7: the same rule as starting the wait (an outsider cannot use up another person's checks).
+  if (!(await ownWizardRun(ctx.tx, assetId, me.id)) && (await cannotOperate(ctx.tx, me, [assetId])).length) throw refused('not_operator')
+  // One tick at a time for a server, so two open pages cannot both queue a check.
+  await ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`yoda-key-wait:${assetId}`}))`)
   const start = await lastStart(ctx.tx, assetId)
   const w = await lastKeyWait(ctx.tx, assetId, start?.at ?? null)
   if (!w || w.until.getTime() <= Date.now()) return { nextAt: null }
   const checks = await waitChecks(ctx.tx, assetId, w)
   if (checks.some(gotIn)) return { nextAt: null }
-  if (checks.some((j) => j.status === 'queued' || j.status === 'running')) return { nextAt: new Date(nextCheckAt(w, checks)).toISOString() }
-  const recent = checks.filter((j) => Date.now() - j.createdAt.getTime() < WINDOW_MS)
-  const due = now ? recent.length < KEY_WAIT_TRIES_PER_10_MIN : nextCheckAt(w, checks) <= Date.now()
-  if (!due) return { nextAt: new Date(nextCheckAt(w, checks)).toISOString() }
+  const budget = await budgetChecks(ctx.tx, assetId)
+  if (checks.some((j) => j.status === 'queued' || j.status === 'running')) return { nextAt: new Date(nextCheckAt(w, budget)).toISOString() }
+  const due = now ? budget.length < KEY_WAIT_TRIES_PER_10_MIN : nextCheckAt(w, budget) <= Date.now()
+  if (!due) return { nextAt: new Date(nextCheckAt(w, budget)).toISOString() }
   await queueLoginCheck(ctx, assetId, h.siteId, me.id)
-  const after = await waitChecks(ctx.tx, assetId, w)
-  return { nextAt: new Date(nextCheckAt(w, after)).toISOString() }
+  return { nextAt: new Date(nextCheckAt(w, await budgetChecks(ctx.tx, assetId))).toISOString() }
 }
 
 /** A key-only login check came back (from jobs.ts): when it got in, the checks and the first fact run follow. */
@@ -237,7 +252,8 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
   // The scan: what it read, and the login methods the server offers the account.
   const scanHost = ((scan?.result ?? {}) as ScanResult).hosts?.find((x) => x.assetId === assetId)
   const probeUser = ((scan?.payload.hosts as { assetId: string; probeUser?: string }[] | undefined) ?? []).find((x) => x.assetId === assetId)?.probeUser ?? start?.loginUser ?? null
-  const scanError = scan?.status === 'failed' || (scan?.status === 'done' && scanHost && !scanHost.keys) ? (/timed out/i.test(String(scanHost?.error ?? scan?.error ?? '')) ? 'timeout' : 'unreachable') : null
+  // Re-check of #280, A9: the runner refused what the name resolves to.
+  const scanError = scan?.status === 'done' && scanHost?.error === 'address_refused' ? 'address_refused' : scan?.status === 'failed' || (scan?.status === 'done' && scanHost && !scanHost.keys) ? (/timed out/i.test(String(scanHost?.error ?? scan?.error ?? '')) ? 'timeout' : 'unreachable') : null
 
   // The pin: who, and whether it was trusted on first contact.
   const [pinRow] = k?.status === 'confirmed' || k?.status === 'changed'
@@ -267,7 +283,7 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
   const lastCheck = myChecks[0]
   const lastOutcome = lastCheck ? ((lastCheck.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome ?? (lastCheck.status === 'queued' || lastCheck.status === 'running' ? null : (lastCheck.error ?? 'failed'))) : null
   const keyIn = myChecks.some(gotIn)
-  const nextAt = w && !keyIn && w.until.getTime() > Date.now() ? Math.min(nextCheckAt(w, myChecks), w.until.getTime()) : null
+  const nextAt = w && !keyIn && w.until.getTime() > Date.now() ? Math.min(nextCheckAt(w, await budgetChecks(db, assetId)), w.until.getTime()) : null
   const keyWait = w ? { until: w.until.toISOString(), tries: myChecks.length, last: lastOutcome, sudoMode: w.sudoMode, nextAt: nextAt ? new Date(nextAt).toISOString() : null } : null
 
   // What Yoda checked.
@@ -408,7 +424,6 @@ async function credentialManagerIds(db: Conn): Promise<string[]> {
  * does not log in as yoda-ops), `host_key` (no pinned key), `runner_old` (no runner of the site is 1.120.0 or newer).
  */
 export async function requestRemoveOps(ctx: WorkCtx, me: Me, assetId: string, why: 'retire' | 'delete' | 'retry'): Promise<{ jobId: string | null; reason: string | null; removeBy?: string[] }> {
-  if (!(await canManageCredentials(ctx.tx, me))) return { jobId: null, reason: 'not_allowed', removeBy: await credentialManagerNames(ctx.tx) }
   const [r] = await ctx.tx
     .select({ a: infraAssets, h: infraSshHosts, k: infraHostKeys, c: infraCredentials })
     .from(infraAssets)
@@ -418,6 +433,8 @@ export async function requestRemoveOps(ctx: WorkCtx, me: Me, assetId: string, wh
     .where(eq(infraAssets.id, assetId))
   if (!r) return { jobId: null, reason: 'no_ops' }
   if (!r.c || r.c.loginUser !== OPS_USER || r.c.kind !== 'ssh_key' || r.c.status !== 'active') return { jobId: null, reason: 'no_ops' }
+  // Re-check A4: only when there is something to remove is the person told who may remove it.
+  if (!(await canManageCredentials(ctx.tx, me))) return { jobId: null, reason: 'not_allowed', removeBy: await credentialManagerNames(ctx.tx) }
   if (r.k?.status !== 'confirmed' || !r.k.algorithm || !r.k.key || !r.k.fingerprint) return { jobId: null, reason: 'host_key' }
   const live = await ctx.tx
     .select({ version: runners.version })
@@ -438,11 +455,23 @@ export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
   const p = job.payload as RemovePayload
   // Security review of #280, M4: a removal waits an hour at most, and never runs against a server in use again.
   if (Date.now() - job.createdAt.getTime() > REMOVE_OPS_TTL_MINUTES * 60_000) return (await expireRemoveOps(ctx, job), 'dropped')
+  // In use again: an active server of the same site at that address and port, or with that pinned host key (re-check A1:
+  // another site's same private address is another machine; A8: the same machine added again under a DNS name).
   const [inUse] = await ctx.tx
     .select({ assetId: infraSshHosts.assetId })
     .from(infraSshHosts)
     .innerJoin(infraAssets, eq(infraAssets.id, infraSshHosts.assetId))
-    .where(and(eq(infraAssets.state, 'active'), sql`lower(${infraSshHosts.address}) = ${p.address.toLowerCase()}`, eq(infraSshHosts.port, p.port)))
+    .leftJoin(infraHostKeys, eq(infraHostKeys.assetId, infraSshHosts.assetId))
+    .where(
+      and(
+        eq(infraAssets.state, 'active'),
+        eq(infraSshHosts.siteId, job.siteId),
+        or(
+          and(sql`lower(${infraSshHosts.address}) = ${p.address.toLowerCase()}`, eq(infraSshHosts.port, p.port)),
+          and(eq(infraHostKeys.status, 'confirmed'), eq(infraHostKeys.key, p.hostKey.key)),
+        ),
+      ),
+    )
     .limit(1)
   if (inUse) {
     await ctx.tx.update(infraSshJobs).set({ status: 'cancelled', error: 'in_use', finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
@@ -470,6 +499,17 @@ export async function buildRemoveOpsJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
   }
 }
 
+/**
+ * A removal a runner took but never reported (the runner was lost): it ends timed out, and the people who hear of a
+ * failed removal hear of this one too (re-check A3), since nobody knows what was removed.
+ */
+export async function removeOpsLost(ctx: WorkCtx, job: JobRow): Promise<void> {
+  const p = job.payload as RemovePayload
+  const summary = `${p.name}: งานเอา ${OPS_USER} ออกไม่มีผลกลับมา ไม่รู้ว่าเอาอะไรออกไปแล้วบ้าง ${OPS_USER} อาจยังอยู่บนเครื่อง`
+  await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: job.siteId, assetId: job.assetIds[0] ?? null, jobId: job.id, credentialId: p.credentialId, action: 'infra.remove_ops.failed', summary, payload: { outcome: 'timed_out' } })
+  await alertStillThere(ctx, job, `${OPS_USER} อาจยังอยู่บน ${p.name}`, summary)
+}
+
 /** Tell the person who asked, and every admin and infra operator, that `yoda-ops` is still on a server (N5). */
 async function alertStillThere(ctx: WorkCtx, job: JobRow, title: string, body: string): Promise<void> {
   const assetId = job.assetIds[0] ?? null
@@ -492,9 +532,10 @@ export async function expireRemoveOps(ctx: WorkCtx, job: JobRow): Promise<void> 
 export async function applyRemoveOpsReport(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, input: Extract<ReportSshJobInput, { kind: 'remove_ops' }>): Promise<{ status: 'done' | 'failed'; result: Record<string, unknown>; error: string | null }> {
   const p = job.payload as RemovePayload
   const assetId = job.assetIds[0] ?? null
-  const all = input.ok && input.outcome === 'removed'
+  // Re-check A2: only what the runner says it removed counts; a key or sudo file left behind is still there.
+  const all = input.ok && input.outcome === 'removed' && input.keyRemoved && input.sudoRemoved
   // A yoda-ops made by hand keeps its account on purpose (S5): Yoda's sudo file and key are gone, nothing of Yoda's is left.
-  const kept = input.ok && input.outcome === 'account_kept'
+  const kept = input.ok && input.outcome === 'account_kept' && input.keyRemoved && input.sudoRemoved
   const summary = all
     ? `${p.name}: เอาสิทธิ์ sudo และกุญแจของ ${OPS_USER} ออกแล้ว บัญชีกำลังถูกลบ`
     : kept

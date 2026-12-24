@@ -41,26 +41,85 @@ export const KEY_WAIT_TRIES_PER_10_MIN = 4
 /** A removal of `yoda-ops` no runner took in this time ends (the account is still on the server; the page says so). */
 export const REMOVE_OPS_TTL_MINUTES = 60
 
+/** An IPv4 address as `inet_aton` reads it (1 to 4 parts; decimal, 0x hex or 0 octal), as a 32-bit number. */
+function looseIpv4(a: string): number | null {
+  const parts = a.split('.')
+  if (parts.length > 4 || parts.some((p) => !/^(0x[0-9a-f]*|[0-9]+)$/.test(p))) return null
+  const nums = parts.map((p) => (p.startsWith('0x') ? parseInt(p.slice(2) || '0', 16) : /^0[0-7]+$/.test(p) ? parseInt(p, 8) : /^0[0-9]+$/.test(p) ? NaN : Number(p)))
+  if (nums.some((n) => !Number.isFinite(n))) return null
+  const last = nums.pop()!
+  if (nums.some((n) => n > 255) || last >= 2 ** (8 * (4 - nums.length))) return null
+  return nums.reduce((acc, n, i) => acc + n * 2 ** (8 * (3 - i)), 0) + last
+}
+
+/** An IPv6 address (with `::`, a dotted IPv4 tail and a `%zone`) as 16 bytes. */
+function ipv6Bytes(a: string): number[] | null {
+  const s = a.replace(/%.*$/, '')
+  if (!/^[0-9a-f:.]+$/.test(s) || (s.match(/::/g) ?? []).length > 1) return null
+  let tail: number[] = []
+  let head = s
+  const v4 = /:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(s)
+  if (v4) {
+    const q = v4[1]!.split('.').map(Number)
+    if (q.some((n) => n > 255)) return null
+    tail = q
+    head = s.slice(0, -v4[1]!.length - 1)
+    if (head.endsWith(':')) head += ':'
+  }
+  const groupsWanted = 8 - tail.length / 2
+  const [l, r] = head.includes('::') ? head.split('::') : [head, null]
+  const left = l ? l.split(':') : []
+  const right = r ? r.split(':') : []
+  if ([...left, ...right].some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null
+  const fill = groupsWanted - left.length - right.length
+  if (r === null ? fill !== 0 : fill < 1) return null
+  const groups = [...left, ...Array(fill).fill('0'), ...right].map((g) => parseInt(g, 16))
+  return [...groups.flatMap((g) => [g >> 8, g & 255]), ...tail]
+}
+
+const refusedV4 = (n: number) => {
+  const x = Math.floor(n / 2 ** 24)
+  const y = Math.floor(n / 2 ** 16) % 256
+  return x === 127 || x === 0 || (x === 169 && y === 254)
+}
+
+function refusedV6(b: number[]): boolean {
+  const zeros = (from: number, to: number) => b.slice(from, to).every((x) => x === 0)
+  const v4 = () => ((b[12]! * 256 + b[13]!) * 256 + b[14]!) * 256 + b[15]!
+  if (zeros(0, 15) && (b[15] === 0 || b[15] === 1)) return true // :: and ::1
+  if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return true // fe80::/10
+  if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return refusedV4(v4()) // ::ffff:a.b.c.d
+  if (zeros(0, 12)) return refusedV4(v4()) // the old ::a.b.c.d
+  return false
+}
+
+/** Names that are this machine on common systems. */
+const LOCAL_NAMES = new Set(['localhost', 'localhost.localdomain', 'localhost6', 'localhost6.localdomain6', 'ip6-localhost', 'ip6-loopback', 'ip6-localnet'])
+
 /**
- * Addresses Add server refuses (security review of #280, N1): loopback, link-local and unspecified ones, which would
- * point a runner at itself or at its own network's metadata services. Private addresses stay allowed: hospital servers
- * use them. A name is checked as typed only (a runner resolves it).
+ * Whether an IP address (as a resolver returns it, or written in any form a resolver accepts) is loopback, link-local or
+ * unspecified (re-check of #280, A9). Not an IP address: false.
+ */
+export function refusedIp(address: string): boolean {
+  const a = address.trim().toLowerCase().replace(/^\[|\]$/g, '')
+  if (a.includes(':')) {
+    const b = ipv6Bytes(a)
+    return !!b && refusedV6(b)
+  }
+  const n = looseIpv4(a)
+  return n !== null && refusedV4(n)
+}
+
+/**
+ * Addresses Add server refuses (security review of #280, N1; re-check A9): loopback, link-local and unspecified ones,
+ * which would point a runner at itself or at its own network's metadata services, in every form a resolver reads
+ * (127.1, 2130706433, 0x7f000001, 0177.0.0.1, ::ffff:7f00:1) and the names for this machine. Private addresses stay
+ * allowed: hospital servers use them. Any other name is checked by the runner, on what it resolves to.
  */
 export function refusedServerAddress(address: string): boolean {
   const a = address.trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '')
-  if (a === 'localhost' || a.endsWith('.localhost')) return true
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(a)
-  if (v4) {
-    const [x, y] = [Number(v4[1]), Number(v4[2])]
-    return x === 127 || x === 0 || (x === 169 && y === 254)
-  }
-  if (a.includes(':')) {
-    if (a === '::' || a === '::1' || /^0*(:0*)*:0*1$/.test(a) || /^(0*:)+0*$/.test(a)) return true
-    if (/^fe[89ab][0-9a-f]?:/.test(a)) return true
-    const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(a)
-    if (mapped) return refusedServerAddress(mapped[1]!)
-  }
-  return false
+  if (LOCAL_NAMES.has(a) || a.endsWith('.localhost')) return true
+  return refusedIp(a)
 }
 
 /** Step 1, where: the asset is found by its address and port, or made. */
@@ -491,6 +550,14 @@ rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"; rmdir ${BOOTSTRAP_STATE_DIR} 2>/dev/null; 
  *   and the line with the site key. The account, its home, its password and its other keys stay. Prints
  *   `@@account_kept@@`.
  */
+/**
+ * Takes the line with the site key (\`$key\`, its base64 body) out of \`.ssh/authorized_keys\`, run as the account in its
+ * home (security re-check of #280, A2): umask 077; the file is replaced only when grep read it all and the copy has every
+ * byte it should (busybox grep does not report a full disk), so a full disk or a folder it cannot write leaves it as it
+ * was; then it checks the key is really gone.
+ */
+const DROP_SITE_KEY = `umask 077; a=.ssh/authorized_keys; t=.ssh/.authorized_keys.yoda; [ -f "$a" ] || exit 0; rm -f "$t"; grep -v -F -- "$key" "$a" > "$t"; r=$?; if [ "$r" -gt 1 ] || [ ! -f "$t" ] || [ "$(grep -v -F -- "$key" "$a" | wc -c)" -ne "$(wc -c < "$t")" ]; then rm -f "$t"; exit 1; fi; mv -f "$t" "$a" || { rm -f "$t"; exit 1; }; ! grep -q -F -- "$key" "$a"`
+
 export const REMOVE_OPS_SCRIPT = `set -u
 PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
 run=remove
@@ -503,10 +570,15 @@ case "$key" in '' | *[!A-Za-z0-9+/=]*) printf '@@fail key@@\\n'; exit 1 ;; esac
 h=$(home_of)
 hq=
 case "$h" in /?*) hq=$(q "$h") ;; esac
+# ok only when the sudo file and the site key are really gone (re-check A2).
+sok=; kok=
+done_sudo() { rm -f "$f"; [ -e "$f" ] || { sok=1; printf '@@sudo_removed@@\\n'; }; }
+finish() { if [ -n "$sok" ] && [ -n "$kok" ]; then printf "$1"'@@ok@@\\n'; else printf '@@fail partial@@\\n'; fi; }
 if made_here; then
-  rm -f "$f" && printf '@@sudo_removed@@\\n'
+  done_sudo
   set_pw '!*'
-  [ -z "$hq" ] || { as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null && printf '@@key_removed@@\\n'; }
+  if [ -z "$hq" ]; then kok=1; elif as_user "umask 077; cd $hq && rm -f .ssh/authorized_keys && [ ! -e .ssh/authorized_keys ]" </dev/null; then kok=1; fi
+  [ -z "$kok" ] || printf '@@key_removed@@\\n'
   rm -f "$M"
   t=$(mktemp /tmp/yoda-ops-remove.XXXXXX) || { printf '@@fail mktemp@@\\n'; exit 1; }
   cat > "$t" <<'YODA_REMOVE'
@@ -522,12 +594,14 @@ for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
 done
 YODA_REMOVE
   setsid /bin/sh "$t" </dev/null >/dev/null 2>&1 &
-  printf '@@account_removing@@\\n@@ok@@\\n'
+  finish '@@account_removing@@\\n'
 else
-  rm -f "$f" && printf '@@sudo_removed@@\\n'
+  done_sudo
   # Only the site key's line, written back as the account (root never writes in its home).
-  [ -z "$hq" ] || as_user "cd $hq && [ -f .ssh/authorized_keys ] || exit 0; grep -v -F -- $(q "$key") .ssh/authorized_keys > .ssh/.authorized_keys.yoda; mv -f .ssh/.authorized_keys.yoda .ssh/authorized_keys" </dev/null && printf '@@key_removed@@\\n'
-  printf '@@account_kept@@\\n@@ok@@\\n'
+  drop='${DROP_SITE_KEY}'
+  if [ -z "$hq" ]; then kok=1; elif as_user "cd $hq && key=$(q "$key") && ( $drop )" </dev/null; then kok=1; fi
+  [ -z "$kok" ] || printf '@@key_removed@@\\n'
+  finish '@@account_kept@@\\n'
 fi
 `
 
@@ -537,9 +611,8 @@ fi
  */
 export const REMOVE_OPS_KEY_ONLY = `key=\${1:-}
 case "$key" in '' | *[!A-Za-z0-9+/=]*) exit 1 ;; esac
-a="$HOME/.ssh/authorized_keys"
-[ -f "$a" ] || { printf '@@key_removed@@\\n'; exit 0; }
-grep -v -F -- "$key" "$a" > "$a.yoda" ; mv -f "$a.yoda" "$a" && printf '@@key_removed@@\\n'
+cd "$HOME" || exit 1
+( ${DROP_SITE_KEY} ) && printf '@@key_removed@@\\n'
 `
 
 /** Quotes `text` for a POSIX shell. */

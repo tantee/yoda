@@ -37,7 +37,7 @@ import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
 import { createAsset, deleteAssetForever, restoreAsset } from '../service.js'
 import { canManageCredentials, opsAudit } from './access.js'
-import { hostRefused, markHostKeyChanged, pin, requestScan, setSshHost } from './hosts.js'
+import { hostRefused, markHostKeyChanged, pin, requestScan, setSshHost, bootstrapLive } from './hosts.js'
 import { queueJob } from './jobs.js'
 import { checkSeals, generateCredential, sealKeys } from './vault.js'
 
@@ -113,8 +113,10 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
       await deleteAssetForever(ctx, me, found.a.id)
     }
   }
-  // A removal of yoda-ops still queued for this address would take the login off the server being added (M4).
-  await cancelRemoveOps(ctx, { address: input.address, port: input.port }, restored ? 'restored' : 'added_again')
+  // A removal of yoda-ops still queued for this address would take the login off the server being added (M4); one a
+  // runner is doing now cannot be stopped, so the add waits for it (re-check A3).
+  await cancelRemoveOps(ctx, { siteId: site.id, address: input.address, port: input.port }, restored ? 'restored' : 'added_again')
+  if (await removeOpsRunning(ctx.tx, { siteId: site.id, address: input.address, port: input.port })) throw new HttpError(409, { error: 'remove_ops_running' })
   if (found && (restored || found.a.state === 'active')) {
     assetId = found.a.id
     need = found.a
@@ -303,6 +305,9 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
   if (compareRequired(a) && !(await comparedNow(ctx.tx, assetId, k.fingerprint))) throw refused('compare_required')
   await checkSeals(ctx.tx, h.siteId, input.seals)
   if (input.sudoSeals.length) await checkSeals(ctx.tx, h.siteId, input.sudoSeals)
+  // Security re-check of #280, A6: one request at a time for a server, so parallel tries cannot pass the live-job check
+  // or the wrong-password limit (held to the end of this transaction).
+  await ctx.tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`yoda-bootstrap:${h.siteId}:${h.address.toLowerCase()}:${h.port}`}))`)
   const [live] = await ctx.tx
     .select({ id: infraSshJobs.id })
     .from(infraSshJobs)
@@ -548,15 +553,7 @@ export async function sealedToNames(db: Conn, fingerprints: string[]): Promise<{
   return fingerprints.map((fp) => ({ fingerprint: fp, runnerName: rows.find((r) => r.fingerprint === fp)?.name ?? null }))
 }
 
-/** A password job for the server is queued or running (it may still create `yoda-ops`). */
-export async function bootstrapLive(db: Conn, assetId: string): Promise<boolean> {
-  const [j] = await db
-    .select({ id: infraSshJobs.id })
-    .from(infraSshJobs)
-    .where(and(eq(infraSshJobs.kind, 'bootstrap'), inArray(infraSshJobs.status, ['queued', 'running']), sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`))
-    .limit(1)
-  return !!j
-}
+export { bootstrapLive }
 
 const WRONG = sql`${infraSshJobs.result}->>'outcome' in ('wrong_password', 'auth_failed')`
 
@@ -591,11 +588,22 @@ export async function wrongPasswords(db: Conn, t: { siteId: string; address: str
  * Cancel the queued removals of `yoda-ops` for a server (security review of #280, M4): by its record (restored), or by
  * its address and port (added again, whatever record the removal was for). A removal a runner already runs goes on.
  */
-export async function cancelRemoveOps(ctx: WorkCtx, by: { assetId: string } | { address: string; port: number }, reason: string): Promise<number> {
-  const match =
-    'assetId' in by
-      ? sql`${by.assetId}::uuid = any(${infraSshJobs.assetIds})`
-      : sql`lower(${infraSshJobs.payload}->>'address') = ${by.address.toLowerCase()} and ${infraSshJobs.payload}->>'port' = ${String(by.port)}`
+type RemoveOpsTarget = { assetId: string } | { siteId: string; address: string; port: number }
+/** A server's removals: by its record, or by its address and port within its site (re-check A1: another site's same
+ *  private address is another machine). */
+const removeOpsMatch = (by: RemoveOpsTarget) =>
+  'assetId' in by
+    ? sql`${by.assetId}::uuid = any(${infraSshJobs.assetIds})`
+    : sql`${infraSshJobs.siteId} = ${by.siteId}::uuid and lower(${infraSshJobs.payload}->>'address') = ${by.address.toLowerCase()} and ${infraSshJobs.payload}->>'port' = ${String(by.port)}`
+
+/** A removal of yoda-ops a runner is doing now (it cannot be called back). */
+export async function removeOpsRunning(db: Conn, by: RemoveOpsTarget): Promise<boolean> {
+  const [j] = await db.select({ id: infraSshJobs.id }).from(infraSshJobs).where(and(eq(infraSshJobs.kind, 'remove_ops'), eq(infraSshJobs.status, 'running'), removeOpsMatch(by))).limit(1)
+  return !!j
+}
+
+export async function cancelRemoveOps(ctx: WorkCtx, by: RemoveOpsTarget, reason: string): Promise<number> {
+  const match = removeOpsMatch(by)
   const hit = await ctx.tx
     .update(infraSshJobs)
     .set({ status: 'cancelled', error: reason, finishedAt: new Date() })

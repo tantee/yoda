@@ -32,7 +32,8 @@ export async function runRemoveOps(deps: SshJobDeps, job: Job): Promise<Report> 
     // The account Yoda made goes a few seconds after this session ends: being removed, not removed (S5).
     const accountRemoving = r.stdout.includes('@@account_removing@@')
     const kept = r.stdout.includes('@@account_kept@@')
-    const ok = sudo ? r.stdout.includes('@@ok@@') : keyRemoved
+    // Re-check of #280, A2: done only when the script says the sudo file and the site key are really gone.
+    const ok = sudo ? r.stdout.includes('@@ok@@') && !r.stdout.includes('@@fail') && keyRemoved && sudoRemoved : keyRemoved
     const outcome = !ok ? 'failed' : accountRemoving ? 'removed' : kept ? 'account_kept' : 'key_removed'
     deps.log(`yoda-runner: ssh remove ${OPS_USER} on ${job.host.assetId}: ${ok ? outcome : 'did not finish'}`)
     return { ...base, ok, outcome, keyRemoved, sudoRemoved, accountRemoved: false, accountRemoving, ...(ok ? {} : { error: 'failed' }) }

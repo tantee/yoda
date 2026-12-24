@@ -17,7 +17,7 @@ import {
 import { and, asc, eq, inArray, or, sql, type SQL } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
-import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraSites, infraSshHosts, people } from '../../db/schema.js'
+import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraSites, infraSshHosts, infraSshJobs, people } from '../../db/schema.js'
 import { notify } from '../../notifications/service.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
@@ -154,6 +154,8 @@ export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: S
   if (a.state !== 'active') throw hostRefused('retired')
   const manager = await canManageCredentials(ctx.tx, me)
   if (!manager && !(await canEditSshHost(ctx.tx, me, assetId))) throw forbidden()
+  // Re-check A5: a password job's report would attach its login to the new address (asked after the rights check).
+  if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, input.siteId))
   if (!site) throw notFound()
   const [before] = await ctx.tx.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).for('update')
@@ -207,9 +209,20 @@ export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Prom
   // (otherwise the host's team could remove, re-add and pin a key of their choosing).
   const [pin] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (pin?.confirmedByManager && !(await canManageCredentials(ctx.tx, me))) throw forbidden()
+  if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
   await ctx.tx.delete(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   const rows = await ctx.tx.delete(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).returning({ siteId: infraSshHosts.siteId })
   if (rows.length) await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.host.access_removed', siteId: rows[0]!.siteId, assetId, summary: `${a.name}: เลิกเข้าใช้ทาง SSH` })
+}
+
+/** A password job for the server is queued or running (it may still create `yoda-ops`). */
+export async function bootstrapLive(db: Conn, assetId: string): Promise<boolean> {
+  const [j] = await db
+    .select({ id: infraSshJobs.id })
+    .from(infraSshJobs)
+    .where(and(eq(infraSshJobs.kind, 'bootstrap'), inArray(infraSshJobs.status, ['queued', 'running']), sql`${assetId}::uuid = any(${infraSshJobs.assetIds})`))
+    .limit(1)
+  return !!j
 }
 
 /** Scan host keys (ssh-keyscan from inside the site). Returns the job. */

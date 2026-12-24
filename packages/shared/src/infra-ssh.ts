@@ -568,6 +568,8 @@ export const BootstrapOutcome = z.enum([
   'refused',
   /** 1.120.0: no answer in time. */
   'timeout',
+  /** Re-check of #280, A9: the address resolves (on the runner) to loopback, link-local or unspecified. */
+  'address_refused',
   'failed',
 ])
 export type BootstrapOutcome = z.infer<typeof BootstrapOutcome>

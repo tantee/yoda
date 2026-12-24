@@ -18,7 +18,7 @@ its own work and shows you the result. You do not run `ssh-keygen` and you do no
 | Field | |
 | --- | --- |
 | Site | Chosen for you when there is only one. |
-| Address and port | A host name or IP, and the SSH port (22). Private addresses are fine; this computer (`127.x`, `localhost`) and link-local addresses (`169.254.x`, `fe80::`) are refused. |
+| Address and port | A host name or IP, and the SSH port (22). Private addresses are fine; this computer (`127.x`, `localhost`, in any form) and link-local addresses (`169.254.x`, `fe80::`) are refused. The site's runner also checks what a name resolves to and connects only to the address it checked. |
 | Account and its password | The account Yoda uses once to create `yoda-ops`. It cannot be `yoda-ops` itself. |
 | Owner project | The project the server belongs to. |
 | **More options** | The rights of `yoda-ops` (full sudo, or none), the name in Yoda, the environment, the importance, *this server holds patient data*, *no AI*, *the server takes keys only or I run the commands myself*, and *sudo asks for another password*. |
@@ -27,7 +27,8 @@ The line beside the button names anything still missing. The password goes out o
 it: editing the address, port, account or password takes the press back.
 
 The first time your browser sends a password to a site, the form shows **one tick** with the site's runner names and
-key fingerprints: only those runners will be able to open the password. It asks again only when the site gains a runner
+key fingerprints: only those runners will be able to open the password. Compare each fingerprint with the one in that
+runner's own log on its machine (`yoda-runner` prints it at start), not with a page in Yoda. It asks again only when the site gains a runner
 key your browser has not seen; later servers of the site ask nothing. A runner key that changed always stops the form.
 
 Press **Add server** and the page shows the progress:
@@ -128,14 +129,19 @@ operators can run this step, because it uses root on the server. Anyone else who
 page then says `yoda-ops` is still there and names the people who can remove it.
 
 A runner logs in as `yoda-ops`, removes its sudo rule and its key, stops what still runs as `yoda-ops`, and removes the
-account a few seconds later (the page says *being removed*). A `yoda-ops` that Yoda did not create keeps its account
+account a few seconds later (the page says *being removed*). Yoda does not check afterwards that the account is gone,
+because it no longer has a login there: run `id yoda-ops` on the server to be sure. A `yoda-ops` that Yoda did not create keeps its account
 and home folder: only Yoda's sudo file and the site key line are removed.
 
 The removal waits at most **one hour** for a runner of the site. If none takes it in that time (for example the runner
 is offline), it ends: the page says `yoda-ops` is still on the server and offers **Try again**. The same happens when the
 server could not be reached or its key changed. Admins and infra operators get a security alert too. Restoring the
 server, or adding its address again, cancels a removal that is still waiting. Retire and delete wait while Yoda is
-still using a one-time password on the server.
+still using a one-time password on the server. Restore and adding the address again wait while a runner is removing
+`yoda-ops`.
+
+A server deleted for good and added again later is a new record: set *patient data* and *no AI* again then (*Start
+again* from the form keeps them).
 
 ## Infra runners and versions
 

@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { BOOTSTRAP_UNDO_SCRIPT, OPS_USER, b64Decode, opsCommands, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
+import { BOOTSTRAP_UNDO_SCRIPT, OPS_USER, REMOVE_OPS_KEY_ONLY, REMOVE_OPS_SCRIPT, b64Decode, opsCommands, bootstrapAad, bootstrapSnippet, ed25519OpenSshPrivateKey, ed25519PublicLine, parseKnownHostsLine, parsePublicKeyLine, publicKeyFingerprint, sealAad, sealTo, sha256Fingerprint, type BundleHost, type ReportSshJobInput, type SshJob } from '@yoda/shared'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { DEFAULT_TOOLS, probeAuthMethods, scanHostKeys } from '../src/infra/ssh/exec.js'
 import { memoryGenerations } from '../src/infra/ssh/generations.js'
@@ -70,7 +70,7 @@ exec /usr/sbin/sshd -D -e
     )
     writeFileSync(join(ctx, 'pw'), password)
     // /home on a tmpfs: it has birth times (overlayfs reports none), so the F1/R4 birth-time checks run where stat has %W.
-    execFileSync('docker', ['create', '--name', NAME, '--tmpfs', '/home:mode=755', '-p', '127.0.0.1::22', image, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
+    execFileSync('docker', ['create', '--name', NAME, '--tmpfs', '/home:mode=755', '--tmpfs', '/full:size=256k,mode=755', '-p', '127.0.0.1::22', image, 'sh', '/setup/setup.sh'], { stdio: 'pipe' })
     execFileSync('docker', ['cp', ctx, `${NAME}:/setup`], { stdio: 'pipe' })
     execFileSync('docker', ['start', NAME], { stdio: 'pipe' })
     port = Number(execFileSync('docker', ['port', NAME, '22/tcp'], { encoding: 'utf8' }).trim().split('\n')[0]!.split(':').pop())
@@ -87,7 +87,8 @@ exec /usr/sbin/sshd -D -e
     }
     if (!hostKey!) throw new Error('sshd did not come up')
     const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'runner-key.json'))
-    deps = { key, tools: DEFAULT_TOOLS, parallel: 1, log: () => undefined, generations: memoryGenerations() }
+    // The container listens on this machine: the loopback refusal (re-check A9) is the one thing these tests turn off.
+    deps = { key, tools: DEFAULT_TOOLS, parallel: 1, log: () => undefined, generations: memoryGenerations(), addressRefused: () => false }
   }, 300_000)
 
   afterAll(() => {
@@ -493,6 +494,57 @@ exec /usr/sbin/sshd -D -e
     expect(sh('cat /home/yoda-ops/.ssh/authorized_keys')).toBe(`${own.line}\n`)
     expect(sh('ls /etc/sudoers.d')).not.toContain(OPS_USER)
     sh(`${removeOps}`)
+  }, 120_000)
+
+  it('the site key line comes off only when it really can: a full disk, a .ssh it cannot write, umask 002 (re-check A2)', () => {
+    sh(`${removeOps}; rm -rf ${STATE} /full/*; rm -f /etc/sudoers.d/yoda-ops`)
+    const own = keyOf('their-own')
+    const blob = site.line.split(' ')[1]!
+    const lines = `${own.line}\nrestrict ${site.line}\n`
+    const home = '/full/yoda-ops'
+    const make = image.startsWith('debian') ? `useradd -m -d ${home} -s /bin/sh yoda-ops` : `adduser -D -h ${home} -s /bin/sh yoda-ops`
+    sh(`${make} && echo 'yoda-ops ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/yoda-ops && chmod 440 /etc/sudoers.d/yoda-ops`)
+    const reset = () => {
+      sh(`rm -f /full/fill; chmod 700 ${home}/.ssh 2>/dev/null; true`)
+      execFileSync('docker', ['exec', '-i', '-u', OPS_USER, NAME, 'sh', '-c', 'mkdir -m 700 -p ~/.ssh && cat > ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'], { input: lines })
+      sh('echo "yoda-ops ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/yoda-ops && chmod 440 /etc/sudoers.d/yoda-ops')
+    }
+    const ak = () => sh(`cat ${home}/.ssh/authorized_keys`)
+    const fill = () => sh('dd if=/dev/zero of=/full/fill bs=1k count=1024 2>/dev/null; true')
+    const root = (umask = '022') => spawnSync('docker', ['exec', '-i', NAME, 'sh', '-c', `umask ${umask}; exec sh -s -- ${blob}`], { input: REMOVE_OPS_SCRIPT, encoding: 'utf8' }).stdout
+    const self = (umask = '022') => spawnSync('docker', ['exec', '-i', '-u', OPS_USER, NAME, 'sh', '-c', `umask ${umask}; exec sh -s -- ${blob}`], { input: REMOVE_OPS_KEY_ONLY, encoding: 'utf8' }).stdout
+    try {
+      // A full disk: nothing is lost, and nothing says it went.
+      reset()
+      fill()
+      let out = root()
+      expect(out).not.toContain('@@ok@@')
+      expect(out).not.toContain('@@key_removed@@')
+      expect(ak()).toBe(lines)
+      reset()
+      fill()
+      expect(self()).not.toContain('@@key_removed@@')
+      expect(ak()).toBe(lines)
+      // A .ssh folder the account cannot write: the same.
+      reset()
+      sh(`chmod 500 ${home}/.ssh`)
+      out = root()
+      expect(out).not.toContain('@@ok@@')
+      expect(out).not.toContain('@@key_removed@@')
+      expect(sh(`cat ${home}/.ssh/authorized_keys`)).toBe(lines)
+      // umask 002: the file written back is still the account's alone.
+      reset()
+      out = root('002')
+      expect(out).toContain('@@account_kept@@\n@@ok@@')
+      expect(ak()).toBe(`${own.line}\n`)
+      expect(sh(`stat -c %a ${home}/.ssh/authorized_keys`).trim()).toBe('600')
+      reset()
+      expect(self('002')).toContain('@@key_removed@@')
+      expect(ak()).toBe(`${own.line}\n`)
+      expect(sh(`stat -c %a ${home}/.ssh/authorized_keys`).trim()).toBe('600')
+    } finally {
+      sh(`rm -f /full/fill; ${removeOps}; rm -rf /full/*; rm -f /etc/sudoers.d/yoda-ops`)
+    }
   }, 120_000)
 
   it('key-only from the person\'s own computer: their own key, sudo asking for their password on the terminal', async () => {

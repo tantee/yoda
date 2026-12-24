@@ -32,6 +32,7 @@ import type { CoreClient } from '../../core.js'
 import { runOpsJob, type OpsDeps } from './ops.js'
 import { runBootstrap } from './bootstrap.js'
 import { runRemoveOps } from './remove-ops.js'
+import { checkedAddress, type Resolve } from './resolve.js'
 
 /**
  * Runs one SSH job on this infra runner (§5, §6): no model here. Values are opened from their seals in memory for the
@@ -41,6 +42,10 @@ import { runRemoveOps } from './remove-ops.js'
 export type SshJobDeps = {
   key: RunnerKey
   tools: SshTools
+  /** Re-check of #280, A9: how a server name is resolved (the system resolver; tests pass their own). */
+  resolve?: Resolve
+  /** Which resolved addresses Add server refuses (loopback, link-local, unspecified); the sshd tests on 127.0.0.1 allow it. */
+  addressRefused?: (ip: string) => boolean
   parallel: number
   log: (l: string) => void
   /** The other runner keys of the site this runner may seal to (besides its own): the peers file, kept up to date. */
@@ -325,10 +330,20 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
     case 'scan_host_key': {
       const hosts = await inBatches(job.hosts, deps.parallel, async (h) => {
         if (!addressOk(h.address)) return { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' }
-        const scanned = await scanHostKeys(h.address, h.port, deps.tools)
+        // Re-check of #280, A9: Add server's scan (it names the account) goes only to an address checked here.
+        let target = h.address
+        if (h.probeUser) {
+          const c = await checkedAddress(h.address, deps.resolve, deps.addressRefused)
+          if (!c.ok) {
+            deps.log(`yoda-runner: ssh scan of ${h.assetId} refused: ${c.detail}`)
+            return { assetId: h.assetId, keys: [], error: c.reason }
+          }
+          target = c.ip
+        }
+        const scanned = await scanHostKeys(target, h.port, deps.tools)
         // 1.120.0: which login methods the server offers the account (no credential is sent).
         if (!h.probeUser || !LOGIN_NAME_RE.test(h.probeUser) || !scanned.keys.length) return { assetId: h.assetId, ...scanned }
-        const authMethods = await probeAuthMethods(h.address, h.port, h.probeUser, scanned.keys, deps.tools).catch(() => null)
+        const authMethods = await probeAuthMethods(target, h.port, h.probeUser, scanned.keys, deps.tools).catch(() => null)
         return { assetId: h.assetId, ...scanned, ...(authMethods ? { authMethods } : {}) }
       })
       return { jobId: job.id, kind: 'scan_host_key', ok: true, hosts }

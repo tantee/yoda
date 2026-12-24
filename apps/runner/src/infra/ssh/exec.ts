@@ -87,7 +87,7 @@ export const promptText = (prompt: string) => prompt.replace(/[^A-Za-z0-9 :()'@.
  * Opens what a host needs for one job: the folder, the pinned known_hosts, and the login (key in a fresh agent, or a
  * password server for SSH_ASKPASS). `secret` is the login's value in memory; it is never written anywhere.
  */
-export async function openHost(host: BundleHost, secret: { privateKey?: string; password?: string }, opts: { tools: SshTools; lifetimeSeconds: number; connectTimeout?: number; authMethod?: AuthMethod }): Promise<HostSession> {
+export async function openHost(host: BundleHost, secret: { privateKey?: string; password?: string }, opts: { tools: SshTools; lifetimeSeconds: number; connectTimeout?: number; authMethod?: AuthMethod; connectTo?: string }): Promise<HostSession> {
   const dir = mkdtempSync(join(tmpdir(), 'yoda-ssh-'))
   chmodSync(dir, 0o700)
   let agent: Agent | null = null
@@ -103,7 +103,10 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
   }
   try {
     const known = join(dir, 'known_hosts')
-    writeFileSync(known, `${knownHostsName(host.address, host.port)} ${host.hostKey.algorithm} ${host.hostKey.key}\n`, { mode: 0o600 })
+    // Re-check of #280, A9: `connectTo` is the address the runner resolved and checked; ssh connects there and matches
+    // the pin under an alias, so it does not look the name up again.
+    const alias = opts.connectTo ? 'yoda-checked-host' : null
+    writeFileSync(known, `${alias ?? knownHostsName(host.address, host.port)} ${host.hostKey.algorithm} ${host.hostKey.key}\n`, { mode: 0o600 })
     const env: Record<string, string> = {}
     const args = [
       '-F', '/dev/null',
@@ -123,6 +126,7 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       '-o', 'ServerAliveCountMax=2',
       '-o', 'LogLevel=ERROR',
       '-o', 'IdentitiesOnly=yes',
+      ...(alias ? ['-o', `HostKeyAlias=${alias}`] : []),
     ]
     if (host.login.kind === 'ssh_key') {
       if (!secret.privateKey || !host.login.publicKey) throw new Error('no key')
@@ -179,7 +183,7 @@ export async function openHost(host: BundleHost, secret: { privateKey?: string; 
       exec: async (command, o = {}) => {
         armed = !!pwServer
         try {
-          return await run(opts.tools.ssh, [...args, '--', host.address, command], { env: toolEnv(dir, env), stdin: o.stdin, timeoutMs: o.timeoutMs ?? 90_000 })
+          return await run(opts.tools.ssh, [...args, '--', opts.connectTo ?? host.address, command], { env: toolEnv(dir, env), stdin: o.stdin, timeoutMs: o.timeoutMs ?? 90_000 })
         } finally {
           armed = false
         }

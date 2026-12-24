@@ -240,6 +240,7 @@ export function infraSshRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const body = SshHostInput.parse(request.body)
     const me = request.me
+    // Re-check A5: setSshHost answers 409 bootstrap_running while a password job is live.
     await asPerson(me.id, (ctx) => setSshHost(ctx, me, id, body))
     return { access: await sshHostView(db(), me, id) }
   })

@@ -32,7 +32,7 @@ import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
 import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap, isAddServerKey } from './add-server.js'
-import { applyRemoveOpsReport, buildRemoveOpsJob, expireRemoveOps, keyLoginChecked } from './add-server-flow.js'
+import { applyRemoveOpsReport, buildRemoveOpsJob, expireRemoveOps, removeOpsLost, keyLoginChecked } from './add-server-flow.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
@@ -124,6 +124,7 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
     if (j.kind === 'bootstrap') await discardBootstrapPassword(ctx, j, 'timed_out')
     if (isOpsKind(j.kind)) await opsJobEnded(ctx, j, 'timed_out')
     if (j.kind === 'generate_key') await failGenerate(ctx, String(j.payload.credentialId))
+    if (j.kind === 'remove_ops') await removeOpsLost(ctx, j)
     await opsAudit(ctx.tx, { actorId: null, actorKind: 'system', siteId: j.siteId, jobId: j.id, runnerId: j.runnerId, action: 'infra.job.timed_out', summary: `งาน ${j.kind} ไม่มีผลภายใน ${INFRA_SSH_JOB_TIMEOUT_MINUTES} นาที` })
   }
 }

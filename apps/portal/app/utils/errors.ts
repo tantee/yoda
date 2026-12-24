@@ -75,6 +75,8 @@ const REASONS: Record<string, string> = {
   no_infra_gate: 'errors.noInfraGate',
   // 1.120.0 (security review of #280, S2): a password job may still create yoda-ops on this server.
   bootstrap_running: 'errors.bootstrapRunning',
+  // Re-check of #280, A3: the removal of yoda-ops is still running; restore and add again wait for it.
+  remove_ops_running: 'errors.removeOpsRunning',
   override_not_independent: 'errors.overrideNotIndependent',
   dev_profile_url: 'errors.devProfileUrl',
   not_tests_failing: 'errors.notTestsFailing',

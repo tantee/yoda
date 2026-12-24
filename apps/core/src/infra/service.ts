@@ -389,6 +389,16 @@ export async function retireAsset(ctx: WorkCtx, me: Me, id: string): Promise<voi
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'retired', summary: 'retired' })
 }
 
+/**
+ * The rights retiring needs, checked before anything else is said about the asset (security re-check of #280, A4): an
+ * outsider gets the same 404 as for a read, and `retired` asks for a retired asset.
+ */
+export async function assertMayRetire(ctx: WorkCtx, me: Me, id: string, opts: { retired?: boolean } = {}): Promise<void> {
+  const row = await assetRow(ctx.tx, me, id, true)
+  await assertCanEdit(ctx.tx, me, row)
+  if (opts.retired && row.state !== 'retired') throw invalidState('not_retired')
+}
+
 /** Restore a retired asset (1.120.0), with the rights retiring needs; its name must still be free. */
 export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<void> {
   const row = await assetRow(ctx.tx, me, id, true)
