@@ -140,6 +140,8 @@ export function infraRoutes(app: FastifyInstance): void {
       await restoreAsset(ctx, me, id)
       // A removal still queued would take the login off the server in use again (security review of #280, M4).
       await cancelRemoveOps(ctx, { assetId: id }, 'restored')
+      // 1.121.1: a runner may have taken the removal between the first check and the cancel; as add-again does, check again.
+      await noRemovalRunning(ctx, id)
     })
     return getAsset(db(), me, id)
   })

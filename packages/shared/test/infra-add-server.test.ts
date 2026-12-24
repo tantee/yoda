@@ -79,6 +79,13 @@ describe('Add server (1.115.0)', () => {
 })
 
 describe('Add server 1.120.0: addresses a runner is never sent to (security review of #280, N1)', () => {
+  it('1.121.1: refuses the NAT64 forms of loopback and link-local, and keeps NAT64 forms of other addresses', async () => {
+    const { refusedServerAddress, refusedIp } = await import('../src/index.js')
+    for (const a of ['64:ff9b::7f00:1', '64:ff9b::127.0.0.1', '64:ff9b::a9fe:a9fe', '64:ff9b:0:0:0:0:7f00:1', '64:ff9b:1::7f00:1', '64:ff9b::']) expect(refusedServerAddress(a), a).toBe(true)
+    expect(refusedIp('64:ff9b::7f00:35')).toBe(true)
+    for (const a of ['64:ff9b::a00:5', '64:ff9b::808:808', '64:ff9c::7f00:1']) expect(refusedServerAddress(a), a).toBe(false)
+  })
+
   it('refuses loopback, link-local and unspecified addresses, and keeps private ones', async () => {
     const { refusedServerAddress } = await import('../src/index.js')
     for (const a of ['127.0.0.1', '127.1.2.3', 'localhost', 'LOCALHOST', 'db.localhost', '0.0.0.0', '169.254.169.254', '::', '::1', '[::1]', 'fe80::1', 'FE80::abcd', '::ffff:127.0.0.1', '::ffff:169.254.1.1']) expect(refusedServerAddress(a), a).toBe(true)

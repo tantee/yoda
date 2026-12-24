@@ -579,8 +579,12 @@ export type SealRecipient = z.infer<typeof SealRecipient>
 
 export const SshJob = z.discriminatedUnion('kind', [
   z.object({ id: uuid, kind: z.literal('generate_key'), credentialId: uuid, generation: z.number().int().min(1), comment: z.string(), recipients: z.array(SealRecipient).min(1) }),
-  /** `probeUser` (1.120.0): also ask the server which login methods it offers that account (no credential is sent). */
-  z.object({ id: uuid, kind: z.literal('scan_host_key'), hosts: z.array(z.object({ assetId: uuid, address: z.string(), port: z.number().int(), probeUser: z.string().optional() })).min(1) }),
+  /**
+   * `probeUser` (1.120.0): also ask the server which login methods it offers that account (no credential is sent).
+   * `checkAddress` (1.121.1): the runner resolves the address and refuses loopback and link-local answers before it
+   * connects, whether or not an account is named.
+   */
+  z.object({ id: uuid, kind: z.literal('scan_host_key'), hosts: z.array(z.object({ assetId: uuid, address: z.string(), port: z.number().int(), probeUser: z.string().optional(), checkAddress: z.boolean().optional() })).min(1) }),
   /** `selfCheck` (1.120.0, Add server): also check the `yoda-ops` account, its sudo and its `authorized_keys`. */
   z.object({ id: uuid, kind: z.literal('facts'), sets: z.array(FactSet).min(1), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })), selfCheck: z.boolean().optional() }),
   z.object({ id: uuid, kind: z.literal('test_login'), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),

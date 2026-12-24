@@ -90,6 +90,8 @@ function refusedV6(b: number[]): boolean {
   if (b[0] === 0xfe && (b[1]! & 0xc0) === 0x80) return true // fe80::/10
   if (zeros(0, 10) && b[10] === 0xff && b[11] === 0xff) return refusedV4(v4()) // ::ffff:a.b.c.d
   if (zeros(0, 12)) return refusedV4(v4()) // the old ::a.b.c.d
+  // NAT64 (1.121.1): 64:ff9b::/96 and the local-use 64:ff9b:1::/48 carry an IPv4 address in the last 32 bits.
+  if (b[0] === 0 && b[1] === 0x64 && b[2] === 0xff && b[3] === 0x9b && (zeros(4, 12) || (b[4] === 0 && b[5] === 1))) return refusedV4(v4())
   return false
 }
 

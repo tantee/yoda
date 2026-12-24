@@ -242,7 +242,7 @@ describe('host keys and fact runs (§4.6, §6)', () => {
 
     await as(ops, (ctx) => requestScan(ctx, ops, [h]))
     const scan = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'scan_host_key' }>
-    expect(scan.hosts).toEqual([{ assetId: h, address: '10.20.1.7', port: 22 }])
+    expect(scan.hosts).toEqual([{ assetId: h, address: '10.20.1.7', port: 22, checkAddress: true }])
     await reportSshJob(deps, r, { jobId: scan.id, kind: 'scan_host_key', ok: true, hosts: [{ assetId: h, keys: [{ algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: 'made-up' }] }] })
     const view = (await sshHostView(deps.db, ops, h))!
     // The fingerprint is computed by core, not taken from the runner.

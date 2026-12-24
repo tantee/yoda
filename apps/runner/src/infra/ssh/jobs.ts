@@ -330,17 +330,25 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
     case 'scan_host_key': {
       const hosts = await inBatches(job.hosts, deps.parallel, async (h) => {
         if (!addressOk(h.address)) return { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' }
-        // Re-check of #280, A9: Add server's scan (it names the account) goes only to an address checked here.
-        let target = h.address
-        if (h.probeUser) {
+        // Re-check of #280, A9: a scan goes only to an address checked here. 1.121.1: core marks every scan
+        // (`checkAddress`), so one without an account name is checked too; an older job is checked when it names one.
+        let targets = [h.address]
+        if (h.checkAddress || h.probeUser) {
           const c = await checkedAddress(h.address, deps.resolve, deps.addressRefused)
           if (!c.ok) {
             deps.log(`yoda-runner: ssh scan of ${h.assetId} refused: ${c.detail}`)
             return { assetId: h.assetId, keys: [], error: c.reason }
           }
-          target = c.ip
+          targets = c.ips
         }
-        const scanned = await scanHostKeys(target, h.port, deps.tools)
+        // 1.121.1: the next checked address when one gives no key (no second lookup).
+        let target = targets[0]!
+        let scanned = await scanHostKeys(target, h.port, deps.tools)
+        for (const next of targets.slice(1)) {
+          if (scanned.keys.length) break
+          target = next
+          scanned = await scanHostKeys(target, h.port, deps.tools)
+        }
         // 1.120.0: which login methods the server offers the account (no credential is sent).
         if (!h.probeUser || !LOGIN_NAME_RE.test(h.probeUser) || !scanned.keys.length) return { assetId: h.assetId, ...scanned }
         const authMethods = await probeAuthMethods(target, h.port, h.probeUser, scanned.keys, deps.tools).catch(() => null)

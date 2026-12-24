@@ -2,7 +2,7 @@ import type { InfraAsset, InfraAssetDetail, InfraGraph, InfraSource } from '@yod
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { makeProject } from './defect-fixtures.js'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { infraCredentials, infraSites, infraSshHosts, infraSshJobs, people } from '../src/db/schema.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
@@ -87,6 +87,28 @@ describe('infra routes', () => {
     const restore = await req(dev, 'POST', `/infra/assets/${vm.id}/restore`)
     expect(restore.statusCode).toBe(409)
     expect(restore.json()).toMatchObject({ error: 'remove_ops_running' })
+  })
+
+  it('1.121.1: restore checks again for a running removal after it cancels the queued one', async () => {
+    const db = await testDb()
+    const vm = (await req(dev, 'POST', '/infra/assets', { kind: 'vm', name: 'pacs-03', environment: 'prod', projects: [{ projectId, relation: 'owns' }] })).json() as InfraAsset
+    const [site] = await db.insert(infraSites).values({ name: 'DC-A', fromAddresses: ['10.20.0.15'] }).returning()
+    await db.insert(infraSshHosts).values({ assetId: vm.id, siteId: site!.id, address: '10.20.1.9', port: 22 })
+    expect((await req(dev, 'POST', `/infra/assets/${vm.id}/retire`)).statusCode).toBe(200)
+    const [removal] = await db.insert(infraSshJobs).values({ kind: 'remove_ops', siteId: site!.id, status: 'queued', assetIds: [vm.id], payload: {} }).returning()
+    // A runner takes the removal while the restore runs (after its first check, before the cancel).
+    await db.execute(sql`create or replace function yoda_test_claim() returns trigger language plpgsql as $$ begin update infra_ssh_jobs set status = 'running' where kind = 'remove_ops' and status = 'queued' and new.id = any(asset_ids); return new; end $$`)
+    await db.execute(sql`create trigger yoda_test_claim after update of state on infra_assets for each row when (new.state = 'active') execute function yoda_test_claim()`)
+    try {
+      const restore = await req(dev, 'POST', `/infra/assets/${vm.id}/restore`)
+      expect(restore.statusCode, restore.body).toBe(409)
+      expect(restore.json()).toMatchObject({ error: 'remove_ops_running' })
+    } finally {
+      await db.execute(sql`drop trigger if exists yoda_test_claim on infra_assets`)
+      await db.execute(sql`drop function if exists yoda_test_claim()`)
+    }
+    expect((await db.select().from(infraSshJobs).where(eq(infraSshJobs.id, removal!.id)))[0]!.status).toBe('queued')
+    expect((await req(dev, 'GET', `/infra/assets/${vm.id}`)).json()).toMatchObject({ state: 'retired' })
   })
 
   it('creates, maps, changes, links, graphs, confirms and retires assets with the right people', async () => {

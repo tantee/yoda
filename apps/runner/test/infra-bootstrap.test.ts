@@ -24,7 +24,7 @@ beforeEach(() => {
 })
 afterEach(() => tmp.remove())
 
-type Mode = { root?: boolean; sudoPw?: string; script?: 'ok' | 'fail' | 'silent' | 'reused'; newLogin?: 'ok' | 'denied' | 'nosudo'; undo?: 'fail' }
+type Mode = { down?: string[]; root?: boolean; sudoPw?: string; script?: 'ok' | 'fail' | 'silent' | 'reused'; newLogin?: 'ok' | 'denied' | 'nosudo'; undo?: 'fail' }
 
 let n = 0
 function fakeSsh(m: Mode): { tools: SshJobDeps['tools']; log: string } {
@@ -37,8 +37,9 @@ function fakeSsh(m: Mode): { tools: SshJobDeps['tools']; log: string } {
 L=${JSON.stringify(log)}
 for a in "$@"; do printf '%s\\n' "$a" >> "$L"; done
 echo ---- >> "$L"
-user=''; prev=''
-for a in "$@"; do [ "$prev" = -l ] && user=$a; prev=$a; done
+user=''; prev=''; host=''
+for a in "$@"; do [ "$prev" = -l ] && user=$a; [ "$prev" = -- ] && host=$a; prev=$a; done
+case " ${(m.down ?? []).join(' ')} " in *" $host "*) echo "ssh: connect to host $host port 22: Connection refused" >&2; exit 255;; esac
 for last; do :; done
 checkpw() { read pw; [ "$pw" = ${JSON.stringify(m.sudoPw ?? '')} ] || { echo 'sudo: incorrect password' >&2; exit 1; }; }
 case "$last" in
@@ -310,6 +311,53 @@ describe('bootstrap (Add server) on the runner', () => {
     expect(() => readFileSync(log, 'utf8')).toThrow()
     await scan('db.hospital.test', 'admin')
     expect(readFileSync(log, 'utf8')).toBe('10.0.0.7\n')
+  })
+
+  it('1.121.1: a scan with no account name is checked too, when the job is marked', async () => {
+    const log = join(tmp.dir, 'keyscan-mark.log')
+    const keyscan = join(tmp.dir, 'fake-keyscan-mark')
+    writeFileSync(keyscan, `#!/bin/sh\nfor last; do :; done\necho "$last" >> ${JSON.stringify(log)}\n`)
+    chmodSync(keyscan, 0o755)
+    const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'mark-key.json'))
+    const deps: SshJobDeps = { key, tools: { ssh: 'false', keyscan, agent: 'ssh-agent' }, parallel: 1, log: () => undefined, resolve: async () => ['127.0.0.1'] }
+    const r = (await runSshJob(deps, { id: ID(22), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: 'self.hospital.test', port: 22, checkAddress: true }, { assetId: ID(2), address: '127.0.0.1', port: 22, checkAddress: true }] })) as Extract<ReportSshJobInput, { kind: 'scan_host_key' }>
+    expect(r.hosts.map((h) => h.error)).toEqual(['address_refused', 'address_refused'])
+    expect(() => readFileSync(log, 'utf8')).toThrow()
+  })
+
+  it('1.121.1: the next checked address is tried when the first does not answer, with no second lookup', async () => {
+    // The scan: the first address gives no key, the second does.
+    const log = join(tmp.dir, 'keyscan-next.log')
+    const keyscan = join(tmp.dir, 'fake-keyscan-next')
+    writeFileSync(keyscan, `#!/bin/sh\nfor last; do :; done\necho "$last" >> ${JSON.stringify(log)}\n[ "$last" = 10.0.0.8 ] && echo "$last ssh-ed25519 ${HOST_KEY}"\nexit 0\n`)
+    chmodSync(keyscan, 0o755)
+    const { key } = await loadOrCreateRunnerKey(join(tmp.dir, 'next-key.json'))
+    let lookups = 0
+    const deps: SshJobDeps = { key, tools: { ssh: 'false', keyscan, agent: 'ssh-agent' }, parallel: 1, log: () => undefined, resolve: async () => (lookups++, ['10.0.0.7', '10.0.0.8']) }
+    const r = (await runSshJob(deps, { id: ID(23), kind: 'scan_host_key', hosts: [{ assetId: ID(1), address: 'db.hospital.test', port: 22, checkAddress: true }] })) as Extract<ReportSshJobInput, { kind: 'scan_host_key' }>
+    expect(r.hosts[0]!.keys).toHaveLength(1)
+    expect(readFileSync(log, 'utf8')).toBe('10.0.0.7\n10.0.0.8\n')
+    expect(lookups).toBe(1)
+
+    // The bootstrap: nothing answers at 10.0.0.7, so it logs in at 10.0.0.8 and stays there.
+    const s = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok', down: ['10.0.0.7'] }, { target: { address: 'db.hospital.test' } })
+    let asked = 0
+    s.deps.resolve = async () => (asked++, ['10.0.0.7', '10.0.0.8'])
+    const job = { ...s.job, host: { ...s.job.host, address: 'db.hospital.test' } }
+    expect(await run(s.deps, job)).toMatchObject({ ok: true })
+    expect(asked).toBe(1)
+    const args = readFileSync(s.log, 'utf8')
+    expect(args.match(/--\n10\.0\.0\.7\n/g)).toHaveLength(1)
+    expect(args).toMatch(/--\n10\.0\.0\.8\nid -u/)
+    expect(args).toContain('RAN-FINISH')
+    // A wrong password is not tried again at the next address.
+    const w = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' }, { target: { address: 'db.hospital.test' } })
+    w.deps.resolve = async () => ['10.0.0.7', '10.0.0.8']
+    w.deps.tools = { ...w.deps.tools, ssh: join(tmp.dir, 'deny-ssh') }
+    writeFileSync(w.deps.tools.ssh, `#!/bin/sh\necho x >> ${JSON.stringify(w.log)}\necho 'u@h: Permission denied (password).' >&2\nexit 255\n`)
+    chmodSync(w.deps.tools.ssh, 0o755)
+    expect(await run(w.deps, { ...w.job, host: { ...w.job.host, address: 'db.hospital.test' } })).toMatchObject({ ok: false, outcome: 'wrong_password' })
+    expect(readFileSync(w.log, 'utf8')).toBe('x\n')
   })
 
   it('refuses a site key whose public half is not the one to install', async () => {
