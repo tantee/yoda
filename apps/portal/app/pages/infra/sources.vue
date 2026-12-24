@@ -191,9 +191,9 @@ async function remove() {
           @update:model-value="(v) => (s[f.key] = !!v)"
         />
         <v-textarea v-else-if="f.type === 'list'" v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="t('infra.sources.listHint')" persistent-hint rows="3" auto-grow spellcheck="false" />
-        <v-text-field v-else v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="f.key === 'credential' ? t('infra.sources.credentialHint') : f.key === 'ciCredential' ? t('infra.sources.ciCredentialHint') : ''" persistent-hint spellcheck="false" autocapitalize="off" />
+        <v-text-field v-else v-model="s[f.key] as string" :label="t(`infra.sources.field.${f.key}`)" :hint="f.key === 'credential' ? t('infra.sources.credentialHint') : f.key === 'ciCredential' ? t('infra.sources.ciCredentialHint') : f.key === 'environment' ? t('infra.sources.environmentHint') : ''" persistent-hint spellcheck="false" autocapitalize="off" />
       </template>
-      <div class="d-flex flex-wrap ga-4 align-center mt-2">
+      <div class="d-flex flex-wrap ga-4 align-center">
         <v-text-field v-model.number="intervalHours" type="number" min="1" max="168" :label="t('infra.sources.interval')" :suffix="t('infra.sources.hours')" class="interval" />
         <v-switch v-model="enabled" color="primary" inset hide-details :label="t('infra.sources.enabled')" />
       </div>

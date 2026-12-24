@@ -5897,7 +5897,7 @@
       "field": {
         "repo": "Repository (path)",
         "path": "File",
-        "environment": "Environment (prod, test, preview, dev, shared)",
+        "environment": "Environment",
         "url": "Proxmox URL",
         "credential": "Credential name",
         "verifyTls": "Verify the TLS certificate",
@@ -5907,11 +5907,12 @@
         "names": "DNS names",
         "endpoints": "Addresses (host:port)",
         "fromInventory": "When none are listed, use this project's records",
-        "ciCredential": "CI credential name for changes (optional)",
+        "ciCredential": "CI credential name for changes",
         "syntheticDataOnly": "This host holds synthetic data only (SYNTHETIC_DATA_ONLY)"
       },
       "fromInventoryHint": "Off by default: the runner checks only what is listed. On: with nothing listed, the DNS records, certificates and HTTPS endpoints recorded for this source's project (never other projects).",
       "syntheticHint": "Turn on only when the panel runs with SYNTHETIC_DATA_ONLY=true; only then may AI changes go through it directly",
+      "environmentHint": "prod, test, preview, dev or shared",
       "ciCredentialHint": "The CI token's name in the runner config (infra.credentials), never the token; empty: no changes through this panel"
     },
     "changes": {
@@ -6099,8 +6100,8 @@
           "panel": "As code, or directly through the panel"
         },
         "prodHint": "Production is changed as code only, approved by two people inside a change window",
-        "autoApprove": "Routine actions auto-approved (dev and preview only)",
-        "autoApproveHint": "Never for changes the system starts, nor for patient-data assets",
+        "autoApprove": "Routine actions auto-approved",
+        "autoApproveHint": "Dev and preview only. Never for changes the system starts, nor for patient-data assets",
         "adminOnly": "Only admins change this list",
         "codePaths": "Files a change as code may touch",
         "codePathsHint": "One pattern per line (* and ** wildcards). An MR touching any other file is refused. Empty: no changes as code there.",
@@ -6366,10 +6367,11 @@
         "rejectReason": "Why not",
         "readLogFirst": "Approving is possible once the dry run log below has loaded.",
         "maxFail": "Goes on while at most {n}% of hosts fail",
-        "serials": "Type the serial of the disk to format ({n})",
+        "serials": "Serial of the disk to format ({n})",
         "serialsHint": "From the disk itself or the console, not copied from the plan: formatting erases it.",
         "urgentIntro": "This starts the plan now, outside the hosts' maintenance window. Only for an urgent fix; the reason is kept with the run and in the audit log.",
-        "urgentReason": "Why it cannot wait for the window (at least 10 characters)"
+        "urgentReason": "Why it cannot wait for the window",
+        "urgentReasonHint": "At least 10 characters"
       },
       "risk": {
         "read": "Read only",
@@ -6847,7 +6849,7 @@
         "note": "Note",
         "confirmTitle": "Confirm the key of {name}",
         "confirmText": "Read the fingerprint the runner logs at start (yoda-runner) on that machine itself, and type it below. If it does not match, do not confirm.",
-        "typeFingerprint": "Fingerprint shown on the runner machine",
+        "typeFingerprint": "Fingerprint shown on the runner",
         "typeFingerprintHint": "Must match exactly",
         "pendingKeys": "A runner key is waiting to be confirmed: see Sites and runners",
         "rotateAfterRemove": "The key of {name} left its site and its sealed copies were deleted. That machine could open these {n} credentials: rotate them.",
@@ -6872,7 +6874,16 @@
         "4": "Check"
       },
       "noFrom": "This site lists no runner addresses. Add them in Infra → Vault → Sites first: the new login only accepts the site's runners.",
-      "address": "Address (host name or IP)",
+      "address": "Address",
+      "addressHint": "Host name or IP",
+      "addressBad": "Enter a host name or IP: letters, digits, dots, hyphens and colons only",
+      "portBad": "Enter 1–65535",
+      "required": "{label} (required)",
+      "missing": "Still needed: {items}",
+      "missingFrom": "The site's runner addresses",
+      "missingReplace": "The tick to replace the current login with yoda-ops",
+      "missingSiteKeyAck": "The tick that you compared the site key",
+      "missingRunnerKeysAck": "The tick that you checked the runner keys",
       "port": "SSH port",
       "name": "Name in Yoda",
       "nameHint": "Optional; the address is used when empty. An address Yoda already knows opens that server.",

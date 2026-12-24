@@ -140,7 +140,7 @@ async function save() {
             auto-grow
             :data-testid="`infra-policy-paths-${e}`"
           />
-          <div class="readiness d-flex align-center flex-wrap ga-2 mb-3" :data-testid="`infra-policy-readiness-${r.id}`">
+          <div class="readiness d-flex align-center flex-wrap ga-2 mt-2 mb-3" :data-testid="`infra-policy-readiness-${r.id}`">
             <span class="text-caption">{{ t('infra.changes.policy.readiness') }}:</span>
             <v-chip v-if="readinessOf(r.id)" size="small" :color="readinessOf(r.id)!.ok ? 'success' : 'error'" variant="tonal">
               {{ readinessOf(r.id)!.ok ? t('infra.changes.policy.ready') : t('infra.changes.policy.notReady') }}
@@ -187,8 +187,14 @@ async function save() {
 
 <style scoped>
 .token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
-.window-row { display: grid; grid-template-columns: 1fr 2fr 1fr 1fr auto; gap: var(--field-gap) 8px; align-items: center; }
+/* The days (chips on one or two lines) have their own line, so the fields beside each other are one height (1.117.39). */
+.window-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: 'env start end remove' 'days days days days'; gap: var(--field-gap) 8px; align-items: center; margin-bottom: var(--field-gap); }
+.window-row > :nth-child(1) { grid-area: env; }
+.window-row > :nth-child(2) { grid-area: days; }
+.window-row > :nth-child(3) { grid-area: start; }
+.window-row > :nth-child(4) { grid-area: end; }
+.window-row > :nth-child(5) { grid-area: remove; }
 @media (max-width: 599px) {
-  .window-row { grid-template-columns: 1fr 1fr; }
+  .window-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: 'env env remove' 'days days days' 'start end end'; }
 }
 </style>

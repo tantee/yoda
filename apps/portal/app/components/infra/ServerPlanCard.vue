@@ -175,7 +175,7 @@ function recheck() {
           {{ t('infra.ops.waiting.label') }} {{ p.waitingFor.map((w) => t(waitingKey(w).key, waitingKey(w).values)).join(' · ') }}
         </div>
         <div v-if="p.window?.needed && !p.runId" class="text-caption mt-1" :class="p.window.missing.length ? 'text-error' : p.window.open ? 'text-success' : 'text-warning'" data-testid="server-plan-window">
-          <v-icon icon="mdi-calendar-clock-outline" size="14" aria-hidden="true" />
+          <v-icon icon="mdi-calendar-clock-outline" size="14" class="mr-1" aria-hidden="true" />
           <template v-if="p.window.missing.length">{{ t('infra.ops.window.missing', { hosts: p.window.missing.join(', ') }) }}</template>
           <template v-else-if="p.window.open">{{ t('infra.ops.window.openNow', { closes: p.window.closes ? dateTime(p.window.closes) : '—' }) }}</template>
           <template v-else-if="p.window.nextOpen">{{ t('infra.ops.window.closedNow', { opens: dateTime(p.window.nextOpen) }) }}</template>
@@ -196,6 +196,7 @@ function recheck() {
           v-model="blastAck"
           density="compact"
           hide-details
+          class="mt-2"
           :label="t('infra.ops.plan.blastAck', { n: p.hosts.length })"
           data-testid="server-plan-blast-ack"
         />
@@ -227,7 +228,7 @@ function recheck() {
 
     <AppDialog v-model="urgentOpen" :title="t('infra.ops.action.startUrgent')" size="form" :busy="busy">
       <div class="text-body-2 mb-2">{{ t('infra.ops.plan.urgentIntro') }}</div>
-      <v-textarea v-model="urgentReason" :label="t('infra.ops.plan.urgentReason')" rows="2" auto-grow maxlength="1000" counter data-testid="server-plan-urgent-reason" />
+      <v-textarea v-model="urgentReason" :label="t('infra.ops.plan.urgentReason')" :hint="t('infra.ops.plan.urgentReasonHint')" persistent-hint rows="2" auto-grow maxlength="1000" counter data-testid="server-plan-urgent-reason" />
       <template #actions>
         <v-btn variant="text" @click="urgentOpen = false">{{ t('common.cancel') }}</v-btn>
         <v-btn color="error" :disabled="urgentReason.trim().length < 10" :loading="busy" data-testid="server-plan-urgent-go" @click="startUrgent">{{ t('infra.ops.action.startUrgent') }}</v-btn>
