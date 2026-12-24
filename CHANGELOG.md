@@ -14,8 +14,15 @@ Update the runners: the time limit is theirs.
   sign of work for 60 minutes: no output and no tool call (`idleMinutes` in the runner's config). Waiting for a person's
   approval does not count, nor does the time the machine sleeps.
 - **A ceiling of 8 hours.** `maxTurnsMinutes` still ends an agent however busy it is. Its default is now 480 minutes (it was
-  60; at most 1440). A runner whose config sets it keeps its own value. An agent task (research, analysis, …) also still
-  ends at the time limit set on that task.
+  60; at most 1440). A runner whose config sets it keeps its own value.
+- **Agent tasks follow the same rule.** Research, analysis, codebase onboarding, UI mockups, infrastructure plans and
+  your own presets used to end at their own limit of 20 to 120 minutes. That limit is gone from the forms, and a value
+  stored on a task or preset is ignored. The start dialog says when a run is stopped.
+- **The amounts say what they do.** *Cost cap* on a preset is now *Cost guide for the agent*: the agent is told the
+  amount, and nothing ever stopped a run at it. The project's AI budget keeps new runs from starting.
+- **Check the runner minutes budget.** It still stops a running agent task, and the card now says so and where to raise
+  it. The default is 600 minutes a month for a project: one run of 8 hours uses 480 of it.
+- **A runner older than 1.117.38** still stops every agent after 60 minutes. Update it.
 - **The reason says which limit it was**: `timed out: no output for 60 min` or `timed out after 480 min`.
   `yoda-runner doctor` shows both limits.
 - **The failed banner is one line.** On the task page and in the work item's task list, the message, **ให้ AI ลองใหม่**, the

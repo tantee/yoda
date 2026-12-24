@@ -10,7 +10,6 @@ import {
   INFRA_CHANGE_LIVE_STATES,
   INFRA_CHANGE_RUNNER_VERSION,
   INFRA_PROD_APPROVERS,
-  INFRA_PLAN_TIMEOUT_MINUTES,
   INFRA_PLAN_VALID_HOURS,
   INFRA_STEP_TIMEOUT_MINUTES,
   InfraChangeRequest,
@@ -149,7 +148,6 @@ type ChangeSpec = {
   assets: AssetRow[]
   repoId: string | null
   goal: string
-  timeoutMinutes?: number
   rollbackOf?: string | null
   /** Production: the written reason (D7); urgency lets approval and merge happen outside the change window. */
   requestReason?: string | null
@@ -223,7 +221,6 @@ async function insertChange(ctx: WorkCtx, spec: ChangeSpec): Promise<string> {
     preset,
     goal: spec.goal,
     repoIds: spec.level === 'code' ? [spec.repoId!] : [],
-    timeoutMinutes: spec.timeoutMinutes ?? INFRA_PLAN_TIMEOUT_MINUTES,
     createdBy: spec.grantedBy ?? spec.requestedBy,
     // D9: auto mode plans as the secretary does (never a write; a person approves before anything applies).
     origin: spec.origin === 'auto' ? 'secretary' : 'person',
@@ -325,7 +322,6 @@ export async function requestInfraChange(
         assets,
         repoId: input.repoId ?? null,
         goal: input.goal,
-        timeoutMinutes: input.timeoutMinutes,
         requestReason: input.reason ?? null,
         urgent: input.urgent,
         urgentReason: input.urgentReason ?? null,

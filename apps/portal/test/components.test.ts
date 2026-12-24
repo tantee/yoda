@@ -196,7 +196,7 @@ describe('RunChip', () => {
     expect(html).toContain('data-testid="run-error-toggle"')
     expect(html).toContain('runners.run.showReason')
   })
-  // 1.117.33, owner report: "ดูสาเหตุ" was not on the line of the message, the retry button and the chip.
+  // 1.117.38, owner report: "ดูสาเหตุ" was not on the line of the message, the retry button and the chip.
   it('keeps "ดูสาเหตุ" with the chip, as a plain text link', async () => {
     const html = await render(RunChip, { run: { ...run, error: 'opencode timed out: no output for 60 min' } })
     const head = /<span class="run-chip__head"[^>]*>([\s\S]*?)<\/button><\/span>/.exec(html)?.[1] ?? ''

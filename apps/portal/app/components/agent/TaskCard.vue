@@ -280,11 +280,11 @@ async function copyPatch() {
 
     <div v-if="task.state === 'proposed'" class="agent-card__proposed text-body-2" data-testid="agent-proposed">
       {{ t('agentTasks.card.proposedNote') }}
-      <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), minutes: task.timeoutMinutes, cost: task.maxCostUsd.toFixed(2) }) }}</span>
+      <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), cost: task.maxCostUsd.toFixed(2) }) }}</span>
     </div>
     <div v-if="task.state === 'approval'" class="agent-card__proposed text-body-2" data-testid="agent-approval">
       {{ t('agentTasks.card.approvalNote') }}
-      <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), minutes: task.timeoutMinutes, cost: task.maxCostUsd.toFixed(2) }) }}</span>
+      <span class="text-medium-emphasis">{{ t('agentTasks.card.limits', { exec: task.exec ? t('agentTasks.card.execYes') : t('agentTasks.card.execNo'), web: task.web ? t('agentTasks.card.webYes') : t('agentTasks.card.webNo'), cost: task.maxCostUsd.toFixed(2) }) }}</span>
     </div>
     <div v-if="task.state === 'approval' && (canGrantWrite || canDecide)" class="agent-card__actions">
       <v-btn v-if="canDecide && !canGrantWrite" variant="text" size="small" color="error" :loading="busy" data-testid="agent-cancel" @click="emit('cancel')">{{ t('agentTasks.card.cancel') }}</v-btn>

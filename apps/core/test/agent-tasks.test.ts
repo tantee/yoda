@@ -2,7 +2,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
-import { STAFF_AGENT_PRESETS, type Me } from '@yoda/shared'
+import { AGENT_RUN_BACKSTOP_MINUTES, AGENT_RUN_CEILING_MINUTES, STAFF_AGENT_PRESETS, type Me } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyBaseLogger } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -70,6 +70,11 @@ const row = async (id: string) => (await (await testDb()).select().from(agentTas
 const runRow = async (id: string) => (await (await testDb()).select().from(agentRuns).where(eq(agentRuns.id, id)))[0]!
 const create = (body: Parameters<typeof createAgentTask>[3] = { presetKey: 'explore', goal: 'How is the lab report built?' }) =>
   createAgentTask(deps, dev, itemId, body)
+/** Moves the clock to `minutes` after `from` for a run whose runner kept in touch (its lease goes on, nothing held). */
+async function workedUntil(runId: string, from: Date, minutes: number): Promise<void> {
+  clock = new Date(from.getTime() + minutes * 60_000)
+  await deps.db.update(agentRuns).set({ leaseExpiresAt: new Date(clock.getTime() + 60_000), holdUntil: new Date(clock.getTime() + 60_000) }).where(eq(agentRuns.id, runId))
+}
 const list = (keys = ['gitlab.example/lab/report']) => listAvailableTasks(deps, rc, { agent: { repos: keys } })
 
 beforeEach(async () => {
@@ -110,9 +115,9 @@ describe('create and list', () => {
   it('creates a queued task with the preset defaults and the work item repos', async () => {
     const id = await create()
     const t = await getAgentTask(deps.db, dev, id)
-    expect(t).toMatchObject({ state: 'queued', presetKey: 'explore', exec: false, timeoutMinutes: 20, maxCostUsd: 1, outputs: ['report'], repos: [{ id: repoId, path: 'lab/report' }], createdByName: 'dev' })
-    const inv = await createAgentTask(deps, dev, itemId, { presetKey: 'investigate', goal: 'Why do rows repeat?', exec: false, timeoutMinutes: 30 })
-    expect(await getAgentTask(deps.db, dev, inv)).toMatchObject({ outputs: ['report', 'patch'], exec: false, timeoutMinutes: 30, maxCostUsd: 3 })
+    expect(t).toMatchObject({ state: 'queued', presetKey: 'explore', exec: false, maxCostUsd: 1, outputs: ['report'], repos: [{ id: repoId, path: 'lab/report' }], createdByName: 'dev' })
+    const inv = await createAgentTask(deps, dev, itemId, { presetKey: 'investigate', goal: 'Why do rows repeat?', exec: false })
+    expect(await getAgentTask(deps.db, dev, inv)).toMatchObject({ outputs: ['report', 'patch'], exec: false, maxCostUsd: 3 })
     const all = await listAgentTasks(deps.db, dev, itemId)
     expect(all.tasks.map((x) => x.id)).toEqual([inv, id])
     expect(all.runnersOnline).toBe(0)
@@ -296,20 +301,39 @@ describe('ending runs', () => {
     expect(await row(id)).toMatchObject({ state: 'failed', reason: 'runner_failed' })
   })
 
-  it('fails a run past its timeout on heartbeat, and the sweep catches one that stopped beating', async () => {
-    const id = await create({ goal: 'Explore the export', timeoutMinutes: 5 })
+  it('has no time limit of its own: a run goes on for hours, whatever an older portal asks or a stored task says', async () => {
+    const id = await create({ goal: 'Explore the export', timeoutMinutes: 5 } as Parameters<typeof create>[0])
+    await deps.db.update(agentTasks).set({ timeoutMinutes: 5 }).where(eq(agentTasks.id, id))
     const { runId } = await claimAgentTask(deps, rc, id)
-    clock = new Date(START.getTime() + 4 * 60_000)
+    const pack = await getAgentContextPack(deps, rc, runId)
+    // A runner before 1.117.38 still needs a number: the ceiling, never the stored value.
+    expect(pack.agent!.timeoutMinutes).toBe(AGENT_RUN_CEILING_MINUTES)
+    expect(pack.text).toContain('60 minutes with no output and no tool call, or after 8 hours')
+    expect(pack.text).not.toContain('Cost cap')
+    for (const m of [16, 131, AGENT_RUN_CEILING_MINUTES]) {
+      await workedUntil(runId, START, m)
+      await agentHeartbeat(deps, rc, runId)
+    }
+    await sweepAgentTasks(deps)
+    expect(await row(id)).toMatchObject({ state: 'running' })
+    await agentSubmit(deps, rc, { runId, text: 'Report.' })
+    expect((await runRow(runId)).state).toBe('succeeded')
+  })
+
+  it('core ends a run its runner never stopped, on heartbeat, and the sweep catches one that stopped beating', async () => {
+    const id = await create({ goal: 'Explore the export' })
+    // Without a limit on runner minutes: 600 (the default) would stop the run first.
+    await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
+    const { runId } = await claimAgentTask(deps, rc, id)
+    await workedUntil(runId, START, AGENT_RUN_BACKSTOP_MINUTES + TIMEOUT_GRACE_MINUTES - 1)
     await agentHeartbeat(deps, rc, runId)
-    clock = new Date(START.getTime() + 12 * 60_000)
-    await agentHeartbeat(deps, rc, runId)
-    clock = new Date(START.getTime() + (5 + TIMEOUT_GRACE_MINUTES + 1) * 60_000)
+    await workedUntil(runId, START, AGENT_RUN_BACKSTOP_MINUTES + TIMEOUT_GRACE_MINUTES + 1)
     await refused(agentHeartbeat(deps, rc, runId), 'run_not_active')
     expect(await row(id)).toMatchObject({ state: 'failed', reason: 'timeout' })
     expect((await runRow(runId)).state).toBe('failed')
-    const silent = await create({ goal: 'Explore the import', timeoutMinutes: 5 })
+    const silent = await create({ goal: 'Explore the import' })
     const second = await claimAgentTask(deps, rc, silent)
-    clock = new Date(clock.getTime() + 30 * 60_000)
+    await workedUntil(second.runId, clock, AGENT_RUN_BACKSTOP_MINUTES + TIMEOUT_GRACE_MINUTES + 1)
     await sweepAgentTasks(deps)
     expect(await row(silent)).toMatchObject({ state: 'failed', reason: 'timeout' })
     expect((await runRow(second.runId)).state).toBe('failed')
@@ -317,7 +341,7 @@ describe('ending runs', () => {
 
   it('a held run (its runner silent) neither times out nor counts runner minutes while it waits', async () => {
     deps = { ...deps, config: { ...deps.config, runnerHoldHours: 24 } }
-    const id = await create({ goal: 'Explore the export', timeoutMinutes: 30 })
+    const id = await create({ goal: 'Explore the export' })
     const { runId, holdUntil } = await claimAgentTask(deps, rc, id)
     expect(new Date(holdUntil).getTime()).toBe(START.getTime() + 24 * 3_600_000)
     clock = new Date(START.getTime() + 10 * 60_000)
@@ -327,7 +351,7 @@ describe('ending runs', () => {
     await sweepAgentTasks(deps)
     expect((await runRow(runId)).state).toBe('running')
     expect((await getAgentTask(deps.db, dev, id))!.run).toMatchObject({ state: 'running', runId })
-    // Back: revived; the 160 held minutes are not counted toward the 30-minute timeout.
+    // Back: revived; the 160 held minutes are not counted toward its time.
     await agentHeartbeat(deps, rc, runId)
     expect((await runRow(runId)).heldSeconds).toBe(160 * 60)
     clock = new Date(START.getTime() + 185 * 60_000)

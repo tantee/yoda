@@ -3400,7 +3400,8 @@ export const agentPresets = pgTable(
     repos: boolean('repos').notNull().default(true),
     exec: boolean('exec').notNull().default(false),
     web: boolean('web').notNull().default(true),
-    timeoutMinutes: integer('timeout_minutes').notNull(),
+    /** Not read since 1.117.38 (an agent has no time limit of its own); kept so that an older version still runs on this database. */
+    timeoutMinutes: integer('timeout_minutes').notNull().$default(() => 120),
     maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
     startableBy: text('startable_by').array().notNull(),
     /** With the `artifact` output: the file formats (the first is the default). */
@@ -3446,7 +3447,8 @@ export const agentTasks = pgTable(
     exec: boolean('exec').notNull().default(false),
     /** May the agent use core's web_search / fetch_url (D6). */
     web: boolean('web').notNull().default(false),
-    timeoutMinutes: integer('timeout_minutes').notNull(),
+    /** Not read since 1.117.38 (an agent has no time limit of its own); kept so that an older version still runs on this database. */
+    timeoutMinutes: integer('timeout_minutes').notNull().$default(() => 120),
     maxCostUsd: numeric('max_cost_usd', { precision: 8, scale: 2 }).notNull(),
     state: text('state').notNull().default('queued'),
     result: jsonb('result').$type<AgentResult>(),

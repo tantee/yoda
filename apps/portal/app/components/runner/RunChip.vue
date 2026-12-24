@@ -11,7 +11,7 @@ import { heartbeatAgeMinutes, heldInfo } from '~/utils/runners'
  * run held for its silent runner says since when and until when it waits, with "stop waiting" (core checks who
  * may: the project's PM, an admin or the runner's owner).
  *
- * 1.117.33: its parts are laid out by the row it is in (`display: contents`), so put it in a wrapping flex row. The chip
+ * 1.117.38: its parts are laid out by the row it is in (`display: contents`), so put it in a wrapping flex row. The chip
  * and its "ดูสาเหตุ" stay together; the reason and the hold take a line of their own under the whole row.
  */
 const props = defineProps<{ run: TaskRunSummary }>()

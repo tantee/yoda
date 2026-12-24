@@ -140,7 +140,6 @@ export async function queueCodebaseOnboarding(
         exec: PRESET.exec,
         // The onboarding agent reads the code only: no outside web lookups of internal names or code.
         web: PRESET.web ?? false,
-        timeoutMinutes: PRESET.timeoutMinutes,
         maxCostUsd: PRESET.maxCostUsd.toFixed(2),
         createdBy: manual ? me.id : null,
         origin: manual ? 'person' : 'schedule',

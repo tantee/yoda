@@ -36,7 +36,6 @@ export type ResolvedPreset = {
   repos: boolean
   exec: boolean
   web: boolean
-  timeoutMinutes: number
   maxCostUsd: number
   startableBy: AgentPresetStarter[]
   /** File formats it hands back (first = default); runner tool tags it always needs. */
@@ -62,7 +61,6 @@ export function builtIn(key: AgentPresetKey): ResolvedPreset {
     repos: p.repos,
     exec: p.exec,
     web: p.web ?? true,
-    timeoutMinutes: p.timeoutMinutes,
     maxCostUsd: p.maxCostUsd,
     // `refresh` and `codebase-onboarding` are automatic; a write preset only a person starts (phase 5: the secretary and workflow steps never
     // write); the other staff presets are open to everyone.
@@ -87,7 +85,6 @@ function fromRow(r: PresetRow): ResolvedPreset {
     repos: r.repos,
     exec: r.exec,
     web: r.web,
-    timeoutMinutes: r.timeoutMinutes,
     maxCostUsd: Number(r.maxCostUsd),
     startableBy: r.startableBy as AgentPresetStarter[],
     formats: r.formats as ArtifactFormat[],
@@ -112,7 +109,6 @@ function view(r: PresetRow): AgentPresetView {
     repos: r.repos,
     exec: r.exec,
     web: r.web,
-    timeoutMinutes: r.timeoutMinutes,
     maxCostUsd: Number(r.maxCostUsd),
     startableBy: r.startableBy,
     formats: r.formats,
@@ -122,9 +118,9 @@ function view(r: PresetRow): AgentPresetView {
 }
 
 function builtInView(key: AgentPresetKey): AgentPresetView {
-  const { title, description, outputs, exec, repos, timeoutMinutes, maxCostUsd, formats, needs, web } = AGENT_PRESETS[key]
+  const { title, description, outputs, exec, repos, maxCostUsd, formats, needs, web } = AGENT_PRESETS[key]
   const { startableBy } = builtIn(key)
-  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: web ?? true, timeoutMinutes, maxCostUsd, formats: formats ?? [], needs: needs ?? [], startableBy })
+  return AgentPresetView.parse({ key, title, description, outputs, exec, repos, web: web ?? true, maxCostUsd, formats: formats ?? [], needs: needs ?? [], startableBy })
 }
 
 /** The project's roles for `me` (admins count as PM). */
@@ -226,7 +222,6 @@ export async function savePreset(deps: WorkDeps, me: Me, projectId: string | nul
       repos: body.repos,
       exec: body.exec,
       web: body.web,
-      timeoutMinutes: body.timeoutMinutes,
       maxCostUsd: body.maxCostUsd.toFixed(2),
       startableBy: [...new Set(body.startableBy)],
       formats: body.outputs.includes('artifact') ? body.formats : [],

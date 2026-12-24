@@ -716,7 +716,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     baseline = await prepareBaseline(cfg, pack, runId, (id) => onRun(() => core.getAgentBaseline({ runId: id })), log)
     if ((pack.capability ?? target.capability) === 'agent') {
       // An agent task: read-only worktrees of every repository, the agent profile, a report back. Nothing is pushed.
-      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, timeoutMinutes: 30, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null, files: undefined as StepFile[] | undefined }
+      const agent = pack.agent ?? { presetKey: 'custom', outputs: ['report'], exec: false, web: false, maxCostUsd: 2, artifactFormat: null, needs: [] as string[], inputs: [] as { id: string; fileName: string }[], agendaId: null, write: null, files: undefined as StepFile[] | undefined }
       // A UI mockup revision (1.52): continue the earlier round's folder and agent session when this runner kept them.
       const mockup = 'mockup' in agent ? (agent.mockup ?? null) : null
       const keptMock = !resuming && mockup?.revisionOf ? await takeMockup(cfg, mockup.revisionOf) : null
@@ -839,7 +839,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             ...(unpacked ? { mockupUnpacked: true } : {}),
             ...(toolSandbox ? { sandboxTools: toolSandbox.commands } : {}),
           }),
-          timeoutMs: Math.min(cfg.maxTurnsMinutes, agent.timeoutMinutes) * 60_000,
+          timeoutMs: cfg.maxTurnsMinutes * 60_000,
           signal,
           agent: {
             exec: agent.exec,

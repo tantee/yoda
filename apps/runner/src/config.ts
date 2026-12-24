@@ -332,12 +332,12 @@ export const RunnerConfig = z.object({
   maxConcurrent: z.number().int().min(1).max(4).default(1),
   /**
    * The longest an agent may work on a task, in minutes, however busy it is (time spent waiting for the network does
-   * not count). An agent task also ends at its own time limit. 8 hours by default (was 60 minutes before 1.117.33,
+   * not count). Agent tasks (research, analysis, …) follow it too. 8 hours by default (was 60 minutes before 1.117.38,
    * which stopped agents that were still working): an agent that hangs is stopped by `idleMinutes`.
    */
   maxTurnsMinutes: z.number().int().min(1).max(24 * 60).default(8 * 60),
   /**
-   * 1.117.33: stop an agent that shows no sign of work (no output, no tool call) for this many minutes. Time spent
+   * 1.117.38: stop an agent that shows no sign of work (no output, no tool call) for this many minutes. Time spent
    * waiting for a person's approval does not count. A command prints nothing until it ends, so keep this longer than
    * the longest one. At or above `maxTurnsMinutes`, only that one counts.
    */

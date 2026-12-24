@@ -831,7 +831,7 @@ The design step can ask a runner to design the screens and show them as pictures
   screens) that people confirm, like other knowledge a runner writes.
 - **Guard rails.** Mockups use invented sample data only, never patient or staff data, and Thai labels when the
   project is Thai. Nothing runs in a "do not send to AI" project, the rounds count against the project's runner
-  minutes and cost cap, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
+  minutes, and the work waits for a runner (1.52 or later) with the `browser` tool tag and a container
   engine. Without a container the runner hands back the prototype and the note only, and says why.
 
 ### Development in phases (1.53)
@@ -2766,7 +2766,9 @@ On a work item, or on one of its tasks, **Ask a runner** sends a request to a ru
 (how something works, where it is, what a change would affect), **Investigate a bug** (the root cause and a
 proposed fix), or **Other** and write your own goal. Choose the repositories to read (default: the work item's),
 whether the agent may run commands such as tests, whether it may search the web and read public pages (on by
-default; public terms only, every lookup logged), and a time limit. The agent only reads: it never edits files,
+default; public terms only, every lookup logged). There is no time limit to choose: the runner goes on while the AI works,
+and stops it after 60 minutes with no output and no tool call, or after 8 hours in all (a runner older than 1.117.38 stops
+after 60 minutes). It also stops when the project's runner minutes for the month are used up; the card says which. The agent only reads: it never edits files,
 pushes, or opens a merge request.
 
 The request shows under **Runner agent tasks** while it waits and runs (with the agent's latest progress), then
