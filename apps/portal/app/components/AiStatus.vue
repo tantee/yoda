@@ -54,8 +54,11 @@ async function retry() {
     {{ t('ai.drafting') }}
   </span>
   <span v-else-if="task.aiStatus === 'failed'" class="d-inline-flex align-center flex-wrap ga-2" data-testid="ai-failed">
-    <v-icon icon="mdi-alert-circle-outline" color="error" size="small" aria-hidden="true" />
-    <span class="text-error">{{ t('ai.failed', { reason }) }}</span>
+    <!-- The icon keeps to its text when the row wraps. -->
+    <span class="ai-status__message text-error" data-testid="ai-failed-message">
+      <v-icon icon="mdi-alert-circle-outline" size="small" aria-hidden="true" />
+      <span>{{ t('ai.failed', { reason }) }}</span>
+    </span>
     <v-btn v-if="canRetry" size="small" variant="outlined" :loading="busy" data-testid="retry-ai-btn" @click.prevent.stop="retry">{{ t('ai.retry') }}</v-btn>
     <template v-if="testsFailing">
       <v-btn v-if="task.aiFailTests" size="small" variant="text" data-testid="tests-show-btn" @click.prevent.stop="showTests = !showTests">{{ t('tests.title') }}</v-btn>
@@ -75,3 +78,8 @@ async function retry() {
     </AppDialog>
   </span>
 </template>
+
+<style scoped>
+.ai-status__message { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.ai-status__message > span { min-width: 0; overflow-wrap: anywhere; }
+</style>

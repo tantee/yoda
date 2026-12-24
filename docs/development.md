@@ -302,7 +302,8 @@ writes it; by hand it looks like this (placeholders only):
   "version": 2,
   "executor": "claude",
   "maxConcurrent": 3,
-  "maxTurnsMinutes": 60,
+  "maxTurnsMinutes": 480,
+  "idleMinutes": 60,
   "permissionMode": "acceptEdits",
   "extraArgs": ["--model", "sonnet"],
   "autoUpdate": true,
@@ -325,6 +326,15 @@ writes it; by hand it looks like this (placeholders only):
   ]
 }
 ```
+
+**Time limits (1.117.33).** An agent that keeps working is not stopped after an hour any more. `idleMinutes` (default 60)
+stops one that shows no sign of work for that long: no output and no tool call. Waiting for a person's approval does not
+count, nor does the time the machine sleeps. A command prints nothing until it ends, so keep it longer than your longest
+one. `maxTurnsMinutes` (default 480, at most 1440; it was 60 before) stops an agent however busy it is; a config that
+still says `60` keeps the old limit until you raise or remove it. An agent task (research, analysis, …) also ends at the
+time limit set on the task. The failure reason names the limit: `timed out: no output for 60 min` or
+`timed out after 480 min`, and `yoda-runner doctor` shows both. Core has no limit of its own on a workflow task's run: it
+stays live while the runner's heartbeats arrive.
 
 Everything outside `instances` is shared (agent, tool lists, `workRoot`, `pollSeconds` default); switch the agent
 with `yoda-runner agent <name>` (or `yoda-runner tui`, or by rerunning setup and accepting the offer) rather than

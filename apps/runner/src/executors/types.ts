@@ -11,8 +11,12 @@ export type ExecutorInput = {
   prompt: string
   /** Claude Code MCP config file (see `mcpConfigFile`); executors that configure MCP otherwise ignore it. */
   mcpConfigPath: string
-  /** Hard timeout: the whole process tree is killed and the result is `ok: false`. */
+  /** The longest the agent may work: the whole process tree is killed and the result is `ok: false`. */
   timeoutMs: number
+  /** The same after this long without a sign of work (output, or a tool call at the gate). Not set: `timeoutMs` only. */
+  idleMs?: number
+  /** The agent waits for something that is not its own (an approval by a person): that time is not idle. */
+  waiting?: () => boolean
   signal?: AbortSignal
   /**
    * An agent task (read-only, report out): the executor uses the read-only agent profile instead of the code
@@ -285,6 +289,30 @@ export const notStarted = (cmd: string, code: string): ExecutorResult => ({
   needsHuman: false,
   notStarted: true,
 })
+
+/** Why an agent was stopped for time, for its summary. */
+export const timedOutText = (cmd: string, p: { idle?: boolean }, input: Pick<ExecutorInput, 'timeoutMs' | 'idleMs'>): string =>
+  p.idle ? `${cmd} timed out: no output for ${Math.round((input.idleMs ?? 0) / 60_000)} min` : `${cmd} timed out after ${Math.round(input.timeoutMs / 60_000)} min`
+
+/**
+ * The idle limit of an agent's process. `calls` counts the tool calls its gate judged: a subagent's work shows there
+ * and not always on stdout.
+ */
+export function idleLimit(input: Pick<ExecutorInput, 'idleMs' | 'waiting'>, calls?: () => number): { idle?: { ms: number; busy: () => boolean } } {
+  if (!input.idleMs) return {}
+  let seen = calls?.() ?? 0
+  return {
+    idle: {
+      ms: input.idleMs,
+      busy: () => {
+        const now = calls?.() ?? 0
+        const moved = now !== seen
+        seen = now
+        return moved || !!input.waiting?.()
+      },
+    },
+  }
+}
 
 /** The tail of a process's stderr for an error summary. */
 export const tail = (s: string, n = 500) => (s.length > n ? `…${s.slice(-n)}` : s).trim()

@@ -610,7 +610,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
    * the agent waits for the answer: at most `approvalWaitMinutes`, never past its own time (a minute is kept for it to
    * carry on). The answer must be for this exact call (its binding); a timeout is a refusal with the reason.
    */
-  const escalateToCore = (repoId: string | undefined): Escalate => async (req, local) => {
+  const askCore = async (repoId: string | undefined, req: Parameters<Escalate>[0], local: Parameters<Escalate>[1]): Promise<Awaited<ReturnType<Escalate>>> => {
     const tool = req.tool_name
     // (1.87.0: Monitor runs a shell command too.)
     const text = escalatedText(req)
@@ -641,6 +641,16 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
     if (st.status === 'expired') expiredApprovals++
     log(`run ${runId}: ${describeDecision(st)} for ${local.normalized.slice(0, 120)}`)
     return st.status === 'approved' ? { behavior: 'allow', updatedInput: req.input } : { behavior: 'deny', message: denialMessage(st) }
+  }
+  /** Approvals the agent waits for now: that time is not idle (`idleMinutes`). */
+  let approvalsWaiting = 0
+  const escalateToCore = (repoId: string | undefined): Escalate => async (req, local) => {
+    approvalsWaiting++
+    try {
+      return await askCore(repoId, req, local)
+    } finally {
+      approvalsWaiting--
+    }
   }
   /** The runner's own decisions of the run, once, to core (the task records every decision). An older core: skipped. */
   const reportDecisions = async () => {
@@ -677,7 +687,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       agentUntil = started + Math.max(60_000, budget)
       const result = await withMcpConfigFile(
         cfg,
-        (mcpConfigPath) => executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), mcpConfigPath, session: { id: agentSession, resume }, ...(baseline ? { baseline: { args: baseline.args, dir: baseline.dir } } : {}) }),
+        (mcpConfigPath) => executor.run({ ...input, onSession: session?.push, prompt, timeoutMs: Math.max(60_000, budget), idleMs: cfg.idleMinutes * 60_000, waiting: () => approvalsWaiting > 0, mcpConfigPath, session: { id: agentSession, resume }, ...(baseline ? { baseline: { args: baseline.args, dir: baseline.dir } } : {}) }),
         mcpExtra,
       )
       budget -= Date.now() - started

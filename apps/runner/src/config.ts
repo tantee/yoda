@@ -330,8 +330,18 @@ export const RunnerConfig = z.object({
    * beyond that (`at_capacity`), and the runner then waits for the next poll.
    */
   maxConcurrent: z.number().int().min(1).max(4).default(1),
-  /** Hard timeout per task, in minutes (time spent waiting for the network does not count). */
-  maxTurnsMinutes: z.number().int().min(1).max(24 * 60).default(60),
+  /**
+   * The longest an agent may work on a task, in minutes, however busy it is (time spent waiting for the network does
+   * not count). An agent task also ends at its own time limit. 8 hours by default (was 60 minutes before 1.117.33,
+   * which stopped agents that were still working): an agent that hangs is stopped by `idleMinutes`.
+   */
+  maxTurnsMinutes: z.number().int().min(1).max(24 * 60).default(8 * 60),
+  /**
+   * 1.117.33: stop an agent that shows no sign of work (no output, no tool call) for this many minutes. Time spent
+   * waiting for a person's approval does not count. A command prints nothing until it ends, so keep this longer than
+   * the longest one. At or above `maxTurnsMinutes`, only that one counts.
+   */
+  idleMinutes: z.number().int().min(1).max(24 * 60).default(60),
   /**
    * How many times a run's agent session is resumed after it stopped on a network or API error (Claude Code;
    * the runner waits for the network first). 0: such a run fails as before.
