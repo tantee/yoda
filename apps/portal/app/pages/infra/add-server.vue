@@ -599,6 +599,7 @@ async function run(fn: () => Promise<unknown>) {
         <v-checkbox
           v-if="keyGate.toCompare.length && !form.keysOnly"
           v-model="keysAck"
+          class="mt-3"
           density="compact"
           hide-details
           :label="t(keyGate.first ? 'infra.addServer.runnerKeysFirst' : 'infra.addServer.runnerKeysNew', { list: keyGate.toCompare.map((k) => `${k.runnerName} ${shortFingerprint(k.fingerprint)}`).join(', ') })"
@@ -606,7 +607,7 @@ async function run(fn: () => Promise<unknown>) {
         />
         <template v-if="siteKeyMoved && !form.keysOnly">
           <v-alert type="warning" variant="tonal" density="compact" class="mt-3" data-testid="add-server-site-key-moved">{{ t('infra.addServer.siteKeyMoved', { fp: siteKey?.fingerprint ?? '-', from: (siteKey?.fromAddresses ?? []).join(', ') }) }}</v-alert>
-          <v-checkbox v-model="siteKeyAck" density="compact" hide-details :label="t('infra.addServer.siteKeyMovedAck')" data-testid="add-server-site-key-ack" />
+          <v-checkbox v-model="siteKeyAck" class="mt-2" density="compact" hide-details :label="t('infra.addServer.siteKeyMovedAck')" data-testid="add-server-site-key-ack" />
         </template>
 
         <v-expansion-panels v-model="moreOpen" variant="accordion" multiple class="mt-4" data-testid="add-server-more">
