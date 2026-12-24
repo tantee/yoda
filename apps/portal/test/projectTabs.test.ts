@@ -55,6 +55,8 @@ describe('the project sections', () => {
     expect(projectTabQuery(q, 'infra')).toEqual({ keep: 'x', tab: 'infra' })
     expect(projectTabQuery(q, 'requests')).toEqual({ keep: 'x', xp: 'out', request: 'r1', layout: 'board', tab: 'requests' })
     expect(projectTabQuery(q, 'knowledge')).toEqual({ keep: 'x', entry: 'e1', tab: 'knowledge' })
+    expect(projectTabQuery({ tab: 'board', state: 'done', owner: 'o1' }, 'items')).toEqual({ tab: 'items' })
+    expect(projectTabQuery({ tab: 'board', state: 'done', owner: 'o1' }, 'board')).toEqual({ tab: 'board', state: 'done', owner: 'o1' })
     expect(projectTabQuery({ tab: 'status' }, 'items', { overdue: '1' })).toEqual({ tab: 'items', overdue: '1' })
   })
 

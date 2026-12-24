@@ -2795,14 +2795,34 @@
       "owner": "Owner",
       "everyone": "Everyone",
       "mine": "Mine only",
-      "none": "This person has no active work items",
+      "none": "This person has no open work items",
       "clear": "Show everyone",
-      "count": "{n} work item shown | {n} work items shown"
+      "count": "{n} work item | {n} work items",
+      "state": "Status",
+      "open": "Open",
+      "done": "Done",
+      "cancelled": "Cancelled",
+      "all": "All",
+      "unknownOwner": "Unknown person"
     },
     "boardWaiting": {
       "assign": "Awaiting assignment",
       "step": "Awaiting step move",
       "pm": "Awaiting PM"
+    },
+    "closed": {
+      "hint": "Newest closed first",
+      "on": {
+        "done": "Done {date}",
+        "cancelled": "Cancelled {date}"
+      },
+      "empty": {
+        "done": "No done work items",
+        "cancelled": "No cancelled work items"
+      },
+      "shown": "Showing {n} of {total}",
+      "more": "Show {n} more",
+      "moreFailed": "Could not load the list. Try again."
     }
   },
   "chip": {

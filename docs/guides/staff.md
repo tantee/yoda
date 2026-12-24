@@ -285,7 +285,7 @@ in this guide are the sub-tabs):
 | Tab | What is in it |
 |---|---|
 | **Overview** (*ภาพรวม*) | the bulletin, health, numbers, the weekly summary, recent events; every project opens here |
-| **Work** (*งาน*) | **Board**, the active work items by step, and **List**, all of them with filters |
+| **Work** (*งาน*) | **Board**, the work items by step (active ones unless you pick another status), and **List**, all of them with filters |
 | **Requests** (*คำขอ*) | the request inbox, requests between projects, questions |
 | **Plan** (*แผนงาน*) | **Calendar**, **Streams**, **Releases**, **Time** (its PM and admins) |
 | **Knowledge** (*ความรู้*) | the project's knowledge |
@@ -298,7 +298,11 @@ Links and bookmarks to the older tabs still work.
 **Work → Board** shows every active work item of the project, whoever owns it, in the column of its current
 step. Steps the AI added to an item have their own column, and an item whose step is no longer known is under *No step*.
 A card says when it waits: *Awaiting assignment*, *Awaiting step move* or *Awaiting PM*. **Owner** above the board
-narrows it to your own items or one person's. Done and cancelled items are under **List**.
+narrows it to your own items or one person's.
+
+**Status** beside it picks what the board shows: *Open* (the default), *Done*, *Cancelled* or *All*. With *All*, done and
+cancelled items have their own columns after the steps. Each shows the day it closed, newest first, 20 at a time;
+**Show more** loads the next ones. Both filters stay in the address, so a link or a reload shows the same view.
 
 ![Project members, roles and the autonomy setting](../images/staff-project-members.webp)
 

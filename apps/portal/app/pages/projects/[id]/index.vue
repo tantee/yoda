@@ -90,6 +90,8 @@ const inboxShown = ref(true)
 // which says what the person may open. Only staff reach project pages, so everyone starts on the overview.
 const { tab, sections, section, tabTo, openTab, openSection } = useProjectTabs(route, router, computed(() =>
   project.value ? { canManage: canManage.value, shared: shared.value, inbox: inboxShown.value } : null))
+const { state: boardState, owner: boardOwner } = useBoardFilters(route, router)
+const boardMembers = computed(() => project.value?.members.map(m => ({ id: m.personId, name: m.displayName })) ?? [])
 const { width } = useDisplay()
 /** Counts beside a tab's name and a sub-tab's; undefined shows none. The overview's is the unacknowledged posts. */
 const sectionCounts = computed<Partial<Record<ProjectSectionKey, number>>>(() => ({
@@ -352,7 +354,7 @@ useLiveEvents((e) => {
           <v-window-item value="board">
             <ErrorState v-if="statusError && !status" class="mb-4" data-testid="board-error" @retry="loadStatus" />
             <v-skeleton-loader v-else-if="!status" type="table-row@4" data-testid="board-loading" />
-            <StatusBoardSection v-else :columns="status.board" />
+            <StatusBoardSection v-else v-model:state="boardState" v-model:owner="boardOwner" :project-id="id" :columns="status.board" :members="boardMembers" />
           </v-window-item>
           <v-window-item value="items">
             <ProjectWorkItemsTab

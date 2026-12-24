@@ -1012,6 +1012,8 @@ the page (in use it stays fixed at the bottom of the screen).
 - *Since 1.117.30* the board holds every active item, also at a step added to that item (a column of its own, in
   workflow order) or at an unknown step (a last *No step* column). Workflows share a column only when the step's key and
   a name match. Cards carry chips for what they wait for (assignment, step move, PM), and an owner filter sits above.
+- *Since 1.117.35* a status filter sits beside the owner filter. Done and cancelled items load on request into dashed columns
+  of their own after the steps, with the day they closed.
 
 ### 9.4 Requester: my requests
 
