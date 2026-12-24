@@ -4,6 +4,36 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.41 — 2026-12-24
+
+**Before a design is approved, the AI reviews it in depth and asks until nothing is unclear.** On *อนุมัติการออกแบบ* the AI reads
+the requirements, the design and every earlier review, says what is at risk, and asks numbered questions. The team answers;
+the AI settles each answer or asks further. The conclusions go to development. A person still approves or asks for changes.
+Someone who wants more can send the design to a runner that also reads the code. Migration `0134_design_reviews` (three new
+tables).
+
+- **The review.** It starts when the approval is assigned: a summary, risks and gaps, what is already clear, and up to 30
+  questions with why each matters, its severity and its source. It works like a critical brainstorming session: goals,
+  hidden assumptions, edge cases, other ways, and what hurts later.
+- **Questions and answers.** The approver, teammates on the task, the project's SAs and PMs, and admins answer. A question
+  takes up to ten answers; a person can write the conclusion at any time. Every answer is kept with who and when.
+- **The design changed?** The card says so and offers a new review that keeps what is settled. Stop ends a running one.
+- **ส่งให้ runner ตรวจลึกขึ้น.** Not satisfied? Say what to look into, if you like, and a read-only runner checks the design
+  against the project's code. Its findings and new questions join the same card, marked *จาก runner*. Its progress, the reason
+  it stopped and a retry are on the card. Only a person starts one. If the design changed while it worked, a person decides whether to add
+  the result. If no runner can take it, the card says why. It has no time limit of its own: it stops as every agent task does since 1.117.38.
+- **Limits that normal work never meets:** 10 AI reviews and 10 runner reviews per task per day, 30 questions per review, 10 answers
+  per question, 300 answers per task per day. The card says how many are left at three or fewer, and what to do next at zero.
+- **ข้อตกลงและข้อสรุปจากการตรวจการออกแบบ** goes with the decision to later tasks, their AI briefs, the runner that writes the
+  code, the phase plan and the knowledge drafted from the design. Questions still open go too, marked to ask the team first.
+- **Open questions are said beside the approve button** and never block it.
+- **Deep model or runner only.** Without a deep model, or with the AI budget spent, the card says why and offers a runner; the
+  light model never stands in. Nothing
+  is sent for projects without AI, sensitive defects or restricted requests. Usage is logged under `design-review` and
+  `design-review-answer`.
+- A design approval has this card instead of the AI draft of 1.117.28.
+- Design and rules: [docs/design/design-review-qa.md](docs/design/design-review-qa.md).
+
 ## 1.117.39 — 2026-12-24
 
 **Fields and labels no longer sit on each other in Add server, and the button says what is missing.** เพิ่มเครื่อง had no gap between

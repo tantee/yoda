@@ -9,6 +9,8 @@ import * as directives from 'vuetify/directives'
 import PanelBoundary from '../app/components/PanelBoundary.vue'
 import TaskWorkspaceCard from '../app/components/task/WorkspaceCard.vue'
 import TaskAiDraft from '../app/components/task/AiDraft.vue'
+import TaskDesignReview from '../app/components/task/DesignReview.vue'
+import { useDesignReview } from '../app/composables/useDesignReview'
 import { useTaskAiDraft } from '../app/composables/useTaskAiDraft'
 import { useTaskBriefing } from '../app/composables/useTaskBriefing'
 import { useTaskDraft } from '../app/composables/useTaskDraft'
@@ -129,6 +131,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
     useLiveEvents: () => undefined,
     errorKey: () => 'errors.generic',
     errorParams: () => ({}),
+    useDesignReview,
     useTaskAiDraft,
     useTaskDraft,
     useTaskBriefing,
@@ -142,7 +145,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
-      components: { AppDialog, TaskAiDraft, PanelBoundary, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
+      components: { AppDialog, TaskAiDraft, TaskDesignReview, PanelBoundary, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
       config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
@@ -490,5 +493,53 @@ describe('the AI draft of the task (1.117.28)', () => {
     expect(calls).toEqual([])
     expect(w.find('[data-testid="task-ai-draft"]').exists()).toBe(false)
     w.unmount()
+  })
+})
+
+describe('the approval of a design has the deep review instead of a draft', () => {
+  const SA = { ...ME, name: 'SA' }
+  const review = (o: Record<string, unknown> = {}) => ({ state: 'ready', reason: null, review: null, gaps: [], questions: [], openCount: 2, stale: false, designN: 1, updatedAt: 'x', canAnswer: true, runsLeft: 9, answersLeft: 300, checks: true, runner: { state: 'none', reason: null, note: '', byName: null, at: null, designN: null, summary: null, progress: null, waitReasons: [], blocked: null, runsLeft: 10 }, ...o })
+  const approval = (o: Record<string, unknown> = {}) => clarifyTask({ type: 'approval', view: 'approval', role: 'SA', templateTaskKey: 'approve-design', inputs: [], workspace: 'design', ...o } as never)
+  const open = async (task: TaskWithContext, body: unknown, me = SA) => {
+    const calls: string[] = []
+    answer = (url, opts) => {
+      if (!/ai-draft|design-review/.test(url)) return undefined
+      calls.push(`${opts?.method ?? 'GET'} ${url.replace('/tasks/t-clarify/', '')}`)
+      return body
+    }
+    return { ...(await mountPage(task, me, ['SA'])), calls }
+  }
+
+  it('one AI card, the open questions said beside the decision, and the decision still possible', async () => {
+    const { w, errors, calls } = await open(approval(), review())
+    expect(errors).toEqual([])
+    expect(calls).toEqual(['GET design-review'])
+    expect(w.find('[data-testid="design-review"]').exists()).toBe(true)
+    expect(w.find('[data-testid="task-ai-draft"]').exists()).toBe(false)
+    expect(w.get('[data-testid="design-open-questions"]').text()).toContain('beforeApprove.open')
+    expect(w.find('.task-card-actions').exists()).toBe(true)
+    w.unmount()
+  })
+
+  it('nothing open: no warning; out of date: said', async () => {
+    const clear = await open(approval(), review({ openCount: 0 }))
+    expect(clear.w.find('[data-testid="design-open-questions"]').exists()).toBe(false)
+    clear.w.unmount()
+    const old = await open(approval(), review({ openCount: 0, stale: true }))
+    expect(old.w.get('[data-testid="design-open-questions"]').text()).toContain('beforeApprove.stale')
+    old.w.unmount()
+    const base = review({ openCount: 0 })
+    const live = await open(approval(), { ...base, runner: { ...base.runner, state: 'running' } })
+    expect(live.w.get('[data-testid="design-open-questions"]').text()).toContain('beforeApprove.runner')
+    live.w.unmount()
+  })
+
+  it('a decided one still shows its review; another approval keeps the draft', async () => {
+    const done = await open(approval({ state: 'accepted' }), review({ canAnswer: false }))
+    expect(done.w.find('[data-testid="design-review"]').exists()).toBe(true)
+    done.w.unmount()
+    const other = await open(approval({ templateTaskKey: 'approve', workspace: undefined }), null)
+    expect(other.calls).toEqual(['GET ai-draft'])
+    other.w.unmount()
   })
 })

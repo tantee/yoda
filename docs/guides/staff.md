@@ -161,6 +161,34 @@ The draft comes from the project's deep AI model, or from a runner that reads th
 month's AI budget is spent, the card says why. Projects that do not use AI, sensitive defects and restricted requests get
 none. Requesters see a short summary on their approvals only.
 
+### Deep AI review of a design (1.117.41)
+
+When *อนุมัติการออกแบบ* (*Approve the design*) is assigned, the AI reads the whole design with its requirements and earlier
+reviews. The card **Deep AI design review** then shows a summary, the risks and gaps it found, and numbered questions.
+This can take several minutes, and you may leave the page.
+
+- **Answer the questions.** Each says why it matters. Press a suggested answer or write your own, then **Send answer**. The AI
+  settles the question with a one-line conclusion, or asks further when something is still unclear. The card counts what is left.
+- **Conclude it yourself** at any time with **Conclude it myself**. After ten answers to one question, this is the only
+  way to close it. **Edit conclusion** corrects one that is already settled.
+- **Who can answer.** The task's assignee and teammates, the project's SAs, PMs and stream leads, and admins. Other project
+  staff can read it.
+- **The design changed?** The card says the review may be out of date and offers **Review again**. What you settled is
+  kept. The card tells you when few reviews are left for the day. **Stop** ends a running review or check.
+- **Not satisfied with the review?** Press **Send to a runner** and say what it should look into, if you like. The runner reads
+  the project's code and looks deeper; it changes nothing. This can take a while; it goes on as long as
+  the AI is working. Its findings and new questions join
+  the same card, marked **from a runner**, and you can keep answering while it works. If the design changed meanwhile, the
+  card asks before it adds them. If no runner can take it, the card says why.
+- **You decide.** Open questions are shown beside the approve button, but never block it. Approving stops a runner that is
+  still reviewing.
+
+After your decision, **Agreements and conclusions from the design review** goes to the tasks that follow, and to the AI and the
+runner that write the code. Questions still open go with it, marked to ask the team first.
+
+The review needs the project's deep AI model. Without one, the card says so and offers **Have a runner review the design**;
+you then write the conclusion of each question yourself. You can always approve without a review.
+
 ### More task pages (1.55)
 
 Every kind of task now has its own page; only general tasks keep the plain text box. The page still writes the

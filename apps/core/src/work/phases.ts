@@ -52,6 +52,7 @@ import { supersedePending } from '../proposals/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from './context.js'
 import { definitionOf, isPmOrLead, lockItem, memberRoles, progressWorkItem, type WorkItemRow } from './engine.js'
 import { canSeeProject } from './queries.js'
+import { DESIGN_REVIEW_INPUT_TITLE, itemAgreements } from './design-agreements.js'
 import { dependencyCycle, phaseUpstreamWaits } from './repo-order.js'
 import { codeStepPassed, itemRepoLinks, pendingRepos, plannedRepos, planReposWithMr, reopenCodeForRepos, reposDeciding, reposWithMr, REPO_SCOPE_HOLD_MS, setScope, type ScopeChange } from './repo-plan.js'
 
@@ -297,7 +298,7 @@ export async function runRepoScope(deps: PhasePlanDeps, run: { id: string; signa
   const links = await itemRepoLinks(deps.db, row.w.id)
   if (links.length < 2 || links.some((l) => l.scope !== null)) return void (await reposUndecided(deps, row.w.id, 'none'))
   const hidden = await sensitiveDefectIds(deps.db, [row.w.id])
-  const accepted = await acceptedText(deps.db, row.w.id, 30_000)
+  const accepted = await withAgreements(deps.db, row.w.id, await acceptedText(deps.db, row.w.id, 30_000))
   const prompt = [
     '<work-item>',
     `Title: ${aiTitle(row.w, hidden, 'en')}`,
@@ -828,6 +829,12 @@ async function acceptedText(db: Conn, workItemId: string, max: number, stepKeys?
     if (text) parts.push(`[${r.stepKey}/${r.key}]\n${text}`)
   }
   return parts.join('\n\n').slice(0, max)
+}
+
+/** `text` led by what the design review settled (1.117.41), for the plans made from the approved design. */
+async function withAgreements(db: Conn, workItemId: string, text: string): Promise<string> {
+  const a = (await itemAgreements(db, [workItemId])).get(workItemId)
+  return a ? `[${DESIGN_REVIEW_INPUT_TITLE.en}]\n${a.text}\n\n${text}` : text
 }
 
 /** An extra context-pack input (`kind` as the 1.48 step inputs: the item's design is labelled as such). */
@@ -1436,7 +1443,7 @@ export async function runPhasePlan(deps: PhasePlanDeps, run: { id: string; isFin
   if (!deps.ai.available('draft')) return void (await fail('ยังไม่ได้ตั้งค่า AI', 'No AI model is set up'))
   const def = await deps.db.transaction((tx) => definitionOf(tx, row.w))
   const at = def.steps.findIndex((s) => s.repeatPerPhase)
-  const design = await acceptedText(deps.db, row.w.id, 40_000, def.steps.slice(0, Math.max(0, at)).map((s) => s.key))
+  const design = await withAgreements(deps.db, row.w.id, await acceptedText(deps.db, row.w.id, 40_000, def.steps.slice(0, Math.max(0, at)).map((s) => s.key)))
   const links = await itemRepoLinks(deps.db, row.w.id)
   const paths = links.map((l) => l.path)
   // A sensitive item never reaches here (no phases for defects), but the AI sees only what it may see of the item.
