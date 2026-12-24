@@ -35,7 +35,8 @@ Proposal, 2026-12-24, written against 1.117.33 (`db0fa3e5`). Nothing here is bui
 3. ให้ Yoda บังคับสีและฟอนต์ หรือให้ AI แก้ได้ (บังคับ)
 4. โครงการที่มีหลายหน้าบ้าน (เฟส 1 เลือกหน้าบ้านหลักหนึ่งตัว เฟส 2 เลือกรายหน้าจอ)
 5. ใช้ภาพจากระบบจริงเป็นตัวอย่างให้ AI ไหม (ไม่ใช้ภาพจาก production เลย)
-6. ให้ runner รันโค้ดของ repo เพื่อถ่ายแบบคอมโพเนนต์ไหม (ให้ เฉพาะโครงการที่ PM เปิด และรันในกล่องปิด)
+6. ให้งานดึง DESIGN.md เก็บขนาดคอมโพเนนต์และเมนูของระบบด้วยไหม (เก็บตั้งแต่ตอนนี้ เพราะเฟส 1 ต้องใช้)
+7. ให้ runner รันโค้ดของ repo เพื่อถ่ายแบบคอมโพเนนต์ไหม (ให้ เฉพาะโครงการที่ PM เปิด และรันในกล่องปิด)
 
 ---
 
@@ -87,7 +88,7 @@ Items 1 to 6 are fixed in phase 1, items 7 and 8 in phase 2.
 
 | Part of DESIGN.md | In the prompt | Enforced by code |
 | --- | --- | --- |
-| Colours, type, radius, shadow, density | No | Yes. Compiled into a theme stylesheet that Yoda adds to the frame. |
+| Colours, type, radius, shadow, density | No | Yes. Parsed and compiled into a theme stylesheet that Yoda adds to the frame. |
 | Component variants (button, field, table…) | Names and when to use each | Yes. A fixed set of `y-*` classes. |
 | Application shell and menu | Only the menu names, so the model can say which is active | Yes. Core composes the shell around the page. |
 | Layout patterns (list with filters, form, detail) | Yes, in short | Partly, through layout classes |
@@ -98,7 +99,7 @@ The prompt part is a digest built by code from the confirmed document, about 6,0
 
 ### 2.2 The renderer's four jobs
 
-1. **Compile.** `compileLook(tokens)` in `packages/shared` turns typed values into CSS. It never copies a CSS string from the document.
+1. **Compile.** `compileLook(tokens)` in `packages/shared` parses the document's values and writes the CSS itself. It never copies a CSS string from the document.
 2. **Compose.** Core puts the shell around the model's content when it saves the page. It is plain sanitized HTML, so the hand editor and pins work as they do now.
 3. **Strip.** In kit mode, core drops the page's `<style>` blocks and keeps only layout properties in inline styles (display, grid, flex, gap, size, margin, padding, alignment).
 4. **Apply.** `mockFrameDocument` writes the theme after `MOCK_BASE_CSS`, inside Yoda's own `<style>`.
@@ -112,7 +113,7 @@ Runner pages keep their own CSS (**free mode**), because they imitate the real p
 `workspace_screens` gets one nullable column, `look`:
 
 ```ts
-{ mode: 'kit', designId: string, designVersion: number, kit: 1, css: string }
+{ mode: 'kit', entryId: string, version: number, app: string, kit: 1, css: string }
 ```
 
 The compiled CSS (a few KB) is kept with the round. A round then never changes after it was made, even if the kit's CSS changes in a later Yoda release. Null means today's behaviour.
@@ -129,8 +130,8 @@ The compiled CSS (a few KB) is kept with the round. A round then never changes a
 
 | Case | Behaviour |
 | --- | --- |
-| One confirmed document | Used automatically |
-| Several front ends | One document per front end (repository and app path). Phase 1 uses the one marked primary. With none marked, the sketch uses the neutral look and asks an editor to choose. Phase 2 adds a front end to each screen, defaulting to the primary. |
+| Confirmed, one front end | Used automatically |
+| Several front ends | The project has one document with an entry per app. Phase 1 uses the app marked primary. With none marked, the sketch uses the neutral look and asks an editor to choose. Phase 2 adds a front end to each screen, defaulting to the primary. |
 | No front end (API or batch) | Neutral kit, labelled "neutral look, not the product's" |
 | Missing | Neutral kit, with a link to start the extraction |
 | Not confirmed | Not used. A notice links to the confirmation. |
@@ -139,49 +140,46 @@ The compiled CSS (a few KB) is kept with the round. A round then never changes a
 
 ### 2.6 What the typed token structure must contain
 
-This is the contract with the extraction work. No such structure was in its workspace when I checked, so names are open but the content is needed. The notation is shorthand, not compilable TypeScript.
+The extraction work has a draft of this structure, uncommitted when I read it on 2026-12-24 (`DesignSystem` in `packages/shared/src/design-system.ts`, on `tantee/knowledge-refresh`). It may still change. The mock renderer should use it, not add a second one.
+
+| Needed by the renderer | In the draft | Gap |
+| --- | --- | --- |
+| Colours with a purpose | Yes: `colors[]` with `role`, `value`, `dark` | None. A missing role falls back to neutral. |
+| Fonts and text sizes | Yes: `typography[]` | Names are free, so code cannot tell which entry is a heading |
+| Radius, shadow, spacing | Yes, as named scales | A scale does not say which radius a **button** has |
+| Library, icons, components, patterns | Yes, as names and prose | Enough for the prompt, not for the renderer |
+| Several front ends | Yes: `apps[]`, up to five | Nothing marks the primary one |
+| **Component sizes and variants** | No | **Needed** |
+| **Shell and menu** | Only a prose pattern of kind `navigation` | **Needed** |
+| Source and certainty | Yes: `source` and `guess` on each value | None |
+
+**Ask:** add one optional group to `DesignApp`. It is additive, so documents without it stay valid. The notation is shorthand, not compilable TypeScript.
 
 ```ts
-type Hex = string            // #RRGGBB or #RRGGBBAA only
-type Px = number             // a number, never "12px" or "calc(…)"
-type Source = { repo: string; path: string; commit: string }
-
-DesignTokens = {
-  schema: 1
-  app: { repoId: string; path: string; name: string; primary: boolean }
-  library: { name: string; version: string | null }          // vuetify, mui, antd, bootstrap, custom…
-  color: { primary, onPrimary, secondary, background, surface, text, textMuted, border,
-           success, warning, error, info: Hex }
-  font: { family: string; fallback: 'sans' | 'serif'; basePx: Px }  // a name, never a file or URL
-  type: { h1, h2, h3, body, small: { size: Px; weight: number; line: Px } }
-  space: { unit: Px; page: Px; card: Px; gap: Px }
-  components: {
-    button: { height, radius, padX, size: Px; weight: number; uppercase: boolean;
-              primary, secondary: 'solid' | 'outline' | 'tonal' | 'text' }
-    field:  { height, radius: Px; variant: 'outlined' | 'filled' | 'underlined'; label: 'above' | 'floating' | 'left' }
-    table:  { rowHeight: Px; headBg, headText: Hex; headWeight: number; lines: 'rows' | 'grid' | 'none'; striped: boolean }
-    card:   { radius, borderWidth: Px; shadow: 0 | 1 | 2 | 3 }
-    alert:  { radius: Px; variant: 'tonal' | 'solid' | 'outline' }
-    chip, tabs, dialog: { radius: Px }
-    choice: { height, radius: Px }
-  }
-  shell: { kind: 'sidebar' | 'topbar' | 'both' | 'none'; navWidth, barHeight, itemRadius: Px;
-           navBg, navText, activeBg, activeText, barBg, barText: Hex;
-           brand: string; menu: { label: string; icon: string | null }[] }
-  content: { maxWidth: Px | null; density: 'comfortable' | 'compact' }
-  dark: Partial<color> | null
-  sources: Record<string, Source>                            // per group, for the person who confirms
-  missing: string[]                                          // groups not found: neutral values are used
-}
+primary: boolean                                             // at most one app
+kit: {
+  text:    { h1, h2, h3, body, small: { size, weight, lineHeight } }
+  button:  { height, radius, padX, size, weight, uppercase: boolean;
+             primary, secondary: 'solid' | 'outline' | 'tonal' | 'text' }
+  field:   { height, radius; variant: 'outlined' | 'filled' | 'underlined'; label: 'above' | 'floating' | 'left' }
+  table:   { rowHeight, headBg, headText, headWeight; lines: 'rows' | 'grid' | 'none'; striped: boolean }
+  card:    { radius, padding, border, shadow }
+  alert:   { radius; variant: 'tonal' | 'solid' | 'outline' }
+  choice, chip, tabs, dialog: { radius, height? }
+  shell:   { kind: 'sidebar' | 'topbar' | 'both' | 'none'; navWidth, barHeight, itemRadius;
+             navBg, navText, activeBg, activeText, barBg, barText;
+             brand: string; menu: { label: string; icon: string | null }[] }
+  content: { maxWidth; density: 'comfortable' | 'compact' }
+}                                                            // every group optional, each with source and guess
 ```
 
-Rules:
+Rules for the renderer:
 
-- **Typed values only.** The tokens come from an AI reading a repository and end up in a stylesheet. Parsing hex and numbers strictly means no CSS can be injected. A failed value is dropped to `missing`.
-- **Every group optional except `schema` and `app`.**
-- `shell.brand` and `shell.menu` are text: length-limited, screened with `screenText`, escaped. People, hosts and hospital names that should not be shown are for the confirmer to remove.
+- **Parse values again before use.** The draft's `DesignValue` blocks `;`, braces, tags, comments and `url(`. It still allows an unclosed `(` or quote, which can swallow the rules after it, and `var(--x)` or `calc()`, which mean nothing outside the project. `compileLook` therefore accepts only colours and lengths it can parse, converts them (`rem` to `px`), and uses the neutral value for the rest.
+- **Say what fell back.** The screen names the groups that used neutral values, and values marked `guess`.
+- `shell.brand` and `shell.menu` are text: length-limited, screened with `screenText`, escaped. The confirmer removes names that should not be shown.
 - Colour pairs below 4.5:1 contrast are flagged to the confirmer, not silently changed.
-- **`components` and `shell` matter more than colours.** They made most of the visible difference in the experiment.
+- **`kit` matters more than extra colours.** Without it, phase 1 gets the right colours and font but guesses every size, and has no shell.
 
 ## 3. Ways to get closer to the real product
 
@@ -240,7 +238,7 @@ One gap to close at the same time: `projectPeople` (`screens.ts:634`) always ret
 **In**
 
 - `packages/shared`: `compileLook(tokens)`, the kit CSS (about 20 classes: heading, text, button, field, table, card, alert, chip, tabs, choice, layout), the digest builder and the neutral look.
-- `apps/core`: resolve the confirmed primary document; the new sketch prompt; compose the shell; strip to layout; the `look` column (one migration).
+- `apps/core`: resolve the confirmed document and its primary app; the new sketch prompt; compose the shell; strip to layout; the `look` column (one migration).
 - `mockFrameDocument`: an optional theme after the base CSS.
 - Every reader of a kit page's HTML gets the CSS too: `handoffScreenFiles`, `designScreensBrief`, and the runner's sketch input files. Without this the next step receives an unstyled page.
 - A hand save copies the base round's `look`, and is stripped the same way. The palette uses kit classes on kit pages and `LOOK` on old ones.
@@ -260,7 +258,7 @@ One gap to close at the same time: `projectPeople` (`screens.ts:634`) always ret
 - [ ] With no confirmed document, the page says it is neutral
 - [ ] Ten real sketches by the configured model use only known classes, or the unknown ones are listed
 
-It depends on the token structure being merged. With fixture tokens the renderer half can start before that.
+It depends on the design document being merged. If that ships without the `kit` group (2.6), phase 1 adds the group and the lines that ask the extraction for it. With fixture tokens the renderer half can start earlier.
 
 If the PR grows too large, ship the shell second. Do not split off the hand-off change.
 
@@ -279,7 +277,7 @@ Stop after any phase if the result is good enough. Phase 3 should start only aft
 | No credentials or patient data to the AI | The sketch gets only the digest of a confirmed document. Repository files, screenshots and databases are never inputs of a sketch. |
 | No-AI projects, sensitive and restricted items | `aiBlocked` and `projectOk` stay in front of every call |
 | Generated pages stay sandboxed | Same sandbox, CSP, allow-lists and single script |
-| Untrusted tokens | Typed values, compiled by code |
+| Untrusted tokens | Parsed values, compiled by code |
 | Runner running repo code (phases 3–4) | Off by default; the checks' container; no network while rendering; `.env` files masked; made-up props only |
 | Existing pages as input (phase 3) | Text and literals removed before the AI reads the outline |
 | Screenshots of a live system | Never from production. Masking pixels is not reliable enough for patient data. |
@@ -295,7 +293,8 @@ Stop after any phase if the result is good enough. Phase 3 should start only aft
 | 5 | Screenshots of the running system as reference? | Never production. Test sites with made-up data may be considered later. | Patient data in pixels cannot be screened reliably. |
 | 6 | May a runner run repository code to snapshot components? | Yes, per project, turned on by a PM, in the sandbox. | Largest gain after phase 1, but it executes project code. |
 | 7 | Show the product's real menu in the shell? | Yes, from the confirmed document. | It gives most of the "this is our system" feeling. |
-| 8 | Is a department-wide default look wanted for projects with no front end? | Not now. Use the neutral look. | No one has asked for it yet. |
+| 8 | Should the extraction also collect component sizes and the menu (`kit`, 2.6)? | Yes, in the extraction work now. | Phase 1 needs it, and adding it later means extracting and confirming every project twice. |
+| 9 | Is a department-wide default look wanted for projects with no front end? | Not now. Use the neutral look. | No one has asked for it yet. |
 
 ## 7. The experiment
 
@@ -323,6 +322,6 @@ Stop after any phase if the result is good enough. Phase 3 should start only aft
 - "Today" is Yoda's hand-written sample of a sketch, not a live AI sketch.
 - The tokens were measured from the reference, so 68 of 77 shows what the kit can reach with **correct** tokens, not how good extraction will be.
 - One simple screen. Dense tables and long forms will be harder.
-- The prototype used raw CSS strings for tokens and a text pattern for stripping. The real one must use typed values and a parser.
+- The prototype used raw CSS strings for tokens and a text pattern for stripping. The real one must parse both.
 
 The prototype is not in the repository.
