@@ -1,0 +1,119 @@
+import { BOOTSTRAP_SCRIPT, opsCommands, runnerKeyFingerprint, type AddServerCheck, type InfraAsset, type InfraAssetDetail, type AddServerState, type InfraSite, type Project, type SealKey } from '@yoda/shared'
+import { me } from '../project-bots/data'
+
+/** Sample data for /_mockups/add-server/<view>: the real Add server page at each of its stages (invented values). */
+export { me }
+
+const uuid = (n: number) => `7b2c3d4e-0000-4000-8000-${String(n).padStart(12, '0')}`
+export const ASSET = uuid(1)
+const SITE = uuid(2)
+const SITE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGo9b8Xn2xH1n5vR7wqk0yZbQ4tPj3mVd6cLsE1fA2uK yoda-ops@dc-rama'
+const RUNNER_PUB = 'm3Zp0Qk7yT1bXq9W2eR5uI8oP4aS6dF3gH1jK0lZxCv'
+const HOST_FP = 'SHA256:q8Vn0sL3kZ1mY7tW2bR5xC9dF4gH6jK0pA3eS8uI1oE'
+
+export const VIEWS = ['form', 'progress', 'done', 'failed', 'keyonly', 'patient'] as const
+export type View = (typeof VIEWS)[number]
+
+const sites: InfraSite[] = [{ id: SITE, name: 'ศูนย์ข้อมูลรามา (DC-A)', note: '', fromAddresses: ['10.20.0.15'], runners: [{ runnerId: uuid(3), name: 'infra-dc-a', fingerprint: 'yr1:…', online: true }], hostCount: 12, createdAt: '2026-12-01T02:00:00.000Z' }]
+const projects = [
+  { id: uuid(10), name: 'ระบบรายงานผลแล็บ', status: 'active' },
+  { id: uuid(11), name: 'PACS', status: 'active' },
+] as unknown as Project[]
+
+const checks = (s: Partial<Record<AddServerCheck['key'], AddServerCheck['state']>>): AddServerCheck[] =>
+  (['hostKey', 'account', 'sudo', 'restricted', 'newLogin', 'facts', 'passwordDiscarded'] as const).map((key) => ({ key, state: s[key] ?? 'pending' }))
+
+export function stateFor(view: View): AddServerState {
+  const base: AddServerState = {
+    assetId: ASSET,
+    name: 'lab-report-db',
+    siteId: SITE,
+    siteName: sites[0]!.name,
+    address: '10.20.1.9',
+    port: view === 'keyonly' ? 2233 : 22,
+    environment: 'prod',
+    holdsPatientData: view === 'patient',
+    retired: false,
+    stage: 'login',
+    hostKey: { status: 'pinned', algorithm: 'ssh-ed25519', fingerprint: HOST_FP, firstContact: true, pinnedByName: me.displayName, pinnedAt: '2026-12-24T03:00:00.000Z', seen: null, scanned: [{ algorithm: 'ssh-ed25519', fingerprint: HOST_FP }] },
+    scanError: null,
+    authMethods: ['publickey', 'password'],
+    probeUser: 'somchai',
+    credential: null,
+    bootstrap: null,
+    sealedTo: [],
+    keyWait: null,
+    checks: checks({ hostKey: 'ok' }),
+    failure: null,
+    failedAttempts: 0,
+    lockWarning: false,
+    runnerOld: false,
+    factsJobId: null,
+  }
+  const boot = (status: 'running' | 'done' | 'failed') => ({ jobId: uuid(20), status, outcome: status === 'failed' ? 'wrong_password' : status === 'done' ? 'ok' : null, step: status === 'failed' ? 'login' : null, attached: status === 'done' ? true : null, reused: false, maker: null })
+  const sealedTo = [{ runnerName: 'infra-dc-a', fingerprint: 'yr1:8f3a9c' }]
+  switch (view) {
+    case 'progress':
+      return { ...base, stage: 'working', bootstrap: boot('running'), sealedTo, checks: checks({ hostKey: 'ok', passwordDiscarded: 'pending' }) }
+    case 'done':
+      return { ...base, stage: 'done', bootstrap: boot('done'), sealedTo, factsJobId: uuid(21), checks: checks({ hostKey: 'ok', account: 'ok', sudo: 'ok', restricted: 'ok', newLogin: 'ok', facts: 'ok', passwordDiscarded: 'ok' }) }
+    case 'failed':
+      return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 2, lockWarning: true, checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
+    case 'keyonly':
+      return { ...base, stage: 'key_wait', authMethods: ['publickey'], keyWait: { until: new Date(Date.now() + 12 * 60_000).toISOString(), tries: 7, last: 'auth_failed', sudoMode: 'full' }, checks: checks({ hostKey: 'ok', passwordDiscarded: 'skipped' }) }
+    case 'patient':
+      return { ...base, stage: 'trust', holdsPatientData: true, hostKey: { ...base.hostKey, status: 'scanned', fingerprint: null, firstContact: false, pinnedByName: null, pinnedAt: null } }
+    default:
+      return base
+  }
+}
+
+export function mockApiFor(view: View) {
+  return async (url: string, opts: { method?: string } = {}) => {
+    const path = url.split('?')[0]!
+    if (path === '/infra/ssh/me') return { isAdmin: false, isInfraOperator: true, canManage: true, canSeeVault: true }
+    if (path === '/infra/sites') return sites
+    if (path === '/projects') return projects
+    if (path.endsWith('/seal-keys')) return [{ runnerId: uuid(3), runnerName: 'infra-dc-a', publicKey: RUNNER_PUB, fingerprint: await runnerKeyFingerprint(RUNNER_PUB), confirmedVia: 'pairing' }] satisfies SealKey[]
+    if (path.endsWith('/state') || path.endsWith('/key-wait/tick')) return stateFor(view)
+    if (path.endsWith('/key-wait')) return { until: new Date(Date.now() + 12 * 60_000).toISOString(), status: 'active', ...opsCommands({ mode: 'full', fromAddresses: ['10.20.0.15'], publicKey: SITE_KEY, address: '10.20.1.9', port: 2233, user: 'somchai' }) }
+    if (path.endsWith('/key')) return { credentialId: uuid(30), status: 'active', publicKey: SITE_KEY, fingerprint: 'SHA256:site', fromAddresses: ['10.20.0.15'], authorizedKeysLine: null, snippet: BOOTSTRAP_SCRIPT }
+    if (opts.method === 'POST') return {}
+    throw Object.assign(new Error('not in the mockup'), { statusCode: 404 })
+  }
+}
+
+/**
+ * The server page of the same server, for retire, restore and delete for good (/_mockups/add-server-asset/<state>):
+ * `active`, or `retired`. The removal of yoda-ops answers `unreachable` when `?removal=unreachable`, else removed.
+ */
+export function assetMockApi(state: 'active' | 'retired', removal: 'removed' | 'unreachable') {
+  const at = '2026-12-24T03:00:00.000Z'
+  let current: InfraAsset = {
+    id: ASSET, kind: 'host', name: 'lab-report-db', title: 'ฐานข้อมูลรายงานผลแล็บ', environment: 'prod', criticality: 'high', holdsPatientData: false, noAi: false, owners: [],
+    projects: [{ projectId: uuid(10), projectName: 'ระบบรายงานผลแล็บ', relation: 'owns' }] as InfraAsset['projects'], repos: [],
+    attributes: { ip: '10.20.1.9', os: 'Debian 12' }, observed: null, secretRefs: [], notes: '', sourceKind: 'manual', sourceId: null, sourceRef: null, observedAt: null, checkedAt: at, due: false,
+    drift: 'none' as InfraAsset['drift'], driftSince: null, driftDiff: [], state, createdAt: at, updatedAt: at, canEdit: true,
+  }
+  let polls = 0
+  return async (url: string, opts: { method?: string } = {}) => {
+    const path = url.split('?')[0]!
+    if (path === '/infra/ssh/me') return { isAdmin: false, isInfraOperator: true, canManage: true, canSeeVault: true }
+    if (path === `/infra/assets/${ASSET}`) return { ...current, links: [], history: [] } satisfies InfraAssetDetail
+    if (path === `/infra/assets/${ASSET}/retire`) {
+      current = { ...current, state: 'retired' }
+      return { ...current, removeJobId: uuid(40), removeReason: null }
+    }
+    if (path === `/infra/assets/${ASSET}/restore`) return (current = { ...current, state: 'active' })
+    if (path === `/infra/assets/${ASSET}/delete`) return { removeJobId: uuid(40), removeReason: null }
+    if (path.startsWith('/infra/remove-ops/')) {
+      if (polls++ < 1) return { status: 'running', outcome: null, keyRemoved: false, sudoRemoved: false, accountRemoved: false }
+      return removal === 'removed'
+        ? { status: 'done', outcome: 'removed', keyRemoved: true, sudoRemoved: true, accountRemoved: true }
+        : { status: 'failed', outcome: 'unreachable', keyRemoved: false, sudoRemoved: false, accountRemoved: false }
+    }
+    if (path === '/infra/assets' || path === '/people') return []
+    if (opts.method === 'POST') return {}
+    throw Object.assign(new Error('not in the mockup'), { statusCode: 404 })
+  }
+}

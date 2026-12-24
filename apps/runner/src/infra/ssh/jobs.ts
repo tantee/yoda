@@ -1,6 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import {
   FACT_SETS_BECOME,
+  OPS_USER,
   b64Decode,
   ed25519OpenSshPrivateKey,
   ed25519PublicLine,
@@ -23,13 +24,14 @@ import {
   type SshJob,
 } from '@yoda/shared'
 import { AgentError } from './agent.js'
-import { classifyFailure, openHost, scanHostKeys, shQuote, type HostSession, type SshTools } from './exec.js'
+import { classifyFailure, openHost, probeAuthMethods, scanHostKeys, shQuote, type HostSession, type SshTools } from './exec.js'
 import { PARSERS, SCRIPTS } from './facts.js'
 import type { GenerationStore } from './generations.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
 import type { CoreClient } from '../../core.js'
 import { runOpsJob, type OpsDeps } from './ops.js'
 import { runBootstrap } from './bootstrap.js'
+import { runRemoveOps } from './remove-ops.js'
 
 /**
  * Runs one SSH job on this infra runner (§5, §6): no model here. Values are opened from their seals in memory for the
@@ -216,7 +218,26 @@ export async function connectHost(deps: SshJobDeps, h: BundleHost, lifetimeSecon
   }
 }
 
-async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null): Promise<HostFactResult> {
+const LOGIN_NAME_RE = /^[a-z_][a-z0-9_.-]{0,31}$/i
+
+/** The only `authorized_keys` line is the site key, with `restrict` and a plain `from=` list (Add server's own check). */
+export function restrictedLine(text: string, publicKey: string | null): boolean {
+  const lines = text.split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'))
+  if (lines.length !== 1 || !publicKey) return false
+  const [type, blob] = publicKey.trim().split(/\s+/)
+  const m = /^restrict,from="([0-9A-Fa-f.:/,]+)" (\S+) (\S+)( .*)?$/.exec(lines[0]!)
+  return !!m && m[2] === type && m[3] === blob
+}
+
+/** 1.119.0, Add server: the login is `yoda-ops`, sudo works as set, and its keys are only the restricted site key. */
+async function selfCheck(session: HostSession, h: BundleHost): Promise<NonNullable<HostFactResult['selfCheck']>> {
+  const who = await session.exec('id -un', { timeoutMs: 30_000 })
+  const keys = await session.exec('cat "$HOME/.ssh/authorized_keys"', { timeoutMs: 30_000 })
+  const sudo = h.sudoMode === 'nopasswd' ? (await session.exec('sudo -n /bin/sh -c true', { timeoutMs: 30_000 })).code === 0 : null
+  return { account: who.code === 0 && who.stdout.trim() === OPS_USER, sudo, restricted: keys.code === 0 && restrictedLine(keys.stdout, h.login.publicKey) }
+}
+
+async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null, check = false): Promise<HostFactResult> {
   const started = Date.now()
   let conn: Connected | null = null
   try {
@@ -245,7 +266,8 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null):
       }
     }
     const ok = results.filter((x) => x.ok).length
-    return { assetId: h.assetId, outcome: ok === results.length ? 'ok' : ok ? 'partial' : 'failed', sets: results, durationMs: Date.now() - started }
+    const checked = check ? { selfCheck: await selfCheck(session, h).catch(() => ({ account: false, sudo: null, restricted: false })) } : {}
+    return { assetId: h.assetId, outcome: ok === results.length ? 'ok' : ok ? 'partial' : 'failed', sets: results, durationMs: Date.now() - started, ...checked }
   } catch (e) {
     return { assetId: h.assetId, outcome: 'failed', sets: [], error: reason(e), durationMs: Date.now() - started }
   } finally {
@@ -301,9 +323,14 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
       }
     }
     case 'scan_host_key': {
-      const hosts = await inBatches(job.hosts, deps.parallel, async (h) =>
-        addressOk(h.address) ? { assetId: h.assetId, ...(await scanHostKeys(h.address, h.port, deps.tools)) } : { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' },
-      )
+      const hosts = await inBatches(job.hosts, deps.parallel, async (h) => {
+        if (!addressOk(h.address)) return { assetId: h.assetId, keys: [], error: 'the address is not a plain host name or IP address' }
+        const scanned = await scanHostKeys(h.address, h.port, deps.tools)
+        // 1.119.0: which login methods the server offers the account (no credential is sent).
+        if (!h.probeUser || !LOGIN_NAME_RE.test(h.probeUser) || !scanned.keys.length) return { assetId: h.assetId, ...scanned }
+        const authMethods = await probeAuthMethods(h.address, h.port, h.probeUser, scanned.keys, deps.tools).catch(() => null)
+        return { assetId: h.assetId, ...scanned, ...(authMethods ? { authMethods } : {}) }
+      })
       return { jobId: job.id, kind: 'scan_host_key', ok: true, hosts }
     }
     case 'facts':
@@ -315,7 +342,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
           stopped = true
           return { assetId: h.assetId, outcome: 'skipped', sets: [], error: 'job cancelled' }
         }
-        const r = await hostRun(deps, h, job.kind === 'facts' ? job.sets : null)
+        const r = await hostRun(deps, h, job.kind === 'facts' ? job.sets : null, job.kind === 'facts' && job.selfCheck === true)
         if (r.outcome === 'host_key_changed') r.seenFingerprint = await seenFingerprint(h, deps.tools)
         return r
       })
@@ -325,6 +352,9 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
     case 'bootstrap':
       // 1.115.0, Add server: one use of an existing account's password to make yoda-ops.
       return runBootstrap(deps, job)
+    case 'remove_ops':
+      // 1.119.0: a retired or deleted server: take yoda-ops and its key off it.
+      return runRemoveOps(deps, job)
     case 'ops_check':
     case 'ops_run':
       // Phase 2: a plan's dry run or one batch (rendered from the step catalogue here).

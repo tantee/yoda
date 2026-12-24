@@ -213,7 +213,8 @@ export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Prom
 }
 
 /** Scan host keys (ssh-keyscan from inside the site). Returns the job. */
-export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[]): Promise<string> {
+/** `probeUser` (1.119.0): the runner also asks which login methods the server offers that account. */
+export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[], probeUser?: string): Promise<string> {
   const ids = [...new Set(assetIds)].slice(0, INFRA_SSH_MAX_HOSTS)
   const hosts = await ctx.tx.select().from(infraSshHosts).where(inArray(infraSshHosts.assetId, ids))
   if (hosts.length !== ids.length) throw hostRefused('no_access_settings')
@@ -225,7 +226,7 @@ export async function requestScan(ctx: WorkCtx, me: Me, assetIds: string[]): Pro
     siteId: sites[0]!,
     requestedBy: me.id,
     assetIds: ids,
-    payload: { hosts: hosts.map((h) => ({ assetId: h.assetId, address: h.address, port: h.port })) },
+    payload: { hosts: hosts.map((h) => ({ assetId: h.assetId, address: h.address, port: h.port, ...(probeUser ? { probeUser } : {}) })) },
   })
   for (const h of hosts) await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.hostkey.scan_requested', siteId: h.siteId, assetId: h.assetId, jobId, summary: 'ขออ่านกุญแจเครื่อง' })
   return jobId

@@ -30,6 +30,7 @@ import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
 import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap, isAddServerKey } from './add-server.js'
+import { applyRemoveOpsReport, buildRemoveOpsJob, keyLoginChecked } from './add-server-flow.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
 
 /**
@@ -252,9 +253,11 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
       return { id: job.id, kind: 'generate_key', credentialId: c.id, generation: c.generation, comment: String(job.payload.comment ?? 'yoda-ops'), recipients }
     }
     case 'scan_host_key': {
-      const hosts = (job.payload.hosts as { assetId: string; address: string; port: number }[] | undefined) ?? []
+      const hosts = (job.payload.hosts as { assetId: string; address: string; port: number; probeUser?: string }[] | undefined) ?? []
       return hosts.length ? { id: job.id, kind: 'scan_host_key', hosts } : 'nothing'
     }
+    case 'remove_ops':
+      return buildRemoveOpsJob(ctx, rc, job, fingerprint)
     case 'facts':
     case 'test_login': {
       const requester = await personMe(ctx.tx, job.requestedBy)
@@ -263,7 +266,7 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
         await ctx.tx.update(infraSshJobs).set({ result: { hosts: skipped.map((s) => ({ assetId: s.assetId, outcome: s.outcome, sets: [] })) } }).where(eq(infraSshJobs.id, job.id))
         return 'nothing'
       }
-      return job.kind === 'facts' ? { id: job.id, kind: 'facts', sets: job.sets as FactSet[], hosts, skipped } : { id: job.id, kind: 'test_login', hosts, skipped }
+      return job.kind === 'facts' ? { id: job.id, kind: 'facts', sets: job.sets as FactSet[], hosts, skipped, ...(job.payload.selfCheck === true ? { selfCheck: true } : {}) } : { id: job.id, kind: 'test_login', hosts, skipped }
     }
     case 'ops_check':
     case 'ops_run':
@@ -369,7 +372,7 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
           break
         case 'scan_host_key':
           await completeScan(ctx, rc, job.id, input.hosts, job.assetIds)
-          result = { hosts: input.hosts.map((h) => ({ assetId: h.assetId, keys: h.keys.length, error: h.error ?? null })) }
+          result = { hosts: input.hosts.map((h) => ({ assetId: h.assetId, keys: h.keys.length, error: h.error ?? null, authMethods: h.authMethods ?? null })) }
           if (input.hosts.length && input.hosts.every((h) => !h.keys.length)) status = 'failed'
           break
         case 'facts':
@@ -380,6 +383,18 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
             status = 'failed'
             error = 'no_host_answered'
           }
+          // 1.119.0, Add server: keep its own check of yoda-ops with the result; a key-only login that got in goes on.
+          if (input.kind === 'facts' && job.payload.selfCheck === true) {
+            result = { hosts: hosts.map((x) => ({ ...x, selfCheck: input.hosts.find((r) => r.assetId === x.assetId)?.selfCheck })) }
+          }
+          if (input.kind === 'test_login' && job.payload.keyWait === true) await keyLoginChecked(ctx, job, hosts[0]?.outcome ?? null)
+          break
+        }
+        case 'remove_ops': {
+          const r = await applyRemoveOpsReport(ctx, rc, job, input)
+          status = r.status
+          result = r.result
+          error = r.error
           break
         }
         case 'bootstrap': {
@@ -402,7 +417,8 @@ export async function reportSshJob(deps: WorkDeps, rc: RunnerCtx, input: ReportS
       if (job.kind === 'generate_key') await failGenerate(ctx, String(job.payload.credentialId))
     }
     await ctx.tx.update(infraSshJobs).set({ status, result, error, finishedAt: new Date() }).where(eq(infraSshJobs.id, job.id))
-    await opsAudit(ctx.tx, { ...base, action: `infra.job.${status}`, summary: `${job.kind}: ${status === 'done' ? 'สำเร็จ' : `ไม่สำเร็จ${error ? ` (${error})` : ''}`}` })
+    // A key-only wait's login checks that did not get in yet are not each written down (the wait is, once).
+    if (!(job.payload.keyWait === true && status === 'failed')) await opsAudit(ctx.tx, { ...base, action: `infra.job.${status}`, summary: `${job.kind}: ${status === 'done' ? 'สำเร็จ' : `ไม่สำเร็จ${error ? ` (${error})` : ''}`}` })
     return { status }
   })
 }

@@ -1,6 +1,8 @@
 import {
   AddServerBootstrap,
   AddServerKeyInput,
+  AddServerKeyWait,
+  AddServerRetarget,
   AddServerStart,
   AddServerTrust,
   ConfirmHostKeyInput,
@@ -25,6 +27,7 @@ import { forbidden, notFound, requireAdmin, requireStaff } from '../auth/plugin.
 import { infraAssets, infraCredentials, infraOpsAudit, people } from '../db/schema.js'
 import { canManageCredentials, canSeeHostOps, hostsOfProjects, isInfraOperator, opsProjects } from '../infra/ssh/access.js'
 import { addServerKey, addServerProgress, checkAddedServer, requestBootstrap, startAddServer, trustHostKey } from '../infra/ssh/add-server.js'
+import { addServerState, keyWaitTick, removeOpsView, retargetAddServer, startKeyWait } from '../infra/ssh/add-server-flow.js'
 import { addHostNote, dropHostNote, keepHostNote, serverProfile } from '../infra/ssh/facts.js'
 import { confirmHostKey, confirmScanned, findServers, importKnownHosts, removeSshHost, requestScan, setSshHost, sshHostView } from '../infra/ssh/hosts.js'
 import { getJob, liveJobs, requestFacts } from '../infra/ssh/jobs.js'
@@ -326,6 +329,43 @@ export function infraSshRoutes(app: FastifyInstance): void {
     const { sudoMode, replace } = AddServerKeyInput.parse(request.body)
     const me = request.me
     return reply.status(201).send({ jobId: await asPerson(me.id, (ctx) => checkAddedServer(ctx, me, id, sudoMode, replace)) })
+  })
+
+  // 1.119.0: the one-page Add server.
+  app.get('/infra/add-server/:id/state', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return addServerState(db(), request.me, id)
+  })
+
+  app.post('/infra/add-server/:id/retarget', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = AddServerRetarget.extend({ loginUser: AddServerKeyWait.shape.loginUser }).parse(request.body)
+    const me = request.me
+    return { scanJobId: await asPerson(me.id, (ctx) => retargetAddServer(ctx, me, id, body, body.loginUser)) }
+  })
+
+  app.post('/infra/add-server/:id/key-wait', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const body = AddServerKeyWait.parse(request.body)
+    const me = request.me
+    return asPerson(me.id, (ctx) => startKeyWait(ctx, me, id, body))
+  })
+
+  app.post('/infra/add-server/:id/key-wait/tick', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => keyWaitTick(ctx, me, id))
+    return addServerState(db(), me, id)
+  })
+
+  app.get('/infra/remove-ops/:id', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return removeOpsView(db(), request.me, id)
   })
 
   app.get('/infra/add-server/:id/progress', async (request) => {

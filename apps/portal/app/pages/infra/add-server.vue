@@ -4,68 +4,118 @@ import {
   AssetEnvironment,
   BOOTSTRAP_SCRIPT,
   BOOTSTRAP_TTL_MINUTES,
+  KEY_WAIT_MINUTES,
   OPS_USER,
   type AddServerKey,
-  type AddServerProgress,
   type AddServerStarted,
+  type AddServerState,
   type InfraSite,
   type InfraSshMe,
   type Project,
   type SealKey,
-  type SshHost,
-  type SshJobView,
   type WizardSudoMode,
 } from '@yoda/shared'
-import { SealKeyMismatch, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, siteKeyChange, runnerKeyChanges, shortFingerprint } from '~/utils/infraSsh'
+import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, shortFingerprint } from '~/utils/infraSsh'
 
 /**
- * Servers → Add server (1.115.0, design 2026-12-21 §4.4, E6–E9). Admins and infra operators only.
+ * Servers → Add server on one page (1.119.0). Admins and infra operators only.
  *
- * 1. Where: site, address and port, the owning project, production or not, patient data.
- * 2. The host key a runner read: shown in full; the person clicks Trust. On production and patient-data hosts the
- *    "I compared it" tick is required (and recorded). A key pinned before is shown with who pinned it, and confirmed
- *    here too (review of #233, L1).
- * 3. Either an existing account's password, sealed here to the site's runners for this one host and its trusted key,
- *    used once and never stored; or a snippet the person runs as root on the server themselves.
- * 4. The runner makes `yoda-ops` (sudo none or full) and the first fact run follows.
+ * One short form (site, address and port, account, password, owner project; the rest under "More options"), one
+ * button, then Yoda does the rest and shows it in plain words:
  *
- * The site key is fetched before sealing: its fingerprint, the sudo mode and the `from=` list go inside the seal, so the
- * runner refuses a job core changed (review of #233, M2). A server with another login keeps it unless "Replace" is
- * ticked (M4).
+ * 1. the site's runner reads the host key and the login methods the server offers the account (nothing secret sent);
+ * 2. the key is trusted as it first answered and pinned before any password is used (a patient-data server needs one
+ *    click, "trust this server", with the key shown; a key that differs from a pinned one always stops);
+ * 3. the password is sealed here, in the browser, to the site's runners, for this server, its pinned key and this one
+ *    run; a runner uses it once to create `yoda-ops` and it is discarded. A server that takes keys only gets one
+ *    command instead, and Yoda notices the new login by itself;
+ * 4. Yoda checks its own work and shows a short result list.
+ *
+ * A failure gives a plain reason and a retry here, keeping everything but the password. `?asset=<id>` opens a
+ * half-added server where it stands.
  */
 definePageMeta({ crumbs: [{ key: 'nav.infra', to: '/infra' }, { key: 'infra.addServer.title' }] })
 const { t, te } = useI18n()
 const api = useApi()
+const route = useRoute()
+const router = useRouter()
 
 const access = ref<InfraSshMe | null>(null)
 const sites = ref<InfraSite[]>([])
 const sitesLoaded = ref(false)
 const projects = ref<Project[]>([])
-const step = ref<1 | 2 | 3 | 4>(1)
 const busy = ref(false)
 const error = ref('')
 
-// --- 1. where ------------------------------------------------------------------------------------------------------
-const form = reactive({ siteId: null as string | null, address: '', port: 22, name: '', projectId: null as string | null, environment: 'prod' as AssetEnvironment, criticality: 'normal' as AssetCriticality, holdsPatientData: false, noAi: false })
-const started = ref<AddServerStarted | null>(null)
+// --- the form ------------------------------------------------------------------------------------------------------
+const form = reactive({
+  siteId: null as string | null,
+  address: '',
+  port: 22,
+  loginUser: '',
+  projectId: null as string | null,
+  // More options
+  sudoMode: 'full' as WizardSudoMode,
+  name: '',
+  environment: 'prod' as AssetEnvironment,
+  criticality: 'normal' as AssetCriticality,
+  holdsPatientData: false,
+  noAi: false,
+  keysOnly: false,
+  otherSudo: false,
+  replace: false,
+})
+/** The password lives in this page only until it is sealed; then it is cleared. */
+const password = ref('')
+const sudoPassword = ref('')
+const moreOpen = ref<number[]>([])
+
 const site = computed(() => sites.value.find((s) => s.id === form.siteId) ?? null)
 const siteItems = computed(() => sites.value.map((s) => ({ value: s.id, title: s.name })))
 const projectItems = computed(() => projects.value.map((p) => ({ value: p.id, title: p.name })))
 const envItems = computed(() => AssetEnvironment.options.map((v) => ({ value: v, title: t(`infra.env.${v}`) })))
 const critItems = computed(() => AssetCriticality.options.map((v) => ({ value: v, title: t(`infra.addServer.criticality.${v}`) })))
-/** A field the step cannot go on without says so in its label, like the other forms (1.117.39). */
+const sudoItems = computed(() => (['full', 'none'] as const).map((v) => ({ value: v, title: t(`infra.addServer.sudo.${v}`) })))
 const required = (label: string) => t('infra.addServer.required', { label })
 const addressOk = computed(() => /^[A-Za-z0-9.:-]{1,253}$/.test(form.address.trim()))
 const portOk = computed(() => Number.isInteger(form.port) && form.port >= 1 && form.port <= 65535)
-/** What still keeps ต่อไป (Next) disabled, named beside it. */
-const startMissing = computed(() => [
+const loginOk = computed(() => /^[a-z_][a-z0-9_.-]{0,31}$/i.test(form.loginUser.trim()) && form.loginUser.trim() !== OPS_USER)
+const needPassword = computed(() => !form.keysOnly)
+/** What still keeps the button disabled, named beside it. */
+const missing = computed(() => [
   ...(form.siteId ? [] : [t('infra.vault.site')]),
   ...(site.value && !site.value.fromAddresses.length ? [t('infra.addServer.missingFrom')] : []),
   ...(addressOk.value ? [] : [t('infra.addServer.address')]),
   ...(portOk.value ? [] : [t('infra.addServer.port')]),
-  ...(form.projectId ? [] : [t('infra.addServer.project')]),
+  ...(loginOk.value || form.keysOnly ? [] : [t('infra.addServer.loginUser')]),
+  ...(!needPassword.value || password.value ? [] : [t('infra.addServer.password')]),
+  ...(form.otherSudo && !form.keysOnly && !sudoPassword.value ? [t('infra.vault.import.sudoPassword')] : []),
+  ...(form.projectId || assetId.value ? [] : [t('infra.addServer.project')]),
+  ...(state.value?.credential && !form.replace ? [t('infra.addServer.missingReplace')] : []),
+  ...(keyGate.value.toCompare.length && !keysAck.value ? [t('infra.addServer.missingRunnerKeysAck')] : []),
 ])
-const canStart = computed(() => !startMissing.value.length)
+
+// --- the server being added ----------------------------------------------------------------------------------------
+const assetId = ref<string | null>(null)
+const state = ref<AddServerState | null>(null)
+const started = ref<AddServerStarted | null>(null)
+/** The address belongs to a retired server: restore it or start again. */
+const retiredHit = ref<{ assetId: string; name: string } | null>(null)
+/** The browser does the next step once per stage (trust, seal, key wait). */
+const acting = ref(false)
+
+const keys = ref<SealKey[]>([])
+const keyGate = computed(() => (form.siteId ? addServerKeyGate(form.siteId, keys.value) : { changed: [], toCompare: [] }))
+const keysAck = ref(false)
+const keyMismatch = ref<string | null>(null)
+const siteKey = ref<AddServerKey | null>(null)
+const commands = ref<{ onServer: string | null; fromComputer: string | null; until: string } | null>(null)
+const commandTab = ref<'server' | 'computer'>('server')
+const copied = ref(false)
+
+const stage = computed(() => state.value?.stage ?? null)
+const editing = computed(() => !assetId.value || stage.value === 'failed' || stage.value === 'login')
+const keysOnlyServer = computed(() => !!state.value?.authMethods && !state.value.authMethods.includes('password') && !state.value.authMethods.includes('keyboard-interactive'))
 
 onMounted(async () => {
   access.value = await api<InfraSshMe>('/infra/ssh/me').catch(() => null)
@@ -75,169 +125,205 @@ onMounted(async () => {
   sitesLoaded.value = true
   projects.value = p.filter((x) => x.status === 'active')
   if (s.length === 1) form.siteId = s[0]!.id
+  const resume = typeof route.query.asset === 'string' ? route.query.asset : null
+  if (resume) {
+    assetId.value = resume
+    await refresh()
+    if (state.value) {
+      form.siteId = state.value.siteId
+      form.address = state.value.address
+      form.port = state.value.port
+      form.loginUser = state.value.probeUser ?? ''
+      form.holdsPatientData = state.value.holdsPatientData
+      form.environment = state.value.environment
+      if (state.value.keyWait) {
+        form.keysOnly = true
+        form.sudoMode = state.value.keyWait.sudoMode
+      }
+    }
+  }
 })
 
-async function start() {
+watch(
+  () => form.siteId,
+  async (id) => {
+    keys.value = id ? await api<SealKey[]>(`/infra/sites/${id}/seal-keys`).catch(() => []) : []
+    keyMismatch.value = null
+    try {
+      await checkSealKeys(keys.value)
+    } catch (e) {
+      keyMismatch.value = e instanceof SealKeyMismatch ? e.runnerName : '?'
+    }
+  },
+)
+
+async function refresh() {
+  if (!assetId.value) return
+  state.value = await api<AddServerState>(`/infra/add-server/${assetId.value}/state`).catch(() => state.value)
+}
+
+/** The one button: start, or retry on the same page (safe to repeat). */
+async function go() {
   await run(async () => {
+    retiredHit.value = null
+    const s = state.value
+    if (!assetId.value) await startServer()
+    else if (s && (s.address !== form.address.trim() || s.port !== form.port || s.failure?.step === 'scan')) {
+      // Another address or port (or the same one read again): the old pin goes with the old address.
+      await api(`/infra/add-server/${assetId.value}/retarget`, { method: 'POST', body: { address: form.address.trim(), port: form.port, ...(loginOk.value ? { loginUser: form.loginUser.trim() } : {}) } })
+      commands.value = null
+    }
+    if (!assetId.value) return
+    retry.value = true
+    await refresh()
+    void router.replace({ query: { ...route.query, asset: assetId.value } })
+  })
+  // A retry keeps the stage as it was ("failed"), so the stage watcher does not fire: act now, not at the next poll.
+  await step()
+}
+const retry = ref(false)
+
+async function startServer(retired?: 'restore' | 'fresh') {
+  try {
     started.value = await api<AddServerStarted>('/infra/add-server/start', {
       method: 'POST',
-      body: { siteId: form.siteId, address: form.address.trim(), port: form.port, ...(form.name.trim() ? { name: form.name.trim() } : {}), projectId: form.projectId, environment: form.environment, criticality: form.criticality, holdsPatientData: form.holdsPatientData, noAi: form.noAi },
+      body: {
+        siteId: form.siteId,
+        address: form.address.trim(),
+        port: form.port,
+        ...(form.name.trim() ? { name: form.name.trim() } : {}),
+        projectId: form.projectId,
+        environment: form.environment,
+        criticality: form.criticality,
+        holdsPatientData: form.holdsPatientData,
+        noAi: form.noAi,
+        ...(loginOk.value ? { loginUser: form.loginUser.trim() } : {}),
+        ...(retired ? { retired } : {}),
+      },
     })
-    step.value = 2
-    await loadHost()
-  })
-}
-
-// --- 2. the host key -----------------------------------------------------------------------------------------------
-const host = ref<SshHost | null>(null)
-const scanJob = ref<SshJobView | null>(null)
-const compared = ref(false)
-const chosenFp = ref<string | null>(null)
-const pinned = computed(() => host.value?.hostKey.status === 'confirmed' && host.value.hostKey.confirmedByManager)
-async function loadHost() {
-  if (!started.value) return
-  host.value = (await api<{ access: SshHost | null }>(`/infra/assets/${started.value.assetId}/ssh`)).access
-  if (!chosenFp.value && host.value?.hostKey.scanned.length) chosenFp.value = host.value.hostKey.scanned[0]!.fingerprint
-  scanJob.value = started.value.scanJobId ? await api<SshJobView>(`/infra/ssh-jobs/${started.value.scanJobId}`).catch(() => null) : null
-}
-const pinnedBy = computed(() => {
-  const k = host.value?.hostKey
-  if (!k?.confirmedAt) return null
-  return { who: k.confirmedByName ?? '?', when: new Date(k.confirmedAt).toLocaleString() }
-})
-async function rescan() {
-  await run(async () => {
-    const { jobId } = await api<{ jobId: string }>(`/infra/assets/${started.value!.assetId}/host-key/scan`, { method: 'POST' })
-    started.value = { ...started.value!, scanJobId: jobId }
-    chosenFp.value = null
-    await loadHost()
-  })
-}
-async function trust() {
-  await run(async () => {
-    const fingerprint = pinned.value ? host.value!.hostKey.fingerprint : chosenFp.value
-    await api(`/infra/add-server/${started.value!.assetId}/trust`, { method: 'POST', body: { fingerprint, compared: compared.value } })
-    await loadHost()
-    step.value = 3
-  })
-}
-
-// --- 3. the login --------------------------------------------------------------------------------------------------
-const way = ref<'password' | 'snippet'>('password')
-const sudoMode = ref<WizardSudoMode>('full')
-const loginUser = ref('')
-const password = ref('')
-const otherSudo = ref(false)
-const sudoPassword = ref('')
-const keys = ref<SealKey[]>([])
-const keyMismatch = ref<string | null>(null)
-const keyChanges = ref<{ known: boolean; changed: SealKey[] }>({ known: false, changed: [] })
-const keysAck = ref(false)
-// Re-review of #233, R2: the site key and from= come from core; this browser asks to compare them when they are new
-// to it or changed (the runner that made the key logs its fingerprint).
-const siteKeyAck = ref(false)
-const siteKeyState = computed(() => (key.value?.fingerprint && form.siteId ? siteKeyChange(form.siteId, sudoMode.value, { fingerprint: key.value.fingerprint, from: key.value.fromAddresses }) : 'new'))
-const key = ref<AddServerKey | null>(null)
-const copied = ref(false)
-const replace = ref(false)
-watch(step, async (s) => {
-  if (s !== 3 || !form.siteId) return
-  keys.value = await api<SealKey[]>(`/infra/sites/${form.siteId}/seal-keys`).catch(() => [])
-  keyMismatch.value = null
-  try {
-    await checkSealKeys(keys.value)
+    assetId.value = started.value.assetId
   } catch (e) {
-    keyMismatch.value = e instanceof SealKeyMismatch ? e.runnerName : '?'
+    const body = (e as { data?: { reason?: string; assetId?: string; name?: string } }).data
+    if (body?.reason === 'retired' && body.assetId) {
+      retiredHit.value = { assetId: body.assetId, name: body.name ?? '' }
+      return
+    }
+    throw e
   }
-  keyChanges.value = runnerKeyChanges(form.siteId, keys.value)
-  if (!key.value) void loadKey()
-})
-const keyReady = computed(() => key.value?.status === 'active' && !!key.value.fingerprint)
-/** The server's current login, when it is another one than the site key this would attach (review of #233, M4). */
-const otherLogin = computed(() => (started.value?.credential && started.value.credential.id !== key.value?.credentialId ? started.value.credential : null))
-/** Re-check of #233, N-B: never yoda-ops itself (the run would end its own login). */
-const loginIsOps = computed(() => loginUser.value.trim() === OPS_USER)
-const loginUserOk = computed(() => /^[a-z_][a-z0-9_.-]{0,31}$/i.test(loginUser.value.trim()) && !loginIsOps.value)
-/** What still keeps the create button disabled, in the order of the form. A pending key and a runner problem have their own message above. */
-const bootstrapMissing = computed(() => [
-  ...(otherLogin.value && !replace.value ? [t('infra.addServer.missingReplace')] : []),
-  ...(keyReady.value && siteKeyState.value !== 'same' && !siteKeyAck.value ? [t('infra.addServer.missingSiteKeyAck')] : []),
-  ...(loginUserOk.value ? [] : [t('infra.addServer.loginUser')]),
-  ...(password.value ? [] : [t('infra.addServer.password')]),
-  ...(otherSudo.value && !sudoPassword.value ? [t('infra.vault.import.sudoPassword')] : []),
-  ...(keyChanges.value.changed.length && !keysAck.value ? [t('infra.addServer.missingRunnerKeysAck')] : []),
-])
-const canBootstrap = computed(() => keyReady.value && !!keys.value.length && !keyMismatch.value && !bootstrapMissing.value.length)
-async function bootstrap() {
-  if (!canBootstrap.value || !host.value?.hostKey.fingerprint || !key.value?.fingerprint) return
-  await run(async () => {
-    const decision = { sudoMode: sudoMode.value, siteKey: key.value!.fingerprint!, from: key.value!.fromAddresses }
-    const bootstrapId = crypto.randomUUID()
-    const target = { address: host.value!.address, port: host.value!.port, user: loginUser.value.trim(), hostKey: host.value!.hostKey.fingerprint! }
-    const expiresAt = new Date(Date.now() + BOOTSTRAP_TTL_MINUTES * 60_000).toISOString()
-    const seals = await bootstrapSeals(keys.value, bootstrapId, 'password', password.value, target, expiresAt, decision)
-    const sudoSeals = otherSudo.value ? await bootstrapSeals(keys.value, bootstrapId, 'sudo', sudoPassword.value, target, expiresAt, decision) : []
-    // Only the sealed copies leave this page; the fields are cleared at once.
-    password.value = ''
-    sudoPassword.value = ''
-    await api(`/infra/add-server/${started.value!.assetId}/bootstrap`, { method: 'POST', body: { bootstrapId, loginUser: target.user, sudoMode: sudoMode.value, seals, sudoSeals, replace: replace.value } })
-    rememberRunnerKeys(form.siteId!, keys.value)
-    rememberSiteKey(form.siteId!, decision.sudoMode, { fingerprint: decision.siteKey, from: decision.from })
-    step.value = 4
-  })
 }
-async function loadKey() {
+async function answerRetired(how: 'restore' | 'fresh') {
   await run(async () => {
-    key.value = await api<AddServerKey>(`/infra/add-server/${started.value!.assetId}/key`, { method: 'POST', body: { sudoMode: sudoMode.value } })
-  })
-}
-watch([way, sudoMode], () => {
-  key.value = null
-  siteKeyAck.value = false
-  if (step.value === 3) void loadKey()
-})
-async function copySnippet() {
-  if (!key.value?.snippet) return
-  await navigator.clipboard.writeText(key.value.snippet)
-  copied.value = true
-  setTimeout(() => (copied.value = false), 2000)
-}
-async function check() {
-  await run(async () => {
-    await api(`/infra/add-server/${started.value!.assetId}/check`, { method: 'POST', body: { sudoMode: sudoMode.value, replace: replace.value } })
-    step.value = 4
+    await startServer(how)
+    retiredHit.value = null
+    await refresh()
+    void router.replace({ query: { ...route.query, asset: assetId.value! } })
   })
 }
 
-// --- 4. progress ---------------------------------------------------------------------------------------------------
-const progress = ref<AddServerProgress | null>(null)
-const facts = ref<SshJobView | null>(null)
-async function loadProgress() {
-  if (!started.value) return
-  progress.value = await api<AddServerProgress>(`/infra/add-server/${started.value.assetId}/progress`).catch(() => progress.value)
-  facts.value = progress.value?.factsJobId ? await api<SshJobView>(`/infra/ssh-jobs/${progress.value.factsJobId}`).catch(() => facts.value) : null
+// --- what the page does by itself ----------------------------------------------------------------------------------
+/** A server that is not patient data: trust the key as it first answered (pinned before any password). */
+async function autoTrust() {
+  const s = state.value
+  if (!s || s.stage !== 'trust' || s.holdsPatientData || !s.hostKey.scanned.length) return
+  await trust(false)
 }
-/** The script's own refusal, when it has a message of its own (`script:exists`: remove or rename the account first). */
-const scriptCode = computed(() => {
-  const code = /^script:([a-z_]+)$/.exec(progress.value?.bootstrap?.step ?? '')?.[1]
-  return code && te(`infra.addServer.scriptCode.${code}`) ? t(`infra.addServer.scriptCode.${code}`) : null
-})
-const finished = computed(() => {
-  const b = progress.value?.bootstrap
-  if (b && (b.status === 'failed' || b.status === 'cancelled')) return true
-  // Made but not used: the server's login changed while it waited (re-review R4).
-  if (b?.status === 'done' && b.attached === false) return true
-  return !!facts.value && (facts.value.status === 'done' || facts.value.status === 'failed' || facts.value.status === 'cancelled')
-})
+async function trust(clicked: boolean) {
+  const s = state.value
+  if (!s?.hostKey.scanned.length) return
+  await run(async () => {
+    await api(`/infra/add-server/${s.assetId}/trust`, { method: 'POST', body: { fingerprint: s.hostKey.scanned[0]!.fingerprint, compared: false, acknowledged: clicked } })
+    await refresh()
+  })
+}
 
-// One poll for whichever step waits on a runner.
+/** The site key for the chosen rights (a runner makes it on first use). */
+async function ensureSiteKey(): Promise<AddServerKey | null> {
+  if (siteKey.value?.status === 'active' && siteKey.value.fingerprint) return siteKey.value
+  siteKey.value = await api<AddServerKey>(`/infra/add-server/${assetId.value}/key`, { method: 'POST', body: { sudoMode: form.sudoMode } })
+  return siteKey.value.status === 'active' ? siteKey.value : null
+}
+
+/** Login stage with a password in hand: seal it and hand it to the runner (once). */
+async function sendPassword() {
+  const s = state.value
+  if (!s?.hostKey.fingerprint || !password.value || !loginOk.value) return
+  if (keyMismatch.value || keyGate.value.changed.length || (keyGate.value.toCompare.length && !keysAck.value) || (s.credential && !form.replace)) return
+  const key = await ensureSiteKey()
+  if (!key?.fingerprint) return
+  const methods = s.authMethods
+  const authMethod = methods && !methods.includes('password') && methods.includes('keyboard-interactive') ? 'keyboard-interactive' : 'password'
+  const decision = { sudoMode: form.sudoMode, siteKey: key.fingerprint, from: key.fromAddresses }
+  const bootstrapId = crypto.randomUUID()
+  const target = { address: s.address, port: s.port, user: form.loginUser.trim(), hostKey: s.hostKey.fingerprint }
+  const expiresAt = new Date(Date.now() + BOOTSTRAP_TTL_MINUTES * 60_000).toISOString()
+  const seals = await bootstrapSeals(keys.value, bootstrapId, 'password', password.value, target, expiresAt, decision)
+  const sudoSeals = form.otherSudo ? await bootstrapSeals(keys.value, bootstrapId, 'sudo', sudoPassword.value, target, expiresAt, decision) : []
+  // Only the sealed copies leave this page; the fields are cleared at once.
+  password.value = ''
+  sudoPassword.value = ''
+  await api(`/infra/add-server/${s.assetId}/bootstrap`, { method: 'POST', body: { bootstrapId, loginUser: target.user, sudoMode: form.sudoMode, seals, sudoSeals, replace: form.replace, authMethod } })
+  rememberRunnerKeys(form.siteId!, keys.value)
+  rememberSiteKey(form.siteId!, decision.sudoMode, { fingerprint: decision.siteKey, from: decision.from })
+  retry.value = false
+  await refresh()
+}
+
+/** Key-only: the command, and Yoda tries the login by itself. */
+async function startKeyWait() {
+  const s = state.value
+  if (!s) return
+  await run(async () => {
+    const r = await api<{ until: string; onServer: string | null; fromComputer: string | null; status: 'pending' | 'active' }>(`/infra/add-server/${s.assetId}/key-wait`, { method: 'POST', body: { sudoMode: form.sudoMode, replace: form.replace, ...(loginOk.value ? { loginUser: form.loginUser.trim() } : {}) } })
+    if (r.status === 'active') commands.value = r
+    retry.value = false
+    await refresh()
+  })
+}
+function useKeysOnly() {
+  form.keysOnly = true
+  password.value = ''
+  sudoPassword.value = ''
+  retry.value = true
+}
+
+async function step() {
+  const s = state.value
+  if (!s || acting.value || busy.value) return
+  acting.value = true
+  try {
+    if (s.stage === 'trust') await autoTrust()
+    else if (s.stage === 'login' || (s.stage === 'failed' && retry.value)) {
+      // The server takes keys only: the password is not used (and not kept).
+      if (keysOnlyServer.value && !form.keysOnly) {
+        form.keysOnly = true
+        password.value = ''
+        sudoPassword.value = ''
+      }
+      if (form.keysOnly) {
+        if (!commands.value || s.stage === 'failed') await startKeyWait()
+      } else if (password.value) await run(sendPassword)
+    } else if (s.stage === 'key_wait') {
+      state.value = await api<AddServerState>(`/infra/add-server/${s.assetId}/key-wait/tick`, { method: 'POST' }).catch(() => state.value)
+      if (!commands.value) await startKeyWait()
+    }
+  } finally {
+    acting.value = false
+  }
+  // The stage moved on while this step ran (its watcher found the page busy): take the next step now.
+  if (state.value && state.value.stage !== s.stage && !busy.value) await step()
+}
+watch(stage, () => void step())
+watch(() => siteKey.value?.status, () => void step())
+
+// One poll while a runner works.
 let timer: ReturnType<typeof setInterval> | null = null
 onMounted(() => {
-  timer = setInterval(() => {
-    if (busy.value) return
-    if (step.value === 2 && !pinned.value) void loadHost().catch(() => undefined)
-    else if (step.value === 3 && key.value?.status === 'pending') void loadKey()
-    else if (step.value === 4 && !finished.value) void loadProgress()
+  timer = setInterval(async () => {
+    if (busy.value || !assetId.value) return
+    if (stage.value === 'done' || stage.value === 'host_key_changed') return
+    if (stage.value === 'failed' && !retry.value) return
+    await refresh()
+    await step()
   }, 3000)
 })
 onBeforeUnmount(() => {
@@ -245,9 +331,51 @@ onBeforeUnmount(() => {
   password.value = ''
   sudoPassword.value = ''
 })
-watch(step, (s) => {
-  if (s === 4) void loadProgress()
+
+async function copyCommand() {
+  const text = commandTab.value === 'server' ? commands.value?.onServer : commands.value?.fromComputer
+  if (!text) return
+  await navigator.clipboard.writeText(text)
+  copied.value = true
+  setTimeout(() => (copied.value = false), 2000)
+}
+
+// --- what is shown -------------------------------------------------------------------------------------------------
+/** The live progress, in plain words. */
+const progressLines = computed(() => {
+  const s = state.value
+  if (!s) return []
+  const scanned = s.hostKey.status !== 'none' || s.stage !== 'scanning'
+  const pinned = s.hostKey.status === 'pinned'
+  const made = s.checks.find((c) => c.key === 'newLogin')?.state === 'ok'
+  const done = s.stage === 'done'
+  const line = (key: string, state: 'done' | 'now' | 'todo' | 'failed') => ({ key, state })
+  const lines = [
+    line('read', scanned ? 'done' : 'now'),
+    line('trust', pinned ? 'done' : scanned ? 'now' : 'todo'),
+    line(s.keyWait ? 'waitKey' : 'make', made ? 'done' : pinned && (s.stage === 'working' || s.stage === 'key_wait') ? 'now' : 'todo'),
+    line('check', done ? 'done' : made ? 'now' : 'todo'),
+  ]
+  // A failure stops at the first step that is not done: mark that one, not a later one.
+  const stopped = s.stage === 'failed' ? lines.find((l) => l.state !== 'done') : undefined
+  if (stopped) stopped.state = 'failed'
+  return lines
 })
+const failText = computed(() => {
+  const f = state.value?.failure
+  if (!f) return ''
+  if (f.reason === 'script_failed') {
+    const code = /^script:([a-z_]+)$/.exec(f.step ?? '')?.[1]
+    if (code && te(`infra.addServer.scriptCode.${code}`)) return t(`infra.addServer.scriptCode.${code}`)
+  }
+  return t(`infra.addServer.fail.${addServerFailKey(f.reason)}`, { prompt: f.prompt ?? '', min: KEY_WAIT_MINUTES })
+})
+const passwordsOff = computed(() => state.value?.failure?.reason === 'passwords_off' || (keysOnlyServer.value && !form.keysOnly))
+const keyWaitLeft = computed(() => {
+  const until = state.value?.keyWait?.until
+  return until ? Math.max(0, Math.ceil((new Date(until).getTime() - Date.now()) / 60_000)) : 0
+})
+const usedPassword = computed(() => !!state.value?.bootstrap)
 
 async function run(fn: () => Promise<unknown>) {
   busy.value = true
@@ -277,164 +405,174 @@ async function run(fn: () => Promise<unknown>) {
     <EmptyState v-else-if="!access.canManage" icon="mdi-lock-outline" :title="t('infra.addServer.noAccess')" :text="t('infra.addServer.noAccessHint')" data-testid="add-server-no-access" />
     <div v-else class="wizard">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" data-testid="add-server-error">{{ error }}</v-alert>
-      <ol class="steps mb-4">
-        <li v-for="n in 4" :key="n" :class="{ 'step-current': step === n, 'step-done': step > n }">{{ t(`infra.addServer.step.${n}`) }}</li>
-      </ol>
 
-      <!-- 1. where -->
-      <v-card v-if="step === 1" class="pa-4 field-stack" data-testid="add-server-where">
-        <v-select v-model="form.siteId" :items="siteItems" :label="required(t('infra.vault.site'))" :hint="sitesLoaded && !sites.length ? t('infra.ssh.access.noSite') : ''" persistent-hint data-testid="add-server-site" />
-        <v-alert v-if="site && !site.fromAddresses.length" type="warning" variant="tonal" density="compact" class="mb-4">{{ t('infra.addServer.noFrom') }}</v-alert>
-        <div class="row">
-          <v-text-field v-model="form.address" :label="required(t('infra.addServer.address'))" :hint="t('infra.addServer.addressHint')" persistent-hint :error-messages="form.address.trim() && !addressOk ? [t('infra.addServer.addressBad')] : []" spellcheck="false" autocapitalize="off" data-testid="add-server-address" />
-          <v-text-field v-model.number="form.port" type="number" :label="required(t('infra.addServer.port'))" :error-messages="portOk ? [] : [t('infra.addServer.portBad')]" class="port" />
+      <!-- A retired server has this address: restore it or start again. -->
+      <v-alert v-if="retiredHit" type="info" variant="tonal" class="mb-4" data-testid="add-server-retired">
+        <p class="mb-2">{{ t('infra.addServer.retiredHit', { name: retiredHit.name }) }}</p>
+        <div class="btn-row">
+          <v-btn color="primary" variant="flat" :loading="busy" data-testid="add-server-restore" @click="answerRetired('restore')">{{ t('infra.addServer.restore') }}</v-btn>
+          <v-btn variant="tonal" :disabled="busy" data-testid="add-server-fresh" @click="answerRetired('fresh')">{{ t('infra.addServer.fresh') }}</v-btn>
         </div>
-        <v-text-field v-model="form.name" :label="t('infra.addServer.name')" :hint="t('infra.addServer.nameHint')" persistent-hint maxlength="120" />
-        <v-select v-model="form.projectId" :items="projectItems" :label="required(t('infra.addServer.project'))" :hint="t('infra.addServer.projectHint')" persistent-hint data-testid="add-server-project" />
-        <div class="row2">
-          <v-select v-model="form.environment" :items="envItems" :label="t('infra.field.environment')" />
-          <v-select v-model="form.criticality" :items="critItems" :label="t('infra.addServer.criticalityLabel')" />
+        <p class="text-caption mt-2 mb-0">{{ t('infra.addServer.freshHint') }}</p>
+      </v-alert>
+
+      <!-- Progress, result, failure -->
+      <v-card v-if="state" class="pa-4 mb-4" data-testid="add-server-progress">
+        <div class="d-flex align-center justify-space-between flex-wrap ga-2 mb-2">
+          <h2 class="text-subtitle-1 font-weight-medium ma-0">{{ state.name }} · <span class="text-medium-emphasis">{{ state.address }}:{{ state.port }}</span></h2>
+          <span class="text-caption text-medium-emphasis">{{ state.siteName }}</span>
         </div>
-        <v-checkbox v-model="form.holdsPatientData" :label="t('infra.addServer.patientData')" density="compact" hide-details />
-        <v-checkbox v-model="form.noAi" :label="t('infra.addServer.noAi')" density="compact" hide-details />
-        <div class="next-row mt-4">
-          <p v-if="startMissing.length" id="add-server-missing" class="next-row__why" data-testid="add-server-missing">{{ t('infra.addServer.missing', { items: startMissing.join(', ') }) }}</p>
-          <v-btn color="primary" :aria-describedby="startMissing.length ? 'add-server-missing' : undefined" :disabled="!canStart" :loading="busy" data-testid="add-server-start" @click="start">{{ t('infra.addServer.next') }}</v-btn>
-        </div>
-      </v-card>
 
-      <!-- 2. the host key -->
-      <v-card v-else-if="step === 2" class="pa-4" data-testid="add-server-trust">
-        <v-alert v-if="started && !started.created" type="info" variant="tonal" density="compact" class="mb-4" data-testid="add-server-existing">
-          {{ t('infra.addServer.existing', { name: started.stored.name, env: t(`infra.env.${started.stored.environment}`), pd: started.stored.holdsPatientData ? t('infra.addServer.existingPatientData') : '' }) }}
-        </v-alert>
-        <template v-if="pinned">
-          <p class="mb-2">{{ pinnedBy ? t('infra.addServer.pinnedIntro', pinnedBy) : t('infra.addServer.pinnedIntroUnknown') }}</p>
-          <p class="mb-2"><code class="fp" data-testid="add-server-pinned-fp">{{ host?.hostKey.algorithm }} {{ host?.hostKey.fingerprint }}</code></p>
-          <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.compareHow') }}</p>
-          <pre class="cmd mb-2">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
-          <v-checkbox v-model="compared" density="compact" hide-details :label="t(started?.compareRequired ? 'infra.addServer.comparedRequired' : 'infra.addServer.compared')" data-testid="add-server-compared" />
-          <div class="d-flex justify-end mt-4">
-            <v-btn color="primary" :disabled="started?.compareRequired && !compared" :loading="busy" data-testid="add-server-trust-btn" @click="trust">{{ t('infra.addServer.confirmPinned') }}</v-btn>
-          </div>
-        </template>
-        <template v-else-if="!host?.hostKey.scanned.length">
-          <p v-if="scanJob?.status === 'failed'" class="text-error mb-2">{{ t('infra.addServer.scanFailed') }}</p>
-          <p v-else class="text-medium-emphasis mb-2"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.scanning') }}</p>
-          <v-btn v-if="scanJob?.status === 'failed'" variant="tonal" :loading="busy" @click="rescan">{{ t('infra.ssh.hostKey.scan') }}</v-btn>
-        </template>
-        <template v-else>
-          <p class="mb-2">{{ t('infra.addServer.trustIntro') }}</p>
-          <v-radio-group v-model="chosenFp" hide-details class="mb-2">
-            <v-radio v-for="k in host.hostKey.scanned" :key="k.fingerprint" :value="k.fingerprint">
-              <template #label><code class="fp">{{ k.algorithm }} {{ k.fingerprint }}</code></template>
-            </v-radio>
-          </v-radio-group>
-          <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.compareHow') }}</p>
-          <pre class="cmd mb-2">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
-          <v-checkbox v-model="compared" density="compact" hide-details :label="t(started?.compareRequired ? 'infra.addServer.comparedRequired' : 'infra.addServer.compared')" data-testid="add-server-compared" />
-          <div class="d-flex justify-end mt-4 ga-2">
-            <v-btn variant="text" :disabled="busy" @click="rescan">{{ t('infra.addServer.readAgain') }}</v-btn>
-            <v-btn color="primary" :disabled="!chosenFp || (started?.compareRequired && !compared)" :loading="busy" data-testid="add-server-trust-btn" @click="trust">{{ t('infra.addServer.trust') }}</v-btn>
-          </div>
-        </template>
-      </v-card>
+        <ol v-if="state.stage !== 'done'" class="progress" data-testid="add-server-steps">
+          <li v-for="l in progressLines" :key="l.key" :class="`p-${l.state}`">
+            <v-icon size="18" :icon="l.state === 'done' ? 'mdi-check-circle' : l.state === 'now' ? 'mdi-progress-clock' : l.state === 'failed' ? 'mdi-close-circle' : 'mdi-circle-outline'" />
+            <span>{{ t(`infra.addServer.progress.${l.key}`) }}</span>
+          </li>
+        </ol>
 
-      <!-- 3. the login -->
-      <v-card v-else-if="step === 3" class="pa-4 field-stack" data-testid="add-server-login">
-        <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.trusted', { fp: host?.hostKey.fingerprint ?? '' }) }}</p>
-        <v-select v-model="sudoMode" :items="(['full', 'none'] as const).map((v) => ({ value: v, title: t(`infra.addServer.sudo.${v}`) }))" :label="t('infra.addServer.sudoLabel')" :hint="t(`infra.addServer.sudoHint.${sudoMode}`)" persistent-hint class="mb-2" />
-        <v-checkbox v-if="otherLogin" v-model="replace" density="compact" hide-details :label="t('infra.addServer.replace', { name: otherLogin.name })" class="mb-2" data-testid="add-server-replace" />
-        <v-radio-group v-model="way" inline hide-details class="mb-2">
-          <v-radio value="password" :label="t('infra.addServer.wayPassword')" />
-          <v-radio value="snippet" :label="t('infra.addServer.waySnippet')" data-testid="add-server-way-snippet" />
-        </v-radio-group>
-
-        <template v-if="way === 'password'">
-          <v-alert type="info" variant="tonal" density="compact" class="mb-4">{{ t('infra.addServer.passwordNote', { min: BOOTSTRAP_TTL_MINUTES }) }}</v-alert>
-          <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.existsNote') }}</p>
-          <p v-if="!keyReady" class="text-medium-emphasis mb-2"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
-          <template v-else>
-            <p class="text-caption text-medium-emphasis mb-1">{{ t('infra.addServer.siteKey') }}</p>
-            <p class="mb-1"><code class="fp" data-testid="add-server-site-key">{{ key?.fingerprint }}</code></p>
-            <p class="text-caption mb-2" data-testid="add-server-from">{{ t('infra.addServer.fromList', { from: key?.fromAddresses.join(', ') }) }}</p>
-            <v-checkbox
-              v-if="siteKeyState !== 'same'"
-              v-model="siteKeyAck"
-              density="compact"
-              hide-details
-              class="mb-2"
-              :label="t(siteKeyState === 'changed' ? 'infra.addServer.siteKeyChanged' : 'infra.addServer.siteKeyNew')"
-              data-testid="add-server-site-key-ack"
-            />
-          </template>
-          <v-text-field v-model="loginUser" :label="required(t('infra.addServer.loginUser'))" :hint="t('infra.addServer.loginUserHint')" persistent-hint :error-messages="loginIsOps ? [t('infra.addServer.loginIsOps')] : []" spellcheck="false" autocapitalize="off" class="mb-2" data-testid="add-server-login-user" />
-          <v-text-field v-model="password" type="password" autocomplete="new-password" :label="required(t('infra.addServer.password'))" data-testid="add-server-password" />
-          <v-checkbox v-model="otherSudo" density="compact" hide-details :label="t('infra.addServer.otherSudo')" />
-          <v-text-field v-if="otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="required(t('infra.vault.import.sudoPassword'))" />
-          <v-alert v-if="!keys.length" type="warning" variant="tonal" density="compact" class="my-2">{{ t('infra.vault.import.noKeys') }}</v-alert>
-          <template v-else>
-            <v-alert v-if="keyMismatch" type="error" variant="tonal" density="compact" class="mb-2">{{ t('infra.vault.import.keyMismatch', { name: keyMismatch }) }}</v-alert>
-            <p class="text-caption text-medium-emphasis mt-2 mb-1">{{ t('infra.vault.import.sealToKeys') }}</p>
-            <ul class="text-caption mb-2 seal-keys">
-              <li v-for="k in keys" :key="k.runnerId">{{ k.runnerName }} · <code>{{ k.fingerprint }}</code></li>
-            </ul>
-            <v-checkbox
-              v-if="keyChanges.changed.length"
-              v-model="keysAck"
-              density="compact"
-              hide-details
-              :label="t(keyChanges.known ? 'infra.vault.import.keysAck' : 'infra.vault.import.firstSealAck', { fps: keyChanges.changed.map((k) => shortFingerprint(k.fingerprint)).join(', ') })"
-              data-testid="add-server-keys-ack"
-            />
-          </template>
-          <v-expansion-panels variant="accordion" class="mt-2">
-            <v-expansion-panel :title="t('infra.addServer.showScript')">
-              <v-expansion-panel-text><pre class="cmd snippet" data-testid="add-server-script">{{ BOOTSTRAP_SCRIPT }}</pre></v-expansion-panel-text>
+        <!-- Patient data: one click, with the key shown. -->
+        <div v-if="state.stage === 'trust' && state.holdsPatientData" class="mt-3" data-testid="add-server-trust">
+          <p class="mb-2">{{ t('infra.addServer.trustPatient') }}</p>
+          <p class="mb-2"><code class="fp" data-testid="add-server-scanned-fp">{{ state.hostKey.scanned[0]?.algorithm }} {{ state.hostKey.scanned[0]?.fingerprint }}</code></p>
+          <v-expansion-panels variant="accordion" class="mb-3">
+            <v-expansion-panel :title="t('infra.addServer.compareOptional')">
+              <v-expansion-panel-text>
+                <p class="text-caption mb-2">{{ t('infra.addServer.compareHow') }}</p>
+                <pre class="cmd">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
+              </v-expansion-panel-text>
             </v-expansion-panel>
           </v-expansion-panels>
-          <div class="next-row mt-4">
-            <p v-if="bootstrapMissing.length" id="add-server-login-missing" class="next-row__why" data-testid="add-server-login-missing">{{ t('infra.addServer.missing', { items: bootstrapMissing.join(', ') }) }}</p>
-            <v-btn color="primary" :aria-describedby="bootstrapMissing.length ? 'add-server-login-missing' : undefined" :disabled="!canBootstrap" :loading="busy" data-testid="add-server-bootstrap" @click="bootstrap">{{ t('infra.addServer.create') }}</v-btn>
+          <v-btn color="primary" :loading="busy" data-testid="add-server-trust-btn" @click="trust(true)">{{ t('infra.addServer.trustServer') }}</v-btn>
+        </div>
+
+        <v-alert v-if="state.stage === 'host_key_changed'" type="error" variant="tonal" class="mt-3" data-testid="add-server-key-changed">
+          {{ t('infra.addServer.keyChanged', { pinned: state.hostKey.fingerprint ?? '-', seen: state.hostKey.seen ?? '-' }) }}
+          <div class="mt-2"><v-btn variant="tonal" :to="`/infra/assets/${state.assetId}`">{{ t('infra.addServer.openServer') }}</v-btn></div>
+        </v-alert>
+
+        <!-- Key-only: one command, Yoda tries the login itself. -->
+        <div v-if="state.stage === 'key_wait' || (commands && state.stage !== 'done' && state.stage !== 'working')" class="mt-3" data-testid="add-server-key-only">
+          <v-alert v-if="keysOnlyServer" type="info" variant="tonal" density="compact" class="mb-2" data-testid="add-server-keys-server">{{ t('infra.addServer.keysServer', { user: state.probeUser ?? form.loginUser }) }}</v-alert>
+          <p class="mb-2">{{ t('infra.addServer.keyOnlyIntro') }}</p>
+          <v-btn-toggle v-model="commandTab" mandatory density="comfortable" variant="outlined" divided class="mb-2">
+            <v-btn value="server" data-testid="add-server-cmd-server">{{ t('infra.addServer.onServer') }}</v-btn>
+            <v-btn value="computer" data-testid="add-server-cmd-computer">{{ t('infra.addServer.fromComputer') }}</v-btn>
+          </v-btn-toggle>
+          <p class="text-caption text-medium-emphasis mb-2">{{ t(commandTab === 'server' ? 'infra.addServer.onServerHint' : 'infra.addServer.fromComputerHint') }}</p>
+          <pre v-if="commands" class="cmd snippet" data-testid="add-server-command">{{ commandTab === 'server' ? commands.onServer : commands.fromComputer }}</pre>
+          <p v-else class="text-medium-emphasis"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
+          <div class="btn-row mt-2">
+            <v-btn size="small" variant="tonal" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" :disabled="!commands" @click="copyCommand">{{ t('infra.vault.copy') }}</v-btn>
           </div>
+          <p v-if="state.stage === 'key_wait'" class="mt-3 mb-0" data-testid="add-server-key-wait">
+            <v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyWaiting', { min: KEY_WAIT_MINUTES, left: keyWaitLeft, tries: state.keyWait?.tries ?? 0 }) }}
+          </p>
+        </div>
+
+        <!-- The result -->
+        <template v-if="state.stage === 'done' || state.stage === 'failed' || state.stage === 'working'">
+          <ul v-if="state.stage !== 'failed' || state.checks.some((c) => c.state === 'ok' && c.key !== 'hostKey')" class="checks mt-3" data-testid="add-server-checks">
+            <li v-for="c in state.checks.filter((x) => x.state !== 'skipped')" :key="c.key" :class="`c-${c.state}`">
+              <v-icon size="18" :icon="c.state === 'ok' ? 'mdi-check' : c.state === 'failed' ? 'mdi-close' : 'mdi-progress-clock'" />
+              <span>{{ t(`infra.addServer.checks.${c.key}`, { user: OPS_USER, mode: t(`infra.addServer.sudo.${form.sudoMode}`) }) }}</span>
+            </li>
+          </ul>
+          <v-alert v-if="state.stage === 'done'" :type="state.checks.some((c) => c.state === 'failed') ? 'warning' : 'success'" variant="tonal" class="mt-3" data-testid="add-server-outcome">
+            <strong>{{ t(state.checks.some((c) => c.state === 'failed') ? 'infra.addServer.doneWarn' : 'infra.addServer.done') }}</strong>
+            <p v-if="usedPassword" class="mb-0 mt-1">{{ t('infra.addServer.tempAccount', { user: state.probeUser ?? form.loginUser }) }}</p>
+          </v-alert>
+          <p v-if="state.hostKey.fingerprint && state.stage !== 'failed'" class="text-caption text-medium-emphasis mt-2 mb-0" data-testid="add-server-pinned">
+            {{ t(state.hostKey.firstContact ? 'infra.addServer.pinnedFirst' : 'infra.addServer.pinnedBefore', { fp: `${state.hostKey.algorithm} ${state.hostKey.fingerprint}` }) }}
+          </p>
+          <p v-if="state.sealedTo.length && state.stage !== 'failed'" class="text-caption text-medium-emphasis mt-1 mb-0" data-testid="add-server-sealed-to">
+            {{ t('infra.addServer.sealedTo', { list: state.sealedTo.map((x) => `${x.runnerName ?? '?'} (${shortFingerprint(x.fingerprint)})`).join(', ') }) }}
+          </p>
+          <v-alert v-if="state.bootstrap?.maker && !state.bootstrap.maker.online" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="add-server-maker-offline">{{ state.bootstrap.maker.removed || !state.bootstrap.maker.name ? t('infra.addServer.makerRemoved') : t('infra.addServer.makerOffline', { name: state.bootstrap.maker.name }) }}</v-alert>
         </template>
 
-        <template v-else>
-          <p v-if="!key || key.status === 'pending'" class="text-medium-emphasis"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
-          <template v-else>
-            <p class="mb-2">{{ t('infra.addServer.snippetIntro') }}</p>
-            <p class="text-caption text-medium-emphasis mb-2">{{ t('infra.addServer.existsNote') }}</p>
-            <pre class="cmd snippet" data-testid="add-server-snippet">{{ key.snippet }}</pre>
-            <v-btn size="small" variant="tonal" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" class="mt-2" @click="copySnippet">{{ t('infra.vault.copy') }}</v-btn>
-            <p class="text-caption text-medium-emphasis mt-4 mb-1">{{ t('infra.addServer.keyLine') }}</p>
-            <pre class="cmd">{{ key.authorizedKeysLine }}</pre>
-            <div class="d-flex justify-end mt-4">
-              <v-btn color="primary" :disabled="!!otherLogin && !replace" :loading="busy" data-testid="add-server-check" @click="check">{{ t('infra.addServer.check') }}</v-btn>
-            </div>
-          </template>
-        </template>
+        <v-alert v-if="state.stage === 'failed'" type="error" variant="tonal" class="mt-3" data-testid="add-server-failed">
+          <strong>{{ failText }}</strong>
+          <p class="mb-0 mt-1">{{ t('infra.addServer.retryBelow') }}</p>
+          <p v-if="state.lockWarning" class="mb-0 mt-1" data-testid="add-server-lock-warning">{{ t('infra.addServer.lockWarning', { n: state.failedAttempts }) }}</p>
+          <div v-if="passwordsOff || state.failure?.reason === 'key_wait_expired'" class="btn-row mt-2">
+            <v-btn v-if="passwordsOff" color="primary" variant="flat" data-testid="add-server-use-keys" @click="useKeysOnly">{{ t('infra.addServer.useKeys') }}</v-btn>
+            <v-btn v-else color="primary" variant="flat" data-testid="add-server-key-again" @click="startKeyWait">{{ t('infra.addServer.keyAgain') }}</v-btn>
+          </div>
+        </v-alert>
+        <v-alert v-else-if="state.runnerOld && state.stage !== 'done'" type="info" variant="tonal" density="compact" class="mt-3">{{ t('infra.addServer.runnerOld') }}</v-alert>
+
+        <div v-if="state.stage === 'done'" class="btn-row justify-end mt-4">
+          <v-btn color="primary" :to="`/infra/assets/${state.assetId}`" data-testid="add-server-open">{{ t('infra.addServer.openServer') }}</v-btn>
+        </div>
       </v-card>
 
-      <!-- 4. progress -->
-      <v-card v-else class="pa-4" data-testid="add-server-progress">
-        <div v-if="progress?.bootstrap" class="mb-2">
-          {{ t('infra.addServer.bootstrapStatus') }}:
-          <v-chip size="small" variant="tonal" :color="progress.bootstrap.status === 'done' ? 'success' : progress.bootstrap.status === 'failed' || progress.bootstrap.status === 'cancelled' ? 'error' : undefined">{{ t(`infra.ssh.jobStatus.${progress.bootstrap.status}`) }}</v-chip>
-          <p v-if="progress.bootstrap.outcome && progress.bootstrap.outcome !== 'ok'" class="text-error mt-2" data-testid="add-server-outcome">{{ t(`infra.addServer.outcome.${progress.bootstrap.outcome}`, progress.bootstrap.outcome) }}</p>
-          <v-alert v-if="progress.bootstrap.status === 'done' && progress.bootstrap.attached === false" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="add-server-not-attached">{{ t('infra.addServer.notAttached') }}</v-alert>
-          <p v-if="scriptCode" class="mt-2" data-testid="add-server-script-code">{{ scriptCode }}</p>
-          <p v-if="progress.bootstrap.reused" class="text-caption text-medium-emphasis mt-2" data-testid="add-server-reused">{{ t('infra.addServer.wasReused') }}</p>
-          <v-alert v-if="progress.bootstrap.maker && !progress.bootstrap.maker.online" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="add-server-maker-offline">{{ progress.bootstrap.maker.removed || !progress.bootstrap.maker.name ? t('infra.addServer.makerRemoved') : t('infra.addServer.makerOffline', { name: progress.bootstrap.maker.name }) }}</v-alert>
+      <!-- The one form (also the retry form) -->
+      <v-card v-if="editing" class="pa-4 field-stack" data-testid="add-server-form">
+        <p v-if="state && state.stage === 'login' && !password && !form.keysOnly" class="mb-3" data-testid="add-server-resume">{{ t('infra.addServer.resume') }}</p>
+        <v-select v-model="form.siteId" :items="siteItems" :label="required(t('infra.vault.site'))" :disabled="!!assetId" :hint="sitesLoaded && !sites.length ? t('infra.ssh.access.noSite') : ''" persistent-hint data-testid="add-server-site" />
+        <v-alert v-if="site && !site.fromAddresses.length" type="warning" variant="tonal" density="compact" class="mt-3">{{ t('infra.addServer.noFrom') }}</v-alert>
+        <div class="row">
+          <v-text-field v-model="form.address" :label="required(t('infra.addServer.address'))" :hint="t('infra.addServer.addressHint')" persistent-hint :error-messages="form.address.trim() && !addressOk ? [t('infra.addServer.addressBad')] : []" spellcheck="false" autocapitalize="off" data-testid="add-server-address" />
+          <v-text-field v-model.number="form.port" type="number" :label="required(t('infra.addServer.port'))" :error-messages="portOk ? [] : [t('infra.addServer.portBad')]" data-testid="add-server-port" />
         </div>
-        <div v-if="facts" class="mb-2">
-          {{ t('infra.addServer.factsStatus') }}:
-          <v-chip size="small" variant="tonal" :color="facts.status === 'done' ? 'success' : facts.status === 'failed' ? 'error' : undefined">{{ t(`infra.ssh.jobStatus.${facts.status}`) }}</v-chip>
-          <span v-if="facts.hosts[0]?.outcome" class="ml-2 text-caption">{{ t(`infra.ssh.outcome.${facts.hosts[0].outcome}`) }}</span>
+        <div class="row2">
+          <v-text-field v-model="form.loginUser" :label="form.keysOnly ? t('infra.addServer.loginUserKeys') : required(t('infra.addServer.loginUser'))" :error-messages="form.loginUser.trim() === OPS_USER ? [t('infra.addServer.loginIsOps')] : []" spellcheck="false" autocapitalize="off" autocomplete="off" data-testid="add-server-login-user" />
+          <v-text-field v-if="!form.keysOnly" v-model="password" type="password" autocomplete="new-password" :label="required(t('infra.addServer.password'))" data-testid="add-server-password" />
         </div>
-        <p v-if="!finished" class="text-medium-emphasis"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.waiting') }}</p>
-        <div class="d-flex justify-end mt-4 ga-2">
-          <v-btn v-if="progress?.bootstrap && (progress.bootstrap.status === 'failed' || progress.bootstrap.status === 'cancelled')" variant="text" @click="step = 3">{{ t('infra.addServer.tryAgain') }}</v-btn>
-          <v-btn color="primary" variant="tonal" :to="`/infra/assets/${started?.assetId}`" data-testid="add-server-open">{{ t('infra.addServer.openServer') }}</v-btn>
+        <v-select v-if="!assetId" v-model="form.projectId" :items="projectItems" :label="required(t('infra.addServer.project'))" data-testid="add-server-project" />
+        <v-checkbox v-if="state?.credential" v-model="form.replace" density="compact" hide-details :label="t('infra.addServer.replace', { name: state.credential.name })" data-testid="add-server-replace" />
+
+        <!-- Runner keys: only what really needs a person. -->
+        <v-alert v-if="keyMismatch" type="error" variant="tonal" density="compact" class="mt-3">{{ t('infra.vault.import.keyMismatch', { name: keyMismatch }) }}</v-alert>
+        <v-alert v-if="!keys.length && form.siteId && sitesLoaded" type="warning" variant="tonal" density="compact" class="mt-3">{{ t('infra.vault.import.noKeys') }}</v-alert>
+        <v-alert v-if="keyGate.changed.length && !form.keysOnly" type="error" variant="tonal" class="mt-3" data-testid="add-server-runner-changed">
+          {{ t('infra.addServer.runnerKeyChanged', { names: keyGate.changed.map((k) => k.runnerName).join(', ') }) }}
+          <div class="mt-2"><v-btn variant="tonal" to="/infra/vault">{{ t('infra.addServer.pairAgain') }}</v-btn></div>
+        </v-alert>
+        <v-checkbox
+          v-if="keyGate.toCompare.length && !form.keysOnly"
+          v-model="keysAck"
+          density="compact"
+          hide-details
+          :label="t('infra.addServer.runnerKeyCompare', { list: keyGate.toCompare.map((k) => `${k.runnerName} ${shortFingerprint(k.fingerprint)}`).join(', ') })"
+          data-testid="add-server-keys-ack"
+        />
+
+        <v-expansion-panels v-model="moreOpen" variant="accordion" multiple class="mt-4" data-testid="add-server-more">
+          <v-expansion-panel :title="t('infra.addServer.more')">
+            <v-expansion-panel-text>
+              <div class="field-stack">
+                <v-select v-model="form.sudoMode" :items="sudoItems" :label="t('infra.addServer.sudoLabel')" :hint="t(`infra.addServer.sudoHint.${form.sudoMode}`)" persistent-hint data-testid="add-server-sudo" />
+                <template v-if="!assetId">
+                  <v-text-field v-model="form.name" :label="t('infra.addServer.name')" :hint="t('infra.addServer.nameHint')" persistent-hint maxlength="120" />
+                  <div class="row2">
+                    <v-select v-model="form.environment" :items="envItems" :label="t('infra.field.environment')" />
+                    <v-select v-model="form.criticality" :items="critItems" :label="t('infra.addServer.criticalityLabel')" />
+                  </div>
+                  <v-checkbox v-model="form.holdsPatientData" :label="t('infra.addServer.patientData')" density="compact" hide-details />
+                  <v-checkbox v-model="form.noAi" :label="t('infra.addServer.noAi')" density="compact" hide-details />
+                </template>
+                <v-checkbox v-model="form.keysOnly" :label="t('infra.addServer.keysOnly')" density="compact" hide-details data-testid="add-server-keys-only" />
+                <template v-if="!form.keysOnly">
+                  <v-checkbox v-model="form.otherSudo" density="compact" hide-details :label="t('infra.addServer.otherSudo')" />
+                  <v-text-field v-if="form.otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="required(t('infra.vault.import.sudoPassword'))" />
+                </template>
+                <v-expansion-panels variant="accordion" class="mt-3">
+                  <v-expansion-panel :title="t('infra.addServer.showScript')">
+                    <v-expansion-panel-text><pre class="cmd snippet" data-testid="add-server-script">{{ BOOTSTRAP_SCRIPT }}</pre></v-expansion-panel-text>
+                  </v-expansion-panel>
+                </v-expansion-panels>
+              </div>
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </v-expansion-panels>
+
+        <p class="text-caption text-medium-emphasis mt-4 mb-0">{{ t(form.keysOnly ? 'infra.addServer.keysNote' : 'infra.addServer.passwordNote', { min: BOOTSTRAP_TTL_MINUTES }) }}</p>
+        <div class="next-row mt-4">
+          <p v-if="missing.length" id="add-server-missing" class="next-row__why" data-testid="add-server-missing">{{ t('infra.addServer.missing', { items: missing.join(', ') }) }}</p>
+          <v-btn color="primary" size="large" :aria-describedby="missing.length ? 'add-server-missing' : undefined" :disabled="!!missing.length || (!!keyGate.changed.length && !form.keysOnly) || !!keyMismatch" :loading="busy || acting" data-testid="add-server-go" @click="go">
+            {{ t(assetId ? 'infra.addServer.tryAgain' : 'infra.addServer.add') }}
+          </v-btn>
         </div>
       </v-card>
     </div>
@@ -443,19 +581,23 @@ async function run(fn: () => Promise<unknown>) {
 
 <style scoped>
 .wizard { max-width: 760px; }
-.steps { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0; list-style: none; counter-reset: s; }
-.steps li { counter-increment: s; color: rgba(var(--v-theme-on-surface), .6); }
-.steps li::before { content: counter(s) '. '; }
-.steps li.step-current { color: rgb(var(--v-theme-primary)); font-weight: 600; }
-.steps li.step-done { color: rgb(var(--v-theme-success)); }
-.row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: var(--field-gap) 12px; }
-.row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 12px; }
-@media (max-width: 599px) { .row { grid-template-columns: minmax(0, 1fr); } }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: var(--field-gap) 12px; align-items: start; }
+.row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 12px; align-items: start; }
+@media (max-width: 599px) {
+  .row, .row2 { grid-template-columns: minmax(0, 1fr); }
+}
 .next-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; }
 .next-row__why { flex: 1 1 240px; margin: 0; font-size: .8125rem; color: rgb(var(--v-theme-warning)); }
+.btn-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.progress, .checks { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.progress li, .checks li { display: flex; align-items: center; gap: 8px; }
+.p-done, .c-ok { color: rgb(var(--v-theme-success)); }
+.p-now { color: rgb(var(--v-theme-primary)); font-weight: 600; }
+.p-todo { color: rgba(var(--v-theme-on-surface), .5); }
+.p-failed { color: rgb(var(--v-theme-error)); font-weight: 600; }
+.c-failed { color: rgb(var(--v-theme-error)); }
+.c-pending { color: rgba(var(--v-theme-on-surface), .7); }
 .fp { word-break: break-all; }
-.cmd { background: rgba(var(--v-theme-on-surface), .05); padding: 8px 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+.cmd { background: rgba(var(--v-theme-on-surface), .05); padding: 8px 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
 .snippet { max-height: 280px; overflow: auto; }
-.seal-keys { padding-left: 1.2em; }
-.seal-keys code { word-break: break-all; }
 </style>

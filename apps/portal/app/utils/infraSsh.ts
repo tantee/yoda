@@ -204,3 +204,31 @@ export async function bootstrapSeals(
   const value: SealedValue = { kind, password, targets: [target], expiresAt, bootstrap: { sudoMode: decision.sudoMode, siteKey: decision.siteKey, from: [...decision.from] } }
   return Promise.all(keys.map(async (k) => ({ fingerprint: k.fingerprint, blob: await sealTo(k.publicKey, value, bootstrapAad(bootstrapId, kind, k.fingerprint)) })))
 }
+
+/**
+ * Add server (1.119.0): which runner keys need a person before a password is sealed to them.
+ *
+ * - `changed`: this browser sealed to that runner before under another key. Always stops (pair the runner again, or
+ *   compare by hand on the Vault page).
+ * - `toCompare`: new to this browser and confirmed by hand (not vouched for by a pairing code): compare once.
+ *
+ * A key that came with a pairing code an admin made is vouched for by that pairing and needs nothing here; the first
+ * seal from a browser then trusts core's record of that pairing (stated in the docs).
+ */
+export function addServerKeyGate(siteId: string, keys: readonly SealKey[], store: PinStore | null = pinStore()): { changed: SealKey[]; toCompare: SealKey[] } {
+  let seen: Record<string, string> = {}
+  try {
+    seen = (JSON.parse(store?.getItem(PIN_KEY) ?? '{}') as Record<string, Record<string, string>>)[siteId] ?? {}
+  } catch {
+    seen = {}
+  }
+  const changed = keys.filter((k) => seen[k.runnerId] && seen[k.runnerId] !== k.fingerprint)
+  const toCompare = keys.filter((k) => !seen[k.runnerId] && k.confirmedVia !== 'pairing')
+  return { changed, toCompare }
+}
+
+/** Add server: the plain reason for a failure code (an i18n key under `infra.addServer.fail`). */
+export function addServerFailKey(reason: string): string {
+  const known = ['wrong_password', 'auth_failed', 'passwords_off', 'prompt_refused', 'refused', 'timeout', 'unreachable', 'sudo_refused', 'script_failed', 'new_login_failed', 'new_sudo_failed', 'expired', 'key_wait_expired', 'runner_old', 'host_key_unconfirmed', 'host_key_changed', 'site_key_unverified', 'sealed_mismatch', 'login_is_ops', 'no_login', 'facts_failed', 'timed_out']
+  return known.includes(reason) ? reason : 'failed'
+}

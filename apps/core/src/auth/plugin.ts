@@ -118,6 +118,9 @@ export class HttpError extends Error {
       waiting?: WaitingDraft
       /** Keycloak's own reason for a refusal (never a credential). */
       detail?: string
+      /** 1.119.0, Add server: the server an address belongs to (`retired`, `address_in_use`) and its name. */
+      assetId?: string
+      name?: string
     },
   ) {
     super(body.error)

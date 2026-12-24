@@ -1,15 +1,23 @@
 import {
+  ADD_SERVER_RUNNER_VERSION,
   BOOTSTRAP_RUNNER_VERSION,
   BOOTSTRAP_TTL_MINUTES,
+  KEY_WAIT_MINUTES,
+  LOCK_WARNING_AFTER,
   OPS_USER,
   authorizedKeysLine,
   bootstrapSnippet,
   olderVersion,
+  opsCommands,
   parsePublicKeyLine,
   publicKeyFingerprint,
   type AddServerBootstrap,
+  type AddServerCheck,
   type AddServerKey,
+  type AddServerKeyWait,
   type AddServerProgress,
+  type AddServerRetarget,
+  type AddServerState,
   type AddServerStart,
   type AddServerStarted,
   type AddServerTrust,
@@ -18,14 +26,14 @@ import {
   type SshJob,
   type WizardSudoMode,
 } from '@yoda/shared'
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, desc, eq, gt, gte, inArray, sql } from 'drizzle-orm'
 import { HttpError, forbidden, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
-import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraOpsAudit, infraSites, infraSshHosts, infraSshJobs, runners } from '../../db/schema.js'
+import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraOpsAudit, infraRunnerKeys, infraSites, infraSshHosts, infraSshJobs, people, runners } from '../../db/schema.js'
 import { ONLINE_MS } from '../../runners/queue.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
-import { createAsset } from '../service.js'
+import { createAsset, deleteAssetForever, restoreAsset } from '../service.js'
 import { canManageCredentials, opsAudit } from './access.js'
 import { hostRefused, markHostKeyChanged, pin, requestScan, setSshHost } from './hosts.js'
 import { queueJob } from './jobs.js'
@@ -44,17 +52,20 @@ import { checkSeals, generateCredential, sealKeys } from './vault.js'
 type Conn = Db | Tx
 type JobRow = typeof infraSshJobs.$inferSelect
 
-const refused = (reason: string) => new HttpError(422, { error: 'add_server_refused', reason })
-const actor = (ctx: WorkCtx) => ({ actorId: ctx.actorId, actorKind: (ctx.actorKind === 'person' ? 'person' : 'system') as 'person' | 'system' })
+export const refused = (reason: string) => new HttpError(422, { error: 'add_server_refused', reason })
+export const actor = (ctx: WorkCtx) => ({ actorId: ctx.actorId, actorKind: (ctx.actorKind === 'person' ? 'person' : 'system') as 'person' | 'system' })
 
-async function requireManager(db: Conn, me: Me): Promise<void> {
+export async function requireManager(db: Conn, me: Me): Promise<void> {
   if (!(await canManageCredentials(db, me))) throw forbidden()
 }
 
-/** Production or patient data: trusting the host key needs "I compared it" (E6). */
-const compareRequired = (a: { environment: string; holdsPatientData: boolean }) => a.environment === 'prod' || a.holdsPatientData
+/**
+ * Patient data: trusting the host key on first contact needs one click, "trust this server", with the key shown
+ * (1.119.0; an acknowledgement, not a verification). Every other server's key is trusted as it first answers.
+ */
+export const compareRequired = (a: { environment: string; holdsPatientData: boolean }) => a.holdsPatientData
 
-async function hostOf(db: Conn, assetId: string) {
+export async function hostOf(db: Conn, assetId: string) {
   const [r] = await db
     .select({ a: infraAssets, h: infraSshHosts, k: infraHostKeys })
     .from(infraAssets)
@@ -81,9 +92,18 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   let assetId: string
   let created = false
   let need: { environment: string; holdsPatientData: boolean }
-  if (found) {
+  let restored = false
+  if (found && found.a.state !== 'active') {
+    // 1.119.0: an address of a retired server is offered back: restore it, or delete it for good and start again.
+    if (!input.retired) throw new HttpError(409, { error: 'add_server_refused', reason: 'retired', assetId: found.a.id, name: found.a.name })
+    if (input.retired === 'restore') {
+      if (found.h.siteId !== site.id) throw refused('other_site')
+      await restoreAsset(ctx, me, found.a.id)
+      restored = true
+    } else await deleteAssetForever(ctx, me, found.a.id)
+  }
+  if (found && (restored || found.a.state === 'active')) {
     if (found.h.siteId !== site.id) throw refused('other_site')
-    if (found.a.state !== 'active') throw hostRefused('retired')
     assetId = found.a.id
     need = found.a
   } else {
@@ -108,8 +128,9 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   }
   const [k] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (k?.status === 'changed') throw refused('host_key_changed')
-  const scanJobId = k?.status === 'confirmed' && k.confirmedByManager ? null : await requestScan(ctx, me, [assetId])
-  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.started', siteId: site.id, assetId, summary: `เพิ่มเครื่อง ${input.address}:${input.port}${created ? ' (เครื่องใหม่)' : ''}`, payload: { created, address: input.address, port: input.port } })
+  // 1.119.0: always read the key and the login methods (a pinned key that differs stops the server).
+  const scanJobId = await requestScan(ctx, me, [assetId], input.loginUser)
+  await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.started', siteId: site.id, assetId, summary: `เพิ่มเครื่อง ${input.address}:${input.port}${created ? ' (เครื่องใหม่)' : ''}${restored ? ' (นำกลับมาใช้)' : ''}`, payload: { created, restored, address: input.address, port: input.port, loginUser: input.loginUser ?? null } })
   // An existing server keeps what Yoda has for it (review of #233, N3): the page shows these, not what was typed.
   const [a] = await ctx.tx.select().from(infraAssets).where(eq(infraAssets.id, assetId))
   const [h] = await ctx.tx.select({ credentialId: infraSshHosts.credentialId }).from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId))
@@ -137,7 +158,7 @@ const WIZARD_RUN_MS = 2 * 3600_000
  * (re-review of #233, R3): the latest `infra.add_server.started` for the asset says `created: true`, is by `personId`,
  * is recent, and no wizard fact run exists for it yet. Anything else follows the project rule.
  */
-async function ownWizardRun(db: Conn, assetId: string, personId: string | null): Promise<boolean> {
+export async function ownWizardRun(db: Conn, assetId: string, personId: string | null): Promise<boolean> {
   if (!personId) return false
   const [started] = await db
     .select({ actorId: infraOpsAudit.actorId, at: infraOpsAudit.at, payload: infraOpsAudit.payload })
@@ -159,7 +180,7 @@ async function ownWizardRun(db: Conn, assetId: string, personId: string | null):
  * The login the host uses now, when it is another live one than `credentialId` (review of #233, M4): Add server
  * replaces it only when the person says so.
  */
-async function otherLogin(db: Conn, assetId: string, credentialId: string): Promise<{ id: string; name: string } | null> {
+export async function otherLogin(db: Conn, assetId: string, credentialId: string): Promise<{ id: string; name: string } | null> {
   const [h] = await db.select({ credentialId: infraSshHosts.credentialId }).from(infraSshHosts).where(eq(infraSshHosts.assetId, assetId))
   if (!h?.credentialId || h.credentialId === credentialId) return null
   const [c] = await db.select({ id: infraCredentials.id, name: infraCredentials.name, status: infraCredentials.status }).from(infraCredentials).where(eq(infraCredentials.id, h.credentialId))
@@ -170,42 +191,47 @@ async function otherLogin(db: Conn, assetId: string, credentialId: string): Prom
  * On production and patient-data hosts the password goes only to a key someone compared (review of #233, L1): the
  * latest pin or confirmation of the current fingerprint must carry `compared: true`.
  */
-async function comparedNow(db: Conn, assetId: string, fingerprint: string): Promise<boolean> {
+export async function comparedNow(db: Conn, assetId: string, fingerprint: string): Promise<boolean> {
   const [r] = await db
     .select({ payload: infraOpsAudit.payload })
     .from(infraOpsAudit)
     .where(and(eq(infraOpsAudit.assetId, assetId), inArray(infraOpsAudit.action, ['infra.hostkey.pinned', 'infra.hostkey.compared']), sql`${infraOpsAudit.payload}->>'fingerprint' = ${fingerprint}`))
     .orderBy(desc(infraOpsAudit.at), desc(infraOpsAudit.id))
     .limit(1)
-  return (r?.payload as { compared?: unknown } | undefined)?.compared === true
+  const p = r?.payload as { compared?: unknown; acknowledged?: unknown } | undefined
+  return p?.compared === true || p?.acknowledged === true
 }
 
-/** Step 2: trust a fingerprint the scan saw (pinned as a vault manager's); "I compared it" is required and recorded on prod and patient-data hosts. */
+/**
+ * Trust a fingerprint the site's runner read (pinned as a vault manager's) before any password is used: on first
+ * contact as it answered (1.119.0), recorded in the audit with `firstContact`; on a patient-data server only after the
+ * person's click (`acknowledged`). A key that differs from a pinned one is never trusted here.
+ */
 export async function trustHostKey(ctx: WorkCtx, me: Me, assetId: string, input: AddServerTrust): Promise<void> {
   await requireManager(ctx.tx, me)
   const { a, h, k } = await hostOf(ctx.tx, assetId)
   if (a.state !== 'active') throw hostRefused('retired')
   const required = compareRequired(a)
-  if (required && !input.compared) throw refused('compare_required')
+  if (required && !input.compared && !input.acknowledged) throw refused('compare_required')
   if (k?.status === 'changed') throw refused('host_key_changed')
   // A key a vault manager pinned before: the person confirms it here (and ticks "I compared it" where required); the
   // pin stays as it is and the confirmation is recorded (review of #233, L1).
   if (k?.status === 'confirmed' && k.confirmedByManager && k.fingerprint === input.fingerprint.trim()) {
-    await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.hostkey.compared', siteId: h.siteId, assetId, summary: `${a.name}: ยืนยัน host key ที่ปักไว้${input.compared ? ' (เทียบแล้ว)' : ''}`, payload: { fingerprint: k.fingerprint, compared: input.compared, compareRequired: required, via: 'wizard' } })
+    await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.hostkey.compared', siteId: h.siteId, assetId, summary: `${a.name}: ยืนยัน host key ที่ปักไว้${input.compared ? ' (เทียบแล้ว)' : input.acknowledged ? ' (รับทราบ)' : ''}`, payload: { fingerprint: k.fingerprint, compared: input.compared, acknowledged: input.acknowledged === true, compareRequired: required, via: 'wizard' } })
     return
   }
   const scanned = k?.scanned.find((s) => s.fingerprint === input.fingerprint.trim())
   if (!scanned) throw hostRefused('fingerprint_not_scanned')
   // The wizard pins a host once; replacing a confirmed key goes through the server page.
   if (k?.status === 'confirmed' && k.fingerprint !== scanned.fingerprint) throw refused('already_pinned')
-  await pin(ctx, me, assetId, scanned, 'wizard', true, { compared: input.compared, compareRequired: required })
+  await pin(ctx, me, assetId, scanned, 'wizard', true, { compared: input.compared, acknowledged: input.acknowledged === true, firstContact: !input.compared, compareRequired: required })
 }
 
 const keyName = (mode: WizardSudoMode) => (mode === 'full' ? OPS_USER : `${OPS_USER} (no sudo)`)
 const keySudo = (mode: WizardSudoMode) => (mode === 'full' ? 'nopasswd' : 'none')
 
 /** The site's `yoda-ops` key for a sudo mode (one per site and mode, scope: the whole site); made on first use. */
-async function siteKey(ctx: WorkCtx, me: Me, siteId: string, mode: WizardSudoMode) {
+export async function siteKey(ctx: WorkCtx, me: Me, siteId: string, mode: WizardSudoMode) {
   const rows = await ctx.tx
     .select()
     .from(infraCredentials)
@@ -283,8 +309,10 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
     siteId: h.siteId,
     requestedBy: me.id,
     assetIds: [assetId],
-    payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replaces: other?.id ?? null },
+    payload: { bootstrapId: input.bootstrapId, loginUser: input.loginUser, sudoMode: input.sudoMode, credentialId: c.id, seals: input.seals, sudoSeals: input.sudoSeals, expiresAt, replaces: other?.id ?? null, authMethod: input.authMethod ?? 'password' },
   })
+  // The runner keys the password was sealed to, by name, so they can be checked afterwards (1.119.0).
+  const sealedTo = await sealedToNames(ctx.tx, input.seals.map((x) => x.fingerprint))
   await opsAudit(ctx.tx, {
     ...actor(ctx),
     action: 'infra.bootstrap.requested',
@@ -293,7 +321,7 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
     jobId,
     credentialId: c.id,
     summary: `${a.name}: ใช้รหัสผ่านของ ${input.loginUser} ครั้งเดียวเพื่อสร้าง ${OPS_USER} (sudo ${input.sudoMode})`,
-    payload: { loginUser: input.loginUser, sudoMode: input.sudoMode, sealedTo: input.seals.map((s) => s.fingerprint), sudoPassword: input.sudoSeals.length > 0, expiresAt, replaces: other?.id ?? null },
+    payload: { loginUser: input.loginUser, sudoMode: input.sudoMode, sealedTo: input.seals.map((s) => s.fingerprint), sealedToRunners: sealedTo, sudoPassword: input.sudoSeals.length > 0, expiresAt, replaces: other?.id ?? null, authMethod: input.authMethod ?? 'password' },
   })
   return jobId
 }
@@ -316,7 +344,12 @@ async function attachAndCheck(ctx: WorkCtx, assetId: string, credentialId: strin
     summary: `ใช้บัญชี ${OPS_USER} เข้าเครื่อง${replaced ? ` แทน ${replaced.name}` : ''}`,
     payload: { credential: credentialId, via: 'add_server', replaced: replaced?.id ?? null },
   })
-  return queueJob(ctx, { kind: 'facts', siteId, requestedBy, assetIds: [assetId], sets: ['system', 'packages', 'services', 'containers', 'storage'], payload: wizard ? { wizard: true } : { addServer: true } })
+  return queueFirstFacts(ctx, assetId, requestedBy, siteId, wizard)
+}
+
+/** The first fact run after Add server, with Yoda's own check of `yoda-ops` (1.119.0, `selfCheck`). */
+export async function queueFirstFacts(ctx: WorkCtx, assetId: string, requestedBy: string | null, siteId: string, wizard: boolean): Promise<string> {
+  return queueJob(ctx, { kind: 'facts', siteId, requestedBy, assetIds: [assetId], sets: ['system', 'packages', 'services', 'containers', 'storage'], payload: wizard ? { wizard: true, selfCheck: true } : { addServer: true, selfCheck: true } })
 }
 
 /** Step 4 after the snippet: use the key for this host and run the facts (they show whether the login works). */
@@ -416,11 +449,14 @@ export async function isAddServerKey(db: Conn, credentialId: string): Promise<bo
 
 /** What a runner gets; `later` when another runner (or a newer one, or the key) must come first; `dropped` when it ended here. */
 export async function buildBootstrapJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: string): Promise<SshJob | 'later' | 'dropped'> {
-  const p = job.payload as { bootstrapId?: string; loginUser?: string; sudoMode?: WizardSudoMode; credentialId?: string; seals?: Seal[]; sudoSeals?: Seal[]; expiresAt?: string }
+  const p = job.payload as { bootstrapId?: string; loginUser?: string; sudoMode?: WizardSudoMode; credentialId?: string; seals?: Seal[]; sudoSeals?: Seal[]; expiresAt?: string; authMethod?: 'password' | 'keyboard-interactive' }
   const drop = async (reason: string) => (await dropBootstrap(ctx, job, reason), 'dropped' as const)
   if (!p.expiresAt || new Date(p.expiresAt).getTime() <= Date.now()) return drop('expired')
   if (!p.bootstrapId || !p.loginUser || !p.sudoMode || !p.credentialId || !p.seals) return drop('failed')
   if (!rc.runner.version || olderVersion(rc.runner.version, BOOTSTRAP_RUNNER_VERSION)) return 'later'
+  // keyboard-interactive needs a runner that answers only a plain password question (1.119.0).
+  const kbd = p.authMethod === 'keyboard-interactive'
+  if (kbd && olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION) && (await siteKeyMaker(ctx.tx, p.credentialId)) === rc.runner.id) return drop('runner_old')
   const assetId = job.assetIds[0]!
   const [r] = await ctx.tx
     .select({ a: infraAssets, h: infraSshHosts, k: infraHostKeys })
@@ -453,6 +489,7 @@ export async function buildBootstrapJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow
     sudoMode: p.sudoMode,
     key: { id: c.id, kind: 'ssh_key', loginUser: c.loginUser, publicKey: c.publicKey, generation: c.generation, blob: keySeal.blob },
     fromAddresses: site.fromAddresses,
+    ...(kbd ? { authMethod: 'keyboard-interactive' as const } : {}),
   }
 }
 
@@ -465,7 +502,8 @@ export async function applyBootstrapReport(ctx: WorkCtx, rc: RunnerCtx, job: Job
   if (!ok) {
     await opsAudit(ctx.tx, { ...base, action: 'infra.bootstrap.failed', summary: `สร้าง ${OPS_USER} ไม่สำเร็จ (${input.outcome}${input.step ? `, ${input.step}` : ''})`, payload: { outcome: input.outcome, step: input.step ?? null } })
     if (input.outcome === 'host_key_changed') await markHostKeyChanged(ctx, assetId, null, job.id, rc.runner.id)
-    return { status: 'failed', result: { outcome: input.outcome === 'ok' ? 'failed' : input.outcome, step: input.step ?? null }, error: input.outcome === 'ok' ? 'failed' : input.outcome }
+    const extra = { prompt: input.prompt ?? null, authMethods: input.authMethods ?? null }
+    return { status: 'failed', result: { outcome: input.outcome === 'ok' ? 'failed' : input.outcome, step: input.step ?? null, ...extra }, error: input.outcome === 'ok' ? 'failed' : input.outcome }
   }
   const credentialId = String(job.payload.credentialId)
   await opsAudit(ctx.tx, { ...base, credentialId, action: 'infra.bootstrap.done', summary: `สร้าง ${OPS_USER} แล้ว (sudo ${String(job.payload.sudoMode)})${input.created === false ? ' (ใช้บัญชีที่ Yoda สร้างไว้ครั้งก่อน)' : ''}`, payload: { created: input.created ?? null, sudoMode: job.payload.sudoMode, loginUser: job.payload.loginUser } })
@@ -485,5 +523,12 @@ export async function applyBootstrapReport(ctx: WorkCtx, rc: RunnerCtx, job: Job
       payload: { current: other?.id ?? null, replaces: job.payload.replaces ?? null },
     })
   }
-  return { status: 'done', result: { outcome: 'ok', step: input.step ?? null, created: input.created ?? null, attached: attach, factsJobId }, error: null }
+  return { status: 'done', result: { outcome: 'ok', step: input.step ?? null, created: input.created ?? null, attached: attach, factsJobId, checks: input.checks ?? null }, error: null }
+}
+
+/** The runner names behind sealed fingerprints (1.119.0: shown in the result and kept in the audit). */
+export async function sealedToNames(db: Conn, fingerprints: string[]): Promise<{ runnerName: string | null; fingerprint: string }[]> {
+  if (!fingerprints.length) return []
+  const rows = await db.select({ fingerprint: infraRunnerKeys.fingerprint, name: runners.name }).from(infraRunnerKeys).innerJoin(runners, eq(runners.id, infraRunnerKeys.runnerId)).where(inArray(infraRunnerKeys.fingerprint, fingerprints))
+  return fingerprints.map((fp) => ({ fingerprint: fp, runnerName: rows.find((r) => r.fingerprint === fp)?.name ?? null }))
 }

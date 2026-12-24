@@ -128,14 +128,15 @@ describe('Add server: who and where', () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     await pairedRunner('infra-a', siteId)
     const first = await start(operator, siteId, { name: 'pacs-db' })
-    expect(first).toMatchObject({ created: true, compareRequired: true })
+    // 1.119.0: production alone no longer needs the click; patient data does.
+    expect(first).toMatchObject({ created: true, compareRequired: false })
     expect(first.scanJobId).toBeTruthy()
     const [a] = await deps.db.select().from(infraAssets).where(eq(infraAssets.id, first.assetId))
     expect(a).toMatchObject({ kind: 'host', name: 'pacs-db', environment: 'prod' })
     expect((await deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, first.assetId)))[0]).toMatchObject({ address: ADDRESS, port: 22, credentialId: null })
     const again = await start(admin, siteId, { environment: 'test' })
     // The stored values, not the typed ones (review of #233, N3).
-    expect(again).toMatchObject({ assetId: first.assetId, created: false, compareRequired: true, stored: { name: 'pacs-db', environment: 'prod', holdsPatientData: false }, credential: null })
+    expect(again).toMatchObject({ assetId: first.assetId, created: false, compareRequired: false, stored: { name: 'pacs-db', environment: 'prod', holdsPatientData: false }, credential: null })
     // Another site does not take over a server of this one.
     const other = await as(admin, (ctx) => createSite(ctx, { ...SITE, name: 'DC-C' }))
     await pairedRunner('infra-c', other)
@@ -144,14 +145,15 @@ describe('Add server: who and where', () => {
 })
 
 describe('Add server: the one-time password', () => {
-  it('trust with "I compared it" on prod, then a runner makes yoda-ops with the password once; the password is wiped and the facts run', async () => {
+  it('trust with one click on a patient-data server, then a runner makes yoda-ops with the password once; the password is wiped and the facts run', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const old = await pairedRunner('infra-old', siteId, '1.114.0')
     const r = await pairedRunner('infra-a', siteId)
-    const { assetId } = await start(operator, siteId)
+    const { assetId, compareRequired } = await start(operator, siteId, { holdsPatientData: true })
+    expect(compareRequired).toBe(true)
     await scan(old)
 
-    // E6: production needs the tick; it is recorded.
+    // Patient data needs the click (or a comparison); it is recorded.
     await expect(as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: FP, compared: false }))).rejects.toMatchObject({ body: { reason: 'compare_required' } })
     await expect(as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: 'SHA256:not-what-was-scanned', compared: true }))).rejects.toMatchObject({ body: { reason: 'fingerprint_not_scanned' } })
     await expect(as(ops, (ctx) => trustHostKey(ctx, ops, assetId, { fingerprint: FP, compared: true }))).rejects.toMatchObject({ statusCode: 403 })
@@ -351,14 +353,14 @@ describe('Add server: review of #233', () => {
     expect((await audit('infra.bootstrap.done'))[0]!.payload).toMatchObject({ created: false })
   })
 
-  it('L1: a key pinned earlier without a comparison is compared in the wizard before a password goes to a prod host', async () => {
+  it('L1: a key pinned earlier without the click is acknowledged in the wizard before a password goes to a patient-data host', async () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
     const { assetId } = await start(admin, siteId, { environment: 'test' })
     await scan(r)
-    // Pinned with no comparison (a test host then), now production.
+    // Pinned with no click (no patient data then), now patient data.
     await as(admin, (ctx) => trustHostKey(ctx, admin, assetId, { fingerprint: FP, compared: false }))
-    await deps.db.update(infraAssets).set({ environment: 'prod' }).where(eq(infraAssets.id, assetId))
+    await deps.db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, assetId))
     await siteKeyFor(admin, assetId, 'none', r)
     const ask = async () => {
       const b = crypto.randomUUID()

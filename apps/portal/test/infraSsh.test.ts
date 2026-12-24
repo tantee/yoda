@@ -1,7 +1,7 @@
 import { generateKeyPairSync } from 'node:crypto'
 import { bootstrapAad, ed25519OpenSshPrivateKey, openSeal, runnerKeyFingerprint, sealAad, type SealKey } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
-import { SealKeyMismatch, bootstrapSeals, rememberSiteKey, siteKeyChange, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
+import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, rememberSiteKey, siteKeyChange, outcomeColor, privateKeyProblem, rememberRunnerKeys, rememberSealedTargets, runnerKeyChanges, sealForSite, shortFingerprint, targetChanges } from '../app/utils/infraSsh'
 
 /** The vault's import dialog (1.101.0): what it refuses before sealing, and that each runner can open its own copy. */
 
@@ -119,5 +119,29 @@ describe('the Add server site key pin (re-review of #233, R2)', () => {
     expect(siteKeyChange('s1', 'full', { ...now, from: ['10.20.0.15', '203.0.113.9'] }, store)).toBe('changed')
     expect(siteKeyChange('s1', 'none', now, store)).toBe('new')
     expect(siteKeyChange('s1', 'full', now, null)).toBe('new')
+  })
+})
+
+describe('Add server 1.119.0: which runner keys need a person', () => {
+  const memory = () => {
+    const m = new Map<string, string>()
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }
+  }
+  it('a key vouched for by its pairing needs nothing; a hand-confirmed new one is compared once; a changed one always stops', async () => {
+    const store = memory()
+    const paired = { ...(await runnerKey('infra-a')).key, confirmedVia: 'pairing' as const }
+    const byHand = { ...(await runnerKey('infra-b')).key, confirmedVia: 'fingerprint' as const }
+    expect(addServerKeyGate('site', [paired, byHand], store)).toEqual({ changed: [], toCompare: [byHand] })
+    rememberRunnerKeys('site', [paired, byHand], store)
+    expect(addServerKeyGate('site', [paired, byHand], store)).toEqual({ changed: [], toCompare: [] })
+    // The same runner under another key: stops, even when core says it came with a pairing.
+    const swapped = { ...(await runnerKey('infra-a')).key, runnerId: paired.runnerId, confirmedVia: 'pairing' as const }
+    expect(addServerKeyGate('site', [swapped, byHand], store).changed).toEqual([swapped])
+  })
+
+  it('maps failure codes to plain reasons, unknown ones to a general one', () => {
+    expect(addServerFailKey('passwords_off')).toBe('passwords_off')
+    expect(addServerFailKey('prompt_refused')).toBe('prompt_refused')
+    expect(addServerFailKey('something_new')).toBe('failed')
   })
 })

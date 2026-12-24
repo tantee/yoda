@@ -116,6 +116,19 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/mockup-viewer/MockupViewerMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // 1.119.0: the one-page Add server at each stage, with sample data.
+        pages.push({
+          name: 'mockup-add-server',
+          path: '/_mockups/add-server/:view?',
+          file: fileURLToPath(new URL('./app/mockups/add-server/AddServerMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
+        pages.push({
+          name: 'mockup-add-server-asset',
+          path: '/_mockups/add-server-asset/:state/:id',
+          file: fileURLToPath(new URL('./app/mockups/add-server/AssetMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         // docs/design/project-tabs-consolidation.md: the real project page with its seven sections.
         pages.push({
           name: 'mockup-project-tabs',

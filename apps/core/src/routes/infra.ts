@@ -1,11 +1,12 @@
-import { AssetEnvironment, AssetKind, DriftState, InfraAssetCreate, InfraAssetPatch, InfraImport, InfraLinkCreate, InfraSourceCreate, InfraSourcePatch } from '@yoda/shared'
+import { AssetEnvironment, AssetRemoveInput, AssetKind, DriftState, InfraAssetCreate, InfraAssetPatch, InfraImport, InfraLinkCreate, InfraSourceCreate, InfraSourcePatch } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { notFound, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { infraSources, projects } from '../db/schema.js'
 import { createSource, deleteSource, listSources, requestCollect, updateSource } from '../infra/collect.js'
-import { addLink, confirmAsset, createAsset, getAsset, graphFor, importAssets, linksAmong, listAssets, projectCounts, removeLink, retireAsset, updateAsset } from '../infra/service.js'
+import { addLink, confirmAsset, createAsset, deleteAssetForever, getAsset, graphFor, importAssets, linksAmong, listAssets, projectCounts, removeLink, restoreAsset, retireAsset, updateAsset } from '../infra/service.js'
+import { requestRemoveOps } from '../infra/ssh/add-server-flow.js'
 import { runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
 
@@ -84,12 +85,38 @@ export function infraRoutes(app: FastifyInstance): void {
     return getAsset(db(), me, id)
   })
 
+  // 1.119.0: `removeOps` also takes yoda-ops and its key off the server (the answer says when it cannot).
   app.post('/infra/assets/:id/retire', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
+    const { removeOps } = AssetRemoveInput.parse(request.body ?? {})
     const me = request.me
-    await asPerson(me.id, (ctx) => retireAsset(ctx, me, id))
+    const removed = await asPerson(me.id, async (ctx) => {
+      await retireAsset(ctx, me, id)
+      return removeOps ? requestRemoveOps(ctx, me, id, 'retire') : { jobId: null, reason: null }
+    })
+    return { ...(await getAsset(db(), me, id)), removeJobId: removed.jobId, removeReason: removed.reason }
+  })
+
+  app.post('/infra/assets/:id/restore', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => restoreAsset(ctx, me, id))
     return getAsset(db(), me, id)
+  })
+
+  /** Delete a retired asset for good (confirmed in the page; its history stays). */
+  app.post('/infra/assets/:id/delete', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const { removeOps } = AssetRemoveInput.parse(request.body ?? {})
+    const me = request.me
+    return asPerson(me.id, async (ctx) => {
+      const removed = removeOps ? await requestRemoveOps(ctx, me, id, 'delete') : { jobId: null, reason: null }
+      await deleteAssetForever(ctx, me, id)
+      return { removeJobId: removed.jobId, removeReason: removed.reason }
+    })
   })
 
   app.get('/infra/assets/:id/graph', async (request) => {

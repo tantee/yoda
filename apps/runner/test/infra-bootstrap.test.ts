@@ -111,7 +111,7 @@ describe('bootstrap (Add server) on the runner', () => {
   it('logs in once with the password, runs its own script under sudo with the password on stdin, checks the new login, and reports codes only', async () => {
     const { deps, job, log, site } = await setup({ sudoPw: PASSWORD, script: 'ok', newLogin: 'ok' })
     const r = await run(deps, job)
-    expect(r).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: true })
+    expect(r).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: true, checks: expect.objectContaining({ newLogin: true }) })
     const args = readFileSync(log, 'utf8')
     expect(args).toContain('RAN-SCRIPT')
     expect(args).toContain('RAN-FINISH')
@@ -158,7 +158,7 @@ describe('bootstrap (Add server) on the runner', () => {
 
   it('reports the yoda-ops an earlier run made, used again (re-check of #233, N-A)', async () => {
     const { deps, job } = await setup({ sudoPw: PASSWORD, script: 'reused', newLogin: 'ok' })
-    expect(await run(deps, job)).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false })
+    expect(await run(deps, job)).toEqual({ jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', created: false, checks: expect.objectContaining({ newLogin: true }) })
   })
 
   it('refuses yoda-ops itself as the login, before anything is opened (re-check of #233, N-B)', async () => {

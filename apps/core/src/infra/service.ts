@@ -389,6 +389,28 @@ export async function retireAsset(ctx: WorkCtx, me: Me, id: string): Promise<voi
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'retired', summary: 'retired' })
 }
 
+/** Restore a retired asset (1.119.0), with the rights retiring needs; its name must still be free. */
+export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<void> {
+  const row = await assetRow(ctx.tx, me, id, true)
+  await assertCanEdit(ctx.tx, me, row)
+  if (row.state === 'active') return
+  await assertNameFree(ctx.tx, row.kind, row.name, id)
+  await ctx.tx.update(infraAssets).set({ state: 'active', updatedAt: new Date() }).where(eq(infraAssets.id, id))
+  await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'restored', summary: 'restored' })
+}
+
+/**
+ * Delete a retired asset for good (1.119.0), with the rights retiring needs. Its links, projects and access settings
+ * go with it; its history stays (the audit rows keep the id, and this last one keeps the name).
+ */
+export async function deleteAssetForever(ctx: WorkCtx, me: Me, id: string): Promise<void> {
+  const row = await assetRow(ctx.tx, me, id, true)
+  await assertCanEdit(ctx.tx, me, row)
+  if (row.state !== 'retired') throw invalidState('not_retired')
+  await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'deleted', summary: `deleted ${row.kind} ${row.name}`, payload: { kind: row.kind, name: row.name } })
+  await ctx.tx.delete(infraAssets).where(eq(infraAssets.id, id))
+}
+
 export async function addLink(ctx: WorkCtx, me: Me, input: InfraLinkCreate): Promise<string> {
   const from = await assetRow(ctx.tx, me, input.fromId)
   const to = await assetRow(ctx.tx, me, input.toId)

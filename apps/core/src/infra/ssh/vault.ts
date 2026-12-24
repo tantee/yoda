@@ -389,12 +389,12 @@ export async function removeRunnerKey(ctx: WorkCtx, runnerId: string): Promise<{
 /** The confirmed runner keys of a site (what the browser seals to, and what a generated key is sealed to). */
 export async function sealKeys(db: Conn, siteId: string): Promise<SealKey[]> {
   const rows = await db
-    .select({ runnerId: infraRunnerKeys.runnerId, fingerprint: infraRunnerKeys.fingerprint, publicKey: infraRunnerKeys.publicKey, runnerName: runners.name })
+    .select({ runnerId: infraRunnerKeys.runnerId, fingerprint: infraRunnerKeys.fingerprint, publicKey: infraRunnerKeys.publicKey, runnerName: runners.name, confirmedVia: infraRunnerKeys.confirmedVia })
     .from(infraRunnerKeys)
     .innerJoin(runners, eq(runners.id, infraRunnerKeys.runnerId))
     .where(and(eq(infraRunnerKeys.siteId, siteId), eq(infraRunnerKeys.status, 'confirmed'), sql`${runners.revokedAt} is null`))
     .orderBy(asc(runners.name))
-  return rows
+  return rows.map((r) => ({ ...r, confirmedVia: r.confirmedVia === 'pairing' ? 'pairing' : 'fingerprint' }))
 }
 
 // ---------------------------------------------------------------------------------------------------------------

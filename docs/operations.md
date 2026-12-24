@@ -2839,11 +2839,13 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
    the server page) and the login it uses now.
 2. **Host key:** a runner of the site reads it (`ssh-keyscan`). The page shows the fingerprints in full and how to
    read the server's own on its console (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). **Trust** pins it as a
-   vault manager's (`via` `wizard`, audited `infra.hostkey.pinned` with `compared`). On production and patient-data
-   servers the "I compared it" tick is required (`compare_required` otherwise); it is recorded, not proven. A key a
+   vault manager's (`via` `wizard`, audited `infra.hostkey.pinned` with `compared`). Since 1.119.0 the page trusts the
+   key on first contact by itself (`firstContact: true` in the audit), and only patient-data servers need a click,
+   *trust this server*, recorded as `acknowledged` (`compare_required` otherwise). The click is an acknowledgement,
+   not a check. A key a
    vault manager pinned before is shown with who pinned it and when, and confirmed here too (**Confirm**, audited
-   `infra.hostkey.compared`, `via` `wizard`; the pin is not changed). On production and patient-data servers a
-   password is sent only when the latest pin or confirmation of the current key carries the tick. Nothing is sent to
+   `infra.hostkey.compared`, `via` `wizard`; the pin is not changed). On patient-data servers a password is sent only
+   when the latest pin or confirmation of the current key carries the tick or the click. Nothing is sent to
    the server before the pin.
 3. **Login**, with **full sudo** (`yoda-ops ALL=(ALL) NOPASSWD: ALL`, for upgrades and the root-only fact sets) or
    **no sudo** (read-only facts as a plain user; E7). The site gets one generated key per mode, scope the whole site
@@ -2904,6 +2906,50 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
 Everything is audited: `infra.add_server.started`, `infra.hostkey.pinned`, `infra.bootstrap.requested` (the account
 name, never the password), `infra.bootstrap.done` (`created: false` when the account an earlier run made was used again) or `.failed`,
 `infra.bootstrap.password_discarded`, `infra.hostkey.compared`, and the fact run.
+
+**One page (1.119.0).** The four steps above now run from one form and one button
+([guide](guides/infra-add-server.md)). What changed for operators:
+
+- **Login methods first.** The scan job carries the account (`probeUser`). A runner of 1.119.0 asks the server which
+  methods it offers that account (`PreferredAuthentications=none`, against the scanned keys only) and reports
+  `authMethods`. Nothing secret is sent. A server that offers neither `password` nor `keyboard-interactive` gets the
+  key-only way, and the password is not used.
+- **Keyboard-interactive** is used only when the server does not offer `password`. The runner's askpass answers it only
+  when the prompt is one plain password question (`Password:`, `user's password:`, `(user@host) Password:`). Any other
+  prompt is refused, nothing is sent, and the job fails `prompt_refused` with the prompt text, which the page shows.
+- **Plain failure codes:** `wrong_password`, `passwords_off`, `prompt_refused`, `refused`, `unreachable` and `timeout`
+  are added to the earlier ones. Each failure keeps the form. **Retarget** (`POST /infra/add-server/:id/retarget`) changes
+  the address, port or account before the server was reached. It drops the old pin, reads the key again and refuses an
+  address another server uses (`address_in_use`). After two wrong passwords for an account in an hour, the state
+  reports `lockWarning`.
+- **The key-only way** (`POST /infra/add-server/:id/key-wait`) attaches the site key to the server and returns one
+  command in two forms. Then it queues `test_login` jobs: every 10 seconds for 2 minutes, then every 30, for
+  `KEY_WAIT_MINUTES` (15). Audit: `infra.add_server.key_wait`, then `infra.add_server.key_login_ok`. When the time is
+  up, the run fails `key_wait_expired`. The command holds no secret and is safe to run twice.
+- **Self-check:** the bootstrap reports `checks` (`newLogin`, `sudo`, `restricted`). The first fact run carries
+  `selfCheck`: the runner reads `id -un`, the account's `authorized_keys` (one line, the site key, `restrict` and
+  `from=`) and `sudo -n` as `yoda-ops`. `GET /infra/add-server/:id/state` shows the list. The audit
+  `infra.bootstrap.requested` names the runner keys the password was sealed to (`sealedToRunners`).
+- **Retired servers:** `POST /infra/assets/:id/restore` (audited `restored`) and `POST /infra/assets/:id/delete` (retired
+  assets only, the same rights as retiring, audited `deleted` with the name and kind). `infra_audit.asset_id` no
+  longer has a foreign key, so the history stays (migration `0134`). Adding a retired server's address answers
+  `409 {reason: 'retired', assetId, name}`; the start then takes `retired: 'restore'` or `'fresh'`.
+- **Removing `yoda-ops`:** retire and delete take `{ removeOps: true }`. They queue a `remove_ops` job (a new job kind).
+  A runner logs in as `yoda-ops` against the pinned key. With sudo, it removes the sudoers file, locks the password,
+  empties `authorized_keys`, removes the setup record and deletes the account a few seconds after it logs out. Without
+  sudo, it removes only the key. It reports `removed`, `key_removed`, `unreachable`, `auth_failed`, `host_key_changed`,
+  `no_login` or `failed`, audits it, and notifies the security alert recipients when anything is left on the server.
+  `GET /infra/remove-ops/:id` shows the result.
+- **Runner versions:** a runner older than 1.119.0 (1.115.0 or newer) still does the password bootstrap, with no
+  login-method check (`authMethods` stays null), no self-check lines, no keyboard-interactive (those jobs are refused
+  `runner_old`) and no `remove_ops` (refused `runner_old`).
+
+**What first-contact trust does not protect against:** a machine that answers at the address and port on that first
+contact is pinned and gets the password. The password is sealed in the browser to the runner keys that core lists
+for the site. The portal is served by the same install as core, so a browser trusts core's pairing record either way.
+A key confirmed by an admin's pairing code is sealed to with no checkbox. A key the browser saw before with another
+fingerprint stops the setup. Prefer a temporary account, and compare the key shown in the result on servers that
+matter.
 
 **Set it up by hand (advanced)** (kind `infra`, 1.101.0 or later, `openssh-client` installed; the runner image has
 it): for a runner in a container, an existing config, or a machine the installer does not cover.

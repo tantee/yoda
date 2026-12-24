@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AssetCriticality, AssetEnvironment } from './infra.js'
-import { HostAddress, LoginUser, SealInput, WizardSudoMode } from './infra-ssh.js'
+import { AuthMethod, HostAddress, LoginUser, SealInput, WizardSudoMode } from './infra-ssh.js'
 
 /**
  * Servers → Add server (1.115.0, docs/design/2026-12-21-infra-easy-setup.md §4.4, E6–E9): admins and infra operators
@@ -18,6 +18,15 @@ export const OPS_USER = 'yoda-ops'
 export const BOOTSTRAP_RUNNER_VERSION = '1.115.0'
 /** How long a sealed one-time password may wait for its runner (core and the runner both enforce it). */
 export const BOOTSTRAP_TTL_MINUTES = 15
+/**
+ * Runners older than this (1.119.0) cannot say which login methods a server offers, answer keyboard-interactive, check
+ * their own work after Add server, or take `yoda-ops` off a server. They still make `yoda-ops` with a password.
+ */
+export const ADD_SERVER_RUNNER_VERSION = '1.119.0'
+/** Key-only servers: how long Yoda keeps trying the new login after showing the command. */
+export const KEY_WAIT_MINUTES = 15
+/** Wrong passwords in an hour for one account after which the page says another try could lock it. */
+export const LOCK_WARNING_AFTER = 2
 
 /** Step 1, where: the asset is found by its address and port, or made. */
 export const AddServerStart = z.object({
@@ -30,6 +39,10 @@ export const AddServerStart = z.object({
   criticality: AssetCriticality.default('normal'),
   holdsPatientData: z.boolean().default(false),
   noAi: z.boolean().default(false),
+  /** 1.119.0: the account the person will log in with; the runner asks the server which login methods it offers it. */
+  loginUser: LoginUser.optional(),
+  /** 1.119.0: the address belongs to a retired server: `restore` it, or delete it for good and `fresh` start again. */
+  retired: z.enum(['restore', 'fresh']).optional(),
 })
 export type AddServerStart = z.infer<typeof AddServerStart>
 
@@ -52,7 +65,16 @@ export type AddServerStarted = z.infer<typeof AddServerStarted>
  * Step 2: trust the scanned host key, or confirm the key a vault manager pinned before (the same fingerprint: recorded,
  * not pinned again). `compared`: the person ticked "I compared it with the server's console".
  */
-export const AddServerTrust = z.object({ fingerprint: z.string().trim().min(10).max(100), compared: z.boolean().default(false) })
+export const AddServerTrust = z.object({
+  fingerprint: z.string().trim().min(10).max(100),
+  /** The person compared it with the server's console (optional; recorded when they say so). */
+  compared: z.boolean().default(false),
+  /**
+   * 1.119.0, patient-data servers: the person clicked "trust this server" with the key shown. An acknowledgement that
+   * Yoda trusts what answered at this address first, not a verification.
+   */
+  acknowledged: z.boolean().optional(),
+})
 export type AddServerTrust = z.infer<typeof AddServerTrust>
 
 /**
@@ -69,8 +91,18 @@ export const AddServerBootstrap = z.object({
   sudoSeals: z.array(SealInput).max(10).default([]),
   /** The server has another login: replace it with yoda-ops (recorded; review of #233, M4). */
   replace: z.boolean().default(false),
+  /** 1.119.0: keyboard-interactive when the server offers no plain password login (default password). */
+  authMethod: AuthMethod.optional(),
 })
 export type AddServerBootstrap = z.infer<typeof AddServerBootstrap>
+
+/** 1.119.0, a retry with another address or port (a server not reached yet). */
+export const AddServerRetarget = z.object({ address: HostAddress, port: z.number().int().min(1).max(65535) })
+export type AddServerRetarget = z.infer<typeof AddServerRetarget>
+
+/** 1.119.0, key-only servers: Yoda tries the new login for a while (`KEY_WAIT_MINUTES`) after the command is shown. */
+export const AddServerKeyWait = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false), loginUser: LoginUser.optional() })
+export type AddServerKeyWait = z.infer<typeof AddServerKeyWait>
 
 /** Step 3b: the site key for a sudo mode (made on first use) and the snippet to run on the server as root. */
 export const AddServerKeyInput = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false) })
@@ -111,6 +143,74 @@ export const AddServerProgress = z.object({
   factsJobId: uuid.nullable(),
 })
 export type AddServerProgress = z.infer<typeof AddServerProgress>
+
+/** One line of the result list (1.119.0): what Yoda checked by itself. */
+export const AddServerCheckKey = z.enum(['hostKey', 'account', 'sudo', 'restricted', 'newLogin', 'facts', 'passwordDiscarded'])
+export type AddServerCheckKey = z.infer<typeof AddServerCheckKey>
+export const AddServerCheck = z.object({ key: AddServerCheckKey, state: z.enum(['ok', 'failed', 'pending', 'skipped']) })
+export type AddServerCheck = z.infer<typeof AddServerCheck>
+
+/**
+ * 1.119.0: everything the one-page Add server shows, for a server being added (also when the page is opened again).
+ *
+ * `stage`: `scanning` (the runner reads the host key and the login methods), `trust` (a patient-data server: one click),
+ * `login` (the password or the key-only command), `working` (the runner makes `yoda-ops`, then the checks run),
+ * `key_wait` (key-only: Yoda tries the new login), `done`, `failed` (a plain reason, retry on the page),
+ * `host_key_changed` (stops; a person decides).
+ */
+export const AddServerState = z.object({
+  assetId: uuid,
+  name: z.string(),
+  siteId: uuid,
+  siteName: z.string(),
+  address: z.string(),
+  port: z.number().int(),
+  environment: AssetEnvironment,
+  holdsPatientData: z.boolean(),
+  retired: z.boolean(),
+  stage: z.enum(['scanning', 'trust', 'login', 'working', 'key_wait', 'done', 'failed', 'host_key_changed']),
+  hostKey: z.object({
+    status: z.enum(['none', 'scanned', 'pinned', 'changed']),
+    algorithm: z.string().nullable(),
+    fingerprint: z.string().nullable(),
+    /** Pinned on first contact (trusted as it answered), not compared. */
+    firstContact: z.boolean(),
+    pinnedByName: z.string().nullable(),
+    pinnedAt: z.string().nullable(),
+    /** `changed`: what the server shows now. */
+    seen: z.string().nullable(),
+    /** What the last scan read (shown on patient-data servers before the click). */
+    scanned: z.array(z.object({ algorithm: z.string(), fingerprint: z.string() })),
+  }),
+  /** The last scan could not reach the server: `unreachable`, `refused` or `timeout`. */
+  scanError: z.string().nullable(),
+  /** The login methods the server offers the account (null: not known, an older runner or no account given). */
+  authMethods: z.array(z.string()).nullable(),
+  /** The account the methods are for. */
+  probeUser: z.string().nullable(),
+  /** The server's login now, when it is another one than `yoda-ops` (replaced only when asked). */
+  credential: z.object({ id: uuid, name: z.string() }).nullable(),
+  bootstrap: AddServerProgress.shape.bootstrap,
+  /** The runner keys the password was sealed to (to check afterwards). */
+  sealedTo: z.array(z.object({ runnerName: z.string().nullable(), fingerprint: z.string() })),
+  keyWait: z.object({ until: z.string(), tries: z.number().int(), last: z.string().nullable(), sudoMode: WizardSudoMode }).nullable(),
+  checks: z.array(AddServerCheck),
+  /** `stage: failed`: the reason code, the step, and the question keyboard-interactive asked. */
+  failure: z.object({ reason: z.string(), step: z.string().nullable(), prompt: z.string().nullable() }).nullable(),
+  /** Wrong passwords for this account here in the last hour; `lockWarning` once another could lock it. */
+  failedAttempts: z.number().int(),
+  lockWarning: z.boolean(),
+  /** No runner of the site is 1.119.0 or newer: no login-method check, keyboard-interactive or self-check. */
+  runnerOld: z.boolean(),
+  factsJobId: uuid.nullable(),
+})
+export type AddServerState = z.infer<typeof AddServerState>
+
+/** What a retire or a permanent delete asks of the server (1.119.0). */
+export const AssetRemoveInput = z.object({ removeOps: z.boolean().default(false) })
+export type AssetRemoveInput = z.infer<typeof AssetRemoveInput>
+export const AssetRemoveResult = z.object({ removeJobId: uuid.nullable(), removeReason: z.string().nullable() })
+export type AssetRemoveResult = z.infer<typeof AssetRemoveResult>
 
 // ---------------------------------------------------------------------------------------------------------------
 // The fixed scripts (run as root on the server; the runner's own copy, never built by core or a model)
@@ -334,6 +434,34 @@ ${RUN_ID_CHECK}
 rm -rf ${BOOTSTRAP_STATE_DIR}/"$run"; rmdir ${BOOTSTRAP_STATE_DIR} 2>/dev/null; printf '@@finished@@\\n'
 `
 
+/**
+ * 1.119.0: takes `yoda-ops` off a server, run as root through `yoda-ops`'s own sudo (the account cannot be removed
+ * while its login runs, so that is left to a detached root process that waits for it to end). Prints
+ * `@@sudo_removed@@`, `@@key_removed@@`, `@@account_removing@@`, then `@@ok@@`.
+ */
+export const REMOVE_OPS_SCRIPT = `set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin; LC_ALL=C; export PATH LC_ALL
+run=remove
+${SETUP_FUNCTIONS}
+[ "$(id -u)" = 0 ] || { printf '@@fail not_root@@\\n'; exit 1; }
+id "$u" >/dev/null 2>&1 || { printf '@@ok@@\\n'; exit 0; }
+[ "$(id -u "$u")" != 0 ] || { printf '@@fail uid_zero@@\\n'; exit 1; }
+rm -f "$f" && printf '@@sudo_removed@@\\n'
+set_pw '!*'
+h=$(home_of)
+case "$h" in /?*) hq=$(q "$h"); as_user "cd $hq && rm -f .ssh/authorized_keys" </dev/null && printf '@@key_removed@@\\n' ;; esac
+rm -f "$M"
+setsid /bin/sh -c '
+u=$0
+sleep 3
+for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do id "$u" >/dev/null 2>&1 || exit 0; userdel -r "$u" >/dev/null 2>&1 || deluser --remove-home "$u" >/dev/null 2>&1; sleep 1; done
+' "$u" </dev/null >/dev/null 2>&1 &
+printf '@@account_removing@@\\n@@ok@@\\n'
+`
+
+/** Without sudo, `yoda-ops` can only take its own key off (the account stays until root removes it). */
+export const REMOVE_OPS_KEY_ONLY = 'rm -f "$HOME/.ssh/authorized_keys" && printf \'@@key_removed@@\\n\''
+
 /** Quotes `text` for a POSIX shell. */
 export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
 
@@ -341,9 +469,36 @@ export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
  * "I'll add it myself": the same script, for the person to paste into a root shell on the server (no client address:
  * `from=` is the site's runner addresses).
  */
+/**
+ * 1.119.0, servers that take keys only: the same script, as ONE command in two forms. Holds no secret (the public key
+ * only), safe to run twice (an account the script made is used again), readable before it runs.
+ *
+ * - `onServer`: pasted into a session the person already has on the server; sudo asks for their password as usual.
+ * - `fromComputer`: pasted on their own computer; it copies the script with their own SSH key, then runs it with
+ *   `ssh -t` so sudo can ask for a password on the terminal.
+ */
+export function opsCommands(p: { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string; address: string; port: number; user: string | null }): { onServer: string; fromComputer: string } {
+  const args = `${posixQuote(p.mode)} ${posixQuote(p.fromAddresses.join(','))} ${posixQuote(p.publicKey.trim())}`
+  const script = BOOTSTRAP_SCRIPT.trimEnd()
+  const head = '# Yoda: create yoda-ops for server operations over SSH (no secret here; safe to run twice).'
+  const onServer = [head, `sudo sh -s -- ${args} <<'YODA_OPS'`, script, 'YODA_OPS', ''].join('\n')
+  const target = `${p.user ?? 'YOUR_ACCOUNT'}@${p.address}`
+  const ssh = `ssh -p ${p.port}`
+  const file = '.yoda-ops-setup.sh'
+  const fromComputer = [
+    head,
+    `${ssh} ${posixQuote(target)} 'umask 077; cat > ${file}' <<'YODA_OPS'`,
+    script,
+    'YODA_OPS',
+    `${ssh} -t ${posixQuote(target)} ${posixQuote(`sudo sh ${file} ${args}; rm -f ${file}`)}`,
+    '',
+  ].join('\n')
+  return { onServer, fromComputer }
+}
+
 export function bootstrapSnippet(p: { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string }): string {
   return [
-    '# Yoda: create yoda-ops for server operations over SSH. Run as root (sudo -i), then press Check in Yoda.',
+    '# Yoda: create yoda-ops for server operations over SSH. Run as root (sudo -i); Yoda notices the new login by itself.',
     `sh -s -- ${posixQuote(p.mode)} ${posixQuote(p.fromAddresses.join(','))} ${posixQuote(p.publicKey.trim())} <<'YODA_OPS'`,
     BOOTSTRAP_SCRIPT.trimEnd(),
     'YODA_OPS',

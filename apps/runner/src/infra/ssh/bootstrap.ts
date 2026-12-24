@@ -19,8 +19,8 @@ import {
   type SealedValue,
   type SshJob,
 } from '@yoda/shared'
-import { classifyFailure, openHost, shQuote, type HostSession } from './exec.js'
-import { bundleHostProblem, open, reason, type SshJobDeps } from './jobs.js'
+import { deniedMethods, loginFailure, openHost, shQuote, type HostSession } from './exec.js'
+import { bundleHostProblem, open, reason, restrictedLine, type SshJobDeps } from './jobs.js'
 
 /**
  * Servers → Add server (1.115.0, design 2026-12-21 §4.4, E7–E9): log in once with an existing account's password,
@@ -40,6 +40,7 @@ import { bundleHostProblem, open, reason, type SshJobDeps } from './jobs.js'
  */
 
 type Bootstrap = Extract<SshJob, { kind: 'bootstrap' }>
+type Method = 'password' | 'keyboard-interactive'
 type Report = Extract<ReportSshJobInput, { kind: 'bootstrap' }>
 
 const LOGIN_RE = /^[a-z_][a-z0-9_.-]{0,31}$/i
@@ -157,11 +158,29 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     return !!u && /@@undone@@/.test(u.stdout)
   }
   try {
-    first = await openHost(asHost(job, { id: job.bootstrapId, kind: 'password', loginUser: job.loginUser, publicKey: null, generation: 1, blob: '' }), { password: pw.password }, { tools: deps.tools, lifetimeSeconds: 300 })
-    const hello = await first.exec('id -u', { timeoutMs: 30_000 })
+    const login = (method: Method) => openHost(asHost(job, { id: job.bootstrapId, kind: 'password', loginUser: job.loginUser, publicKey: null, generation: 1, blob: '' }), { password: pw.password }, { tools: deps.tools, lifetimeSeconds: 300, authMethod: method })
+    let method: Method = job.authMethod ?? 'password'
+    first = await login(method)
+    let hello = await first.exec('id -u', { timeoutMs: 30_000 })
+    // 1.119.0: the server does not offer the method asked for but offers the other one. ssh sent no password (it only
+    // tries what the server offers), so trying the other one once does not count as a wrong password.
+    const offered = hello.code === 255 ? deniedMethods(hello.stderr) : null
+    const other: Method = method === 'password' ? 'keyboard-interactive' : 'password'
+    if (offered && !offered.includes(method) && offered.includes(other) && !first.refusedPrompt?.()) {
+      await first.close().catch(() => undefined)
+      method = other
+      first = await login(method)
+      hello = await first.exec('id -u', { timeoutMs: 30_000 })
+    }
     if (hello.code !== 0) {
-      const why = classifyFailure(hello)
-      return fail(job, why === 'failed' ? 'failed' : why, 'login')
+      const prompt = first.refusedPrompt?.()
+      if (prompt) {
+        deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: the server asked something other than a password; not answered`)
+        return { ...fail(job, 'prompt_refused', 'login'), prompt }
+      }
+      const why = loginFailure(hello)
+      const methods = deniedMethods(hello.stderr)
+      return { ...fail(job, why, 'login'), ...(methods ? { authMethods: methods } : {}) }
     }
     const root = hello.stdout.trim() === '0'
     // `-k`: sudo always asks, so the password on stdin is always read by sudo (never left for the script).
@@ -192,8 +211,12 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
     second = await openHost(asHost(job, { id: job.key.id, kind: 'ssh_key', loginUser: OPS_USER, publicKey: pub, generation: job.key.generation, blob: '' }), { privateKey }, { tools: deps.tools, lifetimeSeconds: 120 })
     const check = await second.exec('/bin/sh -c true', { timeoutMs: 30_000 })
     let outcome: BootstrapOutcome = 'ok'
+    let sudoOk: boolean | null = null
     if (check.code !== 0) outcome = 'new_login_failed'
-    else if (job.sudoMode === 'full' && (await second.exec('sudo -n /bin/sh -c true', { timeoutMs: 30_000 })).code !== 0) outcome = 'new_sudo_failed'
+    else if (job.sudoMode === 'full') {
+      sudoOk = (await second.exec('sudo -n /bin/sh -c true', { timeoutMs: 30_000 })).code === 0
+      if (!sudoOk) outcome = 'new_sudo_failed'
+    }
     if (outcome !== 'ok') {
       // Review of #233, L3: close the new login first, so the undo is not racing a live yoda-ops session.
       await second.close().catch(() => undefined)
@@ -202,9 +225,12 @@ export async function runBootstrap(deps: SshJobDeps, job: Bootstrap): Promise<Re
       if (!undone) deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: the undo did not finish; check ${OPS_USER} by hand`)
       return { ...fail(job, outcome, undone ? 'check' : 'check:undo_failed'), ...codes() }
     }
+    // 1.119.0: Yoda checks its own work: the only key is the site key, with `restrict` and `from=`.
+    const keys = await second.exec('cat "$HOME/.ssh/authorized_keys"', { timeoutMs: 30_000 }).catch(() => null)
+    const restricted = !!keys && keys.code === 0 && restrictedLine(keys.stdout, pub)
     await first.exec(`${sudo}/bin/sh -c ${shQuote(`exec /bin/sh -c "$0" yoda-finish "$1" </dev/null`)} ${shQuote(BOOTSTRAP_FINISH_SCRIPT)} ${shQuote(job.bootstrapId)}`, { stdin, timeoutMs: 30_000 }).catch(() => undefined)
     deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId}: ${OPS_USER} ready (sudo ${job.sudoMode}${created === false ? ', the one an earlier run made' : ''})`)
-    return { jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', ...codes() }
+    return { jobId: job.id, kind: 'bootstrap', ok: true, outcome: 'ok', step: 'done', checks: { newLogin: true, sudo: sudoOk, restricted }, ...codes() }
   } catch (e) {
     deps.log(`yoda-runner: ssh bootstrap on ${job.host.assetId} failed: ${reason(e)}`)
     return { ...fail(job, 'failed', 'run'), ...codes() }
