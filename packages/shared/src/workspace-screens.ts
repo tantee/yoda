@@ -10,6 +10,11 @@ import { WorkspaceTeamPart } from './workspace-team.js'
 
 /** Sketches a workspace may make a day (D14). */
 export const WORKSPACE_DAILY_SKETCHES = 20
+/**
+ * Screens Yoda sketches in one go (1.117.21): after the AI's first draft, or when an editor asks for the screens that
+ * have no picture yet. Each is a call of its own and counts against the day's sketches.
+ */
+export const WORKSPACE_AUTO_SKETCHES = 6
 /** Open alternatives a workspace may have at once (D6). */
 export const WORKSPACE_ALTERNATIVES_MAX = 3
 /** Sketches kept per screen and line (older ones go; every runner round, the round a line shows and pinned rounds stay). */
@@ -103,6 +108,18 @@ export type WorkspaceAlternative = z.infer<typeof WorkspaceAlternative>
 export const WorkspaceAlternativeInput = z.object({ name: z.string().trim().min(1).max(60), fromN: z.number().int().min(1) })
 export const WorkspaceAlternativeAction = z.object({ action: z.enum(['adopt', 'park', 'reopen']) })
 
+/** Why a run of sketches ended before every screen had its picture. */
+export const AutoSketchReason = z.enum(['stopped', 'sketch_limit', 'budget_exceeded', 'no_ai', 'ai_unavailable', 'closed', 'failed'])
+export type AutoSketchReason = z.infer<typeof AutoSketchReason>
+/** Yoda sketching several screens in a row (1.117.21): running, or ended with screens left and why. */
+export const WorkspaceAutoSketch = z.object({
+  running: z.boolean(),
+  /** The screens (`S-n`) still to come while it runs; once it ended, those left without a picture. */
+  screens: z.array(z.string()),
+  reason: AutoSketchReason.nullable().default(null),
+})
+export type WorkspaceAutoSketch = z.infer<typeof WorkspaceAutoSketch>
+
 /** What the workspace page reads besides phase 1's view (`GET /workspaces/:id` adds these). */
 export const WorkspaceScreensPart = z.object({
   /** The newest round of each screen (and runner rounds still pending), newest first per screen. */
@@ -112,6 +129,8 @@ export const WorkspaceScreensPart = z.object({
   /** The alternative looked at (null: the main line). */
   line: z.string().uuid().nullable().default(null),
   sketchesLeft: z.number().int().default(0),
+  /** 1.117.21: on the main line only; null when no run is on and the last one left nothing out. */
+  autoSketch: WorkspaceAutoSketch.nullable().default(null),
   /** A runner polish round may be asked for (runners may work on the project). */
   polish: z.boolean().default(false),
 })

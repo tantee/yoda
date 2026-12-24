@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, onBeforeUnmount, ref, useDateFormat, useI18n, watch } from '#imports'
-import { shown, WORKSPACE_HEARTBEAT_MS, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound, type WsChange } from '@yoda/shared'
+import { shown, WORKSPACE_HEARTBEAT_MS, type WorkspaceAutoSketch, type WorkspaceMockDoc, type WorkspaceModel, type ScreenPin, type ScreenPinInput, type WorkspaceScreenRound, type WsChange } from '@yoda/shared'
 import { clickThrough, pinsOfScreen, screenRows } from '~/utils/mockFrame'
 import { handIdle, WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
@@ -19,6 +19,10 @@ const props = defineProps<{
   canEdit: boolean
   canPin: boolean
   sketchesLeft: number
+  /** Yoda sketching several screens in a row (1.117.21): running, or what the last run left out. */
+  autoSketch?: WorkspaceAutoSketch | null
+  /** Offer to sketch every screen without a picture (the main line's newest version only). */
+  canSketchAll?: boolean
   polish: boolean
   busy: boolean
   error: string
@@ -35,6 +39,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   sketch: [screen: string, request: string]
+  sketchAll: []
   polish: [screens: string[], note: string]
   pin: [input: ScreenPinInput]
   pinAction: [id: string, action: 'resolve' | 'question' | 'reopen']
@@ -57,6 +62,10 @@ watch(
   { immediate: true },
 )
 const row = computed(() => rows.value.find((r) => r.id === selected.value) ?? null)
+/** Being drawn, or waiting its turn, in the run of sketches (1.117.21). */
+const comingUp = (key: string) => !!props.autoSketch?.running && props.autoSketch.screens.includes(key)
+const noPicture = computed(() => rows.value.filter((r) => !r.ready && !r.pending))
+const offerAll = computed(() => !!props.canSketchAll && props.canEdit && !props.plain && !props.autoSketch?.running && noPicture.value.length > 0)
 const screen = computed(() => props.model.screens.find((s) => s.id === selected.value) ?? null)
 const device = ref<'desktop' | 'phone'>(props.initialDevice ?? 'desktop')
 const state = ref<string | null>(null)
@@ -194,7 +203,7 @@ function savePin() {
   pinMode.value = false
 }
 function sketch() {
-  if (!selected.value) return
+  if (!selected.value || comingUp(selected.value)) return
   emit('sketch', selected.value, request.value.trim())
   request.value = ''
 }
@@ -231,11 +240,17 @@ const statusText = (r: WorkspaceScreenRound | null) => {
     </header>
     <div class="ws-card__body">
       <p v-if="!rows.length" class="text-body-2 text-medium-emphasis mb-0" data-testid="ws-screens-empty">{{ plain ? t('workspace.plain.noScreens') : t('workspace.screens.empty') }}</p>
-      <div v-else class="ws-screens__grid" :class="{ 'ws-screens__grid--editing': editing }">
+      <v-alert v-if="offerAll && !editing" :type="autoSketch?.reason && autoSketch.reason !== 'stopped' ? 'warning' : 'info'" variant="tonal" density="compact" class="mb-3 text-body-2" icon="mdi-image-multiple-outline" data-testid="ws-sketch-all-note">
+        <div class="d-flex align-center ga-2 flex-wrap">
+          <span><template v-if="autoSketch?.reason">{{ t(`workspace.screens.autoEnded.${autoSketch.reason}`) }} </template>{{ t('workspace.screens.withoutPicture', { n: noPicture.length }) }}</span>
+          <v-btn size="small" color="ai" variant="flat" prepend-icon="mdi-creation-outline" class="ml-auto" :loading="busy" :disabled="!sketchesLeft" data-testid="ws-sketch-all" @click="emit('sketchAll')">{{ t('workspace.screens.sketchAll') }}</v-btn>
+        </div>
+      </v-alert>
+      <div v-if="rows.length" class="ws-screens__grid" :class="{ 'ws-screens__grid--editing': editing }">
         <nav v-if="!editing" class="ws-screens__list" :aria-label="t('workspace.screens.title')">
           <button v-for="r in rows" :key="r.id" type="button" class="ws-screens__item" :class="{ 'ws-screens__item--on': r.id === selected, 'ws-new': changes?.get(r.id) === 'added', 'ws-changed': changes?.get(r.id) === 'changed' }" :data-testid="`ws-screen-${r.id}`" @click="selected = r.id">
             <span class="ws-screens__name"><b>{{ r.id }}</b> {{ r.title }}<WorkspaceOthersOn :id="r.id" /><v-icon v-if="lockOf(r.id)" icon="mdi-lock-outline" size="14" class="ml-1" :title="t('workspace.team.locked', { name: lockOf(r.id)!.name })" :data-testid="`ws-screen-locked-${r.id}`" /><WorkspaceChangeMark :change="changes?.get(r.id)" class="ml-1" :data-testid="`ws-screen-changed-${r.id}`" /></span>
-            <span class="text-caption text-medium-emphasis">{{ statusText(r.ready ?? r.pending) }}<template v-if="r.pending && r.ready"> · {{ statusText(r.pending) }}</template></span>
+            <span class="text-caption text-medium-emphasis">{{ !r.ready && comingUp(r.id) ? t('workspace.screens.sketching') : statusText(r.ready ?? r.pending) }}<template v-if="r.pending && r.ready"> · {{ statusText(r.pending) }}</template></span>
             <span v-if="r.stories.length" class="ws-screens__stories">
               <span v-for="sid in r.stories.slice(0, 4)" :key="sid" class="ws-screens__story">{{ sid }}</span>
             </span>
@@ -320,7 +335,7 @@ const statusText = (r: WorkspaceScreenRound | null) => {
           </div>
           <div v-else class="ws-screens__blank text-body-2 text-medium-emphasis" data-testid="ws-screen-blank">
             <v-icon icon="mdi-image-off-outline" size="32" aria-hidden="true" />
-            <span>{{ row.pending ? statusText(row.pending) : t('workspace.screens.notYet') }}</span>
+            <span>{{ row.pending ? statusText(row.pending) : comingUp(row.id) ? t('workspace.screens.comingUp') : t('workspace.screens.notYet') }}</span>
           </div>
 
           <div v-if="canEdit && !plain && !editing" class="ws-screens__ask">
@@ -328,11 +343,11 @@ const statusText = (r: WorkspaceScreenRound | null) => {
               v-model="request"
               hide-details
               :label="row.ready ? t('workspace.screens.reviseLabel') : t('workspace.screens.sketchLabel')"
-              :disabled="!sketchesLeft || busy"
+              :disabled="!sketchesLeft || busy || comingUp(row.id)"
               data-testid="ws-sketch-request"
               @keydown.enter.prevent="sketch"
             />
-            <v-btn color="ai" variant="flat" prepend-icon="mdi-creation-outline" :loading="busy" :disabled="!sketchesLeft" data-testid="ws-sketch" @click="sketch">{{ row.ready ? t('workspace.screens.revise') : t('workspace.screens.sketch') }}</v-btn>
+            <v-btn color="ai" variant="flat" prepend-icon="mdi-creation-outline" :loading="busy" :disabled="!sketchesLeft || comingUp(row.id)" data-testid="ws-sketch" @click="sketch">{{ row.ready ? t('workspace.screens.revise') : t('workspace.screens.sketch') }}</v-btn>
           </div>
           <p v-if="canEdit && !plain && !editing" class="text-caption text-medium-emphasis mt-1 mb-0">{{ sketchesLeft ? t('workspace.screens.left', { n: sketchesLeft }) : t('workspace.screens.noneLeft') }}</p>
           <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-2" data-testid="ws-screens-error">{{ error }}</v-alert>

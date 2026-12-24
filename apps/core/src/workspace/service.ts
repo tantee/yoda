@@ -18,6 +18,7 @@ import {
   WORKSPACE_FOLD_MS,
   WORKSPACE_MODEL_MAX_BYTES,
   WORKSPACE_VERSIONS_MAX,
+  WS_OPS_MAX,
   WORKSPACE_PERSON_DAILY_TURNS,
   WorkspaceModel,
   type Me,
@@ -657,7 +658,8 @@ export async function ensureWorkspace(ctx: WorkCtx, item: { id: string; projectI
 export function rebaseTurn(start: WorkspaceModel, now: WorkspaceModel, ops: readonly WsOp[], texts: readonly WsText[], kinds: readonly WsKind[]): WorkspaceModel | null {
   const moved = contentChangedIds(diffModels(start, now))
   if (ops.flatMap(opTargets).some((x) => moved.has(x))) return null
-  const re = applyOps(now, ops, 'ai', kinds)
+  // A turn's batches together may hold more than one request may (1.117.21: a full first draft does).
+  const re = applyOps(now, ops, 'ai', kinds, Math.max(WS_OPS_MAX, ops.length))
   if (re.problems.length) return null
   // The re-applied texts are new objects: carry the translations over.
   const tr = new Map(texts.map((t) => [t.en, t.team]))

@@ -1301,6 +1301,8 @@
       "rebased": "Design moved onto newer requirements",
       "drafted": "Yoda's AI drafted the first version in a workspace",
       "draft_started": "Yoda's AI started the first draft in a workspace",
+      "sketches_started": "Yoda's AI started drawing the mock screens",
+      "sketches_ended": "Yoda's AI finished drawing the mock screens",
       "asked": "The questions were sent to the requester",
       "ask_answered": "The requester answered the questions",
       "ask_closed": "The questions to the requester were closed",
@@ -7352,7 +7354,7 @@
     "workspaceRequirements": "Requirements (story map, flows, SRS)",
     "workspaceDesign": "System design (components, sequences, tables, API)",
     "aiDraft": "AI drafts it when the task starts",
-    "aiDraftHint": "Yoda's AI drafts the requirement and its list of screens in the workspace when this task starts, so the step needs no separate draft task; the BA asks the requester from the workspace"
+    "aiDraftHint": "Yoda's AI drafts the requirement with its flows and screens in the workspace when this task starts, then draws mockups of the main screens, so the step needs no separate draft task; the BA asks the requester from the workspace"
   },
   "workflowReport": {
     "open": "Overview",
@@ -12539,6 +12541,18 @@
       "madeBy": "By {who}, {when}",
       "someone": "someone",
       "notYet": "Not sketched yet. Ask the AI below.",
+      "comingUp": "The AI is drawing this screen. It shows here when it is ready.",
+      "withoutPicture": "{n} screens have no picture yet.",
+      "sketchAll": "Sketch them with AI",
+      "autoEnded": {
+        "stopped": "The drawing was stopped.",
+        "sketch_limit": "Today's sketches are used.",
+        "budget_exceeded": "The project's AI budget does not cover more sketches.",
+        "no_ai": "The AI may not work on this item.",
+        "ai_unavailable": "The AI is not available right now.",
+        "closed": "The workspace was closed meanwhile.",
+        "failed": "Some screens could not be drawn."
+      },
       "reviseLabel": "What to change in this screen",
       "sketchLabel": "Anything the sketch should show (optional)",
       "revise": "Revise with AI",
@@ -12780,7 +12794,8 @@
       "title": "{n} sent back from the design",
       "done": "Dealt with"
     },
-    "drafting": "Yoda's AI is drafting the first version of the requirement, with its list of screens. It shows here when it is ready; you can read along or start writing.",
+    "drafting": "Yoda's AI is drafting the first version of the requirement: stories, flows and screens, then mockups of the main screens. This takes a few minutes and shows here when it is ready; you can read along or start writing.",
+    "sketchingRun": "Yoda's AI is drawing mockups of the main screens ({n} to go). They show under Mock screens one by one; you can work meanwhile.",
     "ask": {
       "waiting": "Sent to {name}, waiting for answers: {ids}",
       "answered": "The requester answered (version {n})",

@@ -48,8 +48,10 @@ import { sanitizeIsolated } from './mock-isolated.js'
 import { buildPrototypeIsolated, PrototypeRefused } from './prototype-isolated.js'
 import type { ProtoBuild } from './prototype-zip.js'
 import { maskMockData, mockDataProblems, mockDocument, rememberSanitized, storedMock, type MockPeople } from './mock.js'
+import { autoSketchOf } from './auto-sketch.js'
 import { screenHeldByOther } from './team.js'
-import { aiBlocked, alternativeOf, canEditWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, refoldedSince, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
+import { AiFailed } from '../ai/gateway.js'
+import { workspaceClosed, aiBlocked, alternativeOf, canEditWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, refoldedSince, requireEdit, versionOf, visibleWorkspace, type WorkspaceDeps, type WorkspaceRow } from './service.js'
 
 /**
  * The mock UI of the requirements workspace (1.93.0, docs/design/requirements-workspace.md §8): sketches by the built-in
@@ -171,7 +173,7 @@ async function pinsOf(db: Conn, me: Me, workspaceId: string, opts: { authorId?: 
 }
 
 /** Sketch calls the workspace made today (each counts, failed ones and retries too: they may have been billed). */
-async function sketchesToday(db: Conn, workspaceId: string, day = bangkokDay()): Promise<number> {
+export async function sketchesToday(db: Conn, workspaceId: string, day = bangkokDay()): Promise<number> {
   // Billed calls, not rows: a retry for made-up data is a second call (review of PR #181, L7).
   const [r] = await db
     .select({ n: sql<number>`coalesce(sum(${workspaceScreens.calls}), 0)::int` })
@@ -196,7 +198,7 @@ export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, l
       : []
     const byId = new Map(rows.map((r) => [r.id, r]))
     const ordered = pages.map((p) => byId.get(p.roundId)).filter((r): r is RoundSummary => !!r)
-    return { screens: await roundViews(db, ordered), screenPins: [], alternatives: await alternativesOf(db, ws.id), line: lineId, sketchesLeft: 0, polish: false }
+    return { screens: await roundViews(db, ordered), screenPins: [], alternatives: await alternativesOf(db, ws.id), line: lineId, sketchesLeft: 0, autoSketch: null, polish: false }
   }
   const canEdit = await canEditWorkspace(db, me, ws)
   const blocked = canEdit ? await aiBlocked(db, ws, deps.ai) : 'not_editor'
@@ -207,6 +209,7 @@ export async function screensPart(deps: ScreensDeps, me: Me, ws: WorkspaceRow, l
     alternatives: await alternativesOf(db, ws.id),
     line: lineId,
     sketchesLeft: canEdit && !blocked ? Math.max(0, WORKSPACE_DAILY_SKETCHES - (await sketchesToday(db, ws.id))) : 0,
+    autoSketch: lineId ? null : await autoSketchOf(db, ws),
     // A runner round is a ui-mockup agent task: offered to those who may start one (its starters: PM, SA, DEV).
     polish: canEdit && !p?.noAi && (!blocked || blocked === 'ai_unavailable') && personMayStart(builtIn('ui-mockup'), await rolesOf(db, me, ws.projectId)),
   }
@@ -631,16 +634,37 @@ async function projectPeople(db: Conn, ws: WorkspaceRow): Promise<MockPeople> {
   return { emails: [...rows.map((r) => r.email ?? ''), item?.email ?? ''].filter(Boolean), phones: [] }
 }
 
+/** Who a sketch is for: the person who asked, or null for Yoda's own (the first draft's mockups, 1.117.21). */
+export type SketchFor = Pick<Me, 'id'> | null
+
+/**
+ * The main line's screens a run of sketches started at `since` leaves alone (1.117.21): those with a page, one being
+ * made now (a sketch, or a runner's polish), and those already tried in this run (a failed one is not billed twice).
+ */
+export async function pictured(db: Conn, workspaceId: string, since: Date, keys: string[]): Promise<Set<string>> {
+  if (!keys.length) return new Set()
+  const rows = await db
+    .select({ key: workspaceScreens.screenKey, status: workspaceScreens.status, source: workspaceScreens.source, createdAt: workspaceScreens.createdAt })
+    .from(workspaceScreens)
+    .where(and(eq(workspaceScreens.workspaceId, workspaceId), isNull(workspaceScreens.alternativeId), inArray(workspaceScreens.screenKey, keys)))
+  const now = Date.now()
+  const holds = (r: (typeof rows)[number]) =>
+    r.status === 'ready' || r.createdAt >= since || (r.status === 'pending' && now - r.createdAt.getTime() < (r.source === 'runner' ? RUNNER_PENDING_MS : SKETCH_PENDING_MS))
+  return new Set(rows.filter(holds).map((r) => r.key))
+}
+
 /** Takes one of today's sketches (a pending round, so parallel sketches count), or refuses with 429 `sketch_limit`. */
-async function takeSketch(db: Db, me: Me, ws: WorkspaceRow, screenKey: string, lineId: string | null): Promise<string> {
+async function takeSketch(db: Db, who: SketchFor, ws: WorkspaceRow, screenKey: string, lineId: string | null, unless?: { since: Date }): Promise<string> {
   const day = bangkokDay()
   return db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`workspace-sketch:${ws.id}`}, 0))`)
     if ((await sketchesToday(tx, ws.id, day)) >= WORKSPACE_DAILY_SKETCHES) throw new HttpError(429, { error: 'rate_limited', reason: 'sketch_limit' })
+    // Under the same lock as every sketch, so a retry of the job or a person's own click never makes a second one.
+    if (unless && (await pictured(tx, ws.id, unless.since, [screenKey])).has(screenKey)) throw new HttpError(409, { error: 'invalid_state', reason: 'already_sketched' })
     const [last] = await tx.select({ round: sql<number>`coalesce(max(${workspaceScreens.round}), 0)::int` }).from(workspaceScreens).where(and(eq(workspaceScreens.workspaceId, ws.id), eq(workspaceScreens.screenKey, screenKey)))
     const [row] = await tx
       .insert(workspaceScreens)
-      .values({ workspaceId: ws.id, screenKey, round: (last?.round ?? 0) + 1, source: 'sketch', status: 'pending', personId: me.id, day, alternativeId: lineId })
+      .values({ workspaceId: ws.id, screenKey, round: (last?.round ?? 0) + 1, source: 'sketch', status: 'pending', personId: who?.id ?? null, day, alternativeId: lineId })
       .returning({ id: workspaceScreens.id })
     return row!.id
   })
@@ -668,18 +692,22 @@ export type SketchResult = { round: WorkspaceScreenRound; note: string; removed:
  * (asked again once, then masked by code) and kept as the screen's next round. `model` is the model to sketch from
  * (a chat turn passes its working copy); `versionN` the version it belongs to (null: the turn's, set when it is kept).
  * Callers check that the person may edit and that the AI may work on the workspace.
+ *
+ * `run` (1.117.21) is for a run of sketches in the background (`auto-sketch.ts`), never a person's own request: a screen
+ * that has a page, or was tried since the run started, is refused (409 `already_sketched`), and nothing is kept once the
+ * run is stopped or the workspace closed while the model worked.
  */
 export async function sketchScreen(
   deps: ScreensDeps,
-  me: Me,
+  who: SketchFor,
   ws: WorkspaceRow,
-  input: { model: WorkspaceModel; screenKey: string; request: string; versionN: number | null; lineId: string | null; signal?: AbortSignal; onRound?: (roundId: string) => void },
+  input: { model: WorkspaceModel; screenKey: string; request: string; versionN: number | null; lineId: string | null; signal?: AbortSignal; onRound?: (roundId: string) => void; run?: { since: Date } },
 ): Promise<SketchResult> {
   const { db } = deps
   const screen = input.model.screens.find((s) => s.id === input.screenKey)
   if (!screen) throw unprocessable('unknown_screen')
   if (!deps.ai.generateObject) throw new HttpError(409, { error: 'invalid_state', reason: 'ai_unavailable' })
-  const roundId = await takeSketch(db, me, ws, screen.id, input.lineId)
+  const roundId = await takeSketch(db, who, ws, screen.id, input.lineId, input.run)
   input.onRound?.(roundId)
   try {
     const langs = await projectLanguages(db, deps.config, ws.projectId)
@@ -739,11 +767,16 @@ export async function sketchScreen(
     if (problems.length) html = maskMockData(html, problems)
     else rememberSanitized(html, clean)
     const states = dedupeStates(out.states, screen)
+    if (input.run) {
+      if (input.signal?.aborted) throw new AiFailed('aborted', 'the sketches were stopped')
+      const closed = await workspaceClosed(db, ws)
+      if (closed) throw new HttpError(409, { error: 'invalid_state', reason: closed })
+    }
     await db
       .update(workspaceScreens)
       .set({ status: 'ready', html, states, versionN: input.versionN, note: out.note.slice(0, 500) || null, updatedAt: sql`now()` })
       .where(eq(workspaceScreens.id, roundId))
-    await runWork(deps, { id: me.id, kind: 'ai' }, async (ctx) => {
+    await runWork(deps, { id: who?.id ?? null, kind: 'ai' }, async (ctx) => {
       const [r] = await ctx.tx.select({ round: workspaceScreens.round }).from(workspaceScreens).where(eq(workspaceScreens.id, roundId))
       await recordEvent(ctx, { type: 'workspace.screen_created', projectId: ws.projectId, workItemId: ws.workItemId, taskId: ws.taskId, payload: { workspaceId: ws.id, screenKey: screen.id, round: r?.round ?? 0, source: 'sketch' } })
       // The pins it was given are answered by this round.

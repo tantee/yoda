@@ -8,7 +8,6 @@ import {
   REQUIREMENT_KINDS,
   WorkspaceModel,
   WS_LIMITS,
-  WS_OPS_MAX,
   WsOp,
   type Me,
   type WorkspaceView,
@@ -17,7 +16,7 @@ import {
   type LanguageSettings,
 } from '@yoda/shared'
 import { tool, type ToolSet } from 'ai'
-import { and, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
@@ -35,6 +34,8 @@ import { mentioned, publishTurn, trackTurn } from './team.js'
 import { aiBlocked, alternativeOf, rebaseTurn, canEditWorkspace, endTurn, ensureWorkspace, headOf, lockAlternative, lockWorkspace, putVersion, recentChat, requireEdit, startTurn, turnBusy, workspaceClosed, versionOf, visibleWorkspace, workspaceView, type AlternativeRow, type WorkspaceRow } from './service.js'
 import { lockItem, taskDefinition } from '../work/engine.js'
 import { markPinsSent, openPinsForTurn, sketchScreen, tieTurnRounds } from './screens.js'
+import { queueDraftSketches } from './auto-sketch.js'
+import { completionRequest, DRAFT_REQUEST, draftGaps, incompleteNote } from './first-draft.js'
 
 /**
  * A chat turn in the requirements workspace (1.89.0, §6.2): an agentic step (`ai/steps.ts`, kind `workspace`) that
@@ -48,8 +49,18 @@ export type TurnDeps = StepDeps
 /** The longest a turn may work (the person waits for it in the page). */
 export const TURN_SECONDS_MAX = 240
 export const TURN_MAX_OUTPUT_TOKENS = 6000
-/** The first draft in one call writes the whole requirement and its screen list at once (1.117.14): more room. */
-export const DRAFT_ONE_CALL_OUTPUT_TOKENS = 9000
+/**
+ * The first draft (1.94.0) has nobody waiting on it and writes a whole requirement (1.117.21): more time, more room per
+ * step, and in one call the whole draft at once. The loop's hard stop comes 90 s after its limit, still inside the turn
+ * slot's 10 minutes (`TURN_STALE_MS`); the slot is taken again before each later part (`holdSlot`).
+ */
+export const DRAFT_SECONDS_MAX = 420
+export const DRAFT_STEP_OUTPUT_TOKENS = 12_000
+export const DRAFT_ONE_CALL_OUTPUT_TOKENS = 16_000
+export const DRAFT_ONE_CALL_OPS = 120
+/** The one follow-up for flows or screens the draft left out: its time, and what the budget must cover (as `coversLoop` counts). */
+export const DRAFT_COMPLETION_SECONDS = 180
+const DRAFT_COMPLETION_BUDGET_TOKENS = 75_000
 /** Characters of the work item's context pack in the prompt (the model and the chat come on top). */
 const PACK_CHARS = 24_000
 const KNOWLEDGE_HITS = 3
@@ -60,7 +71,12 @@ const TurnOutput = z.object({
   reply: z.string().trim().min(1).max(2000),
   summary: z.string().trim().max(200).default(''),
 })
-type TurnOutput = z.infer<typeof TurnOutput>
+/** The first draft also says why the work has no screens (1.117.21), when it has none. */
+const DraftOutput = TurnOutput.extend({ noScreens: z.string().trim().max(500).default('') })
+type TurnOutput = z.infer<typeof TurnOutput> & { noScreens?: string }
+
+const oneCallRule = (fields: string) =>
+  `You have no tools in this answer: answer with one JSON object {${fields}, "ops"} where "ops" are the operations apply_ops would take (an empty list when nothing changes).`
 
 /** The model as the AI reads it: every text in English when it has one (else as the person wrote it). */
 export function modelForAi(m: WorkspaceModel): unknown {
@@ -154,6 +170,9 @@ function prompt(input: { title: string; pack: string; model: WorkspaceModel; cha
 // ---------------------------------------------------------------------------------------------------------------
 // Translating what the AI wrote (D11)
 
+/** Texts of one turn that are translated; past it people read the English. */
+const TRANSLATE_TEXTS_MAX = 480
+
 /**
  * Fills the team-language side of the texts the AI wrote: one call for the whole batch (paragraphs), then one per
  * text when the batch came back in a different shape. A text left untranslated shows its English.
@@ -162,14 +181,20 @@ export async function translateTexts(deps: TurnDeps, projectId: string, texts: W
   const langs = await projectLanguages(deps.db, deps.config, projectId)
   const todo = texts.filter((t) => t.en !== null && needsTranslation(t.en, langs.team, 1))
   if (!todo.length) return
-  const unique = [...new Set(todo.map((t) => t.en!.replace(/\s*\n+\s*/g, ' ').trim()))].slice(0, 120)
+  const unique = [...new Set(todo.map((t) => t.en!.replace(/\s*\n+\s*/g, ' ').trim()))].slice(0, TRANSLATE_TEXTS_MAX)
   const base = { projectId, feature: 'workspace', keepOriginal: false, actor, runId, languages: langs } as const
   const map = new Map<string, string>()
-  const joined = unique.join('\n\n')
-  const out = await toTeamLanguage(deps, { ...base, text: joined })
-  const parts = out.split(/\n{2,}/).map((x) => x.trim())
-  if (out !== joined && parts.length === unique.length) unique.forEach((u, i) => map.set(u, parts[i]!))
-  else for (const u of unique.slice(0, 40)) map.set(u, await toTeamLanguage(deps, { ...base, text: u }))
+  const batch = async (list: string[]) => {
+    const joined = list.join('\n\n')
+    const out = await toTeamLanguage(deps, { ...base, text: joined })
+    const parts = out.split(/\n{2,}/).map((x) => x.trim())
+    if (out !== joined && parts.length === list.length) list.forEach((u, i) => map.set(u, parts[i]!))
+    else for (const u of list.slice(0, 40)) map.set(u, await toTeamLanguage(deps, { ...base, text: u }))
+  }
+  // A turn's texts go in one batch, as before; a first draft's (1.117.21: a few hundred) in several, a few at a time.
+  const size = unique.length <= 120 ? 120 : 40
+  const batches = Array.from({ length: Math.ceil(unique.length / size) }, (_, i) => unique.slice(i * size, (i + 1) * size))
+  while (batches.length) await Promise.all(batches.splice(0, 3).map(batch))
   for (const t of todo) {
     const got = map.get(t.en!.replace(/\s*\n+\s*/g, ' ').trim())
     if (got && got.trim()) t.team = got.trim().slice(0, 2000)
@@ -226,7 +251,9 @@ export async function postMessage(deps: TurnDeps, me: Me, id: string, text: stri
 
 /**
  * One turn. `me` null is the system's first draft when the BA step starts (1.94.0, `draftWorkspace`): no person, no
- * sketches or pins, and its version's source is `draft`.
+ * sketches or pins, and its version's source is `draft`. Since 1.117.21 the draft runs on the deep model with more room,
+ * is checked for flows and screens (`draftGaps`; one follow-up call asks for what is missing), and its main screens are
+ * sketched in the background once it is kept (`queueDraftSketches`).
  */
 async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message: string, opts: { signal?: AbortSignal; line: AlternativeRow | null; messageId: string | null }): Promise<void> {
   const { db } = deps
@@ -243,6 +270,12 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
   const langs = await projectLanguages(db, deps.config, ws.projectId)
   const system = SYSTEM.replace(`- ${'LIMITS'}`, `- ${limitsNote()}`).replace(`- ${'REPLY_LANGUAGE'}`, `- ${replyLanguageRule(langs, 'BA')}`)
   const billing = { projectId: ws.projectId }
+  const job = me ? ('draft' as const) : ('deep' as const)
+  const Output = me ? TurnOutput : DraftOutput
+  /** The draft works past one slot's time: its slot starts again (only while it is still the draft's own). */
+  const holdSlot = async () => {
+    if (!me) await db.update(workspaces).set({ turnStartedAt: sql`now()` }).where(and(eq(workspaces.id, ws.id), isNull(workspaces.turnPersonId), isNotNull(workspaces.turnStartedAt)))
+  }
 
   // The loop's working copy: apply_ops changes it; the turn keeps it as one version at the end.
   let working = start
@@ -331,6 +364,13 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
   }
 
   const newProblems = () => checkModel(working).filter((x) => !before.has(x))
+  let handedIn = 0
+  /** The draft's own check, on top of the model's: its thin parts are named once, the required ones every time. */
+  const draftProblems = (noScreens?: string) => {
+    if (me) return []
+    const gaps = draftGaps(working, noScreens)
+    return [...gaps.required.map((x) => x.ask), ...(handedIn++ ? [] : gaps.thin)]
+  }
   const profile: StepProfile<TurnOutput> = {
     kind: 'workspace',
     subject: { workItemId: ws.workItemId },
@@ -344,30 +384,75 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
     system,
     prompt: p,
     requesterFacing: false,
-    maxOutputTokens: TURN_MAX_OUTPUT_TOKENS,
+    maxOutputTokens: me ? TURN_MAX_OUTPUT_TOKENS : DRAFT_STEP_OUTPUT_TOKENS,
     output: {
       mode: 'object',
-      inputSchema: TurnOutput,
+      inputSchema: Output,
       check: async (input) => {
-        const parsed = TurnOutput.safeParse(input)
+        const parsed = Output.safeParse(input)
         if (!parsed.success) return { value: null, problems: parsed.error.issues.slice(0, 4).map((i) => `${i.path.join('.') || 'result'}: ${i.message}`) }
-        return { value: parsed.data, problems: newProblems() }
+        const value: TurnOutput = parsed.data
+        return { value, problems: [...newProblems(), ...draftProblems(value.noScreens)] }
       },
       fromText: (t) => jsonValues(t).find((v) => v && typeof v === 'object' && 'reply' in (v as object)) ?? null,
     },
     question: false,
     runner: null,
     checkLabel: 'ตรวจข้อกำหนด',
-    job: 'draft',
+    // The first draft is heavy one-shot writing: the deep model (1.117.21; unset = the draft model). Chat turns stay.
+    job,
     tools,
+  }
+
+  /**
+   * The draft's one follow-up (1.117.21), after the loop or the one-call draft: when it has stories but no flow, or no
+   * screens for work people do, one more call on the same model adds exactly that. Bounded by its own time and by what
+   * the budget covers. Whatever happens, the draft made so far is kept; returns what the BA is told when it is still
+   * without them ('' when it is complete).
+   */
+  const completeDraft = async (made: TurnOutput): Promise<string> => {
+    const gaps = draftGaps(working, made.noScreens)
+    if (!gaps.required.length) return ''
+    let why: 'budget' | 'time' | 'failed' = 'failed'
+    const timeout = AbortSignal.timeout(DRAFT_COMPLETION_SECONDS * 1000)
+    try {
+      if (!(await deps.ai.coversLoop(billing, job, DRAFT_COMPLETION_BUDGET_TOKENS)).covered) throw new AiRefused('budget_exceeded')
+      await holdSlot()
+      const { object } = await deps.ai.generateObject({
+        job,
+        billing,
+        workItemId: ws.workItemId,
+        feature: 'workspace',
+        system: `${system}\n\n${oneCallRule('"reply", "summary", "noScreens"')}`,
+        prompt: prompt({ title: item?.title ?? '', pack, model: working, chat: [], message: completionRequest(gaps), from: 'Yoda' }),
+        schema: DraftOutput.extend({ ops: z.array(WsOp).max(DRAFT_ONE_CALL_OPS).default([]) }),
+        maxOutputTokens: DRAFT_ONE_CALL_OUTPUT_TOKENS,
+        signal: opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout,
+      })
+      // It adds: nothing the draft holds goes away.
+      const added = object.ops.filter((o) => o.op !== 'remove')
+      const r = applyOps(working, added, 'ai', REQUIREMENT_KINDS, DRAFT_ONE_CALL_OPS)
+      working = r.model
+      ops.push(...added)
+      texts.push(...r.texts)
+      made.noScreens ||= object.noScreens
+    } catch (err) {
+      if (opts.signal?.aborted) throw err
+      why = err instanceof AiRefused && err.reason === 'budget_exceeded' ? 'budget' : timeout.aborted ? 'time' : 'failed'
+      console.warn(`workspace ${ws.id}: the draft's follow-up failed: ${errorSummary(err)}`)
+    }
+    const left = draftGaps(working, made.noScreens)
+    return left.required.length ? incompleteNote(left, langs.team, why) : ''
   }
 
   let out: TurnOutput | null = null
   let runId: string | null = null
+  /** What the reply adds when the draft is still incomplete. */
+  let note = ''
   try {
-    const decided = await decideStep(deps, 'draft', ws.projectId, billing)
+    const decided = await decideStep(deps, 'draft', ws.projectId, billing, job)
     if (decided.kind === 'loop') {
-      const limits = { ...decided.limits, maxSeconds: Math.min(decided.limits.maxSeconds, TURN_SECONDS_MAX), checkRounds: Math.min(decided.limits.checkRounds, 2), runners: false }
+      const limits = { ...decided.limits, maxSeconds: Math.min(decided.limits.maxSeconds, me ? TURN_SECONDS_MAX : DRAFT_SECONDS_MAX), checkRounds: Math.min(decided.limits.checkRounds, 2), runners: false }
       const end = await runStep(deps, profile, limits, { isFinalAttempt: true, signal: opts.signal })
       runId = end.runId
       if (end.kind === 'done') out = end.value
@@ -380,23 +465,25 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
       working = start
       ops.length = 0
       texts.length = 0
+      await holdSlot()
       const { object } = await deps.ai.generateObject({
-        job: 'draft',
+        job,
         billing,
         workItemId: ws.workItemId,
         feature: 'workspace',
-        system: `${system}\n\nYou have no tools in this answer: answer with one JSON object {"reply", "summary", "ops"} where "ops" are the operations apply_ops would take (an empty list when nothing changes).`,
+        system: `${system}\n\n${oneCallRule(me ? '"reply", "summary"' : '"reply", "summary", "noScreens"')}`,
         prompt: p,
-        schema: TurnOutput.extend({ ops: z.array(WsOp).max(me ? 30 : WS_OPS_MAX).default([]) }),
+        schema: Output.extend({ ops: z.array(WsOp).max(me ? 30 : DRAFT_ONE_CALL_OPS).default([]) }),
         maxOutputTokens: me ? TURN_MAX_OUTPUT_TOKENS : DRAFT_ONE_CALL_OUTPUT_TOKENS,
         signal: opts.signal,
       })
-      const r = applyOps(start, object.ops, 'ai', REQUIREMENT_KINDS)
+      const r = applyOps(start, object.ops, 'ai', REQUIREMENT_KINDS, DRAFT_ONE_CALL_OPS)
       working = r.model
       ops.push(...object.ops)
       texts.push(...r.texts)
-      out = { reply: object.reply, summary: object.summary }
+      out = { ...object }
     }
+    if (!me) note = await completeDraft(out)
   } catch (err) {
     // Stopped: no failure line either (the person chose to stop, or undo removed the prompt). Rounds sketched in this
     // stopped turn are dropped too (no version references them; the audit event of the sketch stays).
@@ -415,13 +502,16 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
   }
   const changed = diffModels(start, working).length > 0
   const actor = me ? `person:${me.id}` : 'system'
+  await holdSlot()
   await translateTexts(deps, ws.projectId, texts, actor, runId)
   if (opts.signal?.aborted) {
     await dropSketched(db)
     throw new AiFailed('aborted', 'the turn was stopped')
   }
   const team = async (s: string, max: number) => (s.trim() ? (await toTeamLanguage(deps, { projectId: ws.projectId, feature: 'workspace', keepOriginal: false, actor, runId, languages: langs, text: s, max })).slice(0, max) : s)
-  const reply = redactSecretsInProse(await team(out.reply, 4000))
+  // Work without screens says why (the AI's reason); a draft still incomplete says what is missing.
+  const noScreens = out.noScreens && !working.screens.length ? await team(out.noScreens, 500) : ''
+  const reply = redactSecretsInProse([await team(out.reply, 4000), noScreens && `${langs.team === 'th' ? 'ไม่มีหน้าจอ' : 'No screens'}: ${noScreens}`, note].filter(Boolean).join('\n\n'))
   const summary = changed ? await team(out.summary, 300) : ''
   await runWork(deps, { id: me?.id ?? null, kind: 'ai' }, async (ctx) => {
     const locked = await lockWorkspace(ctx.tx, ws.id)
@@ -467,6 +557,8 @@ async function runTurn(deps: TurnDeps, me: Me | null, ws: WorkspaceRow, message:
         model = rebased
       }
       n = await putVersion(ctx, locked, { model, ops, source: me ? 'chat' : 'draft', authorKind: 'ai', authorId: me?.id ?? null, summary, aiRunId: runId, line: lockedLine }, langs.team)
+      // 1.117.21: the draft is kept first; its main screens are sketched by a job of their own.
+      if (!me && n !== null) await queueDraftSketches(ctx, locked, n, model)
     }
     await tieTurnRounds(ctx.tx, sketched, n ?? headOf(locked, lockedLine))
     if (opts.messageId) await markPinsSent(ctx.tx, pins.ids, opts.messageId)
@@ -500,20 +592,11 @@ function draftFailText(reason: string): string {
 // ---------------------------------------------------------------------------------------------------------------
 // The first draft when the BA step starts (1.94.0)
 
-/** What Yoda asks the AI for when the BA step starts (the turn's message; the AI reads English). */
-export const DRAFT_REQUEST = [
-  'The business analysis step of this work item just started. Draft the requirement from the work item, its request and what Yoda knows, as a first version the BA will work on with you:',
-  'goals, actors, user stories with acceptance criteria placed on a story map (activities, their steps and a first release slice), business rules, the main flow, non-functional needs, terms and what is out of scope.',
-  'Use what the requester already wrote and what lookups find. For what nothing answers, add open questions for the requester (add_question, to: requester, with what they block) or for the team; keep each question short and plain, answerable by someone outside IT.',
-  'Then, once the stories and the flow are in, add the list of the main screens they imply (add, kind screen), usually 3 to 8 and never more than 12: each with a title, its purpose (detail), the stories it shows (every screen shows at least one), and the states those stories, rules or flows call for (such as empty or error). When the work has no screens for people (an integration, a batch job), add none and say so in the reply.',
-  'Do not invent facts the request does not support, in the screens too: leave them as questions. Only list the screens, do not draw them: the BA asks for each mockup when they want it.',
-].join(' ')
-
 /**
  * `workspace-draft` job (1.94.0): when a workspace task whose template asks for it (`aiDraft`) starts, Yoda makes its
  * workspace (version 1 seeded by code) and the AI drafts the requirement as the next version (source `draft`), with its
- * reply in the chat. Since 1.117.14 the draft also lists the main screens (elements only): a mockup is a deep-model call
- * each and counts against the day's sketches, so the BA starts those, one click per screen. Skipped when the task is no longer live, or the main line already has stories (a send-back, or the
+ * reply in the chat. Since 1.117.14 the draft also lists the main screens, and since 1.117.21 a job of its own sketches
+ * the main ones once the version is kept (`auto-sketch.ts`). Skipped when the task is no longer live, or the main line already has stories (a send-back, or the
  * BA wrote first); not counted against anyone's daily turns. A failure leaves a line in the chat (no retry: the BA can
  * ask the AI in the chat).
  */

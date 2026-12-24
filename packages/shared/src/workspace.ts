@@ -769,9 +769,10 @@ function withoutPositions(op: WsOp): WsOp {
 
 /**
  * Applies operations to a copy of the model. Each operation is checked on its own (schema, references, limits): one
- * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version.
+ * that fails is skipped with the reason and the rest still apply. The caller keeps the result as one version. `max`
+ * (1.117.21): more than one request's operations, for a first draft or a turn whose batches are applied again together.
  */
-export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor, allowed?: readonly WsKind[]): ApplyResult {
+export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: WsAuthor, allowed?: readonly WsKind[], max = WS_OPS_MAX): ApplyResult {
   const m = structuredClone(model)
   const touched: string[] = []
   const problems: string[] = []
@@ -780,7 +781,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
   const names = new Map<string, string>()
   const swap = <T>(v: T): T =>
     JSON.parse(JSON.stringify(v), (_k, x) => (typeof x === 'string' && x.startsWith('$') && names.has(x) ? names.get(x) : x)) as T
-  ops.slice(0, WS_OPS_MAX).forEach((raw, i) => {
+  ops.slice(0, max).forEach((raw, i) => {
     // Positions are the people's layout (1.97.0): an AI operation never writes one (its nodes and states keep theirs).
     const op = author === 'ai' ? withoutPositions(swap(raw)) : swap(raw)
     const label = `operation ${i + 1} (${op.op}${'id' in op ? ` ${op.id}` : ` ${op.kind}`})`
@@ -859,7 +860,7 @@ export function applyOps(model: WorkspaceModel, ops: readonly WsOp[], author: Ws
       problems.push(`${label}: ${e.message}`)
     }
   })
-  if (ops.length > WS_OPS_MAX) problems.push(`only the first ${WS_OPS_MAX} operations were applied`)
+  if (ops.length > max) problems.push(`only the first ${max} operations were applied`)
   return { model: WorkspaceModel.parse(m), touched: [...new Set(touched)], problems, texts }
 }
 

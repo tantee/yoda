@@ -13,6 +13,7 @@ import MarkdownView from '../app/components/MarkdownView.vue'
 import DesignScreen from '../app/components/workspace/design/Screen.vue'
 import History from '../app/components/workspace/History.vue'
 import Questions from '../app/components/workspace/Questions.vue'
+import Screens from '../app/components/workspace/Screens.vue'
 import StoryMap from '../app/components/workspace/StoryMap.vue'
 import { d1, d3, designView, dGraphql, diffD3, diffGraphql, longChatMessages, longWorking } from '../app/mockups/workspace/design-sample'
 import { diff7, sampleView, v6, v7 } from '../app/mockups/workspace/sample'
@@ -161,6 +162,30 @@ describe('the screens', () => {
     expect(html).toContain('workspace.history.agreedByEditor')
     const other = versions.map((v) => (v.n === 5 ? { ...v, agreedByEditor: false } : v))
     expect(await render(History, { versions: other, headN: 7, agreedN: 5, viewing: 7, diff: [], canEdit: true })).not.toContain('ws-version-self-agreed')
+  })
+})
+
+describe('the screens of the first draft (1.117.21)', () => {
+  const props = { model: v7, rounds: [], pins: [], loadDoc: async () => ({}), canEdit: true, canPin: true, sketchesLeft: 14, polish: false, busy: false, error: '', canSketchAll: true }
+  const key = v7.screens[0]!.id
+
+  it('while Yoda draws them each one says so, and its own button waits', async () => {
+    const html = await render(Screens, { ...props, autoSketch: { running: true, screens: [key], reason: null } })
+    expect(html).toContain('workspace.screens.sketching')
+    expect(html).toContain('workspace.screens.comingUp')
+    expect(html).toMatch(/<button[^>]*disabled[^>]*data-testid="ws-sketch"/)
+    expect(html).not.toContain('ws-sketch-all')
+  })
+
+  it('screens left without a picture get one button for all, with why; editors on the newest main version only', async () => {
+    const autoSketch = { running: false, screens: [key], reason: 'budget_exceeded' }
+    const html = await render(Screens, { ...props, autoSketch })
+    expect(html).toContain('data-testid="ws-sketch-all"')
+    expect(html).toContain('workspace.screens.autoEnded.budget_exceeded')
+    expect(html).toContain(`workspace.screens.withoutPicture(n=${v7.screens.length})`)
+    expect(await render(Screens, { ...props, autoSketch, canEdit: false })).not.toContain('ws-sketch-all')
+    expect(await render(Screens, { ...props, autoSketch, canSketchAll: false })).not.toContain('ws-sketch-all')
+    expect(await render(Screens, { ...props, autoSketch, plain: true })).not.toContain('ws-sketch-all')
   })
 })
 

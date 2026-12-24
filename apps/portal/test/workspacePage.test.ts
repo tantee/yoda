@@ -64,4 +64,15 @@ describe('the workspace page', () => {
     expect(req).toContain('workspace.drafting')
     expect(req).not.toContain('workspace.design.drafting')
   })
+
+  it('1.117.21: while the mockups are drawn the page says how many are left and an editor may stop it', async () => {
+    const autoSketch = { running: true, screens: ['S-2', 'S-3'], reason: null }
+    const out = await html({ view: { ...view, canEdit: true, autoSketch }, teamPart, model, isDesign: false, screens: { busy: false } })
+    expect(out).toContain('data-testid="ws-sketching"')
+    expect(out).toContain('data-testid="ws-sketching-stop"')
+    // The workspace stays open to work in.
+    expect(out).toContain('<workspacescreen')
+    expect(await html({ view: { ...view, canEdit: false, autoSketch }, teamPart, model, screens: { busy: false } })).not.toContain('ws-sketching-stop')
+    expect(await html({ view: { ...view, canEdit: true, autoSketch: { ...autoSketch, running: false, reason: 'failed' } }, teamPart, model, screens: { busy: false } })).not.toContain('ws-sketching')
+  })
 })

@@ -31,6 +31,7 @@ import { actOnAlternative, createAlternative } from '../workspace/alternatives.j
 import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, previewDocScreen, saveHandScreen, screenDoc, screensPart, sketchFromButton, taskDocScreen } from '../workspace/screens.js'
 import { agreeVersion, editWorkspace, enableWorkspace, importAnswers, openWorkspace, restoreVersion, visibleWorkspace, workspaceDiff, workspaceVersion, workspaceView } from '../workspace/service.js'
 import { postMessage } from '../workspace/turn.js'
+import { sketchMissing, stopSketches } from '../workspace/auto-sketch.js'
 import { addPin, rebaseWorkspace, resolvePin, sendBackFromDesign } from '../workspace/design.js'
 import { undoWorkspaceTurn } from '../workspace/undo.js'
 import { answerAsk, myAsk, myAsks, previewAsk, sendAsk } from '../workspace/asks.js'
@@ -239,6 +240,22 @@ function requireRev(body: unknown): unknown {
     const body = WorkspaceSketchInput.parse(request.body)
     const r = await sketchFromButton(deps(), request.me, id, body)
     return { round: r.round, removed: r.removed, masked: r.masked, workspace: await fullView(request.me, id, body.alternativeId) }
+  })
+
+  /** 1.117.21: the main line's screens without a picture, sketched one after another in the background; and stopping it. */
+  app.post('/workspaces/:id/screens/sketch-missing', async (request, reply) => {
+    requireStaff(request)
+    limit(sketchLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await sketchMissing(deps(), request.me, id)
+    return fullView(request.me, id)
+  })
+  app.post('/workspaces/:id/screens/sketch-stop', async (request, reply) => {
+    requireStaff(request)
+    limit(stopLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await stopSketches(deps(), request.me, id)
+    return fullView(request.me, id)
   })
 
   /** A page edited by hand (1.96.0): sanitized, kept as the screen's next round and a version of the model. */
