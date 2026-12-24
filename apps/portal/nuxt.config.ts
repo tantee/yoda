@@ -116,6 +116,13 @@ export default defineNuxtConfig({
           file: fileURLToPath(new URL('./app/mockups/mockup-viewer/MockupViewerMockup.vue', import.meta.url)),
           meta: { layout: false },
         })
+        // docs/design/project-tabs-consolidation.md: the real project page with its seven sections.
+        pages.push({
+          name: 'mockup-project-tabs',
+          path: '/_mockups/project-tabs/:id',
+          file: fileURLToPath(new URL('./app/mockups/project-tabs/ProjectTabsMockup.vue', import.meta.url)),
+          meta: { layout: false },
+        })
         pages.push({
           name: 'mockup-project-bots',
           path: '/_mockups/project-bots/:view?',

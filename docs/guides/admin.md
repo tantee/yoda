@@ -143,7 +143,7 @@ projects with a budget, like any other. The provider **Test** also sends one tin
 that provider serves it and it is not the model already tried (it is usually the costly one, and a key may not reach
 it).
 
-A project can have its **own deep model**: on the project's **AI budget** tab an admin types `provider:model` under
+A project can have its **own deep model**: on the project's **Settings → AI & budget** tab an admin types `provider:model` under
 **Deep model** (empty means the department's). Only admins change it, as with the budget and "no AI", and only
 admins and the project's PMs see it. The provider must be one in the list and usable (switched on, with its URL and
 key). A model with no price in Yoda's price list is saved with a warning: its calls count as $0 in the usage figures,
@@ -170,7 +170,7 @@ A value set in the host's `.env` stays locked in the app, as for every setting.
 
 ![AI spend this month, per project](../images/admin-ai-budget.webp)
 
-Each project's budget, or its "no AI" flag, is set by an admin on the project's **AI budget** tab. A project that uses
+Each project's budget, or its "no AI" flag, is set by an admin on the project's **Settings → AI & budget** tab. A project that uses
 up its budget stops getting AI drafts until next month (people can still do the work), and the people who chose
 **AI budget alerts** are notified. A model missing from the price list is refused for projects with a budget. Set
 a spending limit in the provider's console as well.
@@ -188,7 +188,7 @@ searches count toward the AI budget. Details: [operations guide, section 8a](../
 ### Runner minutes and knowledge refresh
 
 Since 1.21.0 runner agent tasks have a monthly budget of runner minutes: 600 per project to start (change it, or
-clear it for no limit, in the project's **AI** tab) and an optional department-wide one in **System settings → AI
+clear it for no limit, in the project's **Settings → AI & budget** tab) and an optional department-wide one in **System settings → AI
 → Runner minutes**. PMs (and admins, for the department) are told at 80%; at 100% no new agent run starts and a
 running one stops. Runner agents also refresh knowledge that may be out of date, up to 10 entries per project a
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
@@ -369,7 +369,7 @@ Since 1.61 the coordinator proposes plan changes, a merge order and a release pl
 Since 1.22.0 admins add **department agent presets** in **AI** (below the usage): a task template with a goal that
 uses a few form boxes, instructions for the agent, whether it reads the code, may propose a patch, run commands or
 use the web, a time limit and cost cap, and who may start it (any staff, PMs, developers, the assistant, workflow
-steps). PMs add their project's own in **Members & settings**. A preset never goes beyond a project's settings: a
+steps). PMs add their project's own in **Settings → General**. A preset never goes beyond a project's settings: a
 project preset that asks for commands or the web the project turned off is refused, and a department preset is
 narrowed per project. PMs can now turn commands off for agent tasks of their project (**Runner commands**). Edits
 make a new version; tasks keep the version they started with. Details:
@@ -592,7 +592,7 @@ answers; people watch its progress in the chat. Three settings bound it:
   of every step, the cost ceiling of one answer) per reply, and the reasoning level the secretary asks for (default
   medium; never above the provider's setting). Seven minutes is the most: with the 90-second hard stop and time to
   post the reply, a reply always ends inside the job queue's 10 minutes.
-- **Project limits** (project → **AI** tab, its PM or an admin): lower values for one project; empty uses the
+- **Project limits** (project → **Settings → AI & budget**, its PM or an admin): lower values for one project; empty uses the
   department's. Values above the department's are refused.
 
 ![The assistant's limits card in System settings → AI](../images/admin-chat-agent.webp)
@@ -690,12 +690,12 @@ the person's **ยืนยันส่ง** (*Confirm and send*) creates anythi
   `access` → access-request, `infra` → infra-change, `document`, `research`, `release`, `incident`. Request types
   are open-ended (lowercase keys), so a department workflow can add its own. A field may be required or optional, have suggested answers, be the urgency (it becomes the work item's
   priority once confirmed) or be satisfied by attached files. At most six questions per request.
-- **Who decides intake**: per project, *AI intake* on the members & settings tab (PM or admin). Only `auto-assign`
+- **Who decides intake**: per project, *AI intake* in **Settings → General** (PM or admin). Only `auto-assign`
   projects can let the AI complete intake (on by default there); `propose` projects always leave it to the PM, with
   the summary pre-filled. Even when allowed, high or urgent requests, incomplete summaries and summaries the AI is
   unsure of go to the PM, and the usual guard rails apply when the work item moves on.
 - **Which projects**: the secretary matches the system the person names against every active project's name,
-  other names (aliases, set by a PM on the members & settings tab) and linked repository paths (directory
+  other names (aliases, set by a PM in **Settings → General**) and linked repository paths (directory
   information only), asks with buttons when several match, and asks or offers to propose a new project when none
   does. Anyone may send a request to any project, member or not: it goes to that project's PM (a non-member's is
   never auto-accepted). A new project is only **proposed** in the chat; an administrator accepts it from the to-do
@@ -741,14 +741,14 @@ pair is shown as a possible duplicate, from **Similar from** (default 0.78) as s
 - **Skip rules.** In auto-assign projects the AI does not take a request on itself when it may be a duplicate
   (`possible_duplicate`), its category is one the PM always reviews (`triage_category`), more work waits in the first
   step than the PM's limit (`triage_capacity`), or the AI budget is above 80 % (`ai_budget`). The PM sets the first
-  two limits in **Members & settings** → **Triage rules and labels**.
+  two limits in **Settings → General** → **Triage rules and labels**.
 - **Agreement.** `GET /api/projects/:id/requests/agreement` reports, per suggested field, how often the team kept
   the AI's suggestion over the last 90 days.
 
 ### Workflow library and policy floors (1.34)
 
 - **Twelve built-in workflows** are seeded and versioned on start; a work item keeps the version it started on.
-  Projects choose which they use and a default per request type (*Members & settings → Project workflows*, PMs and
+  Projects choose which they use and a default per request type (*Settings → General → Project workflows*, PMs and
   admins). Only admins set **clinical system** on a project.
 - **Policy floors** are fixed in code and cannot be removed by customization: `clinical` (QC approval held by
   blocking defects), `patient-data` and `access` (an OWNER approval in the first step), `production` (QC and PM
@@ -1126,7 +1126,7 @@ missing; it cannot be deleted or archived.
 
 - **Members.** Every staff member joins it on their next request; people who were staff at the upgrade are added
   at once. Administrators start as its **coordinators** (its PMs, *ผู้ดูแลงานส่วนกลาง*), who receive its requests
-  and triage them. Make someone else a coordinator with **Edit roles → PM** on its **Members & settings** tab; keep
+  and triage them. Make someone else a coordinator with **Edit roles → PM** on its **Settings → Members** tab; keep
   at least one. A coordinator, like any PM, also sees the department's proposals that have no project yet. Staff
   cannot be removed from it.
 - **Only staff, kept in step.** Yoda re-checks each person's membership on their requests, at every start, and when
@@ -1135,7 +1135,7 @@ missing; it cannot be deleted or archived.
   them down to member, unless you made them a coordinator by hand with **Edit roles** (that stays while they are
   staff).
 - **Settings.** It is a project in every other way: set its monthly **AI budget** and **runner minutes**, "do not send
-  to AI", autonomy and web lookup on its **AI** tab, and which workflows it offers on **Members & settings**. Code
+  to AI", autonomy and web lookup on its **AI** tab, and which workflows it offers on **Settings → General**. Code
   workflows start turned off; link a repository first if it should take code work.
 - **Moving work out.** Coordinators move items into a project (and administrators into a new project made from
   them) with **Move to a project**; see the staff guide. If Shared work is set to "do not send to AI", only an
@@ -1247,7 +1247,7 @@ admin right, and, with the built-in Keycloak, add people and manage their accoun
   realm, or the console has another address, set **System settings → Sign-in → Keycloak admin console** (for example
   `https://sso.example.org/admin/hospital/console/`). With an issuer that is not a Keycloak realm and nothing set,
   the page has no links and says so.
-- Project membership and roles are set on each project's **Members & settings** tab (a project keeps at least
+- Project membership and roles are set on each project's **Settings → Members** tab (a project keeps at least
   one PM).
 
 ### Archiving a project (1.117.6)

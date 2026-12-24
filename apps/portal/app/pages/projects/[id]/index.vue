@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import type { BulletinSummary, KnowledgeEntry, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
+import type { BulletinSummary, LiveEvent, MoveWorkItemsResult, Person, ProjectBotView, ProjectDetail, ProjectStatus, RequestInbox, WorkflowTemplateSummary, WorkItem } from '@yoda/shared'
 import { debounceMax } from '~/utils/status'
+import { projectSectionLabel, projectSectionTestId, type ProjectSectionKey, type ProjectTab } from '~/utils/projectTabs'
+import { useDisplay } from 'vuetify'
 import { canArchiveProject, canRestoreProject, projectArchiveBody, projectName, SHARED_SPACE_ICON } from '~/utils/projects'
 
 const { t, locale } = useI18n()
@@ -21,18 +23,7 @@ const itemsError = ref('')
 const createOpen = ref(false)
 const status = ref<ProjectStatus | null>(null)
 const statusError = ref('')
-const knowledgeTotal = ref<number | null>(null)
-/** Bumped by the overdue KPI: the work items tab turns its overdue filter on. */
-const overdueRequest = ref(0)
-const TABS = ['status', 'items', 'requests', 'calendar', 'streams', 'releases', 'overview', 'repos', 'relations', 'appUrls', 'infra', 'knowledge', 'ai', 'bot', 'time', 'baseline'] as const
-// Only staff reach project pages (a staff path), so the status tab is the default.
-const tab = ref<string>(TABS.includes(route.query.tab as never) ? (route.query.tab as string) : 'status')
 const statusTab = ref<{ onLive: (e: LiveEvent) => void; reloadBulletins: () => void } | null>(null)
-watch(tab, (v) => router.replace({ query: { ...route.query, tab: v } }))
-// A link to another tab of this page (a bulletin notice in the bell) while it is open.
-watch(() => route.query.tab, (v) => {
-  if (v !== tab.value && TABS.includes(v as never)) tab.value = v as string
-})
 
 const isMember = computed(() => !!project.value?.members.some(m => m.personId === me.value?.id))
 const canCreate = computed(() => (isMember.value || !!me.value?.isAdmin) && project.value?.status !== 'archived')
@@ -95,6 +86,17 @@ const mayStart = computed(() => triageOn.value && canManage.value && project.val
 const inboxOpen = ref<number | null>(null)
 // The shared space's inbox is for admins and PMs (security review of 1.90.0, B1): its tab shows only when it loads.
 const inboxShown = ref(true)
+// The tabs (utils/projectTabs): seven sections with sub-tabs; the address holds the open one. Waits for the project,
+// which says what the person may open. Only staff reach project pages, so everyone starts on the overview.
+const { tab, sections, section, tabTo, openTab, openSection } = useProjectTabs(route, router, computed(() =>
+  project.value ? { canManage: canManage.value, shared: shared.value, inbox: inboxShown.value } : null))
+const { width } = useDisplay()
+/** Counts beside a tab's name and a sub-tab's; undefined shows none. The overview's is the unacknowledged posts. */
+const sectionCounts = computed<Partial<Record<ProjectSectionKey, number>>>(() => ({
+  work: activeItems.value ?? undefined,
+  requests: inboxOpen.value || undefined,
+}))
+const tabCounts = computed<Partial<Record<ProjectTab, number>>>(() => ({ repos: status.value?.repos.length }))
 async function loadInboxCount() {
   try {
     const r = await api<RequestInbox>(`/projects/${id}/requests`, { query: { state: 'open' } })
@@ -105,19 +107,18 @@ async function loadInboxCount() {
     const err = e as { statusCode?: number; status?: number; response?: { status?: number } }
     if ((err?.statusCode ?? err?.status ?? err?.response?.status) === 404) {
       inboxShown.value = false
-      if (tab.value === 'requests') tab.value = 'status'
     }
   }
 }
 function onFiled() {
-  tab.value = 'requests'
+  openTab('requests')
   loadInboxCount()
 }
 /** PMs and DEVs (and admins) add and change the project's infrastructure assets. */
 const canEditInfra = computed(() => !!me.value?.isAdmin || !!project.value?.members.some(m => m.personId === me.value?.id && (m.roles.includes('PM') || m.roles.includes('DEV'))))
 const infraPeople = ref<Person[]>([])
-watch(tab, async (v) => {
-  if (v !== 'infra' || infraPeople.value.length || !canEditInfra.value) return
+watch([tab, canEditInfra], async ([v, can]) => {
+  if (v !== 'infra' || infraPeople.value.length || !can) return
   infraPeople.value = people.value.length ? people.value : await api<Person[]>('/people').catch(() => [])
 }, { immediate: true })
 const activeList = computed(() => workItems.value?.filter(w => w.state === 'active') ?? [])
@@ -184,17 +185,6 @@ async function loadStatus() {
 }
 const loadStatusSoon = debounceMax(loadStatus, 400, 5000)
 
-/** The knowledge tab count: one row is enough, the total comes in a header. */
-async function loadKnowledgeTotal() {
-  try {
-    const res = await api.raw<KnowledgeEntry[]>('/knowledge', { query: { projectId: id, limit: 1 } })
-    const n = Number(res.headers.get('x-total-count'))
-    knowledgeTotal.value = Number.isFinite(n) ? n : null
-  } catch {
-    knowledgeTotal.value = null
-  }
-}
-
 onBeforeUnmount(() => {
   if (itemsTimer) clearTimeout(itemsTimer)
   loadStatusSoon.cancel()
@@ -230,7 +220,6 @@ onMounted(() => {
   loadBot()
   loadItems()
   loadStatus()
-  loadKnowledgeTotal()
   loadInboxCount()
   // The open status tab brings its own count.
   if (tab.value !== 'status') loadBulletinCount()
@@ -248,7 +237,6 @@ useLiveEvents((e) => {
   loadItemsSoon()
   statusTab.value?.onLive(e)
   if (!QUIET.includes(e.type)) loadStatusSoon()
-  if (e.type.startsWith('knowledge.')) loadKnowledgeTotal()
   if (e.type.startsWith('request.')) loadInboxCount()
 }, () => {
   loadItemsSoon()
@@ -311,46 +299,25 @@ useLiveEvents((e) => {
             <template v-if="shared">{{ pmNames.length ? t('shared.coordinators', { names: pmNames.join(', ') }) : t('shared.noCoordinator') }}</template>
             <template v-else>{{ pmNames.length ? t('projects.meta.pm', { names: pmNames.join(', ') }) : t('projects.meta.noPm') }}</template>
           </span>
-          <span class="d-inline-flex align-center ga-1">
+          <NuxtLink :to="tabTo('overview')" class="project-members-link d-inline-flex align-center ga-1" data-testid="project-members-link">
             <v-icon icon="mdi-account-multiple-outline" size="16" aria-hidden="true" />{{ t('projects.meta.members', { n: project.members.length }) }}
-          </span>
+          </NuxtLink>
           <span class="d-inline-flex align-center ga-1">
             <v-icon icon="mdi-robot-outline" size="16" aria-hidden="true" />{{ t(project.autonomy === 'auto-assign' ? 'projects.autoAssign' : 'projects.propose') }}
           </span>
         </template>
         <template #tabs>
-          <v-tabs v-model="tab" density="compact" color="primary" show-arrows data-testid="project-tabs">
-            <v-tab value="status" data-testid="tab-status">
-              {{ t('projects.tabs.status') }}<span v-if="unackedBulletins" class="count-pill ml-2" :title="t('bulletin.unackedCount', { n: unackedBulletins })" :aria-label="t('bulletin.unackedCount', { n: unackedBulletins })" role="img" data-testid="tab-status-bulletins">{{ unackedBulletins }}</span>
+          <!-- Phones swipe the row: the scroll arrows would take 104 px of it. -->
+          <v-tabs :model-value="section?.key" density="compact" color="primary" :show-arrows="width >= 600" data-testid="project-tabs" @update:model-value="openSection">
+            <v-tab v-for="s in sections" :key="s.key" :value="s.key" :data-testid="projectSectionTestId(s)">
+              {{ t(projectSectionLabel(s)) }}
+              <span v-if="s.key === 'overview' && unackedBulletins" class="count-pill ml-2" :title="t('bulletin.unackedCount', { n: unackedBulletins })" :aria-label="t('bulletin.unackedCount', { n: unackedBulletins })" role="img" data-testid="tab-status-bulletins">{{ unackedBulletins }}</span>
+              <span v-else-if="sectionCounts[s.key] !== undefined" class="count-pill ml-2" :data-testid="`${projectSectionTestId(s)}-count`">{{ sectionCounts[s.key] }}</span>
             </v-tab>
-            <v-tab value="items" data-testid="tab-items">
-              {{ t('projects.tabs.items') }}<span v-if="activeItems !== null" class="count-pill ml-2">{{ activeItems }}</span>
-            </v-tab>
-            <v-tab v-if="inboxShown" value="requests" data-testid="tab-requests">
-              {{ t('projects.tabs.requests') }}<span v-if="inboxOpen" class="count-pill ml-2" data-testid="tab-requests-count">{{ inboxOpen }}</span>
-            </v-tab>
-            <template v-if="!shared">
-              <v-tab value="calendar" data-testid="tab-calendar">{{ t('projects.tabs.calendar') }}</v-tab>
-              <v-tab value="streams" data-testid="tab-streams">{{ t('projects.tabs.streams') }}</v-tab>
-              <v-tab value="releases" data-testid="tab-releases">{{ t('projects.tabs.releases') }}</v-tab>
-            </template>
-            <v-tab value="overview" data-testid="tab-overview">{{ t('projects.tabs.overview') }}</v-tab>
-            <v-tab value="repos" data-testid="tab-repos">
-              {{ t('projects.tabs.repos') }}<span v-if="status" class="count-pill ml-2">{{ status.repos.length }}</span>
-            </v-tab>
-            <v-tab v-if="!shared" value="relations" data-testid="tab-relations">{{ t('projects.tabs.relations') }}</v-tab>
-            <v-tab value="appUrls" data-testid="tab-app-urls">{{ t('projects.tabs.appUrls') }}</v-tab>
-            <v-tab value="infra" data-testid="tab-infra">{{ t('projects.tabs.infra') }}</v-tab>
-            <v-tab value="knowledge" data-testid="tab-knowledge">
-              {{ t('projects.tabs.knowledge') }}<span v-if="knowledgeTotal !== null" class="count-pill ml-2">{{ knowledgeTotal }}</span>
-            </v-tab>
-            <v-tab value="ai" data-testid="tab-ai">{{ t('projects.tabs.ai') }}</v-tab>
-            <v-tab value="bot" data-testid="tab-bot">{{ t('projects.tabs.bot') }}</v-tab>
-            <v-tab v-if="canManage" value="time" data-testid="tab-time">{{ t('projects.tabs.time') }}</v-tab>
-            <v-tab v-if="canManage" value="baseline" data-testid="tab-baseline">{{ t('projects.tabs.baseline') }}</v-tab>
           </v-tabs>
         </template>
       </PageHeader>
+      <ProjectSubNav v-if="section && section.tabs.length > 1 && section.key !== 'settings'" :section="section" :tab="tab" :to="tabTo" :counts="tabCounts" />
       <v-alert v-if="project.status === 'archived'" type="info" variant="tonal" class="mb-4" data-testid="archived-banner">{{ t('projects.archivedBanner') }}</v-alert>
       <v-alert v-if="shared" type="info" variant="tonal" density="compact" :icon="SHARED_SPACE_ICON" class="mb-4" data-testid="shared-banner">{{ t('shared.about') }}</v-alert>
       <v-alert v-if="unitHint" type="warning" variant="tonal" density="compact" icon="mdi-domain-plus" class="mb-4" data-testid="owner-unit-hint">
@@ -365,79 +332,89 @@ useLiveEvents((e) => {
         <span v-if="moveResult.unassigned"> · {{ t('move.unassigned', { n: moveResult.unassigned }) }}</span>
       </v-alert>
 
-      <v-window v-model="tab" :touch="false" class="project-window">
-        <v-window-item value="status">
-          <ErrorState v-if="statusError && !status" class="mb-4" data-testid="status-error" @retry="loadStatus" />
-          <StatusProjectTab
-            v-else
-            ref="statusTab"
-            :project-id="id"
-            :status="status"
-            :no-ai="project.noAi"
-            :can-manage="canManageActive"
-            @refresh="loadStatusSoon"
-            @show-overdue="overdueRequest++; tab = 'items'"
-            @bulletins="c => (unackedBulletins = c.unacked)"
-          />
-        </v-window-item>
-        <v-window-item value="items">
-          <ProjectWorkItemsTab
-            :items="workItems"
-            :templates="templates"
-            :error="itemsError"
-            :can-create="canCreate"
-            :initial-overdue="route.query.overdue === '1'"
-            :overdue-request="overdueRequest"
-            @create="createOpen = true"
-            @retry="loadItems"
-          />
-        </v-window-item>
-        <v-window-item value="requests">
-          <ProjectRequestsTab v-if="tab === 'requests'" :project-id="id" :templates="templates" :items="workItems" @changed="loadItems(); loadInboxCount()" />
-        </v-window-item>
-        <v-window-item value="calendar">
-          <MeetingsCalendarView v-if="tab === 'calendar' && !shared" scope="project" :project-id="id" />
-        </v-window-item>
-        <v-window-item value="streams">
-          <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManageActive" :me-id="me?.id ?? null" @changed="loadItems" />
-        </v-window-item>
-        <v-window-item value="releases">
-          <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManageActive" :release-branches="project.releaseBranches" @changed="load" />
-        </v-window-item>
-        <v-window-item value="overview">
-          <ProjectMembersTab :project="project" :people="people" :can-manage="canManageActive" @changed="load" />
-        </v-window-item>
-        <v-window-item value="repos">
-          <ProjectReposTab :project-id="id" :can-manage="canManageActive" :can-import="canCreate" @changed="loadStatusSoon" />
-        </v-window-item>
-        <v-window-item value="relations">
-          <XpRelationsTab v-if="tab === 'relations' && !shared" :project-id="id" :members="project.members" />
-        </v-window-item>
-        <v-window-item value="appUrls">
-          <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManageActive" />
-          <ProjectAppUrlsTab :project-id="id" :can-manage="canManageActive" />
-        </v-window-item>
-        <v-window-item value="infra">
-          <InfraTab v-if="tab === 'infra'" :project-id="id" :can-edit="canEditInfra && project.status !== 'archived'" :can-manage="canManageActive" :people="infraPeople" />
-        </v-window-item>
-        <v-window-item value="knowledge">
-          <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManageActive" @changed="loadKnowledgeTotal" />
-        </v-window-item>
-        <v-window-item value="ai">
-          <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin && project.status !== 'archived'" :can-tune="canManageActive" @changed="load" />
-          <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
-        </v-window-item>
-        <v-window-item value="bot">
-          <ProjectBotTab v-if="tab === 'bot'" :project-id="id" @changed="v => (bot = v)" />
-        </v-window-item>
-        <v-window-item v-if="canManage" value="time">
-          <TimesheetProjectTab v-if="tab === 'time'" :project-id="id" />
-        </v-window-item>
-        <v-window-item v-if="canManage" value="baseline">
-          <!-- 1.83.0: the project's part of the agent baseline (its PM): instructions, memory, org items on or off. -->
-          <BaselineScope v-if="tab === 'baseline'" :project-id="id" :can-edit="canManageActive" :is-admin="!!me?.isAdmin" />
-        </v-window-item>
-      </v-window>
+      <div :class="{ 'project-settings': section?.key === 'settings' }">
+        <ProjectSubNav v-if="section?.key === 'settings'" :section="section" :tab="tab" :to="tabTo" />
+        <v-window :model-value="tab" :touch="false" class="project-window">
+          <v-window-item value="status">
+            <ErrorState v-if="statusError && !status" class="mb-4" data-testid="status-error" @retry="loadStatus" />
+            <StatusProjectTab
+              v-else
+              ref="statusTab"
+              :project-id="id"
+              :status="status"
+              :no-ai="project.noAi"
+              :can-manage="canManageActive"
+              @refresh="loadStatusSoon"
+              @show-overdue="openTab('items', { overdue: '1' })"
+              @bulletins="c => (unackedBulletins = c.unacked)"
+            />
+          </v-window-item>
+          <v-window-item value="board">
+            <ErrorState v-if="statusError && !status" class="mb-4" data-testid="board-error" @retry="loadStatus" />
+            <v-skeleton-loader v-else-if="!status" type="table-row@4" data-testid="board-loading" />
+            <StatusBoardSection v-else :columns="status.board" />
+          </v-window-item>
+          <v-window-item value="items">
+            <ProjectWorkItemsTab
+              :items="workItems"
+              :templates="templates"
+              :error="itemsError"
+              :can-create="canCreate"
+              :initial-overdue="route.query.overdue === '1'"
+              @create="createOpen = true"
+              @retry="loadItems"
+            />
+          </v-window-item>
+          <v-window-item value="requests">
+            <ProjectRequestsTab v-if="tab === 'requests'" :project-id="id" :templates="templates" :items="workItems" @changed="loadItems(); loadInboxCount()" />
+          </v-window-item>
+          <v-window-item value="calendar">
+            <MeetingsCalendarView v-if="tab === 'calendar' && !shared" scope="project" :project-id="id" />
+          </v-window-item>
+          <v-window-item value="streams">
+            <ProjectStreamsTab v-if="tab === 'streams' && !shared" :project-id="id" :members="project.members" :can-manage="canManageActive" :me-id="me?.id ?? null" @changed="loadItems" />
+          </v-window-item>
+          <v-window-item value="releases">
+            <ProjectReleasesTab v-if="tab === 'releases' && !shared" :project-id="id" :can-manage="canManageActive" :release-branches="project.releaseBranches" @changed="load" />
+          </v-window-item>
+          <v-window-item value="overview">
+            <ProjectMembersTab :project="project" :people="people" :can-manage="canManageActive" @changed="load" />
+          </v-window-item>
+          <v-window-item value="general">
+            <ProjectGeneralTab :project="project" :can-manage="canManageActive" @changed="load" />
+          </v-window-item>
+          <v-window-item value="repos">
+            <ProjectReposTab :project-id="id" :can-manage="canManageActive" :can-import="canCreate" @changed="loadStatusSoon" />
+          </v-window-item>
+          <v-window-item value="relations">
+            <XpRelationsTab v-if="tab === 'relations' && !shared" :project-id="id" :members="project.members" />
+          </v-window-item>
+          <v-window-item value="appUrls">
+            <ProjectTestEnvironmentCard :project-id="id" :can-manage="canManageActive" />
+            <ProjectAppUrlsTab :project-id="id" :can-manage="canManageActive" />
+          </v-window-item>
+          <v-window-item value="infra">
+            <InfraTab v-if="tab === 'infra'" :project-id="id" :can-edit="canEditInfra && project.status !== 'archived'" :can-manage="canManageActive" :people="infraPeople" />
+          </v-window-item>
+          <v-window-item value="knowledge">
+            <ProjectKnowledgeTab :project-id="id" :is-member="isMember" :can-manage="canManageActive" />
+          </v-window-item>
+          <v-window-item value="ai">
+            <ProjectAiSettings :project="project" :can-manage="!!me?.isAdmin && project.status !== 'archived'" :can-tune="canManageActive" @changed="load" />
+            <ProjectCoordinatorSettings v-if="tab === 'ai' && project.kind !== 'shared'" :project-id="id" />
+          </v-window-item>
+          <v-window-item value="bot">
+            <ProjectBotTab v-if="tab === 'bot'" :project-id="id" @changed="v => (bot = v)" />
+          </v-window-item>
+          <v-window-item v-if="canManage" value="time">
+            <TimesheetProjectTab v-if="tab === 'time'" :project-id="id" />
+          </v-window-item>
+          <v-window-item v-if="canManage" value="baseline">
+            <!-- 1.83.0: the project's part of the agent baseline (its PM): instructions, memory, org items on or off. -->
+            <BaselineScope v-if="tab === 'baseline'" :project-id="id" :can-edit="canManageActive" :is-admin="!!me?.isAdmin" />
+          </v-window-item>
+        </v-window>
+      </div>
 
       <ProjectOwnerUnitDialog v-if="canManage" v-model="unitOpen" :project="project" @changed="load" />
       <ProjectMoveItemsDialog v-if="shared" v-model="moveOpen" :project-id="id" :items="movable" @moved="onMoved" />
@@ -492,5 +469,10 @@ useLiveEvents((e) => {
 .project-window :deep(.v-window-item) { padding-top: 8px; }
 /* `clip`, not `hidden`: still clips the slide, but is not a scroll container, so sticky parts of a tab (the
    knowledge sidebar) stick to the page instead of to the window. */
-.project-window { overflow: clip; }
+.project-window { overflow: clip; min-width: 0; }
+.project-members-link { color: inherit; text-decoration: none; }
+.project-members-link:hover { text-decoration: underline; }
+/* Settings: the side menu beside the open part; a row of chips above it on narrow screens (ProjectSubNav). */
+.project-settings { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 959px) { .project-settings { grid-template-columns: minmax(0, 1fr); gap: 8px; } }
 </style>

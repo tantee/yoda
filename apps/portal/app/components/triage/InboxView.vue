@@ -91,7 +91,13 @@ function changed() {
 
 const rows = computed(() => applyInboxFilters(data.value?.requests ?? [], filters, me.value?.id ?? null))
 const selected = computed(() => data.value?.requests.find(r => r.id === selectedId.value) ?? null)
-watch(selectedId, (id) => { router.replace({ query: { ...route.query, request: id ?? undefined } }) })
+watch(selectedId, (id) => {
+  if (id !== (route.query.request ?? null)) void router.replace({ query: { ...route.query, request: id ?? undefined } })
+})
+// A link to a request (a notification) while the inbox is open.
+watch(() => route.query.request, (id) => {
+  if (typeof id === 'string' && id && id !== selectedId.value) void openRequest(id)
+})
 watch(() => filters.layout, (l) => {
   router.replace({ query: { ...route.query, layout: l === 'list' ? undefined : l } })
   panelOpen.value = false

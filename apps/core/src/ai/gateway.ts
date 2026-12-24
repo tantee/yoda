@@ -1373,7 +1373,7 @@ export class AiGateway {
         failedSpec = own.unusable
         throw new AiFailed(
           'not_configured',
-          `the project's own deep model ${own.unusable} is not usable (its provider is removed, switched off or not set up): an admin sets another one on the project's AI budget tab`,
+          `the project's own deep model ${own.unusable} is not usable (its provider is removed, switched off or not set up): an admin sets another one in the project's Settings → AI & budget`,
         )
       }
       // Always in a scope of its own: a call never reads the models of a call it was started from (review L4).

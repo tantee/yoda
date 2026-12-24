@@ -14,9 +14,8 @@ const props = defineProps<{
   templates: WorkflowTemplateSummary[]
   error: string
   canCreate: boolean
+  /** The address asks for overdue items (the overdue KPI's link): turning true switches that filter on. */
   initialOverdue?: boolean
-  /** Each change turns the overdue filter on (the status tab's overdue link). */
-  overdueRequest?: number
 }>()
 const emit = defineEmits<{ create: []; retry: [] }>()
 const { t, locale } = useI18n()
@@ -29,8 +28,9 @@ const state = ref<WorkItemState | 'all'>('active')
 const step = ref<string | null>(null)
 const priority = ref<Priority | null>(null)
 const ownerId = ref<string | null>(null)
-const overdue = ref(!!props.initialOverdue || !!props.overdueRequest)
-watch(() => props.overdueRequest, () => {
+const overdue = ref(!!props.initialOverdue)
+watch(() => props.initialOverdue, (on) => {
+  if (!on) return
   clear()
   overdue.value = true
 })
