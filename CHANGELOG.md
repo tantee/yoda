@@ -4,6 +4,17 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.117.21 — 2026-12-24
+
+**The AI's first requirements draft is a full one, with flows and mockups.** Since 1.117.14 the draft was still thin: often no
+flow, screens only as a list, and stories in one line. No migration.
+
+- **A fuller draft.** When the BA step starts, the AI is asked for a real starting requirement: goals, actors, features, a story map with activities, steps and release slices, 5 to 12 stories with 2 to 4 testable criteria each, business rules, one to three end-to-end flows with decisions and lanes, screens, non-functional needs, data, terms and what is out of scope. Proposals it makes from usual practice are marked *Assumption* and come with an open question.
+- **Flows and screens are checked by code.** A draft with stories but no flow, or no screens for work people do on a screen, is sent back with exactly what is missing; if it still lacks them, one more bounded AI call adds them to the same version. Work without a user interface says why it has no screens. When the budget or the time does not allow more, the draft is kept and the chat says what is missing.
+- **Mockups come by themselves.** Once the draft is saved, Yoda sketches its main screens in the background (up to 6, must-have stories first) as ordinary sketches: the same checks, the deep model, and the same 20 a day. The page shows how many are left, the BA can work meanwhile, and an editor can stop it. **ให้ AI ร่างให้ครบ** under *หน้าจอจำลอง* sketches the screens still without a picture in one go. Nothing is sketched for "no AI", sensitive, restricted, archived or closed work, or once the budget runs out.
+- **The deep model writes the first draft.** The draft now runs on the deep model of the project or the department (the drafting model when none is set). It costs more per item than before: one longer draft on that model and up to 6 sketches, all under the project's AI budget. Chat turns stay on the drafting model.
+- **Larger changes hold together.** A draft of more than 60 changes is no longer cut in the one-call path, nor refused as a whole when a person edited something else meanwhile. A draft's texts are all translated (before, those past the first 120 stayed in English).
+
 ## 1.117.20 — 2026-12-24
 
 **Runners pick up linked repositories by themselves.** Linking a repository to a project used to do nothing on a runner

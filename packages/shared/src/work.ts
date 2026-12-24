@@ -1057,6 +1057,12 @@ export const EventType = z.enum([
    */
   'workspace.drafted', 'workspace.draft_started', 'workspace.asked', 'workspace.ask_answered', 'workspace.ask_closed',
   /**
+   * 1.117.21, several screens sketched in a row (after the first draft, or asked for by an editor): started (payload `{
+   * workspaceId, n, screens, personId }`, the version they are drawn from and the screens' ids) and ended (payload `{
+   * workspaceId, n, made, missing, reason }`, the ids left without a picture and why).
+   */
+  'workspace.sketches_started', 'workspace.sketches_ended',
+  /**
    * 1.98.0, teammates (payload `{ workspaceId, personId }`): added, kept (a previous owner kept with no end), removed,
    * left; the owner changed (payload `{ workspaceId, from, to, kept }`); a screen in the hand editor taken over (payload
    * `{ workspaceId, screenKey, from }`); the running AI turn stopped (payload `{ workspaceId, personId }`).

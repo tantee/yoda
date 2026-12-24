@@ -721,11 +721,37 @@ to become one BA workspace step. As built:
   line in the chat; the BA asks the AI in the chat instead.
 - *The draft lists the screens (1.117.14).* The same turn also adds the main screens the stories and flows imply
   (`screen` elements: title, purpose, stories, states; ids by code, the usual checks and `WS_LIMITS`), asked for as 3
-  to 8 and never more than 12, and none for work without a user interface. It does not sketch them. A sketch is a
-  deep-model call of its own (two when values must be masked), counts against the 20 sketches a day, and is recorded
-  under the person who asked; a draft nobody has read yet should not spend that. Each listed screen has the sketch
-  button. When the step loop is off, the one-call draft may hold 60 operations and 9,000 output tokens (a chat turn
-  keeps 30 and 6,000), so the list does not push the rest out.
+  to 8 and never more than 12, and none for work without a user interface.
+- *A full first draft (1.117.21).* The owner found the draft too rough: no flow, no mockups, one-line stories. As built
+  (`first-draft.ts`, `turn.ts`):
+  - *The request* names what a draft holds and how good it must be: the story map, stories with 2 to 4 testable criteria,
+    rules, 1 to 3 flows with decisions and lanes, screens, measurable non-functional needs, data. A proposal from usual
+    practice is marked "Assumption:" and comes with an open question; facts about the organisation are never made up.
+  - *The check is code, not only the prompt.* `draftGaps` finds a draft with stories but no flow, or no screens although a
+    person has a role in a story. The model declares work without screens in `noScreens`, and Yoda puts that reason in the
+    reply. In the loop, `submit_result` comes back with the gaps (thin parts are named once). If they are still there when
+    the loop or the one-call draft ends, one follow-up call (180 s, and only when the budget covers it) adds them to the
+    same version; it cannot remove anything. What is still missing after that is said in the chat.
+  - *The deep model* (`job: 'deep'`) writes the draft and its follow-up; chat turns stay on `draft`. A first draft is one
+    long piece of writing that everything after it builds on, as a sketch or a design document is. A project whose own
+    deep model is not usable gets no draft (its work is never sent to another provider), and the chat says so.
+  - *Limits.* 420 s for the loop, 12,000 output tokens a step; 120 operations and 16,000 tokens in one call. The turn slot
+    is taken again before each later part, so it does not go stale under the draft.
+- *The draft's mockups (1.117.21).* Keeping the draft's version also queues one `workspace-sketches` job
+  (`auto-sketch.ts`) for up to `WORKSPACE_AUTO_SKETCHES` (6) screens: each next one shows the most of what no chosen
+  screen shows yet, must-have stories weighing most. In 1.117.14 this was left out to save the budget; the owner decided
+  that a draft without pictures is not worth opening.
+  - *Same pipeline.* `sketchScreen` as for a person: the deep model, sanitizing, made-up data, the 20 calls a day. The
+    rounds have no person, belong to the draft's version and the main line.
+  - *A run is two events*, `workspace.sketches_started` (version, screens) and `workspace.sketches_ended` (what is left
+    and why). The page (`autoSketch`), the job and the stop button read the latest one, so a run can be stopped before its
+    job starts. It does not hold the turn slot; two sketches run at a time.
+  - *Checked before each sketch:* the run still on, the workspace open, the AI allowed, the budget enough, the screen still
+    in the model. A screen that has a page, or was tried in this run, is refused under the sketch lock, so a retry of the
+    job or a person's own click never makes a second one. A page is not kept when the run was stopped, or the workspace
+    closed, while the model worked.
+  - *By hand.* `POST /workspaces/:id/screens/sketch-missing` (editors) starts the same run, in their name, for the screens
+    without a picture; `…/sketch-stop` ends one.
 - *Questions go to the requester from the workspace.* The open questions marked for the requester are sent as an
   *ask* (`workspace_asks`: the question ids, a note, the requester, one open per workspace). The requester gets a
   notification and an entry on *Questions for me* and on the request, not a task. They answer on `/questions/<id>`,

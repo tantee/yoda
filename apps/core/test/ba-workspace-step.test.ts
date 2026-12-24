@@ -184,8 +184,10 @@ describe('the BA step as one workspace (1.94.0)', () => {
     expect(((await call(ba, 'GET', `/workspaces/${id}`)).json() as WorkspaceView).headN).toBe(2)
   }, 60_000)
 
-  // 1.117.14: the draft lists the screens too (the elements only; each mockup waits for a person to ask).
-  it('the draft lists the screens its stories imply: ids by code, checked, and no mockup is sketched', async () => {
+  // 1.117.14: the draft lists the screens too. The draft's own turn sketches none: their mockups are a job of its own
+  // after the version is kept (1.117.21, ba-first-draft.test.ts).
+  it('the draft lists the screens its stories imply: ids by code, checked, and sketches none itself', async () => {
+    ignored.push('workspace-sketches')
     const p = await project()
     const [ops, ...rest] = DRAFT_TURNS()
     draft.state.turns = [
@@ -209,8 +211,7 @@ describe('the BA step as one workspace (1.94.0)', () => {
       ['S-2', 'Pick a new time', ['US-1'], []],
     ])
     expect(ws.model.stories).toHaveLength(1)
-    expect(draft.state.prompts[0]).toContain('add the list of the main screens they imply')
-    // No sketch, and none of the day's sketches used.
+    expect(draft.state.prompts[0]).toContain('screens: REQUIRED when people use the result on a screen')
     expect(draft.state.tools.flat()).not.toContain('sketch_screen')
     expect(await (await testDb()).select().from(workspaceScreens).where(eq(workspaceScreens.workspaceId, id))).toHaveLength(0)
     const calls = draft.state.calls
@@ -218,12 +219,13 @@ describe('the BA step as one workspace (1.94.0)', () => {
     expect(draft.state.calls).toBe(calls)
   }, 60_000)
 
-  it('with step-by-step drafting off, the one-call draft holds the stories and the screens (up to 60 operations)', async () => {
+  it('with step-by-step drafting off, the one-call draft holds the stories, the flow and the screens', async () => {
     const p = await project()
     const settings = (await call(admin, 'GET', '/admin/ai-settings')).json() as { stepAgent: Record<string, unknown> }
     expect((await call(admin, 'PATCH', '/admin/ai-settings', { stepAgent: { ...settings.stepAgent, draft: { ...(settings.stepAgent.draft as object), enabled: false } } })).statusCode).toBe(200)
     const ops = [
       { op: 'add', kind: 'story', as: '$s1', fields: { title: 'Reschedule', role: 'patient', want: 'to move it', so: 'no call', ac: [{ text: 'At most twice' }] } },
+      { op: 'add', kind: 'flow', fields: { title: 'Main', stories: ['$s1'], nodes: [{ id: 'S', type: 'start', label: 'a' }, { id: 'E', type: 'end', label: 'b' }], edges: [{ from: 'S', to: 'E' }] } },
       ...Array.from({ length: 32 }, (_, i) => ({ op: 'add', kind: 'term', fields: { title: `Term ${i + 1}` } })),
       ...Array.from({ length: 3 }, (_, i) => ({ op: 'add', kind: 'screen', fields: { title: `Screen ${i + 1}`, stories: ['$s1'] } })),
     ]

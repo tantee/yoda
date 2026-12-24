@@ -57,6 +57,8 @@ const emit = defineEmits<{
   handoff: [dropDraft?: string[]]
   download: [markdown: string]
   sketch: [screen: string, request: string]
+  /** Every screen without a picture, in one go (1.117.21). */
+  sketchAll: []
   /** A mock page edited by hand (1.96.0); `done` gets '' when it was kept, else the error to show. */
   hand: [input: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void]
   polish: [screens: string[], note: string]
@@ -286,6 +288,8 @@ const tabs = computed(() => [
           :can-edit="canEdit"
           :can-pin="view.canEdit"
           :sketches-left="view.sketchesLeft"
+          :auto-sketch="view.autoSketch ?? null"
+          :can-sketch-all="canEdit && !view.line && view.ai.available"
           :polish="view.polish"
           :busy="screens.busy"
           :error="screens.error"
@@ -297,6 +301,7 @@ const tabs = computed(() => [
           :changes="changes"
           @hand="(i: { screen: string; baseRoundId: string; base: number; rev: string; html: string }, done: (error: string) => void) => emit('hand', i, done)"
           @sketch="(s: string, r: string) => emit('sketch', s, r)"
+          @sketch-all="emit('sketchAll')"
           @polish="(s: string[], n: string) => emit('polish', s, n)"
           @pin="(p: ScreenPinInput) => emit('pin', p)"
           @pin-action="(id: string, a: 'resolve' | 'question' | 'reopen') => emit('pinAction', id, a)"

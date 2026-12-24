@@ -327,6 +327,24 @@ watch(
 onBeforeUnmount(() => {
   if (draftPoll) clearInterval(draftPoll)
 })
+// 1.117.21: its mockups come one by one after it. Each one's event has the page read again; this look every few seconds
+// is for the last one and for a page without the live stream (never under an open edit).
+let sketchPoll: ReturnType<typeof setInterval> | null = null
+watch(
+  () => !!view.value?.autoSketch?.running,
+  (on) => {
+    if (sketchPoll) clearInterval(sketchPoll)
+    sketchPoll = on
+      ? setInterval(() => {
+          if (!here.editing) void load()
+        }, 8000)
+      : null
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => {
+  if (sketchPoll) clearInterval(sketchPoll)
+})
 
 async function send(text: string, mentions: string[] = []) {
   if (!view.value) return
@@ -416,6 +434,19 @@ async function sketch(screen: string, request: string) {
   try {
     const r = await api<{ workspace: WorkspaceFullView }>(`/workspaces/${id}/screens/sketch`, { method: 'POST', body: { screen, request, alternativeId: line.value } })
     take(r.workspace)
+  } catch (e) {
+    screens.error = messageOf(e)
+    await load()
+  } finally {
+    screens.busy = false
+  }
+}
+/** 1.117.21: every screen without a picture, sketched in the background; and stopping a run (the pictures so far stay). */
+async function sketchRun(path: 'sketch-missing' | 'sketch-stop') {
+  screens.busy = true
+  screens.error = ''
+  try {
+    take(await api<WorkspaceFullView>(`/workspaces/${id}/screens/${path}`, { method: 'POST' }))
   } catch (e) {
     screens.error = messageOf(e)
     await load()
@@ -549,6 +580,12 @@ function download(markdown: string) {
 <template>
   <div>
     <v-alert v-if="view?.drafting" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-creation-outline" data-testid="ws-drafting">{{ t(view?.kind === 'design' ? 'workspace.design.drafting' : 'workspace.drafting') }}</v-alert>
+    <v-alert v-if="view?.autoSketch?.running" type="info" variant="tonal" density="compact" class="mb-3" icon="mdi-image-multiple-outline" data-testid="ws-sketching">
+      <div class="d-flex align-center ga-2 flex-wrap">
+        <span>{{ t('workspace.sketchingRun', { n: view.autoSketch.screens.length }) }}</span>
+        <v-btn v-if="view.canEdit" size="small" variant="outlined" color="error" prepend-icon="mdi-stop" class="ml-auto" :disabled="screens.busy" data-testid="ws-sketching-stop" @click="sketchRun('sketch-stop')">{{ t('workspace.team.stop') }}</v-btn>
+      </div>
+    </v-alert>
     <ErrorState v-if="loadFailure && !view" :error="loadFailure" data-testid="load-error" @retry="load" />
     <template v-if="view && teamPart">
       <WorkspaceTeamBar
@@ -630,6 +667,7 @@ function download(markdown: string) {
       @handoff="handoff"
       @download="download"
       @sketch="sketch"
+      @sketch-all="sketchRun('sketch-missing')"
       @hand="handScreen"
       @polish="polish"
       @pin="screenPin"
