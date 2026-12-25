@@ -39,7 +39,7 @@ const pick = async (label: string, value: string) => {
 }
 
 beforeEach(() => {
-  for (const [k, v] of Object.entries({ ...vue, useI18n, useApi: () => api, useRoute: () => ({ path: '/infra/add-server', query: {} }), useRouter: () => ({ replace: vi.fn() }), definePageMeta: () => {}, errorKey: () => 'errors.unknown' })) vi.stubGlobal(k, v)
+  for (const [k, v] of Object.entries({ ...vue, useI18n, useApi: () => api, useRoute: () => ({ path: '/infra/add-server', query: {} }), useRouter: () => ({ replace: vi.fn() }), definePageMeta: () => {}, errorKey: () => 'errors.unknown', usePublicConfig: () => ({ config: vue.ref(null) }) })) vi.stubGlobal(k, v)
   sites = [site('s1', ['192.0.2.10']), site('s2', [])]
 })
 afterEach(() => {

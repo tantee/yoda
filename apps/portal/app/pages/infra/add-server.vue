@@ -19,6 +19,7 @@ import {
   type SealKey,
   type WizardSudoMode,
   refusedServerAddress,
+  setupScriptBase,
 } from '@yoda/shared'
 import { formatTime } from '~/utils/dates'
 import { SealKeyMismatch, addServerFailKey, addServerKeyGate, bootstrapSeals, checkSealKeys, rememberRunnerKeys, rememberSiteKey, shortFingerprint, siteKeyChange } from '~/utils/infraSsh'
@@ -45,6 +46,7 @@ const { t, te, locale } = useI18n()
 const api = useApi()
 const route = useRoute()
 const router = useRouter()
+const { config: publicConfig } = usePublicConfig()
 
 const access = ref<InfraSshMe | null>(null)
 const sites = ref<InfraSite[]>([])
@@ -52,6 +54,9 @@ const sitesLoaded = ref(false)
 const projects = ref<Project[]>([])
 const busy = ref(false)
 const error = ref('')
+
+/** Height the app bar covers at the top of the window, and the menu of a phone at its bottom (px). */
+const BAR = 64
 
 // --- the form ------------------------------------------------------------------------------------------------------
 const form = reactive({
@@ -139,6 +144,8 @@ watch([() => form.address, () => form.port, () => form.loginUser, password, sudo
 const keyMismatch = ref<string | null>(null)
 const siteKey = ref<AddServerKey | null>(null)
 const commands = ref<AddServerKeyWaitStarted | null>(null)
+/** A runner is still making the site key the command installs. */
+const keyPending = ref(false)
 
 const stage = computed(() => state.value?.stage ?? null)
 const editing = computed(() => !assetId.value || stage.value === 'failed' || stage.value === 'login')
@@ -186,6 +193,8 @@ watch(
 
 async function refresh() {
   if (!assetId.value) return
+  // Waiting for a runner: is one online now?
+  if (state.value && waitsForRunner.value) sites.value = await api<InfraSite[]>('/infra/sites').catch(() => sites.value)
   state.value = await api<AddServerState>(`/infra/add-server/${assetId.value}/state`).catch(() => state.value)
 }
 
@@ -206,6 +215,8 @@ async function go() {
     await refresh()
     void router.replace({ query: { ...route.query, asset: assetId.value } })
   })
+  // What happens next, or why it did not start, is said at the top of the page.
+  await reveal(top.value)
   // A retry keeps the stage as it was ("failed"), so the stage watcher does not fire: act now, not at the next poll.
   await step()
 }
@@ -319,6 +330,7 @@ async function startKeyWait() {
   if (!s) return
   await run(async () => {
     const r = await api<AddServerKeyWaitStarted>(`/infra/add-server/${s.assetId}/key-wait`, { method: 'POST', body: { sudoMode: form.sudoMode, replace: form.replace, ...(loginOk.value ? { loginUser: form.loginUser.trim() } : {}) } })
+    keyPending.value = r.status !== 'active'
     if (r.status === 'active') commands.value = r
     retry.value = false
     await refresh()
@@ -358,6 +370,8 @@ async function step() {
         sudoPassword.value = ''
       }
       if (form.keysOnly) {
+        // The host key could not be read: no command until the button reads it again.
+        if (scanFailed.value) return
         if (!commands.value || s.stage === 'failed') await startKeyWait()
       } else if (password.value && armed.value) await run(sendPassword)
     } else if (s.stage === 'key_wait') {
@@ -395,7 +409,7 @@ onBeforeUnmount(() => {
 const progressLines = computed(() => {
   const s = state.value
   if (!s) return []
-  const scanned = s.hostKey.status !== 'none' || s.stage !== 'scanning'
+  const scanned = s.hostKey.status !== 'none' || (s.stage !== 'scanning' && !scanFailed.value)
   const pinned = s.hostKey.status === 'pinned'
   const made = s.checks.find((c) => c.key === 'newLogin')?.state === 'ok'
   const done = s.stage === 'done'
@@ -426,6 +440,52 @@ const keyWaitLeft = computed(() => {
   return until ? Math.max(0, Math.ceil((new Date(until).getTime() - Date.now()) / 60_000)) : 0
 })
 const usedPassword = computed(() => !!state.value?.bootstrap)
+
+// --- key-only: where the command is (1.124.1) -----------------------------------------------------------------------
+/** A command that can be run now; the one of a wait that ended is not. */
+const hasCommand = computed(() => !!commands.value && stage.value !== 'failed')
+/** The public address when the short command cannot use it (not https); null when it can, or when it is not known here. */
+const badPublicUrl = computed(() => {
+  const url = publicConfig.value?.extension?.publicUrl
+  return url && setupScriptBase(url) === null ? url : null
+})
+const goLabel = computed(() => t(`infra.addServer.${assetId.value ? 'tryAgain' : 'add'}${form.keysOnly ? 'Keys' : ''}`))
+/** The site has infra runners, and none is online: nothing can be read from the server until one is back. */
+const runnersOffline = computed(() => !!site.value?.runners.length && site.value.runners.every((r) => !r.online))
+const scanFailed = computed(() => stage.value === 'failed' && state.value?.failure?.step === 'scan')
+/** The next step is a runner's: reading the host key, or making the site key for the command. */
+const waitsForRunner = computed(() => stage.value === 'scanning' || scanFailed.value || (stage.value === 'login' && keyPending.value))
+/** What happens before the command appears, in words. */
+const commandWait = computed(() => {
+  if (!form.keysOnly || commands.value || error.value) return null
+  if (stage.value === 'scanning') return 'read'
+  if (stage.value === 'trust') return state.value?.holdsPatientData ? 'trust' : 'read'
+  return stage.value === 'login' && keyPending.value ? 'key' : null
+})
+/** No runner is online: a read that ended needs the button again, else Yoda goes on by itself. */
+const offlineText = computed(() => {
+  if (!waitsForRunner.value || !runnersOffline.value) return ''
+  const site = state.value?.siteName ?? ''
+  if (scanFailed.value) return form.keysOnly ? t('infra.addServer.keysNextOffline', { site }) : ''
+  return t(form.keysOnly ? 'infra.addServer.commandWait.offline' : 'infra.addServer.runnerOffline', { site })
+})
+
+const top = ref<HTMLElement | null>(null)
+const commandBox = ref<HTMLElement | null>(null)
+/** Scrolls to a part of the page when its start is off screen (`whole`: or when `whole` inside it is not all in view). */
+async function reveal(el: HTMLElement | null, whole?: string) {
+  await nextTick()
+  if (!el) return
+  const start = el.getBoundingClientRect().top
+  const end = (whole ? el.querySelector(whole) : null)?.getBoundingClientRect().bottom ?? start
+  if (start >= BAR && end <= window.innerHeight - BAR) return
+  el.scrollIntoView({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+}
+watch(commands, async (c) => {
+  if (!c) return
+  await nextTick()
+  await reveal(commandBox.value, '[data-testid="add-server-command"]')
+}, { flush: 'post' })
 
 async function run(fn: () => Promise<unknown>) {
   busy.value = true
@@ -459,7 +519,7 @@ async function run(fn: () => Promise<unknown>) {
 
     <SkeletonList v-if="!access" :rows="3" />
     <EmptyState v-else-if="!access.canManage" icon="mdi-lock-outline" :title="t('infra.addServer.noAccess')" :text="t('infra.addServer.noAccessHint')" data-testid="add-server-no-access" />
-    <div v-else class="wizard">
+    <div v-else ref="top" class="wizard">
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-4" data-testid="add-server-error">{{ error }}</v-alert>
 
       <!-- A retired server has this address: restore it or start again. -->
@@ -487,6 +547,12 @@ async function run(fn: () => Promise<unknown>) {
           </li>
         </ol>
 
+        <!-- Key-only: no command yet, and what it waits for. -->
+        <v-alert v-if="offlineText" type="warning" variant="tonal" density="compact" class="mt-3" role="status" data-testid="add-server-runner-offline">{{ offlineText }}</v-alert>
+        <p v-else-if="commandWait" class="mt-3 mb-0" role="status" data-testid="add-server-command-wait">
+          <v-progress-circular v-if="commandWait !== 'trust'" indeterminate size="16" width="2" class="mr-2" />{{ t(`infra.addServer.commandWait.${commandWait}`) }}
+        </p>
+
         <!-- Patient data: one click, with the key shown. -->
         <div v-if="state.stage === 'trust' && state.holdsPatientData" class="mt-3" data-testid="add-server-trust">
           <p class="mb-2">{{ t('infra.addServer.trustPatient') }}</p>
@@ -508,7 +574,7 @@ async function run(fn: () => Promise<unknown>) {
         </v-alert>
 
         <!-- Key-only: one command, Yoda tries the login itself. -->
-        <div v-if="state.stage === 'key_wait' || (commands && state.stage !== 'done' && state.stage !== 'working')" class="mt-3" data-testid="add-server-key-only">
+        <div v-if="state.stage === 'key_wait' || (commands && state.stage !== 'done' && state.stage !== 'working')" ref="commandBox" class="mt-3 command-box" data-testid="add-server-key-only">
           <v-alert v-if="keysOnlyServer" type="info" variant="tonal" density="compact" class="mb-2" data-testid="add-server-keys-server">{{ t('infra.addServer.keysServer', { user: state.probeUser ?? form.loginUser }) }}</v-alert>
           <p class="mb-2">{{ t('infra.addServer.keyOnlyIntro') }}</p>
           <AddServerKeyCommand :commands="commands" :link="state.keyWait?.link ?? null" :waiting="state.stage === 'key_wait'" :busy="busy" @again="startKeyWait" />
@@ -544,7 +610,8 @@ async function run(fn: () => Promise<unknown>) {
 
         <v-alert v-if="state.stage === 'failed'" type="error" variant="tonal" class="mt-3" data-testid="add-server-failed">
           <strong>{{ failText }}</strong>
-          <p class="mb-0 mt-1">{{ t('infra.addServer.retryBelow') }}</p>
+          <p v-if="form.keysOnly && scanFailed" class="mb-0 mt-1" data-testid="add-server-no-command">{{ t('infra.addServer.commandWait.failed', { button: goLabel }) }}</p>
+          <p v-else class="mb-0 mt-1">{{ t('infra.addServer.retryBelow') }}</p>
           <p v-if="retryLocked" class="mb-0 mt-1" data-testid="add-server-retry-at">{{ t('infra.addServer.retryAt', { n: state.failedAttempts, at: retryAtText }) }}</p>
           <p v-else-if="state.lockWarning" class="mb-0 mt-1" data-testid="add-server-lock-warning">{{ t('infra.addServer.lockWarning', { n: state.failedAttempts }) }}</p>
           <div v-if="passwordsOff || state.failure?.reason === 'key_wait_expired'" class="btn-row mt-2">
@@ -611,16 +678,21 @@ async function run(fn: () => Promise<unknown>) {
                   <v-checkbox v-model="form.noAi" :label="t('infra.addServer.noAi')" density="compact" hide-details />
                 </template>
                 <v-checkbox v-model="form.keysOnly" :label="t('infra.addServer.keysOnly')" density="compact" hide-details data-testid="add-server-keys-only" />
+                <v-alert v-if="form.keysOnly && !hasCommand" type="info" variant="tonal" density="compact" class="mt-1" data-testid="add-server-keys-next">
+                  <template v-if="badPublicUrl">{{ t('infra.addServer.keysNextNoHttps', { button: goLabel, url: badPublicUrl }) }}</template>
+                  <template v-else>{{ t('infra.addServer.keysNext', { button: goLabel }) }}</template>
+                  <p v-if="runnersOffline" class="mt-1 mb-0" data-testid="add-server-keys-offline">{{ t('infra.addServer.keysNextOffline', { site: site?.name ?? '' }) }}</p>
+                </v-alert>
                 <template v-if="!form.keysOnly">
                   <v-checkbox v-model="form.otherSudo" density="compact" hide-details :label="t('infra.addServer.otherSudo')" />
                   <v-text-field v-if="form.otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="required(t('infra.vault.import.sudoPassword'))" />
                 </template>
                 <v-expansion-panels variant="accordion" class="mt-3">
-                  <v-expansion-panel :title="t(form.keysOnly ? 'infra.addServer.showScriptKeys' : 'infra.addServer.showScript')">
+                  <v-expansion-panel :title="t(!form.keysOnly ? 'infra.addServer.showScript' : hasCommand ? 'infra.addServer.showScriptKeys' : 'infra.addServer.showScriptBefore')">
                     <v-expansion-panel-text>
                       <!-- The script needs the arguments the command gives it: pasted as it is, it sets up nothing. -->
-                      <p v-if="form.keysOnly" class="text-body-2 mb-2" data-testid="add-server-script-reading">{{ commands ? t('infra.addServer.scriptReadingAbove') : t('infra.addServer.scriptReading', { button: t(assetId ? 'infra.addServer.tryAgain' : 'infra.addServer.add') }) }}</p>
-                      <CopyBox :text="BOOTSTRAP_SCRIPT" testid="add-server-script" />
+                      <p v-if="form.keysOnly" class="text-body-2 mb-2" data-testid="add-server-script-reading">{{ hasCommand ? t('infra.addServer.scriptReadingAbove') : t('infra.addServer.scriptReading', { button: goLabel }) }}</p>
+                      <CopyBox :text="BOOTSTRAP_SCRIPT" :read-only="!hasCommand" testid="add-server-script" />
                     </v-expansion-panel-text>
                   </v-expansion-panel>
                 </v-expansion-panels>
@@ -633,7 +705,7 @@ async function run(fn: () => Promise<unknown>) {
         <div class="next-row mt-4">
           <MissingFields id="add-server-missing" :items="missing" />
           <v-btn color="primary" size="large" :aria-describedby="missing.length ? 'add-server-missing' : undefined" :disabled="!!missing.length || (!!keyGate.changed.length && !form.keysOnly) || !!keyMismatch || retryLocked" :loading="busy || acting" data-testid="add-server-go" @click="go">
-            {{ t(assetId ? 'infra.addServer.tryAgain' : 'infra.addServer.add') }}
+            {{ goLabel }}
           </v-btn>
         </div>
       </v-card>
@@ -643,6 +715,8 @@ async function run(fn: () => Promise<unknown>) {
 
 <style scoped>
 .wizard { max-width: 760px; }
+/* Scrolled to: clear of the app bar. */
+.wizard, .command-box { scroll-margin-top: 80px; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 160px; gap: var(--field-gap) 12px; align-items: start; }
 .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--field-gap) 12px; align-items: start; }
 @media (max-width: 599px) {

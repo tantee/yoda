@@ -11,8 +11,10 @@ const SITE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGo9b8Xn2xH1n5vR7wqk0yZbQ4
 const RUNNER_PUB = 'm3Zp0Qk7yT1bXq9W2eR5uI8oP4aS6dF3gH1jK0lZxCv'
 const HOST_FP = 'SHA256:q8Vn0sL3kZ1mY7tW2bR5xC9dF4gH6jK0pA3eS8uI1oE'
 
-export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'keyfetched', 'keyended', 'keynohttps', 'patient', 'refused'] as const
+export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'keyfetched', 'keyended', 'keynohttps', 'patient', 'refused', 'presskeys', 'pressoffline', 'pressunread', 'presshttp'] as const
 export type View = (typeof VIEWS)[number]
+/** Views that open on the empty form: tick "keys only", press the button, and see what comes before the command. */
+export const FORM_VIEWS: readonly View[] = ['form', 'presskeys', 'pressoffline', 'pressunread', 'presshttp']
 
 const sites: InfraSite[] = [{ id: SITE, name: 'ศูนย์ข้อมูลรามา (DC-A)', note: '', fromAddresses: ['10.20.0.15'], runners: [{ runnerId: uuid(3), name: 'infra-dc-a', fingerprint: 'yr1:…', online: true }], hostCount: 12, createdAt: '2026-12-01T02:00:00.000Z' }]
 const projects = [
@@ -64,6 +66,12 @@ export function stateFor(view: View): AddServerState {
       return { ...base, stage: 'done', bootstrap: boot('done'), sealedTo, factsJobId: uuid(21), checks: checks({ hostKey: 'ok', account: 'ok', sudo: 'ok', restricted: 'ok', newLogin: 'ok', facts: 'ok', passwordDiscarded: 'ok' }) }
     case 'failed':
       return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 2, lockWarning: true, checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
+    case 'presskeys':
+    case 'pressoffline':
+    case 'presshttp':
+      return { ...base, stage: 'scanning', hostKey: { ...base.hostKey, status: 'none', algorithm: null, fingerprint: null, firstContact: false, pinnedByName: null, pinnedAt: null, scanned: [] }, authMethods: null, checks: checks({}) }
+    case 'pressunread':
+      return { ...base, stage: 'failed', hostKey: { ...base.hostKey, status: 'none', algorithm: null, fingerprint: null, firstContact: false, pinnedByName: null, pinnedAt: null, scanned: [] }, scanError: 'timeout', authMethods: null, failure: { reason: 'timeout', step: 'scan', prompt: null }, checks: checks({}) }
     case 'refused':
       return { ...base, stage: 'failed', failure: { reason: 'address_refused', step: 'scan', prompt: null }, checks: checks({}) }
     case 'locked':
@@ -81,21 +89,27 @@ export function stateFor(view: View): AddServerState {
 }
 
 export function mockApiFor(view: View) {
+  let reads = 0
+  let waiting = false
   return async (url: string, opts: { method?: string } = {}) => {
     const path = url.split('?')[0]!
     if (path === '/infra/ssh/me') return { isAdmin: false, isInfraOperator: true, canManage: true, canSeeVault: true }
-    if (path === '/infra/sites') return sites
+    if (path === '/infra/sites') return view === 'pressoffline' ? sites.map((s) => ({ ...s, runners: s.runners.map((r) => ({ ...r, online: false })) })) : sites
     if (path === '/projects') return projects
     if (path.endsWith('/seal-keys')) return [{ runnerId: uuid(3), runnerName: 'infra-dc-a', publicKey: RUNNER_PUB, fingerprint: await runnerKeyFingerprint(RUNNER_PUB), confirmedVia: 'pairing' }] satisfies SealKey[]
+    if (path === '/infra/add-server/start') return { assetId: ASSET }
+    // The host key is read a few polls after the press; then the command can come.
+    if ((path.endsWith('/state') || path.endsWith('/key-wait/tick')) && (view === 'presskeys' || view === 'presshttp')) return waiting ? stateFor(view === 'presshttp' ? 'keynohttps' : 'keyonly') : reads++ < 2 ? stateFor(view) : stateFor('form')
     if (path.endsWith('/state') || path.endsWith('/key-wait/tick')) return stateFor(view)
     if (path.endsWith('/key-wait')) {
+      waiting = true
       const values = { mode: 'full' as const, fromAddresses: ['10.20.0.15'], publicKey: SITE_KEY }
       return {
         status: 'active',
         until: new Date(Date.now() + 12 * 60_000).toISOString(),
         ...opsCommands({ ...values, address: '10.20.1.9', port: 2233, user: 'somchai' }),
         script: opsScript(values),
-        link: view === 'keynohttps' ? null : { id: LINK, url: setupScriptUrl('https://yoda.example.org', 'sample-token-not-a-real-one-0000')! },
+        link: view === 'keynohttps' || view === 'presshttp' ? null : { id: LINK, url: setupScriptUrl('https://yoda.example.org', 'sample-token-not-a-real-one-0000')! },
       } satisfies AddServerKeyWaitStarted
     }
     if (path.endsWith('/key')) return { credentialId: uuid(30), status: 'active', publicKey: SITE_KEY, fingerprint: 'SHA256:site', fromAddresses: ['10.20.0.15'], authorizedKeysLine: null, snippet: BOOTSTRAP_SCRIPT }

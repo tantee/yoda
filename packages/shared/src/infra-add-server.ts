@@ -720,7 +720,12 @@ export const SETUP_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/
  * what it serves runs as root, so it is never offered over http.
  */
 export function setupScriptUrl(publicUrl: string, token: string): string | null {
-  if (!SETUP_TOKEN_RE.test(token)) return null
+  const base = setupScriptBase(publicUrl)
+  return base !== null && SETUP_TOKEN_RE.test(token) ? `${base}/api/s/${token}` : null
+}
+
+/** The public URL as the short command uses it, or null when the short command is not offered (1.124.1: the page asks too). */
+export function setupScriptBase(publicUrl: string): string | null {
   let u: URL
   try {
     u = new URL(publicUrl)
@@ -729,7 +734,7 @@ export function setupScriptUrl(publicUrl: string, token: string): string | null 
   }
   // The address is pasted into a root shell unquoted: only characters no shell reads as anything else.
   if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || !/^[a-z0-9.-]+(:[0-9]+)?$/.test(u.host) || !/^[A-Za-z0-9._/-]*$/.test(u.pathname)) return null
-  return `https://${u.host}${u.pathname.replace(/\/+$/, '')}/api/s/${token}`
+  return `https://${u.host}${u.pathname.replace(/\/+$/, '')}`
 }
 
 /**
