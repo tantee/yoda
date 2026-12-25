@@ -11,6 +11,8 @@ import { tokenSaverStatus } from './token-saver.js'
 import { baselineCacheRoot, cacheRootProblem } from './baseline.js'
 import { autoReposSettings } from './auto-repos.js'
 import { autoUpdateStatus } from './auto-update.js'
+import { gatherInfra, infraChecks, type InfraFactsDeps } from './infra-doctor.js'
+import { isInfraRole } from './infra-place.js'
 import { AGENT_INSTALL as INSTALL_HINTS, AGENT_PACKAGES, opencodeMajor, type AgentChoice } from './agent-info.js'
 
 export type Check = { level: 'ok' | 'warn' | 'fail'; what: string; detail: string }
@@ -23,6 +25,8 @@ export type DoctorDeps = {
   run?: (cmd: string, args: string[], opts?: RunOpts) => RunResult
   /** The operator's git config as the runner's credentialed git gets it (tests replace it): `trustedGitConfig`. */
   gitConfig?: () => Promise<[string, string][]>
+  /** The infra runner's checks: where it is installed (tests replace it). */
+  infra?: Partial<InfraFactsDeps>
 }
 
 /** `env` replaces the process environment (a credentialed git command's). */
@@ -236,13 +240,21 @@ function repoChecks(
   return out
 }
 
+async function infraDoctor(deps: DoctorDeps, run: NonNullable<DoctorDeps['run']>): Promise<Check[]> {
+  const d: InfraFactsDeps = { env: deps.env, fetch: deps.fetch, run, ...deps.infra }
+  return infraChecks(await gatherInfra(d), d)
+}
+
 /** `yoda-runner doctor`: every check, in order. */
 export async function runDoctor(deps: DoctorDeps): Promise<Check[]> {
   const run = deps.run ?? defaultRun
   const out: Check[] = []
+  // 1.124.0: the infra runner has no coding agent, git or repositories to check.
+  if (isInfraRole(deps.env)) return infraDoctor(deps, run)
   let resolved
   try {
     const loaded = readConfigFile(deps.env)
+    if (isInfraRole(deps.env, loaded.file)) return infraDoctor(deps, run)
     resolved = resolveConfig(deps.env, loaded)
     out.push({
       level: loaded.exists || resolved.instances.length ? 'ok' : 'fail',

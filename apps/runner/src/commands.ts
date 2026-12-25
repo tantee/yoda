@@ -28,6 +28,7 @@ import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
 import { runInstances } from './scheduler.js'
 import { installedServicePath, runService } from './service.js'
 import { runSetup, type SetupOptions } from './setup.js'
+import { plain, PLAIN_LINE } from './plain.js'
 import { runUpgrade, UPGRADE_USAGE, type UpgradeDeps } from './upgrade.js'
 import { workTask } from './work.js'
 import { tokenSaverStatus } from './token-saver.js'
@@ -51,6 +52,12 @@ import { RUNNER_VERSION } from './version.js'
 import { runInfraPair, runPairInfo, type InfraPairDeps } from './infra-pair.js'
 import { handleAgent, type AgentDeps } from './agent.js'
 import { runTui, TUI_USAGE, type TuiDeps } from './tui.js'
+import { infraDrain, updateReporter } from './infra-drain.js'
+import type { InfraFactsDeps } from './infra-doctor.js'
+import { atInfraPlace, INFRA_COMMAND, isInfraRole, readUpdateState, autoLine, infraAuto } from './infra-place.js'
+import { contactProblem, infraStatusWriter } from './infra-status.js'
+import { runInfraTui } from './infra-tui.js'
+import { INFRA_UPDATE_USAGE, runInfraUpdate } from './infra-update.js'
 
 export { RUNNER_VERSION }
 
@@ -110,6 +117,27 @@ Options: --instance NAME (work, mcp-config, setup), --yes (setup, pair: take eve
          --no-tool TAG (setup, pair, tools detect: never enable that tool tag)
 `
 
+/** The same for the infra runner (1.124.0): only what it does, and nothing about a coding agent. */
+export const INFRA_USAGE = `Usage: sudo yoda-runner-infra [command]
+
+The infra runner of this machine: server operations over SSH, as its own user. Without a command, on a terminal: its menu.
+
+  doctor                         Check the config, user, sealing key, ssh, Yoda, site, service, contact and updates
+  infra collect [--all]          Collect the due sources (or all of them) once and report them
+  ssh invite                     A one-time invite for a second runner of this site (30 minutes)
+  ssh join [-]                   Join the site's runners with an invite made on one of them
+  ssh peers [list|add|remove FP] The runner keys this one seals to besides its own
+  update                         Install the latest release now: signature checked, when no job runs, and the old version
+                                 comes back if the new one does not work (also: upgrade)
+  auto-update [status|on|off]    Do that by itself, checked about every 6 hours
+  restart                        Restart the service (a job longer than a minute is cut off)
+  logs [-f]                      The service's log
+  config show                    Print the runner config (tokens masked)
+  version                        Print the runner's version
+`
+/** Commands of a coding agent's runner, which the infra runner has none of. */
+const TASK_COMMANDS = new Set(['agent', 'tools', 'baseline', 'setup', 'work', 'mcp-config'])
+
 export type CommandIo = {
   env: NodeJS.ProcessEnv
   stdout: (s: string) => void
@@ -119,7 +147,7 @@ export type CommandIo = {
   fetch?: Fetch
   platform?: NodeJS.Platform
   /** Tests: where the runner is installed, and the installer run in place of sh. */
-  upgrade?: Pick<UpgradeDeps, 'script' | 'home' | 'latestUrl' | 'runInstaller'>
+  upgrade?: Pick<UpgradeDeps, 'script' | 'home' | 'latestUrl' | 'runInstaller' | 'infra' | 'runInfraUpdate'>
   /** Tool detection (tests replace it: no engine, PATH or image is touched). */
   detect?: Pick<DetectDeps, 'run' | 'ensureImage' | 'uid' | 'gid' | 'platform'>
   /** Infra pairing: this machine's addresses and name (tests replace them). */
@@ -133,6 +161,8 @@ export type CommandIo = {
   tty?: boolean
   /** `yoda-runner agent` and TUI dependencies (tests replace the CLI runner, doctor and service). */
   agent?: Partial<Pick<AgentDeps, 'run' | 'doctor' | 'serviceInstalled' | 'restartService' | 'install' | 'home' | 'platform'>>
+  /** Where the infra runner and its updater are (tests replace them). */
+  infra?: Partial<InfraFactsDeps>
   /** TUI dependencies beyond `agent` (tests replace status gathering and switching). */
   tui?: Partial<Pick<TuiDeps, 'gather' | 'switch' | 'serviceState'>>
 }
@@ -222,6 +252,50 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
   if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
     io.stdout(`${RUNNER_VERSION}\n`)
     return 0
+  }
+
+  // Root's updater and its check (infra-update.ts); not in the usage: the yoda-runner-infra command runs them.
+  if (cmd === 'infra-update') return runInfraUpdate(rest, { current: RUNNER_VERSION, env: io.env, say: log })
+  if (cmd === 'infra-contact') {
+    const problem = contactProblem(Number(rest[0]), rest[1] ?? '')
+    if (problem) log(`yoda-runner: ${problem}`)
+    return problem ? 1 : 0
+  }
+
+  const infraRole = infraRoleOf(io.env)
+  if (infraRole) {
+    const placed = atInfraPlace(io.infra?.script, io.infra?.dir)
+    if (TASK_COMMANDS.has(cmd ?? '') || (cmd === 'instance' && rest[0] === 'add')) {
+      log(`yoda-runner: this is the infra runner: it works no tasks and has no coding agent, so there is no "${cmd}" here (${INFRA_COMMAND} help). The runner for tasks is yoda-runner, as its own user`)
+      return 1
+    }
+    if (placed && (cmd === 'upgrade' || cmd === 'update' || (cmd === 'auto-update' && ['on', 'off'].includes(rest[0] ?? '')))) {
+      log(`yoda-runner: only root replaces the infra runner's program: sudo yoda-runner-infra ${[cmd === 'auto-update' ? cmd : 'update', ...rest].join(' ')}`)
+      return 1
+    }
+    if (placed && cmd === 'service') {
+      log('yoda-runner: the infra runner is a system service: sudo systemctl status yoda-runner-infra, sudo yoda-runner-infra restart, sudo yoda-runner-infra logs')
+      return 1
+    }
+    if (placed && cmd === 'auto-update') {
+      if (rest.length > 1 || (rest[0] ?? 'status') !== 'status') {
+        log(INFRA_UPDATE_USAGE)
+        return 1
+      }
+      io.stdout(`auto-update: ${autoLine(infraAuto(io.infra?.dir, io.infra?.timerLink, io.infra?.run), readUpdateState(io.infra?.dir))}\n`)
+      return 0
+    }
+    if (cmd === 'tui' || (cmd === undefined && io.tty)) {
+      if (!io.tty) {
+        io.stderr('usage: sudo yoda-runner-infra (a menu; needs a terminal)\n')
+        return 1
+      }
+      return runInfraTui({ env: io.env, input: process.stdin, output: process.stdout, fetch: io.fetch, facts: io.infra, command: capture(io) })
+    }
+    if (cmd === undefined || cmd === 'help' || cmd === '--help') {
+      io.stderr(INFRA_USAGE)
+      return 0
+    }
   }
 
   if (cmd === 'config' && rest[0] === 'show') {
@@ -335,7 +409,7 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
   }
 
   if (cmd === 'doctor') {
-    const checks = await runDoctor({ env: io.env, fetch: io.fetch })
+    const checks = await runDoctor({ env: io.env, fetch: io.fetch, infra: io.infra })
     io.stdout(`${formatChecks(checks)}\n`)
     const failed = checks.filter((c) => c.level === 'fail').length
     io.stdout(failed ? `\n${failed} problem(s) to fix\n` : '\nAll checks passed\n')
@@ -354,7 +428,7 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
       log(UPGRADE_USAGE)
       return 1
     }
-    return runUpgrade({ version, baseUrl, allowTestHooks }, { env: io.env, say: log, fetch: io.fetch, current: RUNNER_VERSION, script: io.upgrade?.script, home: io.upgrade?.home, latestUrl: io.upgrade?.latestUrl, runInstaller: io.upgrade?.runInstaller })
+    return runUpgrade({ version, baseUrl, allowTestHooks }, { env: io.env, say: log, fetch: io.fetch, current: RUNNER_VERSION, script: io.upgrade?.script, home: io.upgrade?.home, latestUrl: io.upgrade?.latestUrl, runInstaller: io.upgrade?.runInstaller, infra: io.upgrade?.infra, runInfraUpdate: io.upgrade?.runInfraUpdate })
   }
 
   if (cmd === 'auto-update') {
@@ -441,36 +515,47 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
   }
 
   if (cmd === 'start') {
+    // Before anything else: root's updater may signal at any time, and the default would end this process.
+    const drain = infraRole && atInfraPlace(io.infra?.script, io.infra?.dir) ? infraDrain() : null
     const migrated = migrateConfigFile(io.env)
     if (migrated) log(migrated)
     const resolved = resolveConfig(io.env)
     if (resolved.instances.length === 0) throw new ConfigError(`no Yoda instance configured in ${resolved.path}: run yoda-runner setup`)
     for (const cfg of resolved.instances) warnConfigOnce(cfg, io.stderr)
     // 1.81.0: the token saver is found (and pinned) once, now.
-    for (const cfg of resolved.instances) log(`yoda-runner: [${cfg.name}] tokenSaver: ${tokenSaverStatus(cfg).detail}`)
+    if (!infraRole) for (const cfg of resolved.instances) log(`yoda-runner: [${cfg.name}] tokenSaver: ${tokenSaverStatus(cfg).detail}`)
     const first = resolved.instances[0]!
     const stop = new AbortController()
     const dispose = stopOnSignals(stop)
+    // 1.124.0: what the infra runner's menu and the check after an update read.
+    const status = infraRole ? infraStatusWriter({ version: RUNNER_VERSION }) : null
+    const runLog = status ? (l: string) => (log(l), status.line(l)) : log
+    const report = updateReporter({ cfg: first, fetch: io.fetch, dir: io.infra?.dir, timerLink: io.infra?.timerLink, run: io.infra?.run })
+    const infra = status ? { onContact: () => status.contact(), ...(drain ? { afterRound: report } : {}) } : undefined
     try {
       return await withAutoUpdate({
         slots: new Slots(resolved.maxConcurrent),
         stop,
-        updater: serviceUpdater({ env: io.env, instances: resolved.instances, log, fetch: io.fetch }),
-        log,
+        updater: drain
+          ? (slots, signal) => drain({ cfg: first, slots, signal, log: runLog, fetch: io.fetch }).then((ready) => (ready ? RUNNER_VERSION : null))
+          : serviceUpdater({ env: io.env, instances: resolved.instances, log: runLog, fetch: io.fetch }),
+        log: runLog,
         work: (slots, signal) =>
           runInstances({
             instances: resolved.instances,
             maxConcurrent: resolved.maxConcurrent,
             connect: (cfg: RunnerConfig) => connectCore(cfg),
             executor: (cfg: RunnerConfig) => createExecutor(cfg),
-            log,
+            log: runLog,
             signal,
             slots,
+            infra,
             syncRepos: repoSync({ env: io.env, fetch: io.fetch }),
           }),
       })
     } finally {
       dispose()
+      status?.flush()
     }
   }
 
@@ -485,8 +570,30 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
       ...io.tui,
     })
   }
-  io.stderr(USAGE)
+  io.stderr(infraRole ? INFRA_USAGE : USAGE)
   return cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 1
+}
+
+/** Whether this is the infra runner (infra-place.ts); a config that does not read is reported by the command itself. */
+function infraRoleOf(env: NodeJS.ProcessEnv): boolean {
+  try {
+    return isInfraRole(env, readConfigFile(env).file)
+  } catch {
+    return isInfraRole(env)
+  }
+}
+
+/** Runs a command for the menu and returns what it printed, without control characters: Yoda names much of it. */
+const capture = (io: CommandIo) => async (argv: string[], stdin?: string) => {
+  let text = ''
+  const add = (s: string) => void (text += s)
+  let code = 1
+  try {
+    code = await runCommand(argv, { ...io, tty: false, stdout: add, stderr: add, readStdin: async () => stdin ?? '' })
+  } catch (err) {
+    add(`yoda-runner: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  return { code, lines: text.trimEnd().split('\n').map((l) => plain(l, PLAIN_LINE)) }
 }
 
 /** `yoda-runner tools [list | detect [--quick] | enable TAG [--host] | disable TAG]` (1.99.0). */

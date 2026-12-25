@@ -123,7 +123,8 @@ What it does:
 - **Non-interactive** for automation and Ansible: `--pair URL CODE --name N --abilities tasks,infra-ssh,infra-apply
   --infra-user yoda-infra --site NAME --yes`. Every question has a flag; with no terminal and a missing answer it fails
   instead of guessing (as `--yes` works today).
-- **Upgrade** stays as today: a rerun upgrades both instances, asks nothing.
+- **Upgrade** stays as today: a rerun upgrades both instances, asks nothing. (1.124.0: the infra runner updates itself
+  through a timer of root's; a rerun on an older install adds it and asks once. Runbook, section 8l, *Upgrades*.)
 
 ### 4.2 The runner key and the site, bound to the pairing
 

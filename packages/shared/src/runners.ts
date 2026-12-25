@@ -34,6 +34,47 @@ export const WorkingHours = z
   .refine((w) => w.end > w.start, { message: 'end must be after start', path: ['end'] })
 export type WorkingHours = z.infer<typeof WorkingHours>
 
+const releaseVersion = z.string().max(64).regex(/^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$/)
+
+/**
+ * 1.124.0: how the last automatic update of an infra runner went. `current`: nothing newer; `updated`; `waiting`: for the
+ * running job, or for the site's other runner; `busy`: it waited as long as it may and gives up until the next check;
+ * `stopped`: a person stopped the service; `check_failed`: the release list or a download did not answer; `refused`: a wrong
+ * signature or checksum, an older release or a test setting; `failed`: nothing was replaced; `rolled_back`: the new
+ * version did not come up, the previous one is back; `broken`: that did not come up either.
+ */
+export const InfraUpdateResult = z.enum(['current', 'updated', 'waiting', 'busy', 'stopped', 'check_failed', 'refused', 'failed', 'rolled_back', 'broken'])
+export type InfraUpdateResult = z.infer<typeof InfraUpdateResult>
+
+/**
+ * 1.124.0, `POST /runner/update-state`: an infra runner's auto-update as it reads it on its machine, for the Runners page only
+ * (nothing is decided from it). `auto`: `none` when the machine has no update timer (installed before 1.124.0); `stopped` when it is
+ * turned on but its timer does not run.
+ */
+export const RunnerUpdateReport = z.object({
+  auto: z.enum(['on', 'off', 'stopped', 'none']),
+  checkedAt: z.string().datetime().nullable(),
+  /** The latest release that check found. */
+  latest: releaseVersion.nullable(),
+  result: InfraUpdateResult.nullable(),
+  /** The service has just started: its turn to update (`/runner/update-turn`), if it had one, is over. */
+  started: z.boolean().optional(),
+})
+export type RunnerUpdateReport = z.infer<typeof RunnerUpdateReport>
+export const RunnerUpdateState = RunnerUpdateReport.omit({ started: true })
+export type RunnerUpdateState = z.infer<typeof RunnerUpdateState>
+
+/** 1.124.0, `POST /runner/update-turn`: may this infra runner update now, or is another runner of its site updating? */
+export const RunnerUpdateTurn = z.object({ go: z.boolean() })
+export type RunnerUpdateTurn = z.infer<typeof RunnerUpdateTurn>
+/** How long a turn lasts unless the runner asks again or starts again. */
+export const RUNNER_UPDATE_TURN_MINUTES = 15
+/** One runner's turn in all, however often it asks again (as long as its updater waits), and how long the others then go first. */
+export const RUNNER_UPDATE_TURN_MAX_MINUTES = 3 * 60
+export const RUNNER_UPDATE_TURN_PAUSE_MINUTES = 60
+/** An infra runner that updates itself looks about every 6 hours: a last check older than this is a problem. */
+export const UPDATE_CHECK_OVERDUE_MS = 24 * 3_600_000
+
 export const Runner = z.object({
   id: uuid,
   name: z.string().trim().min(1).max(80),
@@ -51,6 +92,8 @@ export const Runner = z.object({
   lastSeenAt: z.string().nullable(),
   /** The version the runner last reported; null for a runner older than 1.21.2 (it reports none). */
   version: z.string().nullable(),
+  /** An infra runner's auto-update as it last reported it (1.124.0); null: not reported (an older runner, a task runner). */
+  updateState: RunnerUpdateState.nullable().optional(),
   activeRuns: z.number().int(),
   createdAt: z.string(),
 })
@@ -238,8 +281,20 @@ export const RunnerRepo = z.object({
 })
 export type RunnerRepo = z.infer<typeof RunnerRepo>
 
+/** 1.124.0: what an infra runner's own menu and doctor show about its site; jobs are counts only. */
+export const RunnerInfraInfo = z.object({
+  site: z.object({ name: z.string(), fromAddresses: z.array(z.string()) }).nullable(),
+  /** The site's other runners. */
+  runners: z.array(z.object({ name: z.string(), online: z.boolean(), version: z.string().nullable() })),
+  /** SSH jobs and infra change steps this runner works now, and the SSH jobs waiting for a runner of its site. */
+  jobs: z.object({ running: z.number().int(), waiting: z.number().int() }),
+  /** Yoda's own version: a release source that names an older one is behind. */
+  coreVersion: z.string().optional(),
+})
+export type RunnerInfraInfo = z.infer<typeof RunnerInfraInfo>
+
 /** `GET /runner/info` (runner token): who the runner is, the repos it may be asked to work, and core's clock. */
-export const RunnerInfo = z.object({ runner: RunnerSelf, repos: z.array(RunnerRepo), serverTime: z.string() })
+export const RunnerInfo = z.object({ runner: RunnerSelf, repos: z.array(RunnerRepo), serverTime: z.string(), infra: RunnerInfraInfo.optional() })
 export type RunnerInfo = z.infer<typeof RunnerInfo>
 
 export const RunnerSettings = z.object({

@@ -195,6 +195,17 @@ Upgrade the site's infra runners to **1.120.0** for:
 - the self-check lines in the result;
 - removing `yoda-ops`.
 
+From **1.124.0** an infra runner updates itself; to update it now, run `sudo yoda-runner-infra update` from an admin account that
+runs no AI agent. One installed before needs the
+installer once on its machine, from an admin account that runs no AI agent (it asks for sudo, and whether to update automatically),
+when no server operation runs: `curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh`. Do not
+use the old `yoda-runner upgrade` for this one run: it is less safe. The Runners page
+shows each runner's version, its automatic updates and the command for a runner that is behind.
+
+The runner's sealing key opens the site's servers. Install and upgrade it from an admin account where no AI agent (such as a
+task runner) works: an agent with your account could put a false `sudo` in your `PATH` and catch your password.
+`sudo yoda-runner-infra update` uses only root's files.
+
 An older runner (1.115.0 or newer) still creates `yoda-ops` with a password. The page cannot tell which login methods the
 server offers, so it offers both ways. A keyboard-interactive run is not given to an older runner (`runner_old`). The
 result has no self-check lines, and removing `yoda-ops` is refused with `runner_old`: upgrade the runner or remove it

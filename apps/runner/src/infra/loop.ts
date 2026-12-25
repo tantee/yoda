@@ -3,6 +3,7 @@ import type { CollectorSource, SnapshotResult } from '@yoda/shared'
 import type { InfraConfig, RunnerConfig } from '../config.js'
 import { McpToolError, type CoreClient } from '../core.js'
 import { COLLECTORS, type CollectorDeps } from './collectors.js'
+import { plain, PLAIN_LINE } from '../plain.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import type { Slots } from '../loop.js'
 import { CollectError, httpGetJson, short } from './http.js'
@@ -73,6 +74,7 @@ export type CollectOutcome = { source: CollectorSource; result?: SnapshotResult;
 
 /** Collects every due source (or all with `all`) once, reporting each. Returns what happened per source. */
 export async function collectOnce(core: CoreClient, deps: CollectorDeps, log: (l: string) => void, opts: { all?: boolean; signal?: AbortSignal } = {}): Promise<CollectOutcome[]> {
+  const say = (l: string) => log(plain(l, PLAIN_LINE))
   const { sources } = await core.infraListSources({ dueOnly: !opts.all })
   const out: CollectOutcome[] = []
   for (const source of sources) {
@@ -82,13 +84,13 @@ export async function collectOnce(core: CoreClient, deps: CollectorDeps, log: (l
       snapshot = await COLLECTORS[source.kind](source, deps)
     } catch (err) {
       const error = short(err)
-      log(`yoda-runner: ${source.kind} "${source.label}": failed (${error})`)
+      say(`yoda-runner: ${source.kind} "${source.label}": failed (${error})`)
       await core.reportInfraSnapshot({ sourceId: source.sourceId, complete: false, items: [], error }).catch(() => undefined)
       out.push({ source, error })
       continue
     }
     const result = await core.reportInfraSnapshot({ sourceId: source.sourceId, complete: snapshot.complete, items: snapshot.items, error: null })
-    log(
+    say(
       `yoda-runner: ${source.kind} "${source.label}": ${result.seen} seen, ${result.created} new, ${result.updated} changed, ${result.missing} missing, ${result.drifted} drifted` +
         (snapshot.complete ? '' : ' (partial: nothing marked missing)') +
         (result.rejected.length ? `; dropped as secret-looking: ${result.rejected.join(', ')}` : '') +
@@ -126,8 +128,15 @@ export async function infraLoop(deps: {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>
   now?: () => number
   /** A round is marked here, so an update waits for it and none starts while one is installed (auto-update.ts). */
-  slots?: Pick<Slots, 'enter' | 'leave'>
+  slots?: Pick<Slots, 'enter' | 'leave'> & Partial<Pick<Slots, 'isWanted'>>
+  /** 1.124.0: Yoda answered (infra-status.ts keeps when). */
+  onContact?: () => void
+  /** 1.124.0: run after each round (the auto-update report); it never fails. */
+  afterRound?: () => Promise<void>
 }): Promise<number> {
+  // Names and errors of Yoda's and of the servers' are in these lines, and an admin reads them on a terminal.
+  const raw = deps.log
+  deps = { ...deps, log: (l) => raw(plain(l, PLAIN_LINE)) }
   const every = (deps.cfg.infra?.pollMinutes ?? 15) * 60_000
   const apply = deps.cfg.infra?.apply === true && !!deps.steps
   const ssh = deps.cfg.infra?.ssh === true && !!deps.ssh
@@ -141,6 +150,8 @@ export async function infraLoop(deps: {
       (apply ? `; running approved infra change steps (checked every ${tick / 1000} s)` : '') +
       (ssh ? `; running SSH jobs for its site (checked every ${tick / 1000} s)` : ''),
   )
+  const pause = () => deps.slots?.isWanted === true
+  if (deps.ssh) deps.ssh.pause = pause
   const refused = (err: unknown) => err instanceof McpToolError && (err.code === 'unauthorized' || err.code === 'runner_revoked')
   /** One round; true when core refused the token. */
   const round = async (): Promise<boolean> => {
@@ -148,6 +159,7 @@ export async function infraLoop(deps: {
       nextCollect = now() + every
       try {
         await collectOnce(deps.core, deps.collectors, deps.log, { signal: deps.signal })
+        deps.onContact?.()
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
@@ -156,9 +168,10 @@ export async function infraLoop(deps: {
         deps.log(`yoda-runner: infra collect failed (${err instanceof McpToolError ? err.message : short(err)}); retrying at the next poll`)
       }
     }
-    if (apply && !deps.signal?.aborted) {
+    if (apply && !deps.signal?.aborted && !pause()) {
       try {
-        await stepOnce(deps.core, deps.steps!, deps.log)
+        await stepOnce(deps.core, deps.steps!, deps.log, undefined, pause)
+        deps.onContact?.()
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
@@ -194,6 +207,7 @@ export async function infraLoop(deps: {
     if (ssh && !deps.signal?.aborted) {
       try {
         await sshOnce(deps.core, deps.ssh!)
+        deps.onContact?.()
       } catch (err) {
         if (refused(err)) {
           deps.log('yoda-runner: core rejected the runner token (revoked or wrong); the infra loop stops')
@@ -208,6 +222,7 @@ export async function infraLoop(deps: {
     if (!deps.slots || deps.slots.enter()) {
       try {
         if (await round()) return 1
+        await deps.afterRound?.()
       } finally {
         deps.slots?.leave()
       }

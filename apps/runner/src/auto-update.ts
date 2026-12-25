@@ -10,7 +10,7 @@ import { scrub } from './git.js'
 import type { Slots } from './loop.js'
 import { sleepFor, type Sleep } from './net.js'
 import { installedServicePath, LAUNCHD_LABEL, SERVICE_NAME } from './service.js'
-import { findLatest, installDir, isInstalledRunner, runUpgrade, storedBaseUrl, type UpgradeDeps } from './upgrade.js'
+import { findLatest, installDir, installerCommand, isInstalledRunner, runUpgrade, storedBaseUrl, type UpgradeDeps } from './upgrade.js'
 import { RUNNER_VERSION } from './version.js'
 
 /**
@@ -216,7 +216,7 @@ export function spawnInstaller(signal: AbortSignal, onOutput: (text: string) => 
   return (script, args, env) =>
     new Promise((resolve) => {
       if (signal.aborted) return resolve(130)
-      const child = spawn('sh', [script, ...args], { stdio: ['ignore', 'pipe', 'pipe'], env, detached: true })
+      const child = spawn('sh', installerCommand(script, args), { stdio: ['ignore', 'pipe', 'pipe'], env, detached: true })
       const kill = (sig: NodeJS.Signals) => {
         try {
           if (child.pid) process.kill(-child.pid, sig)

@@ -1,4 +1,4 @@
-import { RunnerInfo, RunnerPaired, RunnerPairingInfo, type RunnerPairRequest } from '@yoda/shared'
+import { RunnerInfo, RunnerPaired, RunnerPairingInfo, RunnerUpdateTurn, type RunnerPairRequest, type RunnerUpdateReport } from '@yoda/shared'
 import { RUNNER_VERSION, RUNNER_VERSION_HEADER } from './version.js'
 
 /** A failed call to core's REST API: `code` is core's `error` (or `http_<status>`, `unreachable`, `bad_response`). */
@@ -119,4 +119,28 @@ export async function runnerInfo(cfg: { coreUrl: string; token: string }, f: Fet
   const parsed = RunnerInfo.safeParse(body)
   if (!parsed.success) throw new ApiError('bad_response', `${cfg.coreUrl} did not answer as Yoda does`)
   return { ...parsed.data, sentAt, receivedAt }
+}
+
+async function postAsRunner(cfg: { coreUrl: string; token: string }, path: string, payload: object, f: Fetch): Promise<unknown> {
+  const { status, body } = await call(f, `${cfg.coreUrl.replace(/\/+$/, '')}${path}`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${cfg.token}`, accept: 'application/json', 'content-type': 'application/json', [RUNNER_VERSION_HEADER]: RUNNER_VERSION },
+    body: JSON.stringify(payload),
+  })
+  if (status === 401) throw new ApiError('unauthorized', 'core rejected the runner token (revoked, replaced by a new pairing, or wrong)', 401)
+  if (status === 404) throw new ApiError('not_found', `${cfg.coreUrl} has no ${path} (core older than 1.124.0)`, 404)
+  if (status !== 200 && status !== 204) throw new ApiError(errorOf(status, body), `core answered HTTP ${status}`, status)
+  return body
+}
+
+/** 1.124.0, infra runners: whether this one may update now (false: another runner of its site is updating). */
+export async function updateTurn(cfg: { coreUrl: string; token: string }, f: Fetch = fetch): Promise<boolean> {
+  const parsed = RunnerUpdateTurn.safeParse(await postAsRunner(cfg, '/runner/update-turn', {}, f))
+  if (!parsed.success) throw new ApiError('bad_response', `${cfg.coreUrl} did not answer as Yoda does`)
+  return parsed.data.go
+}
+
+/** 1.124.0, infra runners: how the automatic update is set and went, for the Runners page. */
+export async function updateState(cfg: { coreUrl: string; token: string }, report: RunnerUpdateReport, f: Fetch = fetch): Promise<void> {
+  await postAsRunner(cfg, '/runner/update-state', report, f)
 }

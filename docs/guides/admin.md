@@ -461,6 +461,16 @@ Since 1.117.16 a runner that runs as the background service on a staff machine u
 older than 1.117.16 (run `yoda-runner upgrade` on it once), always busy, or its owner turned automatic updates off;
 `yoda-runner doctor` on the machine says which. See [Upgrade a runner](install.md#upgrade-a-runner).
 
+Since 1.124.0 an infra runner updates itself too, and the Runners page shows below its version whether that is on, when it
+last checked and how it went. **Update available** on it shows the command for that machine: `sudo yoda-runner-infra update`,
+or, on an infra runner installed before 1.124.0 (*Auto-update not set up*), the installer to run there once:
+`curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh`. Run that when no server
+operation runs; it asks whether the runner may update itself from then on. *The runner stayed busy* means that a check
+waited 3 hours without a free moment: nothing was interrupted, and the next check tries again. *Its timer is stopped* or *no
+check for over a day*: run `sudo yoda-runner-infra auto-update on` there and look at `sudo yoda-runner-infra doctor`. Run the
+installer and other `sudo` work for an infra runner from an account that runs no AI agent. `sudo yoda-runner-infra` on
+the machine is the runner's menu.
+
 The AI's draft of a code review needs a runner from 1.122.2 on that has every repository of the merge requests, with an
 account that can read them. An older runner still does the other tasks, but a code review is never given to it. Without a
 fitting runner the project's deep AI model reads the diff; without that model the task's card says what is missing.

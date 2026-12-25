@@ -58,7 +58,7 @@ directory, `--no-proxy` (below), `--yes` to answer every question with yes:
 
 ```bash
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
-  sh -s -- --version 1.123.1 --dir /srv/yoda
+  sh -s -- --version 1.124.0 --dir /srv/yoda
 ```
 
 **Requirements.** `install.sh` checks them before it downloads anything, names each one that is missing or too
@@ -106,22 +106,22 @@ runs nothing: the script only starts on its last line.
 <summary>Prefer to verify install.sh itself?</summary>
 
 Download `install.sh` and the checksums of a pinned release from GitHub Releases, check the signature, then run
-it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.123.1` below is
+it. Use the latest release from [the releases page](https://github.com/tantee/yoda/releases); `1.124.0` below is
 an example.
 
 ```bash
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.123.1/install.sh
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.123.1/SHA256SUMS
-curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.123.1/SHA256SUMS.minisig
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.124.0/install.sh
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.124.0/SHA256SUMS
+curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.124.0/SHA256SUMS.minisig
 out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.123.1' &&
+  printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.124.0' &&
   sha256sum --check --ignore-missing SHA256SUMS &&
-  sh install.sh --version 1.123.1 --dir /srv/yoda
+  sh install.sh --version 1.124.0 --dir /srv/yoda
 ```
 
 Each command runs only when the one before it passed: `minisign` checks the signature (`out=$(…) &&` keeps its
 exit status), `grep` that the signed
-trusted comment names this release (`Trusted comment: yoda release 1.123.1`; a different version means you
+trusted comment names this release (`Trusted comment: yoda release 1.124.0`; a different version means you
 downloaded the wrong files), and `sha256sum` the checksum of `install.sh`. Nothing runs if any of them fails.
 For another release, change the version in the URLs, the `grep` and `--version`. Run this way, `install.sh` uses
 the `SHA256SUMS` next to it (checking the signature again, and its own checksum).
@@ -177,7 +177,7 @@ Options: `--version`, `--dir`, `--yes`, `--base-url` (another file server), `--i
 path), `--no-login`. **Internal mirror:** a host that cannot reach GitHub installs from a copy inside the network with
 `--base-url 'https://files.example.org/yoda/releases/{version}/' --image-prefix registry.example.org/group/yoda`
 (the mirror's `install.sh` installs its own release; with the repository's copy, which names none, add
-`--version 1.123.1`: a mirror has no "latest")
+`--version 1.124.0`: a mirror has no "latest")
 (a registry mirror of the images; `install.sh` asks for a `docker login` to it), see
 [releasing, internal mirror](../releasing.md#internal-mirror). Nothing is required in `.env` for a standard install. To use an external Postgres or S3, or to fix settings from outside the
 UI, see the runbook ([section 4, "Advanced"](../operations.md#4-first-install)).
@@ -355,7 +355,12 @@ as **its own OS user**: its sealing key opens the site's server credentials. The
 
 - An admin makes the code (**Runners → Add runner**): an **Infra** runner with **Server operations over SSH**, or a
   task runner with **Also server operations over SSH on this machine**, and optionally the site.
-- Run the one-liner as your user. With a code that allows it, the installer asks whether to set up server operations
+- **Use an admin account that runs no AI agent** for this part, and for later upgrades of the infra runner. Its sealing key
+  opens your servers, and the installer uses `sudo`. Since 1.124.0 root reads no file that your account could change, but
+  an agent that works as you could still put a false `sudo` in your `PATH` or `~/.profile` and wait for your password. An
+  infra runner is best on a machine of its own, or set up from another account than the task runner's.
+  `sudo yoda-runner-infra update` uses only root's files.
+- Run the one-liner as that user. With a code that allows it, the installer asks whether to set up server operations
   here (and, when the code allows it, whether the runner also applies infra changes; and whether it works tasks as
   you); `--abilities` answers instead (`tasks`, `infra-ssh`, `infra-apply`). With a task runner's code `--yes` alone
   never adds it; with an infra runner's code it does.
@@ -365,8 +370,8 @@ as **its own OS user**: its sealing key opens the site's server credentials. The
   sealing key is made first and confirmed by the code: no fingerprint to type. It joins the code's site, or a new
   site named after its network (rename it under **Infrastructure → คลังกุญแจเซิร์ฟเวอร์**). The installer prints the
   fingerprint; comparing it with the vault page is optional.
-- `sudo systemctl status yoda-runner-infra` and `sudo journalctl -u yoda-runner-infra` show it; running the one-liner
-  again upgrades it (checked again as root). On macOS or WSL the installer refuses the infra part before it creates
+- `sudo systemctl status yoda-runner-infra` and `sudo journalctl -u yoda-runner-infra` show it; `sudo yoda-runner-infra` on a terminal is its menu.
+  It updates itself (since 1.124.0, [Upgrade a runner](#upgrade-a-runner)). On macOS or WSL the installer refuses the infra part before it creates
   the user or the service, and `yoda-runner pair` refuses an infra runner's code there.
 
 ### Tool tags (1.99)
@@ -502,8 +507,44 @@ yoda-runner service logs           # lines with "auto-update:" say what it did, 
 In the config these are `"autoUpdate": false` and `"autoUpdateHours": 12` (1 to 168); `YODA_RUNNER_AUTO_UPDATE=0` in the
 service's environment turns it off too, whatever the config says. It works only in the background service of a runner that
 `install-runner.sh` installed. The runner image is updated with its deploy, a checkout by its owner, and `yoda-runner
-start` in a terminal or under another supervisor by hand. The separate SSH infra runner (`yoda-runner-infra`) is never
-updated automatically: run the install one-liner again.
+start` in a terminal or under another supervisor by hand. The separate SSH infra runner (`yoda-runner-infra`) has
+its own updater, below.
+
+**The infra runner (since 1.124.0).** Its version is its own, so `yoda-runner upgrade` compares both runners of the machine
+with the latest release and upgrades each one that is behind, also when the task runner is already the latest. On a terminal
+sudo asks for its password, so on a machine with an infra runner run it from an admin account that runs no AI agent. Where the
+task runner's own account runs agents, upgrade the infra runner from the admin account instead: `sudo yoda-runner-infra update`.
+It ends with one line per runner (old and new version, or *NOT upgraded* and the command to run)
+and exits with an error when one was left behind.
+
+It also updates itself. New installs from 1.124.0 on have this on. **An infra runner installed before 1.124.0 needs the
+installer once, by hand,** on that machine, from an admin account that runs no AI agent (it asks for sudo), when no server operation runs, because the
+service restarts (it waits up to an hour for a running SSH operation):
+
+```sh
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
+```
+
+That run upgrades it, adds the update timer and asks whether to turn it on (`--infra-auto-update on` or `off` answers;
+without a terminal it stays off). For this one run do not use
+`yoda-runner upgrade`: the one of a runner before 1.124.0 still writes the installer to a temporary folder, where another program
+of your account can change it before it runs, and passes on the release address saved in your own files. A download that fails
+changes nothing.
+
+The infra runner keeps its own release address, in root's files. A `--base-url` you type changes it (you are asked first);
+the one saved for your task runner is not used for it, because any program of yours can change that file. The infra part
+also refuses `YODA_VERSION`, `YODA_LATEST_URL` and `YODA_TTY` from the environment, and an older release unless you type `--version`. Afterwards:
+
+```sh
+sudo yoda-runner-infra auto-update        # on or off, and the last check (also in its menu and doctor)
+sudo yoda-runner-infra auto-update off    # update by hand only; on turns it back on
+sudo yoda-runner-infra update             # check and install now
+```
+
+It waits for a running server operation, never interrupts one, and puts the old version back when the new one does not reach
+Yoda ([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). To remove an infra runner with its
+services, timer and program: `install-runner.sh --remove-infra` (its user and home with the sealing key stay; it prints how
+to remove them), then revoke it on the Runners page.
 
 **Linked repositories (since 1.117.20, on by default).** A repository linked to one of the runner's projects needs no
 setup on the machine: the background service finds it within about 5 minutes, adds it to `repos` in the config and
@@ -578,7 +619,7 @@ Rotation and lost keys in detail: [runbook, section 10](../operations.md#10-rota
    options are System settings now).
 2. Take a backup: `dc run --rm backup --now`.
 3. On the host, as the deploy user, run the install one-liner with the install's directory. It finds the install
-   there and upgrades it to the latest release (add `--version 1.123.1` to pin one):
+   there and upgrades it to the latest release (add `--version 1.124.0` to pin one):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |

@@ -32,6 +32,8 @@ export type InstanceDeps = {
   collectors?: (cfg: RunnerConfig) => CollectorDeps
   /** Infra change steps (tests pass fakes). */
   steps?: (cfg: RunnerConfig) => StepDeps
+  /** 1.124.0, an infra runner: Yoda answered, and what to do after each round (`infraLoop`). */
+  infra?: Pick<Parameters<typeof infraLoop>[0], 'onContact' | 'afterRound'>
   /** SSH jobs (tests pass fakes); by default the runner's own key file and the system's ssh tools. */
   ssh?: (cfg: RunnerConfig, core: CoreClient, log: (l: string) => void) => Promise<SshJobDeps | undefined>
 }
@@ -114,8 +116,9 @@ export async function runInstances(deps: InstanceDeps): Promise<number> {
     try {
       // An infra runner works no tasks: it collects its sources instead (core gives it only the collector tools).
       if (await core.isInfraRunner()) {
+        deps.infra?.onContact?.()
         const ssh = await (deps.ssh ?? defaultSsh)(cfg, core, log)
-        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep, slots })
+        return await infraLoop({ cfg, core, collectors: deps.collectors?.(cfg) ?? collectorDeps(cfg, process.env), steps: deps.steps?.(cfg) ?? stepDeps(cfg, process.env), ssh, log, signal, sleep, slots, ...deps.infra })
       }
       log(`yoda-runner: polling ${cfg.coreUrl} every ${cfg.pollSeconds} s (up to ${cfg.maxConcurrent} at once)`)
       const code = await startLoop({ cfg, core, executor: deps.executor(cfg), log, signal, slots, sleep: deps.sleep, now: deps.now, syncRepos: deps.syncRepos })

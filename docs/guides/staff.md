@@ -2843,7 +2843,9 @@ marked as AI work done for you, and every code change arrives as a GitLab merge 
 - **Add runner** gives a one-time pairing code and a command to run on the machine; the installer asks for the rest.
   Server operations over SSH (an infra runner, Linux) need a code from an admin: the installer then makes a separate
   OS user for it ([install guide](install.md#server-operations-over-ssh-11140), since 1.114.0). That runner belongs
-  to the admin who made the code, and only an admin changes its server operations abilities.
+  to the admin who made the code, and only an admin changes its server operations abilities. Since 1.124.0 its row also
+  shows whether it updates itself, when it last checked and how that went; **Update available** has the command for it
+  (run it from an admin account that runs no AI agent).
 - Installing and configuring the runner program: [development guide, Runners](../development.md#runners).
 
 ### Ask a runner for help

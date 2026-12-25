@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runCommand } from '../src/commands.js'
 import { olderVersion } from '@yoda/shared'
-import { mirrorLatestUrl, RELEASE_PUBKEY, runUpgrade, verifyMinisign, type UpgradeDeps } from '../src/upgrade.js'
+import { download, mirrorLatestUrl, RELEASE_PUBKEY, runUpgrade, verifyMinisign, type UpgradeDeps } from '../src/upgrade.js'
 import { tempDir } from './helpers.js'
 
 // Minisign keys and signatures made here with Node's Ed25519 (the format minisign writes), never committed.
@@ -28,8 +28,8 @@ const INSTALLER = '#!/bin/sh\necho installer\n'
 const BASE = 'https://github.com/tantee/yoda/releases/download/v'
 
 /** A release served by a fake fetch: SHA256SUMS listing install-runner.sh, signed for `comment`. */
-function release(key: Key, version: string, o: { comment?: string; installer?: string } = {}) {
-  const sums = Buffer.from(`${sha(INSTALLER)}  install-runner.sh\n${sha('x')}  yoda-runner-${version}.mjs\n`)
+function release(key: Key, version: string, o: { comment?: string; installer?: string; sum?: string } = {}) {
+  const sums = Buffer.from(`${sha(o.sum ?? INSTALLER)}  install-runner.sh\n${sha('x')}  yoda-runner-${version}.mjs\n`)
   return {
     SHA256SUMS: sums,
     'SHA256SUMS.minisig': Buffer.from(minisign(key, sums, o.comment ?? `yoda release ${version}`)),
@@ -77,7 +77,7 @@ function deps(over: Partial<UpgradeDeps> = {}): UpgradeDeps {
     script: join(tmp.dir, '.local/lib/yoda-runner/yoda-runner.mjs'),
     latestUrl: 'https://latest.example.invalid',
     runInstaller: (script, args) => {
-      ran.push({ script, args, body: readFileSync(script, 'utf8') })
+      ran.push({ script, args, body: script })
       return 0
     },
     ...over,
@@ -115,6 +115,117 @@ describe('yoda-runner upgrade', () => {
     expect(ran).toHaveLength(0)
   })
 
+  describe('1.124.0: every runner of the machine', () => {
+    let infra: { version: string; updater: boolean; baseUrl?: string }
+    let updates: number
+    const both = (over: Partial<UpgradeDeps> = {}) =>
+      deps({
+        infra: () => infra,
+        runInfraUpdate: () => {
+          updates++
+          infra = { ...infra, version: latest }
+          return 0
+        },
+        runInstaller: (script, args) => {
+          ran.push({ script, args, body: '' })
+          if (args.includes('--infra-only')) infra = { version: args[args.indexOf('--version') + 1]!, updater: true }
+          return 0
+        },
+        ...over,
+      })
+    beforeEach(() => {
+      updates = 0
+      latest = '1.124.1'
+      serve(`${BASE}1.124.1/`, release(key, '1.124.1'))
+    })
+
+    it('the task runner is the latest and the infra runner is behind: its own updater runs, and nothing else', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.1' }))).toBe(0)
+      expect(updates).toBe(1)
+      expect(ran).toEqual([])
+      expect(lines.slice(-2)).toEqual(['yoda-runner: task runner:  1.124.1 (already installed)', 'yoda-runner: infra runner: 1.124.0 → 1.124.1'])
+    })
+
+    it('an infra runner from before its updater is upgraded by the verified installer, alone', async () => {
+      infra = { version: '1.122.0', updater: false }
+      expect(await runUpgrade(T, both({ current: '1.124.1' }))).toBe(0)
+      expect(ran.map((r) => r.args)).toEqual([['--upgrade', '--infra-only', '--version', '1.124.1', '--allow-test-hooks']])
+      expect(updates).toBe(0)
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: 1.122.0 → 1.124.1')
+    })
+
+    it('both behind: each is upgraded once, and one line says so for each', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.0' }))).toBe(0)
+      expect(ran.map((r) => r.args)).toEqual([['--upgrade', '--no-infra', '--version', '1.124.1', '--allow-test-hooks']])
+      expect(updates).toBe(1)
+      expect(lines.slice(-2)).toEqual(['yoda-runner: task runner:  1.124.0 → 1.124.1', 'yoda-runner: infra runner: 1.124.0 → 1.124.1'])
+    })
+
+    it('an infra runner left behind is an error, with the exact command', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.1', runInfraUpdate: () => 1 }))).toBe(1)
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.124.0, latest 1.124.1). On a terminal, from an admin account that runs no AI agent: sudo yoda-runner-infra update')
+      infra = { version: '1.122.0', updater: false }
+      expect(await runUpgrade(T, both({ current: '1.124.1', runInstaller: () => 3 }))).not.toBe(0)
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.122.0, latest 1.124.1). On a terminal, from an admin account that runs no AI agent: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh')
+    })
+
+    it('the infra runner never follows the mirror in this user\u2019s own files; one typed, or root\u2019s, decides (review of #289, S1)', async () => {
+      // One line any process of this user can write, to a mirror that stands still.
+      const mine = 'https://mirror.example.invalid/old/{version}/'
+      writeFileSync(join(tmp.dir, '.local/lib/yoda-runner/release-base-url'), mine)
+      serve('https://mirror.example.invalid/old/', { LATEST: Buffer.from('1.123.0') })
+      infra = { version: '1.122.0', updater: false }
+      expect(await runUpgrade(T, both({ current: '1.123.0' }))).toBe(0)
+      expect(ran.map((r) => r.args)).toEqual([['--upgrade', '--infra-only', '--version', '1.124.1', '--allow-test-hooks']])
+      expect(lines.join('\n')).toContain('does not follow the mirror in your own files')
+      // Root's own mirror says which release is the latest for it.
+      ran = []
+      serve('https://mirror.example.invalid/root/', { LATEST: Buffer.from('1.124.1') })
+      infra = { version: '1.124.0', updater: true, baseUrl: 'https://mirror.example.invalid/root/{version}/' }
+      expect(await runUpgrade(T, both({ current: '1.123.0' }))).toBe(0)
+      expect([updates, ran.length]).toEqual([1, 0])
+      // Typed: the installer gets it, also when there is an updater (which would keep its own).
+      const typed = 'https://mirror.example.invalid/new/{version}/'
+      serve('https://mirror.example.invalid/new/', { LATEST: Buffer.from('1.124.1') })
+      serve('https://mirror.example.invalid/new/1.124.1/', release(key, '1.124.1'))
+      infra = { ...infra, version: '1.124.0' }
+      expect(await runUpgrade({ ...T, baseUrl: typed }, both({ current: '1.124.1' }))).toBe(0)
+      expect(ran.map((r) => r.args)).toEqual([['--upgrade', '--infra-only', '--version', '1.124.1', '--base-url', typed, '--allow-test-hooks']])
+    })
+
+    it('a failed task runner upgrade does not keep the infra runner back, and still fails', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.0', runInstaller: () => 7 }))).toBe(7)
+      expect(updates).toBe(1)
+      expect(lines.at(-2)).toContain('task runner:  NOT upgraded (1.124.0)')
+    })
+
+    it('both the latest: nothing to do; --version goes to both through the installer', async () => {
+      infra = { version: '1.124.1', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.1' }))).toBe(0)
+      expect(lines.at(-1)).toContain('(infra runner: 1.124.1)')
+      expect([ran.length, updates]).toEqual([0, 0])
+      serve(`${BASE}1.124.0/`, release(key, '1.124.0'))
+      expect(await runUpgrade({ ...T, version: '1.124.0' }, both({ current: '1.124.1' }))).toBe(0)
+      expect(ran.map((r) => r.args[1])).toEqual(['--no-infra', '--infra-only'])
+      expect(updates).toBe(0)
+    })
+
+    it('a release from before 1.124.0 gets no options it does not know, and the background updater leaves the infra runner to its own', async () => {
+      infra = { version: '1.124.1', updater: false }
+      serve(`${BASE}1.123.0/`, release(key, '1.123.0'))
+      await runUpgrade({ ...T, version: '1.123.0' }, both({ current: '1.124.1' }))
+      expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.123.0', '--allow-test-hooks'])
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade({ ...T, unattended: true }, both({ current: '1.124.0' }))).toBe(0)
+      expect(ran.at(-1)!.args).toEqual(['--upgrade', '--unattended', '--version', '1.124.1', '--allow-test-hooks'])
+      expect(updates).toBe(0)
+    })
+  })
+
   it.each([
     ['a signature by another key', () => release(makeKey(), '1.20.1'), /signature check FAILED for SHA256SUMS \(signed with another key\)/],
     ['a signature for another release', () => release(key, '1.20.1', { comment: 'yoda release 1.0.0' }), /not signed for release 1\.20\.1 \(yoda release 1\.0\.0\)/],
@@ -134,6 +245,39 @@ describe('yoda-runner upgrade', () => {
     expect(await runUpgrade(T, deps())).toBe(1)
     expect(lines.join('\n')).toMatch(/download failed: .*SHA256SUMS\.minisig \(HTTP 404\)/)
     expect(ran).toHaveLength(0)
+  })
+
+  it('runs the checked installer without a file another process of this user could change (review of #289, M1)', async () => {
+    // The installer looks for its own text in the temporary folder, and says how it was called. Large, with quotes and Thai.
+    const out = join(tmp.dir, 'out')
+    const mine = join(tmp.dir, 'mine')
+    mkdirSync(mine)
+    const installer = `#!/bin/sh\nset -eu\nmain() {\ngrep -rl MARK-7 "$TMPDIR" >"$OUT" || :\nprintf '%s|' "$@" >>"$OUT"\ncat >>"$OUT" <<'EOF'\n"it's" $x \\n ไทย\nEOF\n[ -n "\${filler}" ]\nexit 7\n}\nfiller='${'ก'.repeat(70_000)}'\nmain "$@"\n`
+    serve(`${BASE}1.20.1/`, release(key, '1.20.1', { installer, sum: installer }))
+    const was = process.env.TMPDIR
+    process.env.TMPDIR = mine
+    try {
+      const code = await runUpgrade(T, deps({ runInstaller: undefined, env: { ...process.env, TMPDIR: mine, OUT: out, YODA_RELEASE_PUBKEY: key.pub } }))
+      expect(code, lines.join('\n')).toBe(7)
+    } finally {
+      if (was === undefined) delete process.env.TMPDIR
+      else process.env.TMPDIR = was
+    }
+    expect(readFileSync(out, 'utf8')).toBe(`--upgrade|--version|1.20.1|--allow-test-hooks|"it's" $x \\n ไทย\n`)
+  })
+
+  it('follows redirects, but never from https to http (review of #289, N8)', async () => {
+    const hops: string[] = []
+    const f = (to: string) => (async (u: string) => {
+      hops.push(u)
+      return u === 'https://a.example.invalid/x' ? new Response(null, { status: 302, headers: { location: to } }) : new Response('body')
+    }) as unknown as typeof fetch
+    expect((await download(f('/y'), 'https://a.example.invalid/x')).toString()).toBe('body')
+    expect((await download(f('https://b.example.invalid/y'), 'https://a.example.invalid/x')).toString()).toBe('body')
+    hops.length = 0
+    await expect(download(f('http://b.example.invalid/y'), 'https://a.example.invalid/x')).rejects.toThrow('without https: refused')
+    expect(hops).toEqual(['https://a.example.invalid/x'])
+    await expect(download((async () => new Response(null, { status: 302, headers: { location: 'https://a.example.invalid/z' } })) as unknown as typeof fetch, 'https://a.example.invalid/z')).rejects.toThrow('too many redirects')
   })
 
   it('uses the mirror the runner was installed from, which needs --version', async () => {

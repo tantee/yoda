@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { emitKeypressEvents } from 'node:readline'
 import type { Fetch } from './api.js'
 import { AGENT_CHOICES, isAgentChoice, type AgentChoice } from './agent-info.js'
@@ -14,6 +16,7 @@ import {
 import { ConfigError, configPath, readConfigFile, resolveConfig, type RunnerConfig } from './config.js'
 import { defaultRun, formatChecks, runDoctor, type AgentCheckConfig, type Check, type DoctorDeps } from './doctor.js'
 import { autoUpdateStatus } from './auto-update.js'
+import { INFRA_DIR } from './infra-place.js'
 import { runService, serviceState, type ServiceState, type ServiceStateDeps } from './service.js'
 import { scanReport, setSetupScan } from './setup-scan-cli.js'
 import { RUNNER_VERSION } from './version.js'
@@ -51,6 +54,8 @@ export type TuiStatus = {
   setupScan: boolean | null
   doctor: Check[]
   doctorError: string | null
+  /** 1.124.0: an infra runner is installed here too, with its own menu. */
+  infraHere?: boolean
 }
 
 export type TuiDeps = {
@@ -65,6 +70,8 @@ export type TuiDeps = {
   doctor?: (deps: DoctorDeps) => Promise<Check[]>
   serviceState?: (deps: ServiceStateDeps) => ServiceState
   restartService?: () => number
+  /** Where an infra runner would be (tests replace it). */
+  infraDir?: string
   install?: AgentDeps['install']
   /** Tests replace the whole status gathering. */
   gather?: (deps: TuiDeps) => Promise<TuiStatus>
@@ -180,6 +187,7 @@ const maskCoreUrl = (u: string) => u.replace(/\/\/[^/@\s]+@/, '//***@')
 /** The status panel of the main menu: version, config and instances, each agent's CLI and sign-in, service and doctor. */
 export function formatTuiStatus(status: TuiStatus): string[] {
   const lines = [`Yoda runner ${status.version} — terminal UI`]
+  if (status.infraHere) lines.push('This menu is for the runner that works tasks. The infra runner of this machine has its own: sudo yoda-runner-infra')
   lines.push(`Config: ${status.configPath}${status.configError ? ` — ${status.configError}` : ''}`)
   lines.push(
     `Instances: ${status.instances.length ? status.instances.map((i) => `${i.name} (${maskCoreUrl(i.coreUrl)})`).join(', ') : 'none configured — run yoda-runner setup'}`,
@@ -311,6 +319,7 @@ export async function gatherTuiStatus(deps: TuiDeps): Promise<TuiStatus> {
     setupScan,
     doctor,
     doctorError,
+    ...(existsSync(join(deps.infraDir ?? INFRA_DIR, 'yoda-runner.mjs')) ? { infraHere: true } : {}),
   }
 }
 

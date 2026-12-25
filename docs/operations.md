@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.123.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.124.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.123.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.124.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.123.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.124.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.123.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.123.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.123.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.124.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.124.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.124.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.123.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.124.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.123.1 --dir /srv/yoda
+     sh install.sh --version 1.124.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.123.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.124.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.123.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.124.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.123.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.124.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.123.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.124.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.123.1` pins the release; without it, the latest):
+   (`--version 1.124.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -1730,8 +1730,9 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   restarts the background service; `--setup` or `--pair` to run those on purpose;
   [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner)). Runners report their version (1.21.2+),
   and the Runners page marks one older than core with **Update available**. From 1.117.16 the background service
-  upgrades itself when it is idle, unless its owner turned that off (`yoda-runner auto-update off`). The server runner upgrades with the
-  deploy (its image).
+  upgrades itself when it is idle, unless its owner turned that off (`yoda-runner auto-update off`). From 1.124.0
+  an infra runner updates itself, or by `sudo yoda-runner-infra update` from an admin account that runs no agent
+  (section 8l). The server runner upgrades with the deploy (its image).
 - **Tool tags detected (1.99).** `yoda-runner setup` (and `install-runner.sh`'s setup) and `yoda-runner tools detect`
   test what the machine can do and add the tags to the shared part of the runner config (`agentTools`), remembering
   the ones they added in `agentToolsAuto`. **Only tags whose commands run in the sandbox container are added by
@@ -2804,11 +2805,88 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   for its owner otherwise).
 - **Pair again** cancels the runner's older codes, including the infra half of a code whose task half was used: that
   is how an admin kills a code that was seen.
-- **Upgrades:** run the one-liner again as your user: it upgrades your runner, downloads and checks the copy in
-  `/opt/yoda-runner` again as root (Node.js only when its version changed), and restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
-  the `yoda-infra` user does not do this. Neither the installer's infra part nor `yoda-runner upgrade` takes
+- **The menu (1.124.0):** `sudo yoda-runner-infra` (on a terminal; without sudo it asks for it). It shows the version and
+  whether a newer one exists, Yoda and the last contact, the site and its `from=` addresses, the service, the sealing key's
+  fingerprint, the site's other runners, what the runner may do, how many jobs run and wait, and the automatic updates. It
+  runs as the infra user, so for what needs root (update, auto-update, restart) it names the command. *Invite a second
+  runner* shows a one-time invite, only when chosen:
+
+  ```text
+  Yoda INFRA runner 1.124.0 (server operations over SSH)
+  This menu is for the infra runner. A runner that works tasks on this machine has its own menu: yoda-runner
+  Version: 1.124.0, the latest release
+  Yoda: https://yoda.example.org/api as "dc-a-ssh"; last contact 4 s ago
+  Site: dc-a
+  Keys are limited to (from=): 192.0.2.10/32
+  Service: running since Fri 2026-12-25 03:48:45 UTC
+  Sealing key: SHA256:… (the full fingerprint)
+  Other runners of the site: dc-a-ssh-2 (online, 1.124.0); this one seals to 1 of them
+  May do: SSH operations, collectors
+  Jobs: 0 running, 0 waiting
+  Auto-update: on, about every 6 h; last check 2026-12-25 03:30 UTC: 1.124.0 is the latest release
+  Doctor: 13 ok, 0 warn, 0 fail
+  ----------------------------------------------------------------
+  > 1. Run doctor
+    2. Recent log lines
+    3. Collect now (every source)
+    4. Invite a second runner to this site
+    5. Join this site’s other runners with an invite
+    6. Update now
+    7. Auto-update: on (turn off)
+    8. Restart the service
+    9. Refresh
+  ----------------------------------------------------------------
+  ↑/↓ move · Enter select · 1-9 choose · q/Esc quit
+  ```
+
+- **Upgrades (1.124.0):** the infra runner updates itself, on by default for new installs. **One installed before 1.124.0
+  needs one run of the installer** on that machine, from an admin account that runs no AI agent, when no server operation runs
+  (the service restarts):
+  the one-liner in the [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner). It upgrades the runner, adds
+  the timer and asks whether to turn it on. Not the old `yoda-runner upgrade` for that one run: before 1.124.0 it still has
+  the temporary-folder weakness below. By hand from then on: `sudo yoda-runner-infra update`, from the same kind of account
+  (`yoda-runner upgrade` covers every runner of the machine, but do not give it your sudo password in an account that runs
+  agents). On or off: `sudo yoda-runner-infra auto-update on|off`. The Runners page shows the setting, the last check, and
+  the command when a runner is behind.
+  - *How:* root's timer `yoda-runner-infra-update.timer` starts `yoda-runner-infra-update.service` 10 minutes after boot
+    and then about every 6 hours (up to 1 hour of spread). It runs the program in `/opt/yoda-runner`, which checks the
+    release's signature with the key inside it and the checksums, runs the new program once as `yoda-infra` to see that it
+    starts, then asks the service (SIGUSR2) to end when it is idle. The service finishes its job, takes no other, and asks
+    Yoda for its turn, so two runners of a site do not update at the same moment. Root replaces the program by one rename
+    (and Node.js, against the checksum in the signed installer), starts the service, and waits up to 4 minutes for it to
+    reach Yoda and stay up. If it does not, the old version comes back; the timer then leaves that release alone for a day.
+    Every file is flushed to the disk before it is used, and `update-recover.sh` (root's, run before each check) puts the
+    old program back when a power cut left one that does not start.
+  - *It waits, and never forces.* A running operation, one-time password step or `yoda-ops` removal is finished first. After
+    3 hours of waiting that check gives up and says so (`busy`); the next check tries again. Yoda gives one runner of a
+    site the turn for 3 hours at most, then the others go first for an hour.
+  - *What decides:* only files root owns, in `/opt/yoda-runner`: the program and its key, `update.json` (from the
+    installer) and `update-state.json`. The infra user can write none of them, and root reads nothing of that user's, not
+    even a log: only whether its process ended, and one exit code. A wrong answer there can delay an update or bring the old
+    version back, nothing else. Settings such as `YODA_RELEASE_PUBKEY` in the environment, an older release, a symlink or a
+    file others can write are refused. An automatic update means that a release signed with the project's key runs as root on
+    this machine without a person: turn it off where that is not wanted.
+  - *From which account:* the installer's infra part needs `sudo`, so run it from an admin account that runs no AI agent.
+    Root reads no file the calling account could change (the unit files, the command and the settings never pass through a
+    temporary folder, and `yoda-runner upgrade` runs the checked installer from memory). An agent with the same account
+    could still put a false `sudo` in its `PATH` or `~/.profile`. `sudo yoda-runner-infra update` and the timer use only
+    root's files.
+  - *Release address:* root's own, in `update.json`; a `--base-url` typed on the command line changes it, after a question.
+    The one saved for the task runner is never used. A mirror whose `LATEST` stands still keeps the runner on an old
+    release: doctor and the Runners page say so when that release is older than Yoda.
+  - *Two limits to know.* Yoda gives the turns, so a Yoda that was broken into can hold updates back (the machine's log says
+    `busy`), but cannot choose a version, an address or a key. And what a runner reports is its own word: an infra user that
+    was broken into can report any version, or refuse contact so that a good release is rolled back once a day. Root's log
+    (`journalctl -u yoda-runner-infra-update`) stays right in both cases.
+  - *Look at it:* `sudo journalctl -u yoda-runner-infra-update`, `systemctl list-timers yoda-runner-infra-update.timer`,
+    `sudo yoda-runner-infra doctor`. The Runners page warns when the timer is stopped or the last check is over a day old.
+  - *Remove the runner:* `install-runner.sh --remove-infra` takes the services, the timer, the command and
+    `/opt/yoda-runner`; the user and its home with the sealing key stay until you remove them (it prints how). Revoke the
+    runner in Yoda.
+
+  Neither the installer's infra part nor `yoda-runner upgrade` takes
   `YODA_RELEASE_PUBKEY` or `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` is given (a test
-  machine); `--base-url` on the command line is fine.
+  machine), and the infra part refuses `YODA_VERSION`, `YODA_LATEST_URL` and `YODA_TTY` too; `--base-url` on the command line is fine.
 - **A second (or later) SSH runner of a site (1.116.0, the peer invite).** Make its pairing code with that site picked
   (a new runner otherwise gets a site of its own). On a runner already in the site:
   `sudo yoda-runner-infra ssh invite` prints a one-time invite (`YODA-PEER-…`, valid 30 minutes, one use). The
