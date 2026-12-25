@@ -7130,7 +7130,6 @@
       },
       "second": {
         "running": "A second AI is comparing each step with what the first one says about it.",
-        "done": "A second AI found that each step does what is said about it. It can be wrong, so read the steps yourself.",
         "not_run": "The second AI did not check this plan. Read each step with more care.",
         "does_not_match": "Step {n}: a second AI says it does not do what the AI claims. Go by the step itself.",
         "cannot_tell": "Step {n}: a second AI could not tell whether it does what the AI claims."

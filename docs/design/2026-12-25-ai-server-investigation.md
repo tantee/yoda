@@ -154,13 +154,13 @@ is removed, checked and shown, not **what**.
 
 1. A look has ended with an answer. On its page a person presses **Ask the AI for a plan** and may add a wish in their own words ("keep the last three
    releases"). The press comes from the signed-in page, by someone who could start a look there now, at most 4 hours after the look.
-2. **A second AI run (M9)** gets the question, the wish, the answer and the lists of Yoda's own readers (disks, folders, files, Docker). It gets no log lines and no
+2. **A second AI run (M9)** gets the question, the wish, the answer the lists of Yoda's own readers (disks, folders, files, Docker) and the installed kernels from the `disk` facts. It gets no log lines and no
    command output. Its only tools are "propose" and "there is nothing safe to propose". It cannot look further or reach anything else.
 3. Yoda checks the proposal against the rules below. A refused one goes back to the AI with the reason, a few times at most.
 4. The plan is an ordinary server plan: **dry run, approval, window, run, log**, all as released. The person who pressed is its requester.
 5. The dry run finds each item on the server and records what it is and how much space it takes. **Only then can anyone approve**, seeing exactly what goes and how much space comes back.
 6. The run checks each item again right before removing it. What is no longer the same is **skipped, and the log says why**.
-7. After the run the page shows the space promised, the space of what was really removed, and the free space before and after.
+7. After the run the page shows the space promised, the space of what was really removed, and how much the free space of that disk grew. The run's log names every item that stayed.
 
 The chat does not write such plans. It offers a look, and the look's page offers the plan.
 
@@ -171,7 +171,7 @@ that an AI which has read that output writes plans that remove things as root. T
 
 - Looking `off`, `readers`, `commands` and the runner's `infra.look.mode` mean what they meant in 1.127.0.
 - "The AI may propose plans" is a third setting beside them. Turning it on needs a recent sign-in, is logged, and tells every admin. It does nothing while looking is off.
-- Turning it off stops new proposals, and **a plan that came from a look can no longer start**, also when it was approved.
+- Turning it off, or turning looking off, stops new proposals, and **a plan that came from a look can no longer start**, also when it was approved.
 - **No switch on the runner.** A runner already carries out approved plans with free commands as root, so a second switch there would keep nothing out.
 
 ### 5.3 What a proposal may hold
@@ -271,9 +271,9 @@ said what it is. So **`shared` counts as production until someone sets another e
 ### 5.6 S7: what the approver sees
 
 1. **What Yoda knows, first:** the program and each argument, or every item with size and date; the total; warnings; the way back; which servers count as production and why.
-2. **Below, marked "written by the AI after reading this server":** title, effect, reason, and the numbers of the look's steps it rests on, as links to the stored output. Steps whose output anyone can write to, such as app logs, are marked.
+2. **Below, marked "written by the AI after reading this server":** title, effect, reason, and the numbers of the look's steps it rests on, as links to the stored output.
 3. **All items, never a cut list.** A list that does not fit fails the dry run. The approve button says how many things go and how much space that is.
-4. Item lists are in the dry-run hash. The page's digest now covers the **contents** of each log row, not only its number, so an approval proves what the page showed.
+4. Item lists are in the dry-run hash. The rows the page lists are the rows its digest covers, and the digest now covers the **contents** of each log row, not only its number, so an approval proves what the page showed.
 
 **S6: a second AI looks at the plan.** It gets the typed steps and what the first one claims they do. It gets no server text and no reasons. It answers "matches", "does not match" or "cannot tell" for each step. **Only the last two show, as warnings, and also when it did not run.** There is never a green tick, and it decides nothing.
 

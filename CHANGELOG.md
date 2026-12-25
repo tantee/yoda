@@ -4,6 +4,21 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.128.0 — 2026-12-26
+
+**After the AI has found why a disk is full, it can write a cleanup plan for that server. You see exactly what goes and how much space comes back before you approve.** One migration
+(`0145_look_plans`; quick). **Off by default, with its own switch**: who turned looking on in 1.127.0 gets no plans until an admin turns this on too. Update the infra runner to 1.128.0 first.
+
+- **How it goes:** on the page of a finished look press **ให้ AI เขียนแผน** (Write a plan), at most 4 hours after it. Yoda has no list of cleanup rules: the AI works out what could go on this server. Yoda checks each plan, tries it without changing
+  anything, and lists every file, folder, image and package by name with its size. Then the usual approvals.
+- **Checked again right before it goes.** An item that changed, grew, became a link or is in use stays, and the run says which and why. Nothing is ever added. Afterwards the run shows the space promised, the size of what went, and how much free space really grew.
+- **What cannot be undone is said by Yoda, in red,** not by the AI. Folders can be moved aside first instead of deleted: the server's page then lists them with **Put back** and **Delete for good**. Nothing deletes them by itself.
+- **Production servers** are stricter. A command the AI wrote, also in a plan from the chat, always needs two approvers other than the requester, also while one admin may approve alone. Sign-in and audit logs are never deleted. Entries of the system journal
+  go only when older than 90 days, and also with two approvers. **A server set to "shared" counts as production until you set another environment**, and one that was production still counts for 7 days.
+- **Other servers:** Yoda warns clearly about sign-in logs and logs younger than 90 days, and the person decides.
+- **Commands the AI writes in such a plan run without a shell**, one program with its arguments. Their plan holds for 4 hours, because a command cannot be tried first.
+- **Approvals of plans that wait during the upgrade:** reload the plan page before you approve. The page now proves the contents of the dry-run log, not only that it was loaded.
+
 ## 1.127.0 — 2026-12-25
 
 **Ask in plain words why a server's disk is full or a service fails: the AI looks step by step and explains.** One migration

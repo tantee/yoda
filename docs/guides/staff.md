@@ -2694,6 +2694,13 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
     On those servers only they, and the person who asked, can read what a look found.
   - Did a password or a person's data show up in an output? Change the password first, then press **Delete what was read** (ลบสิ่งที่อ่านมา) and tell an admin.
   - Do not rely on it for a server that may have been broken into: such a server can show anything.
+- **A cleanup plan from the AI** (since 1.128.0, when an admin turned it on): when a look has ended, press **Write a plan** (ให้ AI เขียนแผน) on its page within 4 hours. You may add a wish, such as "keep the last three images of the web app".
+  A few minutes later the plan opens for approval like any other server plan. Nothing changes before that.
+  - **Read the list, not the story.** At the top Yoda says how many things go, how much space comes back and which steps cannot be undone. Under each step are the items by name and size. The words marked **AI** are the AI's, and they can be wrong.
+  - **A command the AI wrote** cannot be tried first. Approve it only when you know what it does. Such a plan holds for 4 hours.
+  - Right before an item goes, Yoda checks it again. One that changed or is in use stays, and the run says why. The run also shows how much space really came back.
+  - **A folder that was moved aside** still takes its space. Check for some days that nothing misses it, then open the server's page and press **Delete for good** (ลบถาวร) or **Put back** (ย้ายกลับ).
+  - Is a log large because something writes errors all day? Fix that first. Deleting the log only hides it.
 - **A second SSH runner in a site** (since 1.116.0, for whoever installs runners): pair it with a code an admin made
   for that site, and when its installer asks "Does this site already have SSH runners?", paste the invite printed by
   `sudo yoda-runner-infra ssh invite` on a runner already there (one use, 30 minutes). The runners then trust each

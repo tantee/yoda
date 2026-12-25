@@ -188,7 +188,7 @@ function recheck() {
           <v-alert v-if="p.secondCheck?.state === 'done' && doubts.length" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-doubts">
             <div v-for="d in doubts" :key="d.stepId">{{ t(`infra.ops.second.${d.says}`, { n: d.n }) }}</div>
           </v-alert>
-          <div v-else-if="p.secondCheck" class="text-caption text-medium-emphasis mt-2" data-testid="server-plan-second">{{ t(`infra.ops.second.${p.secondCheck.state}`) }}</div>
+          <div v-else-if="p.secondCheck && p.secondCheck.state !== 'done'" class="text-caption text-medium-emphasis mt-2" data-testid="server-plan-second">{{ t(`infra.ops.second.${p.secondCheck.state}`) }}</div>
         </template>
 
         <ol class="step-list">
