@@ -5,7 +5,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { olderVersion } from '@yoda/shared'
 import type { Fetch } from './api.js'
-import { INFRA_COMMAND, INFRA_DIR, readUpdateConfig, updateConfigPath } from './infra-place.js'
+import { INFRA_COMMAND, INFRA_DIR, INSTALL_ONE_LINER, readUpdateConfig, updateConfigPath } from './infra-place.js'
 
 /**
  * `yoda-runner upgrade`: the same verified upgrade as rerunning install-runner.sh, from the runner. It downloads the
@@ -325,7 +325,7 @@ export async function runUpgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promi
     const after = (deps.infra ?? thisInfra)()?.version ?? infra.version
     say(`yoda-runner: task runner:  ${code === 0 ? line(deps.current, upgradeTasks ? version : deps.current) : `NOT upgraded (${deps.current}): see above, then: yoda-runner upgrade`}`)
     const behind = wanted(after, infraVersion)
-    say(`yoda-runner: infra runner: ${behind ? `NOT upgraded (${after}, latest ${infraVersion}). Run on a terminal: ${infra.updater ? 'sudo yoda-runner-infra update' : 'yoda-runner upgrade'}` : line(infra.version, after)}`)
+    say(`yoda-runner: infra runner: ${behind ? `NOT upgraded (${after}, latest ${infraVersion}). On a terminal, from an admin account that runs no AI agent: ${infra.updater ? 'sudo yoda-runner-infra update' : INSTALL_ONE_LINER}` : line(infra.version, after)}`)
     return code || infraCode || (behind ? 1 : 0)
   } catch (err) {
     if (err instanceof UpgradeError) {

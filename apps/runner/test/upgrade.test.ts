@@ -166,10 +166,10 @@ describe('yoda-runner upgrade', () => {
     it('an infra runner left behind is an error, with the exact command', async () => {
       infra = { version: '1.124.0', updater: true }
       expect(await runUpgrade(T, both({ current: '1.124.1', runInfraUpdate: () => 1 }))).toBe(1)
-      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.124.0, latest 1.124.1). Run on a terminal: sudo yoda-runner-infra update')
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.124.0, latest 1.124.1). On a terminal, from an admin account that runs no AI agent: sudo yoda-runner-infra update')
       infra = { version: '1.122.0', updater: false }
       expect(await runUpgrade(T, both({ current: '1.124.1', runInstaller: () => 3 }))).not.toBe(0)
-      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.122.0, latest 1.124.1). Run on a terminal: yoda-runner upgrade')
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.122.0, latest 1.124.1). On a terminal, from an admin account that runs no AI agent: curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh')
     })
 
     it('the infra runner never follows the mirror in this user\u2019s own files; one typed, or root\u2019s, decides (review of #289, S1)', async () => {

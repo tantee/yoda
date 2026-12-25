@@ -512,8 +512,10 @@ its own updater, below.
 
 **The infra runner (since 1.124.0).** Its version is its own, so `yoda-runner upgrade` compares both runners of the machine
 with the latest release and upgrades each one that is behind, also when the task runner is already the latest. On a terminal
-sudo asks for its password. It ends with one line per runner (old and new version, or *NOT upgraded* and the command to run)
-and exits with an error when one was left behind. The infra runner alone: `sudo yoda-runner-infra update`.
+sudo asks for its password, so on a machine with an infra runner run it from an admin account that runs no AI agent. Where the
+task runner's own account runs agents, upgrade the infra runner from the admin account instead: `sudo yoda-runner-infra update`.
+It ends with one line per runner (old and new version, or *NOT upgraded* and the command to run)
+and exits with an error when one was left behind.
 
 It also updates itself. New installs from 1.124.0 on have this on. **An infra runner installed before 1.124.0 needs the
 installer once, by hand,** on that machine, from an admin account that runs no AI agent (it asks for sudo), when no server operation runs, because the
@@ -524,11 +526,14 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runne
 ```
 
 That run upgrades it, adds the update timer and asks whether to turn it on (`--infra-auto-update on` or `off` answers;
-without a terminal it stays off). `yoda-runner upgrade` of an older version does the same. A download that fails changes nothing.
+without a terminal it stays off). For this one run do not use
+`yoda-runner upgrade`: the one of a runner before 1.124.0 still writes the installer to a temporary folder, where another program
+of your account can change it before it runs, and passes on the release address saved in your own files. A download that fails
+changes nothing.
 
 The infra runner keeps its own release address, in root's files. A `--base-url` you type changes it (you are asked first);
 the one saved for your task runner is not used for it, because any program of yours can change that file. The infra part
-also refuses `YODA_VERSION` from the environment, and an older release unless you type `--version`. Afterwards:
+also refuses `YODA_VERSION`, `YODA_LATEST_URL` and `YODA_TTY` from the environment, and an older release unless you type `--version`. Afterwards:
 
 ```sh
 sudo yoda-runner-infra auto-update        # on or off, and the last check (also in its menu and doctor)

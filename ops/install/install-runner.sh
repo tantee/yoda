@@ -51,8 +51,8 @@
 # /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M / YODA_UNAME_R (uname -s /
 # -m / -r), YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL, YODA_INFRA_ROOT (a directory the infra
 # runner's /opt, /var/lib and /etc/systemd paths are under). The infra part runs as root, so it refuses
-# YODA_INFRA_ROOT, another YODA_NODE_DIST, YODA_RELEASE_PUBKEY, YODA_RELEASE_BASE_URL, YODA_VERSION and YODA_LATEST_URL
-# from the environment unless --allow-test-hooks says this is a test machine (1.115.0; --base-url and --version given on
+# YODA_INFRA_ROOT, another YODA_NODE_DIST, YODA_RELEASE_PUBKEY, YODA_RELEASE_BASE_URL, YODA_VERSION, YODA_LATEST_URL
+# and YODA_TTY from the environment unless --allow-test-hooks says this is a test machine (1.115.0; --base-url and --version given on
 # the command line stay fine).
 # POSIX sh; run it as the user the runner works as (not root: the config, the agent's login and the service are
 # per user). sudo only for what it asked about.
@@ -461,7 +461,7 @@ finish_upgrade() {
   if [ "$unattended" = yes ]; then
     if infra_installed; then
       if infra_updater; then say "the infra runner in $infra_dir has its own updates: sudo yoda-runner-infra auto-update"
-      else say "the infra runner in $infra_dir was not upgraded: run yoda-runner upgrade on a terminal"
+      else say "the infra runner in $infra_dir was not upgraded: run this installer once from an admin account that runs no AI agent"
       fi
     fi
     if configured; then detect_tools; fi
@@ -602,6 +602,8 @@ infra_hooks_ok() {
   # An older signed release may have a known hole, and one before 1.124.0 cannot update itself (review of #289, S5).
   [ "$version_from_env" = no ] || hooks="$hooks YODA_VERSION"
   [ "$latest_url" = "$LATEST_URL" ] || hooks="$hooks YODA_LATEST_URL"
+  # Where a person's answers come from; empty leaves out the question about a new release address (re-check of #289, R2).
+  [ "$tty" = /dev/tty ] || hooks="$hooks YODA_TTY"
   [ -n "$hooks" ] || return 0
   [ "$allow_hooks" = yes ] ||
     die "refusing the test settings${hooks} from your environment: the infra runner is installed and run as root (unset them, or pass --allow-test-hooks on a test machine)"
@@ -749,6 +751,7 @@ sync"
   root_write "$infra_dir/update-recover.sh" 0644 "$recover"
   root_write "$infra_units/yoda-runner-infra-update.service" 0644 "$service_unit"
   root_write "$infra_units/yoda-runner-infra-update.timer" 0644 "$timer_unit"
+  as_root sync || :
 }
 # A URL inside JSON: nothing that could end the string.
 json_url() {
@@ -1065,7 +1068,8 @@ upgrade_infra() {
   infra_installed || return 0
   if ! is_root && ! { have sudo && { sudo -n true 2>/dev/null || tty_ok; }; }; then
     infra_behind=yes
-    say "the infra runner in $infra_dir was NOT upgraded (it needs sudo): run yoda-runner upgrade, or this installer, on a terminal"
+    if infra_updater; then how='sudo yoda-runner-infra update'; else how='run this installer once'; fi
+    say "the infra runner in $infra_dir was NOT upgraded (it needs sudo). On a terminal, from an admin account that runs no AI agent: $how"
     return 0
   fi
   infra_hooks_ok

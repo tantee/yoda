@@ -501,7 +501,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.out).toContain('warning: YODA_INFRA_ROOT')
       expect(r.out).toContain('warning: YODA_NODE_DIST')
       // The release key from the environment too (review of #233, L4); --base-url on the command line is fine.
-      expect(r.out).toContain('refusing the test settings YODA_INFRA_ROOT YODA_NODE_DIST YODA_RELEASE_PUBKEY from your environment')
+      expect(r.out).toContain('refusing the test settings YODA_INFRA_ROOT YODA_NODE_DIST YODA_RELEASE_PUBKEY YODA_TTY from your environment')
       expect(m.logged()).toBe('')
       expect(existsSync(join(m.root, 'opt'))).toBe(false)
       // A rerun (upgrade) of an installed infra runner refuses them too.
@@ -519,7 +519,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       const noFlag = [...plain.slice(0, i), ...plain.slice(i + 2)]
       const r = await run(noFlag, { ...m.env, YODA_RELEASE_BASE_URL: url })
       expect(r.code).toBe(1)
-      expect(r.out).toMatch(/refusing the test settings [^\n]*YODA_RELEASE_PUBKEY YODA_RELEASE_BASE_URL from your environment/)
+      expect(r.out).toMatch(/refusing the test settings [^\n]*YODA_RELEASE_PUBKEY YODA_RELEASE_BASE_URL YODA_TTY from your environment/)
       expect(m.logged()).toBe('')
       expect(existsSync(join(m.root, 'opt'))).toBe(false)
       // With the test machine flag the same environment installs.
@@ -708,6 +708,25 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
         expect(back.out).toContain(`infra runner: ${VERSION} → 9.8.6`)
       })
 
+      it('the environment does not choose where answers come from: YODA_TTY, a file or empty, is refused (re-check of #289, R2)', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`r2-${Math.random()}`), m.env)).code).toBe(0)
+        const was = readFileSync(opt(m, 'update.json'), 'utf8')
+        const tty = join(tmp.dir, `tty-${Math.random()}`)
+        writeFileSync(tty, 'y\ny\n')
+        const more = next('9.8.8', '--upgrade', '--infra-only').filter((a) => a !== '--allow-test-hooks')
+        for (const v of [tty, '']) {
+          const r = await run(more, { ...m.env, YODA_TTY: v })
+          expect(r.code).toBe(1)
+          expect(r.out).toMatch(/refusing the test settings [^\n]*YODA_TTY/)
+        }
+        // Not set, or the terminal itself, is no test setting.
+        expect((await run(more, { ...m.env, YODA_TTY: '/dev/tty' })).out).toMatch(/refusing the test settings (?![^\n]*YODA_TTY)/)
+        expect(readFileSync(tty, 'utf8')).toBe('y\ny\n')
+        expect(readFileSync(opt(m, 'update.json'), 'utf8')).toBe(was)
+        expect(readFileSync(opt(m, 'yoda-runner.mjs'), 'utf8')).toContain(`'${VERSION}'`)
+      })
+
       it('another mirror is named and asked about; without one, root\u2019s own is used, never this user\u2019s (S1)', async () => {
         const m = linux(INFRA_CODE)
         expect((await run(args(`s1-${Math.random()}`), m.env)).code).toBe(0)
@@ -744,7 +763,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
         writeFileSync(join(m.dir, 'bin/sudo'), '#!/bin/sh\nexit 1\n')
         const left = await run(next('9.8.9', '--upgrade'), m.env)
         expect(left.code).toBe(3)
-        expect(left.out).toContain('was NOT upgraded (it needs sudo): run yoda-runner upgrade')
+        expect(left.out).toContain('was NOT upgraded (it needs sudo). On a terminal, from an admin account that runs no AI agent: sudo yoda-runner-infra update')
         expect((await run(next('9.8.9', '--infra-only'), m.env)).out).toContain('go with --upgrade')
       })
 

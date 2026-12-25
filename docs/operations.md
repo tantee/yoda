@@ -1731,8 +1731,8 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner)). Runners report their version (1.21.2+),
   and the Runners page marks one older than core with **Update available**. From 1.117.16 the background service
   upgrades itself when it is idle, unless its owner turned that off (`yoda-runner auto-update off`). From 1.124.0
-  `yoda-runner upgrade` covers the infra runner of the machine too, which also updates itself (section 8l). The server runner upgrades with the
-  deploy (its image).
+  an infra runner updates itself, or by `sudo yoda-runner-infra update` from an admin account that runs no agent
+  (section 8l). The server runner upgrades with the deploy (its image).
 - **Tool tags detected (1.99).** `yoda-runner setup` (and `install-runner.sh`'s setup) and `yoda-runner tools detect`
   test what the machine can do and add the tags to the shared part of the runner config (`agentTools`), remembering
   the ones they added in `agentToolsAuto`. **Only tags whose commands run in the sandbox container are added by
@@ -2843,9 +2843,11 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   needs one run of the installer** on that machine, from an admin account that runs no AI agent, when no server operation runs
   (the service restarts):
   the one-liner in the [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner). It upgrades the runner, adds
-  the timer and asks whether to turn it on. By hand: `sudo yoda-runner-infra update`, or `yoda-runner upgrade` for every
-  runner of the machine. On or off: `sudo yoda-runner-infra auto-update on|off`. The Runners page shows the setting, the last
-  check, and the command when a runner is behind.
+  the timer and asks whether to turn it on. Not the old `yoda-runner upgrade` for that one run: before 1.124.0 it still has
+  the temporary-folder weakness below. By hand from then on: `sudo yoda-runner-infra update`, from the same kind of account
+  (`yoda-runner upgrade` covers every runner of the machine, but do not give it your sudo password in an account that runs
+  agents). On or off: `sudo yoda-runner-infra auto-update on|off`. The Runners page shows the setting, the last check, and
+  the command when a runner is behind.
   - *How:* root's timer `yoda-runner-infra-update.timer` starts `yoda-runner-infra-update.service` 10 minutes after boot
     and then about every 6 hours (up to 1 hour of spread). It runs the program in `/opt/yoda-runner`, which checks the
     release's signature with the key inside it and the checksums, runs the new program once as `yoda-infra` to see that it
@@ -2884,7 +2886,7 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
 
   Neither the installer's infra part nor `yoda-runner upgrade` takes
   `YODA_RELEASE_PUBKEY` or `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` is given (a test
-  machine); `--base-url` on the command line is fine.
+  machine), and the infra part refuses `YODA_VERSION`, `YODA_LATEST_URL` and `YODA_TTY` too; `--base-url` on the command line is fine.
 - **A second (or later) SSH runner of a site (1.116.0, the peer invite).** Make its pairing code with that site picked
   (a new runner otherwise gets a site of its own). On a runner already in the site:
   `sudo yoda-runner-infra ssh invite` prints a one-time invite (`YODA-PEER-…`, valid 30 minutes, one use). The

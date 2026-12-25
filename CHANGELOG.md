@@ -32,7 +32,7 @@ works as before and is not updated.
 - **`yoda-runner upgrade` upgrades every runner of the machine.** It stopped when the task runner was already the latest, and
   left the infra runner behind when sudo wanted a password. It now compares both, lets sudo ask on a terminal, ends with one
   line per runner, and fails when one was left behind. The infra runner alone: `sudo yoda-runner-infra update` (or
-  `upgrade`).
+  `upgrade`), the better way where the task runner's account runs agents.
 - **The Runners page** shows an infra runner's automatic updates and last check, and the command that works on its machine
   when it is behind.
 - **The installer** has `--infra-auto-update on|off`, `--infra-only` and `--no-infra` (with `--upgrade`), and
@@ -43,8 +43,9 @@ works as before and is not updated.
   another process of that account, such as an AI agent, could swap the service files and get root while an upgrade ran (also
   possible before 1.124.0). `yoda-runner upgrade` runs the checked installer from memory for the same reason. The infra
   runner's release address is root's own, never the one saved for the task runner, and a new one is asked about;
-  `YODA_VERSION` and `YODA_LATEST_URL` from the environment are refused, and so is an older release unless `--version` is
-  typed. A failed download changes nothing. Install and upgrade an infra runner from an account that runs no AI agent: a
+  `YODA_VERSION`, `YODA_LATEST_URL` and `YODA_TTY` from the environment are refused, and so is an older release unless `--version` is
+  typed. A failed download changes nothing. Install and upgrade an infra runner from an account that runs no AI agent, and
+  not with the `yoda-runner upgrade` of a version before 1.124.0, which still has the weakness: a
   false `sudo` in that account's `PATH` is outside what the installer can prevent.
 
 ## 1.123.1 — 2026-12-25

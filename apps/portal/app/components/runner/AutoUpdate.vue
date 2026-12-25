@@ -12,6 +12,6 @@ const trouble = computed(() => !!problem.value || ['busy', 'check_failed', 'refu
 
 <template>
   <span class="text-caption" :class="trouble ? 'text-warning' : 'text-medium-emphasis'" data-testid="runner-auto-update">
-    {{ t(`runners.autoUpdate.${state?.auto ?? 'unknown'}`) }}<template v-if="state && state.auto !== 'none' && state.checkedAt"> · {{ t('runners.autoUpdate.checked', { when: relative(state.checkedAt) }) }}</template><template v-if="state?.result && state.auto !== 'none'"> · {{ t(`runners.autoUpdate.result.${state.result}`) }}</template><template v-if="problem"> · {{ t(`runners.autoUpdate.problem.${problem}`, { latest: state?.latest ?? '', core: coreVersion }) }}</template>
+    {{ t(`runners.autoUpdate.${state?.auto ?? 'unknown'}`) }}<template v-if="state && state.auto !== 'none' && state.checkedAt"> · {{ t('runners.autoUpdate.checked', { when: relative(state.checkedAt) }) }}</template><template v-if="state?.result && state.auto !== 'none'"> · {{ t(`runners.autoUpdate.result.${state.result}`) }}</template><template v-if="problem && state?.auto !== 'stopped'"> · {{ t(`runners.autoUpdate.problem.${problem}`, { latest: state?.latest ?? '', core: coreVersion }) }}</template>
   </span>
 </template>
