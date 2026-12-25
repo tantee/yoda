@@ -78,6 +78,9 @@ const progress = computed(() => (r.value ? runProgress(r.value) : { done: 0, tot
       <div v-if="r.urgent" class="text-caption text-error" data-testid="server-run-urgent">
         <v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ t('infra.ops.run.urgent', { name: r.urgent.byName ?? '—', reason: r.urgent.reason }) }}
       </div>
+      <div v-if="r.approvedAlone" class="text-caption text-warning" data-testid="server-run-alone">
+        <v-icon icon="mdi-account-alert-outline" size="14" aria-hidden="true" /> {{ t('infra.ops.alone.marked', { name: r.approvedAlone.byName ?? '—' }) }} — {{ r.approvedAlone.reason }}
+      </div>
       <v-progress-linear :model-value="progress.percent" :color="r.counts.failed ? 'error' : 'primary'" :indeterminate="r.status === 'queued'" class="my-1" rounded />
       <div class="text-caption text-medium-emphasis">
         <template v-if="r.startedByName">{{ t('infra.ops.run.by', { name: r.startedByName }) }} · </template>

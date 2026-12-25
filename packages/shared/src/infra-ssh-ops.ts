@@ -789,6 +789,24 @@ export function planRisk(plan: Pick<ServerPlanInput, 'steps' | 'targets' | 'unsu
 }
 
 /**
+ * What needs two people even when the "one admin" setting is on (1.126.0, owner's decision of 2026-12-25): servers that
+ * hold patient data, and formatting a disk. Null: an admin may approve their own plan alone while the setting is on.
+ */
+export const TwoPeopleAlways = z.enum(['patient_data', 'storage_format'])
+export type TwoPeopleAlways = z.infer<typeof TwoPeopleAlways>
+export function twoPeopleAlways(plan: { steps: readonly { kind: string }[]; ownerNeededFor: readonly string[] }): TwoPeopleAlways | null {
+  if (plan.ownerNeededFor.length) return 'patient_data'
+  return plan.steps.some((s) => s.kind === 'storage.format') ? 'storage_format' : null
+}
+
+/** The least a reason must say (an urgent start, an approval alone). */
+export const OPS_REASON_MIN = 10
+
+/** `GET` and `PUT /infra/ops/one-admin` (admins): may an admin approve a server plan they asked for, alone? */
+export const OneAdminApproval = z.object({ on: z.boolean() })
+export type OneAdminApproval = z.infer<typeof OneAdminApproval>
+
+/**
  * The batches (O8): the canary alone, then 25% of the remaining hosts at most 5 at a time; hosts that share a
  * `cluster:` tag never in the same batch. Deterministic for the same input (the plan hash covers it).
  */
@@ -916,6 +934,8 @@ export const ServerPlanApprovalView = z.object({
   decision: z.enum(['confirm', 'approve', 'reject']),
   reason: z.string().nullable(),
   at: z.string(),
+  /** 1.126.0: the admin who asked for the plan approved it alone; nobody else checked. */
+  alone: z.boolean().default(false),
 })
 
 export const OpsHostView = z.object({
@@ -948,7 +968,13 @@ export const ServerPlanView = z.object({
   /** Who still needs to act, in short words for code (`requester_confirm`, `approvers:1`, `owner:<host name>`). */
   waitingFor: z.array(z.string()),
   /** What the person looking may do now (`startUrgent`: start outside the window, a PM of the hosts' projects or an admin). */
-  can: z.object({ confirm: z.boolean(), approve: z.boolean(), reject: z.boolean(), start: z.boolean(), recheck: z.boolean(), startUrgent: z.boolean().default(false) }),
+  can: z.object({ confirm: z.boolean(), approve: z.boolean(), reject: z.boolean(), start: z.boolean(), recheck: z.boolean(), startUrgent: z.boolean().default(false), approveAlone: z.boolean().default(false) }),
+  /** 1.126.0: waiting for approvers, and all who could approve are not enough. Null: enough people, or nothing to approve. */
+  tooFew: z.object({ names: z.array(z.string()), cooling: z.array(z.string()) }).nullable().default(null),
+  /** 1.126.0, for admins only (null otherwise): the "one admin" setting, and what needs two people whatever it says. */
+  oneAdmin: z.object({ on: z.boolean(), never: TwoPeopleAlways.nullable() }).nullable().default(null),
+  /** 1.126.0: approved alone, and that no longer counts (the setting was turned off, or the person is no longer an admin). */
+  aloneVoid: z.boolean().default(false),
   /** Phase 3: the plan runs only inside its hosts' maintenance windows (§8.3). */
   window: z.object({ needed: z.boolean(), open: z.boolean(), nextOpen: z.string().nullable(), closes: z.string().nullable(), missing: z.array(z.string()) }).optional(),
   /** `storage.format` steps: each approver types the disks' serials (§7.3). */
@@ -1003,6 +1029,8 @@ export const ServerRunView = z.object({
   notBefore: z.string().nullable().default(null),
   /** Started outside the window (§8.3): by whom and why. */
   urgent: z.object({ byName: z.string().nullable(), reason: z.string() }).nullable().default(null),
+  /** 1.126.0: the plan was approved by the admin who asked for it, alone. */
+  approvedAlone: z.object({ byName: z.string().nullable(), reason: z.string() }).nullable().default(null),
 })
 export type ServerRunView = z.infer<typeof ServerRunView>
 
@@ -1023,6 +1051,8 @@ export const ApprovePlanInput = z.object({
   logDigest: z.string().regex(/^[0-9a-f]{64}$/),
   /** `storage.format`: the serials of the disks to format, typed by the approver (not copied from the page). */
   serials: z.array(z.string().trim().max(80)).max(10).default([]),
+  /** 1.126.0: "I approve my own plan alone", with the reason (the "one admin" setting; core checks every condition). */
+  alone: z.object({ reason: z.string().trim().min(OPS_REASON_MIN).max(1000) }).optional(),
 })
 export type ApprovePlanInput = z.infer<typeof ApprovePlanInput>
 

@@ -1,14 +1,16 @@
-import { ApprovePlanInput, InfraRequestWaysQuery, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
+import { ApprovePlanInput, InfraRequestWaysQuery, OneAdminApproval, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { forbidden, requireStaff } from '../auth/plugin.js'
+import { forbidden, HttpError, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { requestServerWork, requestWays } from '../infra/request-ways.js'
 import { canManageCredentials, canSeeHostOps } from '../infra/ssh/access.js'
 import { approvePlan, expireDuePlan, pauseRun, proposePlan, recheckPlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
+import { oneAdminApproval, setOneAdminApproval } from '../infra/ssh/one-admin.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { hostPlans, planView, recentPlans, runLog, runRow, runView } from '../infra/ssh/ops-views.js'
 import { addWindow, listWindows, removeWindow } from '../infra/ssh/ops-windows.js'
 import { runWork } from '../work/context.js'
+import { actorOf, recentlyAuthenticated } from './admin-settings.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const LogQuery = z.object({ assetId: z.string().uuid().optional() })
@@ -67,7 +69,7 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     const me = request.me
     // A plan past its time is marked expired in its own transaction, so that stays when the approval then fails (L6).
     await asPerson(me.id, (ctx) => expireDuePlan(ctx, id))
-    return asPerson(me.id, (ctx) => approvePlan(ctx, me, id, body))
+    return asPerson(me.id, (ctx) => approvePlan(ctx, me, id, body, new Date(), { recentSignIn: recentlyAuthenticated(request) }))
   })
 
   app.post('/infra/ops/plans/:id/reject', async (request) => {
@@ -140,6 +142,24 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     const { run } = await runRow(db(), request.me, id)
     await summariseRun(app.deps, run.id)
     return runView(db(), request.me, id)
+  })
+
+  /**
+   * The "one admin" setting (1.126.0): admins read and change it. Turning it on needs a recent sign-in, as the sensitive
+   * settings do; turning it off never waits for one.
+   */
+  app.get('/infra/ops/one-admin', async (request): Promise<OneAdminApproval> => {
+    requireAdmin(request)
+    return { on: await oneAdminApproval(db()) }
+  })
+  app.put('/infra/ops/one-admin', async (request): Promise<OneAdminApproval> => {
+    requireAdmin(request)
+    const { on } = OneAdminApproval.parse(request.body)
+    const me = request.me
+    const store = app.deps.settings
+    if (!store) throw new HttpError(503, { error: 'settings_unavailable' })
+    if (on && !recentlyAuthenticated(request)) throw new HttpError(401, { error: 'reauth_required' })
+    return asPerson(me.id, (ctx) => setOneAdminApproval(ctx, me, on, store, actorOf(request)))
   })
 
   /** Maintenance windows (phase 3, §8.3): every staff member may read them; admins and infra operators set them. */

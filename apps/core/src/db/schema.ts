@@ -2114,6 +2114,11 @@ export const departmentSettings = pgTable(
     runnerMinutesBudget: integer('runner_minutes_budget'),
     /** 1.122.3: monthly runner minutes of each project that follows the default. */
     projectRunnerMinutes: integer('project_runner_minutes').notNull().default(3000),
+    /**
+     * 1.126.0 (admins): an admin may approve a server plan they asked for, alone. Off by default. Never for servers that
+     * hold patient data nor for formatting a disk (`twoPeopleAlways`).
+     */
+    oneAdminApproval: boolean('one_admin_approval').notNull().default(false),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
@@ -7066,10 +7071,13 @@ export const serverPlanApprovals = pgTable(
     roles: text('roles').array().notNull().default(sql`'{}'::text[]`),
     blastRadiusAck: boolean('blast_radius_ack').notNull().default(false),
     reason: text('reason'),
+    /** 1.126.0: the admin who asked for the plan approved it alone (the "one admin" setting), always with a reason. */
+    alone: boolean('alone').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check('server_plan_approvals_decision_check', sql`${t.decision} in ('confirm', 'approve', 'reject')`),
+    check('server_plan_approvals_alone_check', sql`not ${t.alone} or (${t.decision} = 'approve' and coalesce(${t.reason}, '') <> '')`),
     index('server_plan_approvals_plan_idx').on(t.planId, t.createdAt),
   ],
 )

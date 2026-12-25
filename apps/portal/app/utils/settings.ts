@@ -689,7 +689,9 @@ const WORKFLOW_ACTIONS = ['created', 'cloned', 'draft_saved', 'draft_discarded',
 const DIRECTORY_ACTIONS = ['save', 'sync', 'ca', 'ca_remove', 'restart', 'disable', 'enable', 'keep_users', 'remove_users', 'employee_id'].map(a => `directory.${a}`)
 /** Runner minutes a month (1.122.3): the old and the new limit are both in the new value. */
 const MINUTES_ACTIONS = ['department.runner_minutes', 'department.project_runner_minutes', 'project.runner_minutes']
-const ACTIONS = new Set([...MINUTES_ACTIONS, 'set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
+/** The "one admin" setting (1.126.0): a department column with the old and the new value, as the minutes are. */
+const ONE_ADMIN_ACTION = 'infra.one_admin_approval'
+const ACTIONS = new Set([...MINUTES_ACTIONS, ONE_ADMIN_ACTION, 'set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
 
 /** A limit of runner minutes in the log: the number, `∞` for no limit, and `(default)` when a project follows the department's. */
 function minutesValue(v: unknown): string {
@@ -706,6 +708,10 @@ export function auditLine(e: SettingsAuditEntry): AuditLine {
   if (MINUTES_ACTIONS.includes(e.action)) {
     const v = e.newValue as { from?: unknown; to?: unknown } | null
     return { actionKey: `settings.audit.action.${action}`, key: e.key, from: minutesValue(v?.from), to: minutesValue(v?.to), result: e.result, secret: false }
+  }
+  if (e.action === ONE_ADMIN_ACTION) {
+    const v = e.newValue as { from?: unknown; to?: unknown } | null
+    return { actionKey: `settings.audit.action.${action}`, key: null, from: showValue(v?.from), to: showValue(v?.to), result: e.result, secret: false }
   }
   return {
     actionKey: `settings.audit.action.${action}`,

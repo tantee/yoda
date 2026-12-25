@@ -83,7 +83,7 @@ const plan: ServerPlanView = {
     verify: [], expectedDowntime: { perHost: '1 นาที', total: '1 นาที' }, notes: '', unsure: false, risk: 'high', stepRisks: [{ stepId: 's1', risk: 'high', reasons: [] }], rule: 'one' as ServerPlanView['plan']['rule'], requesterMayApprove: false, ownerNeededFor: [], ownerOrAdminNeededFor: [], blastRadiusAck: true, stopOn: 'any' as ServerPlanView['plan']['stopOn'],
   },
   hosts: [{ assetId: IDS.asset, name: 'web-01', environment: 'test', batch: 0, canary: true }], dryRun: [{ assetId: IDS.asset, outcome: 'ok', error: null, steps: [] }], approvals: [], waitingFor: ['approvers:1'],
-  can: { confirm: false, approve: true, reject: true, start: true, recheck: true, startUrgent: true }, window: { needed: true, open: false, nextOpen: AT, closes: null, missing: [] }, serialsNeeded: 1, approveBlocked: null, runId: null, expiresAt: AT, createdAt: AT, error: null,
+  can: { confirm: false, approve: true, reject: true, start: true, recheck: true, startUrgent: true, approveAlone: false }, tooFew: null, oneAdmin: null, aloneVoid: false, window: { needed: true, open: false, nextOpen: AT, closes: null, missing: [] }, serialsNeeded: 1, approveBlocked: null, runId: null, expiresAt: AT, createdAt: AT, error: null,
 }
 
 const change: InfraChangeView = {
@@ -106,7 +106,7 @@ const approvers = { names: ['ประยุทธ์ ศรีสุข', 'ก�
 const nextWindow = { needed: true, set: true, open: false, nextOpen: '2026-12-28T11:00:00.000Z', late: true }
 const ways = (): InfraRequestWays => {
   const v = new URLSearchParams(window.location.search).get('ways') ?? 'server'
-  const server: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production', 'first_run'], approvers, window: nextWindow, canSetWindow: true, notes: [] }
+  const server: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production', 'first_run'], approvers, window: nextWindow, canSetWindow: true, alone: false, notes: [] }
   const off = { ok: false, repoIds: [], approvers: null, window: null }
   const code = { ok: true, reason: null, repoIds: [IDS.repo], approvers, window: nextWindow }
   if (v === 'dev') return { server: { ...server, why: ['first_run'], approvers: { names: [], cooling: ['ประยุทธ์ ศรีสุข'], missing: ['approvers:2', 'ops_or_pm'] }, window: { ...nextWindow, needed: false } }, panel: null, code: { ...off, reason: 'repo_write_not_allowed' } }

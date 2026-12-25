@@ -9,7 +9,7 @@ import ConfirmDialog from '../ConfirmDialog.vue'
  * explains why, keeps the form's plain values (never a secret) in sessionStorage, and sends the admin to Keycloak
  * with `prompt=login`, back to the same page, where the form picks the stash up again.
  */
-const props = defineProps<{ modelValue: boolean; stash: ReauthStash | null }>()
+const props = defineProps<{ modelValue: boolean; stash: ReauthStash | null; /** Why, when it is not a settings change. */ text?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 const { t } = useI18n()
 const busy = ref(false)
@@ -30,7 +30,7 @@ async function go() {
   <ConfirmDialog
     :model-value="modelValue"
     :title="t('settings.reauth.title')"
-    :text="t('settings.reauth.text')"
+    :text="text ?? t('settings.reauth.text')"
     :confirm-label="t('settings.reauth.confirm')"
     :busy="busy"
     confirm-testid="reauth-confirm"

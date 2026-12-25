@@ -624,6 +624,8 @@ export class SettingsStore {
           // say their category in the row.
           // Runner minutes a month (1.122.3) are department and project columns, not settings: AI.
           q.category === 'ai' ? like(settingsAudit.action, '%.%runner_minutes') : undefined,
+          // The "one admin" setting (1.126.0) is a department column too: Security.
+          q.category === 'security' ? eq(settingsAudit.action, 'infra.one_admin_approval') : undefined,
           and(or(eq(settingsAudit.action, 'test'), like(settingsAudit.action, 'directory.%'), like(settingsAudit.action, 'account.%'))!, sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
         )!,
       )

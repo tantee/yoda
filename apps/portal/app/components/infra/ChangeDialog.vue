@@ -290,7 +290,7 @@ async function link() {
       </v-radio-group>
 
       <template v-if="way === 'server' && ways.server">
-        <InfraRequestNeeds kind="server" :approvers="ways.server.approvers" :window="ways.server.window" :rule="ways.server.rule" :why="ways.server.why" :can-set-window="ways.server.canSetWindow" />
+        <InfraRequestNeeds kind="server" :approvers="ways.server.approvers" :window="ways.server.window" :rule="ways.server.rule" :why="ways.server.why" :can-set-window="ways.server.canSetWindow" :alone="ways.server.alone" />
         <p class="text-body-2 mt-2 mb-1" data-testid="infra-request-reads">{{ t('infra.request.reads') }}</p>
         <p v-for="n in ways.server.notes" :key="n" class="text-body-2 mb-1">{{ t(`infra.request.note.${n}`) }}</p>
         <p class="text-body-2 text-medium-emphasis mb-0">{{ t('infra.request.toChat') }}</p>

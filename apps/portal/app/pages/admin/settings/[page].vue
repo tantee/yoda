@@ -7,6 +7,7 @@ import BuiltinKeycloak from '~/components/settings/BuiltinKeycloak.vue'
 import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
 import DirectoryLdap from '~/components/settings/DirectoryLdap.vue'
+import OneAdminCard from '~/components/settings/OneAdminCard.vue'
 import ProxyHttps from '~/components/settings/ProxyHttps.vue'
 import ReauthDialog from '~/components/settings/ReauthDialog.vue'
 import CodeHosts from '~/components/settings/CodeHosts.vue'
@@ -109,6 +110,7 @@ const modelWarnings = computed(() => (data.value?.warnings ?? []).filter(w => w.
 // Network/HTTPS (the built-in proxy): its own form and routes, not the generic category save. The apply changes the
 // public URL and may store a private key, so it needs a recent sign-in like those settings.
 const reauthOpen = ref(false)
+const oneAdminReauth = ref(false)
 const proxyCalls = {
   load: () => api<ProxyStatus>('/admin/proxy'),
   test: (body: ProxyHttpsBody) => api<ProxyHttpsResult>('/admin/proxy/test', { method: 'POST', body }),
@@ -341,6 +343,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
           <v-alert v-if="channelError" type="error" variant="tonal" density="compact" class="mb-4" data-testid="channels-error">{{ channelError }}</v-alert>
 
           <AiDepartment v-if="page.id === 'ai'" />
+          <OneAdminCard v-if="page.id === 'security'" @saved="auditRefresh++" @reauth="oneAdminReauth = true" />
         </template>
       </div>
 
@@ -350,6 +353,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
     </div>
 
     <ReauthDialog v-model="reauthOpen" :stash="null" />
+    <ReauthDialog v-model="oneAdminReauth" :stash="null" :text="t('settings.oneAdmin.reauth')" />
     <ConfirmDialog
       v-model="leaveOpen"
       :title="t('settings.leave.title')"

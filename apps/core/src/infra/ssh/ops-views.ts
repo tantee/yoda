@@ -4,8 +4,10 @@ import { notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraSites, people, serverPlanApprovals, serverPlans, serverRunHosts, serverRunSteps, serverRuns } from '../../db/schema.js'
 import { credentialCooling, credentialSetBy } from '../../auth/credential-cooling.js'
+import { approversOf, candidates, projectsOwning } from '../approvers.js'
 import { canManageCredentials, cannotOperate } from './access.js'
-import { approvalsOf, approverRoles, mayStartUrgent, waitingFor } from './ops.js'
+import { oneAdminApproval } from './one-admin.js'
+import { aloneVoid, approvalsOf, approverRoles, mayStartUrgent, neverAlone, waitingFor } from './ops.js'
 import { windowState } from './ops-windows.js'
 
 /**
@@ -47,6 +49,25 @@ export async function planRow(db: Conn, me: Me, id: string): Promise<PlanRow> {
   return p
 }
 
+/**
+ * A plan that waits for approvers when all who could approve would not be enough (1.126.0): their names, and those who
+ * cannot yet. Asked of the rules `approvePlan` applies. Null: there are enough people.
+ */
+async function tooFew(db: Conn, p: PlanRow, approvals: Awaited<ReturnType<typeof approvalsOf>>): Promise<ServerPlanView['tooFew']> {
+  const right = p.plan.rule === 'one' ? 'medium' : 'high'
+  const { names, cooling, missing } = await approversOf(
+    db,
+    await candidates(db, p.requestedBy, await projectsOwning(db, p.plan.targets)),
+    async (who) => {
+      const q = await approverRoles(db, who, p.plan)
+      if (!q[right] || (p.plan.rule === 'one' && p.requestedBy && (await credentialSetBy(db, p.requestedBy, who.id)))) return null
+      return q.roles
+    },
+    (all) => waitingFor(p, [...approvals, ...all.map((a) => ({ personId: a.me.id, decision: 'approve', planHash: p.planHash, dryRunHash: p.dryRunHash, roles: a.right }))]),
+  )
+  return missing.length ? { names, cooling } : null
+}
+
 export async function planView(db: Conn, me: Me, id: string, now = new Date()): Promise<ServerPlanView> {
   const p = await planRow(db, me, id)
   const approvals = await approvalsOf(db, p.id)
@@ -69,19 +90,25 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const mine = approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)
   const approver = approvals.some((a) => a.personId === me.id && a.decision !== 'reject')
   // 1.105.0 re-review R4: someone whose sign-in an administrator set within 7 days approves nothing yet.
-  const deciding = status === 'awaiting_approval' && p.plan.rule !== 'confirm' && !requester
+  const waits = status === 'awaiting_approval' && p.plan.rule !== 'confirm'
+  const own = p.plan.rule === 'one' && p.plan.requesterMayApprove
+  // 1.126.0: an admin who asked for it may approve it alone while the setting is on; the 7 days hold for them too.
+  const oneAdmin = me.isAdmin ? { on: await oneAdminApproval(db), never: await neverAlone(db, p.plan) } : null
+  const mayAlone = waits && requester && !own && !!oneAdmin?.on && !oneAdmin.never
+  const deciding = waits && (!requester || mayAlone)
   const blocked = !deciding
     ? null
     : (await credentialCooling(db, me.id))
       ? ('credential_cooling' as const)
-      : p.plan.rule === 'one' && p.requestedBy && (await credentialSetBy(db, p.requestedBy, me.id))
+      : p.plan.rule === 'one' && !requester && p.requestedBy && (await credentialSetBy(db, p.requestedBy, me.id))
         ? ('credential_set_by_you' as const)
         : null
   const cooling = !!blocked
   const eligible = (p.plan.rule === 'one' ? q.medium : q.high) && !cooling
   const open = ['checking', 'check_failed', 'awaiting_approval', 'approved'].includes(status)
   const ws = await windowState(db, p.plan.targets, now)
-  const mayStart = status === 'approved' && !run && (requester || approver || me.isAdmin)
+  const voided = status === 'approved' && !run && (await aloneVoid(db, approvals))
+  const mayStart = status === 'approved' && !run && !voided && (requester || approver || me.isAdmin)
   return {
     id: p.id,
     status: status as ServerPlanView['status'],
@@ -101,20 +128,24 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
         steps: checks.filter((c) => c.assetId === assetId).map((c) => ({ stepId: c.stepId, status: c.status as never, note: c.note, changed: c.changed })),
       }
     }),
-    approvals: approvals.map((a) => ({ personName: persons.get(a.personId) ?? null, decision: a.decision as 'confirm' | 'approve' | 'reject', reason: a.reason, at: a.createdAt.toISOString() })),
+    approvals: approvals.map((a) => ({ personName: persons.get(a.personId) ?? null, decision: a.decision as 'confirm' | 'approve' | 'reject', reason: a.reason, at: a.createdAt.toISOString(), alone: a.alone })),
     waitingFor: waiting.map((w) => {
       const m = /^(owner|owner_or_admin):(.+)$/.exec(w)
       return m ? `${m[1]}:${hostNames.get(m[2]!)?.name ?? m[2]}` : w
     }),
     can: {
       confirm: status === 'awaiting_approval' && p.plan.rule === 'confirm' && requester && waiting.length > 0,
-      approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && (!requester || (p.plan.rule === 'one' && p.plan.requesterMayApprove)),
+      approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && (!requester || own),
+      approveAlone: mayAlone && !cooling,
       reject: open && (requester || q.medium),
       start: mayStart,
       recheck: (requester || me.isAdmin) && ['check_failed', 'expired'].includes(status),
       startUrgent: mayStart && ws.needed && !ws.open && (await mayStartUrgent(db, me, p.plan.targets)),
     },
     window: { needed: ws.needed, open: ws.open, nextOpen: iso(ws.nextOpen), closes: iso(ws.closes), missing: ws.missing },
+    tooFew: waits ? await tooFew(db, p, approvals) : null,
+    oneAdmin,
+    aloneVoid: voided,
     serialsNeeded: p.plan.steps.filter((s) => s.kind === 'storage.format').length,
     approveBlocked: cooling && (p.plan.rule === 'one' ? q.medium : q.high) ? blocked : null,
     runId: run?.id ?? null,
@@ -135,14 +166,16 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
   const { run, plan } = await runRow(db, me, id)
   const hosts = await db.select().from(serverRunHosts).where(eq(serverRunHosts.runId, run.id)).orderBy(asc(serverRunHosts.batch))
   const hostNames = await names(db, hosts.map((h) => h.assetId))
-  const persons = await personNames(db, [run.startedBy, run.urgentBy])
+  const approvals = await approvalsOf(db, plan.id)
+  const alone = approvals.find((a) => a.alone)
+  const persons = await personNames(db, [run.startedBy, run.urgentBy, alone?.personId ?? null])
   const count = (s: string) => hosts.filter((h) => h.status === s).length
   const live = ['queued', 'running', 'pausing', 'paused', 'stopping'].includes(run.status)
   // Hosts in the plan's batch order.
   const order = plan.plan.batches.flat()
   hosts.sort((a, b) => order.indexOf(a.assetId) - order.indexOf(b.assetId))
   // Going on past the canary or a pause: the requester, the people who approved, admins (L3).
-  const mayResume = me.isAdmin || plan.requestedBy === me.id || (await approvalsOf(db, plan.id)).some((a) => a.personId === me.id && a.decision !== 'reject')
+  const mayResume = me.isAdmin || plan.requestedBy === me.id || approvals.some((a) => a.personId === me.id && a.decision !== 'reject')
   return {
     id: run.id,
     planId: plan.id,
@@ -179,6 +212,7 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
     },
     notBefore: run.status === 'queued' ? iso(run.notBefore) : null,
     urgent: run.urgentReason ? { byName: run.urgentBy ? (persons.get(run.urgentBy) ?? null) : null, reason: run.urgentReason } : null,
+    approvedAlone: alone ? { byName: persons.get(alone.personId) ?? null, reason: alone.reason ?? '' } : null,
   }
 }
 

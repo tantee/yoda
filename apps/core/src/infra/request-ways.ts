@@ -25,14 +25,15 @@ import { forbidden, HttpError, notFound } from '../auth/plugin.js'
 import { ensurePersonalConversation, postMessage } from '../chat/service.js'
 import type { Db, Tx } from '../db/client.js'
 import { infraAssetProjects, infraAssets, infraChanges, people, projectMembers, projectRepos, projects } from '../db/schema.js'
-import { meFromPerson } from '../runners/records.js'
 import { aiHosts } from '../secretary/server-tools.js'
 import { runWork, type WorkDeps } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
+import { approversOf, candidates, projectsOwning } from './approvers.js'
 import { LIVE, panelTargets, policyOf, prodProgress } from './changes.js'
 import { prodReady } from './prod-readiness.js'
 import { visibleTo } from './service.js'
 import { canManageCredentials, cannotOperate } from './ssh/access.js'
+import { oneAdminApproval } from './ssh/one-admin.js'
 import { approverRoles, busyHosts, hostInfo, waitingFor } from './ssh/ops.js'
 import { windowState } from './ssh/ops-windows.js'
 
@@ -62,40 +63,6 @@ const windowOf = (o: { needed: boolean; set: boolean; open: boolean; nextOpen: D
   late: o.needed && o.set && !o.open && (!o.nextOpen || o.nextOpen.getTime() - now.getTime() >= validHours * HOUR),
 })
 
-/** Staff whose account works, among admins, infra operators, these people and the members of these projects; never `me`. */
-async function candidates(db: Conn, me: Me, projectIds: string[], personIds: string[] = []): Promise<Me[]> {
-  const rows = await db
-    .select()
-    .from(people)
-    .where(
-      and(
-        sql`${people.id} <> ${me.id}`,
-        sql`${people.accountDisabledAt} is null`,
-        or(
-          eq(people.isAdmin, true),
-          eq(people.isInfraOperator, true),
-          personIds.length ? inArray(people.id, personIds) : undefined,
-          projectIds.length ? inArray(people.id, db.select({ id: projectMembers.personId }).from(projectMembers).where(inArray(projectMembers.projectId, projectIds))) : undefined,
-        ),
-      ),
-    )
-    .orderBy(people.displayName)
-  return rows.map(meFromPerson).filter((p) => p.isStaff)
-}
-
-/** Those who may approve, those who may not yet, and what all of them together would still leave open. */
-async function approversOf<T>(db: Conn, who: Me[], right: (p: Me) => Promise<T | null>, missing: (all: { me: Me; right: T }[]) => string[]): Promise<RequestApprovers> {
-  const can: { me: Me; right: T }[] = []
-  const cooling: string[] = []
-  for (const p of who) {
-    const r = await right(p)
-    if (!r) continue
-    if (await credentialCooling(db, p.id)) cooling.push(p.displayName)
-    else can.push({ me: p, right: r })
-  }
-  return { names: can.map((c) => c.me.displayName), cooling, missing: missing(can) }
-}
-
 async function serverWay(db: Db, me: Me, assets: Asset[], now: Date): Promise<InfraRequestWays['server']> {
   const servers = assets.filter(isServer)
   if (!servers.length) return null
@@ -117,10 +84,9 @@ async function serverWay(db: Db, me: Me, assets: Asset[], now: Date): Promise<In
   const why = (['production', 'shared_host', 'patient_data', 'first_run'] as const).filter((w) => risk.steps[0]!.reasons.includes(w))
   // As a high-risk plan is judged, by the same code: with every eligible person's approval in, what is still waited for?
   const plan = { targets: ids, rule: 'two', ownerNeededFor: risk.ownerNeededFor, ownerOrAdminNeededFor: [...hosts.values()].filter((h) => h.highCriticality && !h.holdsPatientData).map((h) => h.assetId) } as unknown as ResolvedPlan
-  const owning = await db.select({ id: infraAssetProjects.projectId }).from(infraAssetProjects).where(and(inArray(infraAssetProjects.assetId, ids), eq(infraAssetProjects.relation, 'owns')))
   const approvers = await approversOf(
     db,
-    await candidates(db, me, owning.map((o) => o.id)),
+    await candidates(db, me.id, await projectsOwning(db, ids)),
     async (p) => {
       const q = await approverRoles(db, p, plan)
       return q.high ? q.roles : null
@@ -141,6 +107,7 @@ async function serverWay(db: Db, me: Me, assets: Asset[], now: Date): Promise<In
     rule: risk.rule === 'two' ? 'two' : 'risk',
     why,
     approvers,
+    alone: me.isAdmin && !risk.ownerNeededFor.length && (await oneAdminApproval(db)) && !(await credentialCooling(db, me.id)),
     window: windowOf({ needed: ws.needed, set: !ws.missing.length, open: ws.open, nextOpen: ws.nextOpen }, now, OPS_PLAN_VALID_HOURS),
     canSetWindow: await canManageCredentials(db, me),
     notes,
@@ -185,7 +152,7 @@ async function prodNeeds(db: Conn, me: Me, projectId: string, assets: Asset[]): 
   const members = await db.select({ id: projectMembers.personId, roles: projectMembers.roles }).from(projectMembers).where(eq(projectMembers.projectId, projectId))
   return approversOf(
     db,
-    await candidates(db, me, [projectId], owners),
+    await candidates(db, me.id, [projectId], owners),
     async (p) => {
       const as = { pm: !!members.find((m) => m.id === p.id)?.roles.includes('PM'), owner: assets.filter((a) => a.owners.some((o) => o.personId === p.id)).map((a) => a.id), admin: p.isAdmin }
       return as.pm || as.owner.length || as.admin ? as : null

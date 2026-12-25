@@ -1,0 +1,3 @@
+ALTER TABLE "department_settings" ADD COLUMN "one_admin_approval" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "server_plan_approvals" ADD COLUMN "alone" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE "server_plan_approvals" ADD CONSTRAINT "server_plan_approvals_alone_check" CHECK (not "server_plan_approvals"."alone" or ("server_plan_approvals"."decision" = 'approve' and coalesce("server_plan_approvals"."reason", '') <> ''));

@@ -3614,7 +3614,8 @@
         "directory_employee_id": "Changed the directory employee ID source",
         "department_runner_minutes": "changed the department's total runner minutes",
         "department_project_runner_minutes": "changed the default runner minutes per project",
-        "project_runner_minutes": "changed a project's runner minutes"
+        "project_runner_minutes": "changed a project's runner minutes",
+        "infra_one_admin_approval": "changed whether one admin may approve server plans alone"
       }
     },
     "channels": {
@@ -4542,6 +4543,24 @@
       "employeeConfirmOff": "employee_id will no longer come from the directory.",
       "employeeConfirmLinks": "{n} HR records are linked by the employee ID now (or wait for an HR admin): check them after the change.",
       "employeeConfirmHold": "After saving, Yoda links nobody by the employee ID on its own: each link waits for an HR admin until an HR admin resumes automatic links. The HR admins are told."
+    },
+    "oneAdmin": {
+      "title": "One admin approves server plans alone",
+      "on": "On",
+      "off": "Off",
+      "what": "Some server plans need two approvers who are not the person who asked: every plan on production or shared servers, and the first plan on any server. With only one admin such a plan can never run. While this is on, an admin may approve a server plan they asked for themself, alone.",
+      "lostTitle": "What you lose",
+      "lostCheck": "Nobody else checks the plan before it runs, so a mistake is not caught.",
+      "lostAccount": "One stolen admin account is enough to change your servers.",
+      "keepsTitle": "What stays",
+      "keepsTwo": "Servers that hold patient data, and formatting a disk, always need two people.",
+      "keepsCode": "A production change made as code (a merge request) keeps its two approvers.",
+      "keepsMarks": "The admin reads the dry run, writes a reason and signs in again. The plan, the run and the audit log say \"approved alone\".",
+      "turnOn": "Turn on",
+      "turnOff": "Turn off",
+      "confirmTitle": "Let one admin approve server plans alone?",
+      "confirmText": "Nobody else will check these plans, and one stolen admin account will be enough to change your servers. Every admin is told, and the change is in the audit log. If two people can approve, keep this off.",
+      "reauth": "Turning this on needs a sign-in within the last 10 minutes. You will sign in and come back to this page."
     }
   },
   "boot": {
@@ -6847,7 +6866,7 @@
         "run_not_paused": "The run is not paused.",
         "run_not_running": "The run is not running.",
         "host_busy": "Another plan is open on one of these servers.",
-        "plan_context_changed": "A server changed since the plan was approved (environment, patient data, sharing or tags). Dry run again.",
+        "plan_context_changed": "The approval no longer fits: a server changed since (environment, patient data, sharing or tags), or an approval given alone no longer counts. Dry run again.",
         "not_requester_or_approver": "Only the requester, an approver or an admin may continue this run.",
         "log_not_seen": "Load the whole dry run log on this page before approving (it changed or did not load).",
         "config_directive_not_allowed": "The config names a log, pid or served folder outside the web server’s own folders.",
@@ -6856,7 +6875,11 @@
         "window_after_expiry": "The next window opens after this plan expires: run a new dry run nearer the window.",
         "urgent_pm_only": "Only a PM of the hosts' projects or an admin can start outside the window.",
         "serials_mismatch": "The serials typed do not match the disks in the plan.",
-        "max_fail_not_for_high": "A high-risk plan always stops on the first failure."
+        "max_fail_not_for_high": "A high-risk plan always stops on the first failure.",
+        "two_people_always": "Two people always approve a plan that touches patient-data servers or formats a disk.",
+        "page_only": "Approving alone is possible only on the plan page.",
+        "alone_not_needed": "You do not approve this plan alone: use the ordinary approval.",
+        "alone_reason_required": "Write why you approve it alone."
       },
       "detail": {
         "aiWords": "AI:",
@@ -6931,6 +6954,29 @@
         "noneAhead": "The hosts' windows do not meet in the next 14 days.",
         "see": "Windows",
         "endBad": "Must be after the start"
+      },
+      "alone": {
+        "action": "Approve alone",
+        "chip": "approved alone",
+        "marked": "Approved alone by {name}; nobody else checked",
+        "intro": "You asked for this plan and you approve it alone: nobody else checks it before it runs. Read every step and the dry run first. The plan, the run and the audit log are marked \"approved alone\", with your reason.",
+        "reason": "Why you approve it alone",
+        "reasonHint": "At least {n} characters",
+        "ackShort": "the check of what it touches",
+        "reauth": "Approving alone needs a sign-in within the last 10 minutes. You will sign in and come back to this page.",
+        "void": "This plan was approved alone, and that no longer counts: the setting was turned off, or the person who approved is no longer an admin. Reject it and ask again."
+      },
+      "tooFew": {
+        "names": "There are not enough people to approve this plan. Who could: {names}.",
+        "nobody": "There are not enough people to approve this plan: nobody else has the right.",
+        "cooling": "Not yet, because an administrator set their sign-in within the last {days} days: {names}.",
+        "fix": "A PM adds members to the project, or an administrator gives someone the right.",
+        "never": {
+          "patient_data": "A server in this plan holds patient data, so two people always approve.",
+          "storage_format": "This plan formats a disk, so two people always approve."
+        },
+        "oneAdmin": "If you are the only admin, a setting lets an admin approve a server plan they asked for themself, alone. It is off now.",
+        "oneAdminLink": "Read about it in System settings"
       }
     },
     "vault": {
@@ -7544,7 +7590,8 @@
         "save": "Link",
         "refused": "Not linked: you must be a PM or DEV of that project."
       },
-      "usableWay": "a way that can be used"
+      "usableWay": "a way that can be used",
+      "alone": "You are an admin and may approve this plan alone (System settings, Security)."
     }
   },
   "fileTemplates": {

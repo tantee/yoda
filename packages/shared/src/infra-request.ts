@@ -39,6 +39,8 @@ export const InfraRequestWays = z.object({
       rule: z.enum(['two', 'risk']),
       why: z.array(z.enum(['production', 'shared_host', 'patient_data', 'first_run'])),
       approvers: RequestApprovers,
+      /** 1.126.0: the person asking is an admin who may approve this alone (the "one admin" setting is on). */
+      alone: z.boolean().default(false),
       window: RequestWindow,
       canSetWindow: z.boolean(),
       /** Things a change will meet that reading does not: another open plan, or a login that cannot become root. */
