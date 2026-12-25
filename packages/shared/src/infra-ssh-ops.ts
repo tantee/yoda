@@ -1225,8 +1225,11 @@ export const ServerRunView = z.object({
   can: z.object({ pause: z.boolean(), stop: z.boolean(), resume: z.boolean(), summarise: z.boolean() }),
   /** A run waiting for its window: when it (or its next batch) starts. */
   notBefore: z.string().nullable().default(null),
-  /** 1.128.0: what the dry run promised and what the steps that remove things gave back; null: the plan removes nothing. */
-  space: z.object({ promised: z.number().int(), promisedAtMost: z.boolean(), freed: z.number().int(), before: z.number().int().nullable(), after: z.number().int().nullable(), aside: z.number().int(), skipped: z.number().int() }).nullable().default(null),
+  /**
+   * 1.128.0: what the dry run promised, what the removed things took, and by how much the free space of their disks really
+   * grew (null: not measured); null: the plan removes nothing.
+   */
+  space: z.object({ promised: z.number().int(), promisedAtMost: z.boolean(), freed: z.number().int(), measured: z.number().int().nullable(), aside: z.number().int(), skipped: z.number().int() }).nullable().default(null),
   /** Started outside the window (§8.3): by whom and why. */
   urgent: z.object({ byName: z.string().nullable(), reason: z.string() }).nullable().default(null),
   /** 1.126.0: the plan was approved by the admin who asked for it, alone. */

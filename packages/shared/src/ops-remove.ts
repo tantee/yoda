@@ -74,7 +74,7 @@ export const isLog = (path: string): boolean => /^\/var\/log\//.test(path) || /\
 export const journalKeepsEnough = (production: boolean, keepDays: number): boolean => !production || keepDays >= LOG_KEEP_DAYS
 /** A free command on production that names a sign-in log beside something that writes or removes (a second layer; two people read it). */
 export function commandTouchesSignInLogs(command: string): boolean {
-  if (/--va\w*|--ro\w*|\blogrotate\b|journald/.test(command)) return true
+  if (/--va\w*|--ro\w*|\blogrotate\b|\bsystemd-tmpfiles\b|journald/.test(command)) return true
   if (!/\b(rm|unlink|mv|cp|tee|truncate|shred|gzip|xz|bzip2|zstd|ln|sed|install|rsync|dd|find|xargs)\b|>/.test(command)) return false
   return (command.match(/\/[^\s'"`;|&<>()]*/g) ?? []).some((p) => signInLog(p) || /^\/var\/log\/?([^/]*[*?[{].*)?$/.test(p))
 }
@@ -126,6 +126,7 @@ const REMOVES: Record<string, string> = {
   ...Object.fromEntries([...set('rm unlink rmdir shred wipe srm trash tmpreaper tmpwatch')].map((p) => [p, 'removes things: list them in remove.files or remove.folder'])),
   ...Object.fromEntries([...set('truncate dd fallocate tee install rsync cpio patch')].map((p) => [p, 'can overwrite files without saying which'])),
   logrotate: 'decides at run time which logs go: list them in remove.files',
+  'systemd-tmpfiles': 'decides at run time what goes: list it in remove.files or remove.folder',
 }
 const STARTS = set(
   'sh bash dash zsh ksh mksh ash csh tcsh fish busybox toybox env xargs find fd awk gawk mawk nawk sed ed ex vi vim nvim emacs nano less more man tar zip unzip 7z git make cmake ssh scp sftp telnet ftp curl wget nc ncat socat openssl sudo su doas runuser setpriv capsh chroot unshare nsenter systemd-run systemd-nspawn machinectl setsid nohup timeout time nice ionice chrt taskset stdbuf flock watch parallel at batch crontab cron start-stop-daemon run-parts strace ltrace gdb script screen tmux expect perl ruby node nodejs php lua tclsh java go cargo npm npx yarn pip pip3 gem composer podman nerdctl ctr crictl kubectl helm docker-compose ansible puppet chef-client salt-call ld.so ldconfig nginx apache2 apache2ctl apachectl httpd caddy haproxy php-fpm service init telinit initctl mount umount modprobe insmod rmmod kexec debugfs dpkg-reconfigure update-alternatives update-rc.d update-initramfs update-grub sort split psql mysql mariadb certbot acme.sh rundeck mail sendmail',

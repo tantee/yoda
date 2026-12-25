@@ -1,4 +1,4 @@
-import { ApprovePlanInput, InfraRequestWaysQuery, type LookSettings, LookSettingsInput, LookStartInput, OneAdminApproval, PatientAnswerInput, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
+import { ApprovePlanInput, InfraRequestWaysQuery, type LookSettings, LookProposeInput, LookSettingsInput, LookStartInput, OneAdminApproval, PatientAnswerInput, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { forbidden, HttpError, requireAdmin, requireStaff } from '../auth/plugin.js'
@@ -6,6 +6,8 @@ import { requestServerWork, requestWays } from '../infra/request-ways.js'
 import { canManageCredentials, canSeeHostOps } from '../infra/ssh/access.js'
 import { approvePlan, expireDuePlan, pauseRun, proposePlan, recheckPlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
 import { answerPatientData, deleteLookOutputs, lookOffer, lookRows, lookSettings, lookView, setLookSettings, startLook, stopLook } from '../infra/ssh/look.js'
+import { askForPlan } from '../infra/ssh/look-plan.js'
+import { finishAside, setAsideRows } from '../infra/ssh/set-aside.js'
 import { oneAdminApproval, setOneAdminApproval } from '../infra/ssh/one-admin.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { hostPlans, planView, recentPlans, runLog, runRow, runView } from '../infra/ssh/ops-views.js'
@@ -212,14 +214,14 @@ export function infraOpsRoutes(app: FastifyInstance): void {
   })
   app.get('/infra/looks/:id', async (request) => {
     requireStaff(request)
-    return lookView(db(), request.me, IdParams.parse(request.params).id)
+    return lookView(db(), app.deps.ai, request.me, IdParams.parse(request.params).id)
   })
   app.post('/infra/looks/:id/stop', async (request) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const me = request.me
     await asPerson(me.id, (ctx) => stopLook(ctx, me, id))
-    return lookView(db(), me, id)
+    return lookView(db(), app.deps.ai, me, id)
   })
   app.delete('/infra/looks/:id/outputs', async (request) => {
     requireStaff(request)
@@ -227,7 +229,34 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const me = request.me
     await asPerson(me.id, (ctx) => deleteLookOutputs(ctx, me, id))
-    return lookView(db(), me, id)
+    return lookView(db(), app.deps.ai, me, id)
+  })
+
+  /**
+   * 1.128.0: a plan after a look. The press on the look's page starts an AI run of its own; what it makes is an ordinary plan
+   * with this person as its requester. Folders that a plan moved aside are put back or deleted by a plan too, written by code.
+   */
+  app.post('/infra/looks/:id/propose', async (request) => {
+    requireStaff(request)
+    onPage(request)
+    const { id } = IdParams.parse(request.params)
+    const { wish } = LookProposeInput.parse(request.body ?? {})
+    const me = request.me
+    const proposalId = await asPerson(me.id, (ctx) => askForPlan(ctx, app.deps.ai, me, id, wish))
+    await app.deps.jobs.send('infra-look-plan', { id: proposalId })
+    return lookView(db(), app.deps.ai, me, id)
+  })
+  app.get('/infra/assets/:id/set-aside', async (request) => {
+    requireStaff(request)
+    return setAsideRows(db(), request.me, IdParams.parse(request.params).id)
+  })
+  app.post('/infra/set-aside/:id', async (request) => {
+    requireStaff(request)
+    onPage(request)
+    const { id } = IdParams.parse(request.params)
+    const { action } = z.object({ action: z.enum(['delete', 'restore']) }).strict().parse(request.body)
+    const me = request.me
+    return asPerson(me.id, (ctx) => finishAside(ctx, me, id, action))
   })
 
   /** Maintenance windows (phase 3, §8.3): every staff member may read them; admins and infra operators set them. */

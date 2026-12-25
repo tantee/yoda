@@ -47,7 +47,7 @@ type Raw = { kind: string; params: Record<string, unknown> }
 function plan(steps: Raw[], o: Partial<ResolvedPlan>): ResolvedPlan {
   return {
     planId: '00000000-0000-4000-8000-000000000080', goal: 'g', goalTh: 'g', siteId: '00000000-0000-4000-8000-000000000081', targets: [ASSET], batches: [[ASSET]], pauseBetween: 'none',
-    steps: steps.map((s, i) => ({ id: `s${i + 1}`, title: 't', titleTh: 't', why: '', rollback: 'none', ...s })) as ResolvedPlan['steps'],
+    steps: steps.map((s, i) => ({ id: `s${i + 1}`, title: 't', titleTh: 't', why: '', rollback: 'none-needed', ...s })) as unknown as ResolvedPlan['steps'],
     verify: [], expectedDowntime: { perHost: '', total: '' }, notes: '', unsure: false, risk: 'high', stepRisks: [], rule: 'two', requesterMayApprove: false, ownerNeededFor: [], ownerOrAdminNeededFor: [], blastRadiusAck: false,
     origin: { kind: 'look', sessionId: '00000000-0000-4000-8000-000000000082' }, production: [], ...o,
   } as ResolvedPlan

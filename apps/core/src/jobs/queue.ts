@@ -1,6 +1,6 @@
 import { PgBoss } from 'pg-boss'
 
-export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'infra-look' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft' | 'design-review' | 'presentation-export' | 'presentation-sweep' | 'knowledge-screen' | 'knowledge-screen-sweep'
+export type JobName = 'embed-entry' | 'draft-task' | 'secretary-chat' | 'secretary-event' | 'secretary-sweep' | 'discussion-brief' | 'gitlab-issue-sync' | 'gitlab-mr-effect' | 'gitlab-mr-reconcile' | 'code-checks-refresh' | 'runner-lease-sweep' | 'weekly-summary' | 'weekly-summary-project' | 'notify-deliver' | 'gitlab-env-sync' | 'defect-retention' | 'defect-orphan-sweep' | 'channel-chat-flush' | 'test-env-check' | 'test-env-sweep' | 'knowledge-refresh' | 'agent-light-run' | 'infra-import' | 'infra-daily' | 'infra-ops-summary' | 'infra-look' | 'infra-look-plan' | 'chat-maintain' | 'chat-agent-result' | 'step-suggest' | 'code-auto-fix' | 'code-mr-health' | 'code-mr-health-sweep' | 'code-mr-pipeline-sweep' | 'release-merge' | 'conflict-resolution-apply' | 'release-train-tick' | 'branch-import-summary' | 'knowledge-capture' | 'agent-apply-auto' | 'phase-plan' | 'phase-sync' | 'task-briefing' | 'coordinator-tick' | 'coordinator-sweep' | 'coordinator-digest' | 'agenda-deck' | 'topic-actions' | 'topic-actions-overdue' | 'topic-knowledge' | 'step-resume' | 'step-log-retention' | 'timesheet-reminders' | 'meeting-reminders' | 'meeting-series' | 'repo-scope' | 'hr-deadline-reminders' | 'hr-evidence-retention' | 'hr-assessment-autosubmit' | 'approval-translate' | 'request-deferred-due' | 'workspace-runner-import' | 'workspace-draft' | 'workspace-sketches' | 'design-draft' | 'relations-scan' | 'relations-weekly' | 'relations-refresh' | 'xp-deps-check' | 'xp-deps-daily' | 'work-cleanup' | 'work-cleanup-sweep' | 'request-suggest' | 'work-item-embed' | 'xp-question-answered' | 'xp-questions-daily' | 'request-split-files' | 'knowledge-onboarding' | 'task-ai-draft' | 'design-review' | 'presentation-export' | 'presentation-sweep' | 'knowledge-screen' | 'knowledge-screen-sweep'
 export const JOB_NAMES: readonly JobName[] = [
   'embed-entry',
   'draft-task',
@@ -31,6 +31,7 @@ export const JOB_NAMES: readonly JobName[] = [
   'infra-daily',
   'infra-ops-summary',
   'infra-look',
+  'infra-look-plan',
   'chat-maintain',
   'chat-agent-result',
   'step-suggest',
@@ -303,6 +304,7 @@ const QUEUE_OVERRIDES: Partial<Record<JobName, { retryLimit?: number; retryBacko
   'agenda-deck': { retryLimit: 0, expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   // 1.127.0: a looking session is never tried again: it ends with its reason and a person starts another one.
   'infra-look': { retryLimit: 0, expireInSeconds: STEP_EXPIRE_IN_SECONDS },
+  'infra-look-plan': { retryLimit: 0, expireInSeconds: STEP_EXPIRE_IN_SECONDS },
   // 1.121.0: the failure is shown with its reason and a person makes the presentation again.
   'presentation-export': { retryLimit: 0 },
   'topic-actions': { retryLimit: 0 },
