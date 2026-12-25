@@ -43,6 +43,8 @@ export type ExecutorInput = {
     infraChange?: boolean
     /** A UI mockup (1.52): the agent writes its pages in mock/ as well as out/. */
     mockup?: boolean
+    /** 1.122.2: the run's checkouts (folders of the cwd): the agent's read-only git works in these and nowhere else. */
+    repoDirs?: string[]
   }
   /**
    * Folders outside `dir` the agent uses (a workflow step's `in/` with its files, and `out/` for a filled template):

@@ -309,6 +309,16 @@ export type RunCode = {
   }[]
   branch: string
   /**
+   * 1.122.2, agent tasks: the item's open merge requests the runner checks out at their head commits (detached) instead
+   * of the default branch. `required`: the task reviews them and ends when one cannot be read; `missing`: the ones core
+   * could not find the commit of, and why (`CodeUnread`).
+   */
+  review?: {
+    required: boolean
+    merges: { repoId: string; iid: number; url: string; sourceBranch: string; targetBranch: string | null; headSha: string }[]
+    missing: { iid: number | null; why: string }[]
+  }
+  /**
    * 1.47.0: the branch is one imported into the work item (someone started it outside Yoda): `branch` is its name, its
    * repo is `repoId` (the runner works that repo), and the runner pushes to it only after checking nobody else pushed
    * since it fetched. Absent: Yoda's own `yoda/…` branch.

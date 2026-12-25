@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { TaskAiDraftResponse, TaskViewData } from '@yoda/shared'
+import { TaskAiDraftReason, type TaskAiDraftResponse, type TaskViewData } from '@yoda/shared'
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
@@ -7,6 +7,8 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import AiDraft from '../app/components/task/AiDraft.vue'
+import en from '../i18n/locales/en.json'
+import th from '../i18n/locales/th.json'
 import { applyAiDraft } from '../app/utils/taskView'
 
 /** The AI's draft of a person's task (docs/design/task-ai-draft.md): its card, and how its fields meet the form's own. */
@@ -20,7 +22,7 @@ globalThis.ResizeObserver ??= class {
 globalThis.visualViewport ??= Object.assign(new EventTarget(), { width: 1024, height: 768, offsetLeft: 0, offsetTop: 0, scale: 1 }) as never
 
 const help = (o: Partial<TaskAiDraftResponse> = {}): TaskAiDraftResponse =>
-  ({ state: 'ready', reason: null, runsLeft: 2, mine: true, draft: { text: 'สิ่งที่พบ', data: null, confidence: 'medium', missing: ['no logs'], byRunner: false, at: 'x' }, ...o }) as TaskAiDraftResponse
+  ({ state: 'ready', reason: null, runsLeft: 2, mine: true, draft: { text: 'สิ่งที่พบ', data: null, confidence: 'medium', missing: ['no logs'], byRunner: false, code: null, updatedAt: 'x' }, ...o }) as TaskAiDraftResponse
 const card = (props: Record<string, unknown>) =>
   mount(AiDraft, { props: props as never, attachTo: document.body, global: { plugins: [createVuetify({ components, directives })] } })
 const at = (id: string) => `[data-testid="task-ai-draft${id}"]`
@@ -82,6 +84,23 @@ describe('the AI draft card', () => {
     expect(say({ state: 'pending' })).toContain('taskView.aiDraft.pending')
     expect(say({ state: 'runner' })).toContain('taskView.aiDraft.runner')
     expect(say({ state: 'skipped', reason: 'no_helper' })).toContain('taskView.aiDraft.reason.no_helper')
+  })
+
+  it('a review of code says when its merge requests have moved on, with draft again beside it', async () => {
+    const code = { merges: [{ iid: 526, url: 'https://x.example/526', repo: 'fin/pay', commit: 'a'.repeat(40) }], diffOnly: false, outdated: false }
+    const w = card({ help: help({ draft: { ...help().draft!, code } }) })
+    expect(w.find(at('-outdated')).exists()).toBe(false)
+    await w.setProps({ help: help({ draft: { ...help().draft!, code: { ...code, outdated: true } } }) } as never)
+    expect(w.get(at('-outdated')).text()).toBe('taskView.aiDraft.outdated')
+    expect(w.find(at('-redraft')).exists()).toBe(true)
+    // Written before the commit was recorded.
+    await w.setProps({ help: help({ draft: { ...help().draft!, code: { ...code, merges: [], outdated: true } } }) } as never)
+    expect(w.get(at('-outdated')).text()).toBe('taskView.aiDraft.unrecorded')
+    w.unmount()
+  })
+
+  it('every reason has its words in both languages', () => {
+    for (const l of [en, th]) for (const r of TaskAiDraftReason.options) expect((l.taskView.aiDraft.reason as Record<string, string>)[r], r).toBeTruthy()
   })
 
   it('no more runs today: draft again is gone; nothing to say: no card', () => {

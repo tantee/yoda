@@ -433,6 +433,10 @@ Since 1.117.16 a runner that runs as the background service on a staff machine u
 older than 1.117.16 (run `yoda-runner upgrade` on it once), always busy, or its owner turned automatic updates off;
 `yoda-runner doctor` on the machine says which. See [Upgrade a runner](install.md#upgrade-a-runner).
 
+The AI's draft of a code review needs a runner from 1.122.2 on that has every repository of the merge requests, with an
+account that can read them. An older runner still does the other tasks, but a code review is never given to it. Without a
+fitting runner the project's deep AI model reads the diff; without that model the task's card says what is missing.
+
 
 Since 1.30.0 **AI** has a **template library** (แม่แบบไฟล์ของแผนก): upload a file once with a name, a key and a
 description (Markdown, HTML, SVG, Mermaid, CSV, PDF, Word, PowerPoint or Excel, up to 20 MB). A workflow step

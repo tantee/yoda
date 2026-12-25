@@ -275,6 +275,7 @@ import {
   type MockLook,
   type SealTarget,
   type ScannedHostKey,
+  type CodeUnread,
 } from '@yoda/shared'
 
 const list = (values: readonly string[]) => sql.raw(values.map((v) => `'${v}'`).join(', '))
@@ -1138,6 +1139,30 @@ export const taskBriefings = pgTable('task_briefings', {
   updatedAt: timestamp('updated_at', { withTimezone: true }),
 })
 
+/** A merge request at the commit an AI reads. `knownSha`: the commit Yoda's own record had then (it may lag the host). */
+export type MergeRef = {
+  id: string
+  repoId: string
+  iid: number
+  url: string
+  /** The repository's path. */
+  path: string
+  title: string
+  sourceBranch: string
+  targetBranch: string | null
+  headSha: string
+  knownSha: string | null
+}
+/**
+ * What an agent task reads (`agent_tasks.merges`). `required`: it reviews them, so nothing but their code will do.
+ * `fixed`: chosen when it was started (an independent review of one commit); otherwise read afresh for each run
+ * (`runId`), and the same for every read of that run.
+ */
+export type AgentTaskMerges = { required: boolean; fixed?: boolean; runId?: string; merges: MergeRef[]; missing: { iid: number | null; why: CodeUnread }[] }
+
+/** The code a draft of a review read (`task_ai_drafts.code`): by a runner that had it checked out, or as the diff only. */
+export type TaskDraftCode = { merges: MergeRef[]; by: 'checkout' | 'diff' }
+
 /**
  * The AI's draft of a person's task (docs/design/task-ai-draft.md), apart from what the person typed (`task_drafts`).
  * One row per task, so per attempt. `state`: `pending` while the job works, `runner` while `agent_task_id` reads the
@@ -1155,6 +1180,8 @@ export const taskAiDrafts = pgTable('task_ai_drafts', {
   confidence: text('confidence'),
   missing: jsonb('missing').$type<string[]>().notNull().default([]),
   model: text('model'),
+  /** 1.122.2: a review of code: the merge requests it read, at their commits, and whether from their code or the diff alone. */
+  code: jsonb('code').$type<TaskDraftCode>(),
   /** The read-only runner task that writes (or wrote) it. */
   agentTaskId: uuid('agent_task_id').references((): AnyPgColumn => agentTasks.id, { onDelete: 'set null' }),
   day: text('day').notNull(),
@@ -3655,6 +3682,8 @@ export const agentTasks = pgTable(
     homeUntil: timestamp('home_until', { withTimezone: true }),
     /** Runners that may not take it (an independent review never runs where the code was written, D3). */
     excludedRunnerIds: uuid('excluded_runner_ids').array().notNull().default(sql`'{}'::uuid[]`),
+    /** 1.122.2: the item's open merge requests it reads, at their commits (agent-tasks/mr-code.ts); null: none recorded. */
+    merges: jsonb('merges').$type<AgentTaskMerges>(),
     decidedBy: uuid('decided_by').references(() => people.id, { onDelete: 'set null' }),
     decidedAt: timestamp('decided_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
 import type { RunnerConfig } from './config.js'
 import type { RunCode } from './core.js'
-import { IMPORT_BRANCH, type GiveBackCategory } from '@yoda/shared'
+import { IMPORT_BRANCH, type CodeUnread, type GiveBackCategory } from '@yoda/shared'
 import { parsePorcelain, type LeftoverChange } from './commit-message.js'
 
 type Repo = RunCode['repos'][number]
@@ -82,6 +82,18 @@ export class EnvironmentError extends Error {
     readonly fatal = false,
     /** 1.81.0: what kind of failure, when the runner knows it from a structured field (an exit, an errno). */
     readonly category: GiveBackCategory | null = null,
+    options?: ErrorOptions,
+  ) {
+    super(message, options)
+  }
+}
+
+/** 1.122.2: the code a review is about cannot be read here (the commit is gone, no access): the review ends, saying so. */
+export class CodeUnreadable extends Error {
+  override name = 'CodeUnreadable'
+  constructor(
+    readonly why: CodeUnread,
+    message: string,
     options?: ErrorOptions,
   ) {
     super(message, options)
@@ -603,6 +615,36 @@ export async function prepareWorkspace(
   return { dir, gitDir, clone, remoteUrl: url, fetchedHead: detach ? null : fetchedHead, cleanup }
 }
 
+/** A detached worktree of `clone` at `commit`, in `<workRoot>/<runId>/<folder>`; its `cleanup` never throws. */
+async function addDetached(cfg: RunnerConfig, o: { clone: string; url: string; runId: string; folder: string; commit: string }): Promise<Workspace> {
+  const { clone, url } = o
+  const runDir = join(cfg.workRoot, o.runId)
+  const dir = join(runDir, o.folder)
+  let added = false
+  let gitDir = ''
+  const cleanup = async () => {
+    activeWorktrees.delete(dir)
+    if (added && gitDir) await restoreDotGit({ dir, gitDir }).catch(() => undefined)
+    if (added) await git(clone, ['worktree', 'remove', '--force', dir]).catch(() => undefined)
+    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    if (existsSync(runDir) && (await readdir(runDir).catch(() => ['?'])).length === 0) await rmdir(runDir).catch(() => undefined)
+    await git(clone, ['worktree', 'prune']).catch(() => undefined)
+    added = false
+  }
+  try {
+    await mkdir(runDir, { recursive: true })
+    await git(clone, ['worktree', 'add', '--quiet', '--detach', dir, o.commit])
+    added = true
+    activeWorktrees.add(dir)
+    gitDir = (await worktreeGitDir(clone, dir)) ?? ''
+    if (!gitDir) throw new EnvironmentError(`the git dir of the worktree ${dir} was not found in the clone`)
+  } catch (err) {
+    await cleanup()
+    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
+  }
+  return { dir, gitDir, clone, remoteUrl: url, fetchedHead: null, cleanup }
+}
+
 /**
  * 1.67.0: a read-only (detached) worktree of another repository at `ref` (an earlier phase's merge request branch, or
  * its default branch once merged), at `<workRoot>/<runId>/<repo-slug>` beside the run's own worktree. When origin has
@@ -628,30 +670,70 @@ export async function prepareReadOnly(cfg: RunnerConfig, repo: Repo, ref: string
   const fellBack = !(await has(ref))
   const at = fellBack ? repo.defaultBranch : ref
   if (fellBack && !(await has(at))) throw new EnvironmentError(`origin/${at} not found in ${repo.path}`)
-  const runDir = join(cfg.workRoot, opts.runId)
-  const dir = join(runDir, repoSlug(repo.path))
-  let added = false
-  let gitDir = ''
-  const cleanup = async () => {
-    activeWorktrees.delete(dir)
-    if (added && gitDir) await restoreDotGit({ dir, gitDir }).catch(() => undefined)
-    if (added) await git(clone, ['worktree', 'remove', '--force', dir]).catch(() => undefined)
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined)
-    if (existsSync(runDir) && (await readdir(runDir).catch(() => ['?'])).length === 0) await rmdir(runDir).catch(() => undefined)
-    await git(clone, ['worktree', 'prune']).catch(() => undefined)
-    added = false
+  const ws = await addDetached(cfg, { clone, url, runId: opts.runId, folder: repoSlug(repo.path), commit: `refs/remotes/origin/${at}` })
+  return { ...ws, at, fellBack }
+}
+
+/** A merge request to check out: `headSha` is the commit core pinned for the run. */
+export type MergeAt = { iid: number; targetBranch: string | null; headSha: string }
+
+/** The folder of a merge request's checkout: the repository's own for its first, `<repo>-mr-<n>` for another. */
+export const mergeFolder = (path: string, iid: number, first: boolean) => (first ? repoSlug(path) : `${repoSlug(path)}-mr-${iid}`)
+
+/** Where a merge request's branch left its target (what a review diffs from), or null when that cannot be told here. */
+export async function mergeBaseOf(clone: string, m: MergeAt): Promise<string | null> {
+  if (!m.targetBranch) return null
+  const base = await git(clone, ['merge-base', m.headSha, `refs/remotes/origin/${m.targetBranch}`]).catch(() => '')
+  return /^[0-9a-f]{40,64}$/.test(base) ? base : null
+}
+
+/**
+ * 1.122.2: a detached, read-only worktree at a merge request's head commit, with the target branch in the same clone.
+ * The commit comes with the branches; one no branch holds any more is asked for by the host's own ref of the merge
+ * request (`refs/merge-requests/<n>/head` on GitLab, `refs/pull/<n>/head` on GitHub), with the same credentials and in
+ * the same scratch dir. `CodeUnreadable` when the commit cannot be had; this machine's own failures are
+ * `EnvironmentError`s.
+ */
+export async function prepareMerge(cfg: RunnerConfig, repo: Repo, m: MergeAt, opts: { runId: string; folder: string }): Promise<Workspace & { base: string | null }> {
+  if (!/^[A-Za-z0-9-]+$/.test(opts.runId)) throw new Error('invalid run id')
+  if (!/^[0-9a-f]{40,64}$/.test(m.headSha)) throw new CodeUnreadable('code_unreadable', `!${m.iid} of ${repo.path} has no commit`)
+  const env = <T>(p: Promise<T>) =>
+    p.catch((err: unknown) => {
+      throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
+    })
+  const clone = await env(ensureClone(cfg, repo))
+  const url = await env(originUrl(cfg, repo, clone))
+  await env(
+    fetchOrigin(clone, url).catch(async (err: unknown) => {
+      throw await withCredentialHint(err, url)
+    }),
+  )
+  await env(git(clone, ['worktree', 'prune']))
+  const has = () => git(clone, ['cat-file', '-e', `${m.headSha}^{commit}`]).then(() => true, () => false)
+  const kept = `refs/yoda-runner/mr-${opts.runId}-${m.iid}`
+  let fetched = false
+  if (!(await has())) {
+    await withScratchGitDir(clone, async (gitDir, cwd) => {
+      for (const ref of [`refs/merge-requests/${m.iid}/head`, `refs/pull/${m.iid}/head`]) {
+        const got = await git(cwd, ['--git-dir', gitDir, 'fetch', '--quiet', '--no-tags', '--', url, `+${ref}:refs/heads/mr`], { remote: true }).then(() => true, () => false)
+        if (!got) continue
+        await git(cwd, ['--git-dir', gitDir, 'push', '--quiet', '--no-verify', '--', await commonDir(clone), `+refs/heads/mr:${kept}`])
+        fetched = true
+        return
+      }
+    })
+    if (!(await has())) {
+      if (fetched) await git(clone, ['update-ref', '-d', kept]).catch(() => undefined)
+      throw new CodeUnreadable('code_gone', `commit ${m.headSha.slice(0, 12)} of !${m.iid} is not in ${repo.path} any more`)
+    }
   }
   try {
-    await mkdir(runDir, { recursive: true })
-    await git(clone, ['worktree', 'add', '--quiet', '--detach', dir, `refs/remotes/origin/${at}`])
-    added = true
-    activeWorktrees.add(dir)
-    gitDir = (await worktreeGitDir(clone, dir)) ?? ''
-  } catch (err) {
-    await cleanup()
-    throw err instanceof EnvironmentError ? err : new EnvironmentError(err instanceof Error ? err.message : String(err), false, null, { cause: err })
+    const ws = await addDetached(cfg, { clone, url, runId: opts.runId, folder: opts.folder, commit: m.headSha })
+    return { ...ws, base: await mergeBaseOf(clone, m) }
+  } finally {
+    // The worktree's HEAD holds the commit now.
+    if (fetched) await git(clone, ['update-ref', '-d', kept]).catch(() => undefined)
   }
-  return { dir, gitDir, clone, remoteUrl: url, fetchedHead: null, cleanup, at, fellBack }
 }
 
 /**
@@ -659,10 +741,10 @@ export async function prepareReadOnly(cfg: RunnerConfig, repo: Repo, ref: string
  * runner restarted), to continue it as it is: no fetch, no reset, uncommitted changes kept. Null when it is gone
  * (or is not a worktree of the repo's clone). `cleanup` is `prepareWorkspace`'s.
  */
-export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: string, opts: { runId: string; detach?: boolean }): Promise<Workspace | null> {
+export async function reuseWorkspace(cfg: RunnerConfig, repo: Repo, branch: string, opts: { runId: string; detach?: boolean; folder?: string }): Promise<Workspace | null> {
   if (!/^[A-Za-z0-9-]+$/.test(opts.runId)) throw new Error('invalid run id')
   const runDir = join(cfg.workRoot, opts.runId)
-  const dir = join(runDir, repoSlug(repo.path))
+  const dir = join(runDir, opts.folder ?? repoSlug(repo.path))
   if (!existsSync(join(dir, '.git'))) return null
   const clone = await ensureClone(cfg, repo).catch(() => null)
   if (!clone) return null

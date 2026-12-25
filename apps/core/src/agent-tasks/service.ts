@@ -953,6 +953,8 @@ export async function runOnGateway(deps: WorkDeps, me: Me, id: string): Promise<
     if (row.state !== 'queued' || row.route !== 'runner' || row.presetKey === 'refresh' || row.presetKey === 'codebase-onboarding' || row.presetKey === 'ui-mockup' || row.writeRepoId || row.outputs.includes('merge_request')) {
       throw invalidState('not_reroutable')
     }
+    // A review of the merge requests' code (mr-code.ts): the light model would have none of it.
+    if (row.merges?.required) throw invalidState('not_reroutable')
     // A design review is for a runner that reads the code: never the light model instead.
     const [review] = await ctx.tx.select({ taskId: designReviews.taskId }).from(designReviews).where(eq(designReviews.agentTaskId, row.id))
     if (review) throw invalidState('not_reroutable')

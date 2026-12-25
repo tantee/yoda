@@ -103,6 +103,28 @@ export const RunCode = z.object({
     )
     .optional(),
   branch: z.string(),
+  /**
+   * Core 1.122.2+ (agent tasks): the item's open merge requests, to check out at their head commits (detached) in place
+   * of the default branch. `required`: the task reviews them, so it ends when one cannot be read; `missing`: what core
+   * itself could not find.
+   */
+  review: z
+    .object({
+      required: z.boolean(),
+      merges: z.array(
+        z.object({
+          repoId: z.string(),
+          iid: z.number().int().positive(),
+          url: z.string(),
+          sourceBranch: z.string(),
+          targetBranch: z.string().nullable(),
+          headSha: z.string().regex(/^[0-9a-f]{40,64}$/),
+        }),
+      ),
+      missing: z.array(z.object({ iid: z.number().int().nullable(), why: z.string() })),
+    })
+    .nullable()
+    .optional(),
   /** Core 1.47+: `branch` is a branch imported into the work item (started outside Yoda), in the repo `repoId`. */
   imported: z.object({ repoId: z.string(), branch: z.string() }).nullable().optional(),
   /** Core 1.42+: whether an admin allows checks outside a sandbox, and the preview hosts a dev profile's url may use. */

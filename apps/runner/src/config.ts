@@ -167,7 +167,21 @@ export const AGENT_ALLOWED_TOOLS = [
   'Bash(git blame:*)',
   'Bash(git diff:*)',
   'Bash(git status:*)',
+  'Bash(git merge-base:*)',
 ]
+/** The git commands an agent task may run: they read, in the run's own checkouts only (git-guard.ts, `readOnly`). */
+export const AGENT_GIT_COMMANDS = ['log', 'show', 'grep', 'blame', 'diff', 'status', 'merge-base'] as const
+/**
+ * 1.122.2: an agent task works in the folder above its checkouts, where git finds no repository, and a rule for `git
+ * log` does not match `git -C <folder> log`. So each checkout gets its own rules, by its exact folder: as the prompt
+ * gives it, with `./`, and as an absolute path.
+ */
+export const agentGitRules = (runDir: string, repoDirs: readonly string[]): string[] =>
+  repoDirs
+    .flatMap((d) => [d, `./${d}`, `${runDir.replace(/\/+$/, '')}/${d}`])
+    // A folder a rule cannot name safely gets none (repository slugs are always safe; a work folder may not be).
+    .filter((d) => /^[A-Za-z0-9._/@+-]+$/.test(d))
+    .flatMap((d) => AGENT_GIT_COMMANDS.map((c) => `Bash(git -C ${d} ${c}:*)`))
 /** Denied in the agent profile whatever else allows them: file changes, commits and pushes, the web, and the run tools. */
 export const AGENT_DISALLOWED_TOOLS = [
   'Edit',

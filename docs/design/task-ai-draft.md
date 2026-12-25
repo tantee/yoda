@@ -16,13 +16,42 @@ blank form. The AI helps by default; the person still submits, approves or asks 
 | Situation | Order |
 | --- | --- |
 | Most tasks | the project's deep model, then the department's; without either, a runner |
-| Code review (view `code-review`) and the added security review step | a runner that can read the code, then the deep model |
+| Code review (view `code-review`) and the added security review step | a runner that checks out the merge requests, then the deep model with their diff ([below](#code-reviews-11222)) |
 | A requester's approval | a deep model only, from what the requester may see |
 
 - **The light draft model is not a substitute.** The gateway's `deep` job falls back to the draft model when no deep model
   is chosen, so the job checks `hasDeepModel` first. No deep model and no runner: the card says so.
 - The runner task is an `explore` agent task (origin `step`): it reads and never changes a repository. It needs a repository
   on the item, a runner online and runner minutes left. If it fails, the deep model is tried; otherwise the card says it failed.
+
+## Code reviews (1.122.2)
+
+A draft of a code review is about the item's open merge requests (`agent-tasks/mr-code.ts`), or there is none. Before,
+the runner had only the default branch: core never named the merge request, and the git rules named no folder, so
+`git -C <repo> diff` was refused.
+
+- **Which code.** Every open merge request of the item, in every linked repository. The head commit is read from the code
+  host when the run starts and kept on the agent task for that run (`agent_tasks.merges`); Yoda's own record is used when
+  the host does not answer.
+- **On the runner.** The context pack's `code.review` lists them. The runner checks out each head commit detached, with
+  the target branch, one folder per merge request. A branch that is gone is fetched from the host's own ref
+  (`refs/merge-requests/<n>/head`, `refs/pull/<n>/head`).
+- **Git.** A fixed list of reading commands works in those folders. The git wrapper pins the repository, refuses options
+  that write files or run programs, and keeps `.env` contents out.
+- **In the brief.** Addresses, branches, commits, changed files and the diff (60,000 characters, shared between the merge
+  requests), fenced as data. The independent review uses the same functions.
+- **When it can not be read.** The task ends at once with `code_gone`, `code_no_access`, `code_too_big` or
+  `code_unreadable`; no open merge request is `no_mr`, and runners that are all too old are `runner_old`. With a deep
+  model the diff is tried first. The assignee can ask again.
+- **What was read** is kept in `task_ai_drafts.code` and is the draft's first line. `outdated` is set when a merge request
+  has another head commit now, was closed, or another one was opened. Merging changes nothing.
+- **Other tasks of the item** (`explore`, `investigate`, `custom`, `analysis`) get the same checkout, but go on without it
+  and say so. Drafts of the deep model get up to 20,000 characters of the diff. Requesters' tasks never get code.
+
+| Runner | Core | What happens |
+| --- | --- | --- |
+| before 1.122.2 | 1.122.2 | never gets a code review; for other tasks it reads the default branch, and the brief says so and holds the diff |
+| 1.122.2 | before | default branch as before; git works |
 
 ## What a draft may hold
 

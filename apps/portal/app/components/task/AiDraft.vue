@@ -23,6 +23,8 @@ const emit = defineEmits<{ use: []; undo: []; redraft: []; discard: [] }>()
 const { t, locale } = useI18n()
 
 const draft = computed(() => props.help.draft)
+/** A review of code: the merge requests have moved on, or nobody knows which code it read (before 1.122.2). */
+const stale = computed(() => (draft.value?.code?.outdated ? (draft.value.code.merges.length ? 'outdated' : 'unrecorded') : null))
 const working = computed(() => props.help.state === 'pending' || props.help.state === 'runner')
 const body = computed(() => (draft.value ? [draft.value.text, draft.value.data ? viewText(draft.value.data, locale.value === 'en' ? 'en' : 'th') : ''].filter(Boolean).join('\n\n') : ''))
 const title = computed(() => t(props.requester ? 'taskView.aiDraft.titleRequester' : props.decision ? 'taskView.aiDraft.titleDecision' : 'taskView.aiDraft.title'))
@@ -70,6 +72,7 @@ function replace() {
         {{ used ? t('taskView.aiDraft.used') : t(decision ? 'taskView.aiDraft.checkDecision' : 'taskView.aiDraft.check') }}
       </p>
       <p v-if="help.reason && !working" class="text-body-2 mb-2" data-testid="task-ai-draft-reason">{{ t(`taskView.aiDraft.reason.${help.reason}`) }}</p>
+      <v-alert v-if="stale" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="task-ai-draft-outdated">{{ t(`taskView.aiDraft.${stale}`) }}</v-alert>
       <div v-if="open" class="task-ai__body" data-testid="task-ai-draft-body"><MarkdownView :source="body" /></div>
       <div v-if="help.mine" class="task-ai__actions">
         <v-btn v-if="used" size="small" variant="outlined" prepend-icon="mdi-undo" :disabled="busy" data-testid="task-ai-draft-undo" @click="emit('undo')">{{ t('taskView.aiDraft.undo') }}</v-btn>
