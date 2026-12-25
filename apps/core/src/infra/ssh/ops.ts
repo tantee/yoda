@@ -410,7 +410,7 @@ async function notifySharedHosts(ctx: WorkCtx, me: Me, planId: string, plan: Res
  * Hosts with an open plan: being checked, waiting for approval, approved, or running (one plan at a time per host,
  * security review of #210 M3: two plans dry-run against the same state must not both run).
  */
-async function busyHosts(db: Conn, ids: string[], except?: string): Promise<string[]> {
+export async function busyHosts(db: Conn, ids: string[], except?: string): Promise<string[]> {
   const live = await db
     .select({ id: serverPlans.id, assetIds: serverPlans.assetIds, status: serverPlans.status, expiresAt: serverPlans.expiresAt })
     .from(serverPlans)

@@ -3,7 +3,7 @@ import MissingFields from '~/components/MissingFields.vue'
 import { missingText } from '~/utils/missingFields'
 import type { InfraCredential, InfraSite, InfraSshMe, ServerProfile, SshJobView } from '@yoda/shared'
 import { jobDone, outcomeColor, shortFingerprint } from '~/utils/infraSsh'
-import { riskColor } from '~/utils/infraOps'
+import type { HostPlan } from '~/utils/infraOps'
 
 /**
  * การเข้าถึงเซิร์ฟเวอร์ (server operations over SSH, 1.101.0) on an asset: how Yoda reaches the host (site, address,
@@ -13,7 +13,7 @@ import { riskColor } from '~/utils/infraOps'
  * Security review of #205 (B1): the host's OPS members set its address; attaching a credential and its scope tags is
  * for vault managers (admins and infra operators), and moving the host drops its credential until a manager re-attaches.
  */
-const props = defineProps<{ assetId: string; assetName: string; canEdit: boolean }>()
+const props = defineProps<{ assetId: string; assetName: string; canEdit: boolean; start?: 'overview' | 'runs' }>()
 const { t, te } = useI18n()
 const { dateTime, relative } = useDateFormat()
 const api = useApi()
@@ -21,7 +21,7 @@ const profile = ref<ServerProfile | null>(null)
 const loadError = ref<unknown>(null)
 const busy = ref(false)
 const error = ref('')
-const sub = ref<'overview' | 'software' | 'services' | 'storage' | 'web' | 'notes' | 'runs'>('overview')
+const sub = ref<'overview' | 'software' | 'services' | 'storage' | 'web' | 'notes' | 'runs'>(props.start ?? 'overview')
 
 async function load() {
   try {
@@ -34,6 +34,8 @@ async function load() {
 watch(() => props.assetId, load, { immediate: true })
 
 const access = computed(() => profile.value?.access ?? null)
+/** "Read again" is named only to someone who can press it. */
+const noFacts = computed(() => t(access.value?.ready && access.value.canOperate ? 'infra.ssh.facts.none' : 'infra.noFacts'))
 const factsOf = <T,>(set: string) => (profile.value?.facts.find((f) => f.set === set)?.facts ?? null) as T | null
 const observedAt = (set: string) => profile.value?.facts.find((f) => f.set === set)?.observedAt ?? null
 type Sys = { hostname: string; os: { prettyName: string }; kernel: string; arch: string; uptimeSeconds: number | null; cpus: number | null; memoryMb: number | null; timeSynced: boolean | null; virtualization: string | null }
@@ -126,7 +128,6 @@ async function confirmKey(body: { fingerprint: string } | { knownHostsLine: stri
 
 // --- runs --------------------------------------------------------------------------------------------------------------
 // Plans that touched this host (server operations phase 2, 1.103.0), loaded when the run history opens.
-type HostPlan = { id: string; goalTh: string; status: string; risk: string; runId: string | null; runStatus: string | null; createdAt: string }
 const plans = ref<HostPlan[] | null>(null)
 watch([sub, () => props.assetId], async ([v]) => {
   if (v !== 'runs') return
@@ -135,7 +136,7 @@ watch([sub, () => props.assetId], async ([v]) => {
   } catch {
     plans.value = []
   }
-})
+}, { immediate: true })
 async function factRun() {
   await run(async () => {
     const { jobIds } = await api<{ jobIds: string[] }>('/infra/fact-runs', { method: 'POST', body: { assetIds: [props.assetId], sets: ['system', 'packages', 'services', 'containers', 'storage', 'web'] } })
@@ -280,7 +281,7 @@ async function run(fn: () => Promise<unknown>) {
         </v-tabs>
         <div class="card-body text-body-2">
           <template v-if="sub === 'overview'">
-            <p v-if="!sys" class="text-medium-emphasis mb-0">{{ t('infra.ssh.facts.none') }}</p>
+            <p v-if="!sys" class="text-medium-emphasis mb-0">{{ noFacts }}</p>
             <dl v-else class="facts">
               <dt>{{ t('infra.ssh.facts.os') }}</dt><dd>{{ sys.os.prettyName || '—' }}</dd>
               <dt>{{ t('infra.ssh.facts.kernel') }}</dt><dd>{{ sys.kernel }} ({{ sys.arch }})</dd>
@@ -296,7 +297,7 @@ async function run(fn: () => Promise<unknown>) {
           </template>
 
           <template v-else-if="sub === 'software'">
-            <p v-if="!pkg" class="text-medium-emphasis mb-0">{{ t('infra.ssh.facts.none') }}</p>
+            <p v-if="!pkg" class="text-medium-emphasis mb-0">{{ noFacts }}</p>
             <template v-else>
               <p>{{ t('infra.ssh.facts.updatesLine', { n: pkg.upgradable, s: pkg.security }) }}<template v-if="pkg.lastAptAt"> · {{ t('infra.ssh.facts.lastApt', { when: pkg.lastAptAt }) }}</template></p>
               <v-table v-if="pkg.list.length" density="compact">
@@ -311,7 +312,7 @@ async function run(fn: () => Promise<unknown>) {
           </template>
 
           <template v-else-if="sub === 'services'">
-            <p v-if="!svc && !ctr" class="text-medium-emphasis mb-0">{{ t('infra.ssh.facts.none') }}</p>
+            <p v-if="!svc && !ctr" class="text-medium-emphasis mb-0">{{ noFacts }}</p>
             <template v-if="svc">
               <p>{{ t('infra.ssh.facts.servicesLine', { running: svc.running, enabled: svc.enabled }) }}</p>
               <p v-if="svc.failed.length" class="text-error">{{ t('infra.ssh.facts.failed') }}: {{ svc.failed.join(', ') }}</p>
@@ -328,7 +329,7 @@ async function run(fn: () => Promise<unknown>) {
           </template>
 
           <template v-else-if="sub === 'storage'">
-            <p v-if="!sto" class="text-medium-emphasis mb-0">{{ t('infra.ssh.facts.none') }}</p>
+            <p v-if="!sto" class="text-medium-emphasis mb-0">{{ noFacts }}</p>
             <v-table v-else density="compact">
               <thead><tr><th>{{ t('infra.ssh.facts.mount') }}</th><th>{{ t('infra.ssh.facts.fstype') }}</th><th>{{ t('infra.ssh.facts.size') }}</th><th>{{ t('infra.ssh.facts.used') }}</th></tr></thead>
               <tbody>
@@ -371,12 +372,7 @@ async function run(fn: () => Promise<unknown>) {
             <div class="text-subtitle-2 mb-1">{{ t('infra.ops.host.plans') }}</div>
             <p v-if="plans && !plans.length" class="text-medium-emphasis">{{ t('infra.ops.host.noPlans') }}</p>
             <ul v-else-if="plans" class="plain-list mb-3" data-testid="infra-host-plans">
-              <li v-for="pl in plans" :key="pl.id">
-                <span class="text-caption text-medium-emphasis tabular-nums" :title="dateTime(pl.createdAt)">{{ relative(pl.createdAt) }}</span>
-                · <NuxtLink :to="pl.runId ? `/infra/ops/runs/${pl.runId}?host=${assetId}` : `/infra/ops/plans/${pl.id}`">{{ pl.goalTh }}</NuxtLink>
-                <v-chip size="x-small" :color="riskColor(pl.risk)" variant="tonal" class="ml-1">{{ t(`infra.ops.risk.${pl.risk}`) }}</v-chip>
-                <v-chip size="x-small" variant="outlined" class="ml-1">{{ pl.runStatus ? t(`infra.ops.runStatus.${pl.runStatus}`) : t(`infra.ops.planStatus.${pl.status}`) }}</v-chip>
-              </li>
+              <li v-for="pl in plans" :key="pl.id"><InfraServerPlanRow :plan="pl" :asset-id="assetId" /></li>
             </ul>
             <div class="text-subtitle-2 mb-1">{{ t('infra.ops.host.readRuns') }}</div>
             <p v-if="!profile.runs.length" class="text-medium-emphasis mb-0">{{ t('infra.ssh.runs.none') }}</p>

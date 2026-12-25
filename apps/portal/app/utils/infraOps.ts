@@ -6,6 +6,9 @@ import { errorKey } from './errors'
  * approver rules, who may press what) is core's; these only choose colours and words for what core sent.
  */
 
+/** A server's plan as `GET /infra/assets/:id/plans` lists it. */
+export type HostPlan = { id: string; goalTh: string; status: string; risk: string; runId: string | null; runStatus: string | null; createdAt: string }
+
 export function riskColor(risk: OpsRisk | string): string {
   if (risk === 'read' || risk === 'low') return 'success'
   if (risk === 'medium') return 'warning'

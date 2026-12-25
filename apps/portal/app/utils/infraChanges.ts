@@ -1,4 +1,4 @@
-import { prodPathOverlaps, type InfraChangeView, type InfraPlan, type InfraPolicy } from '@yoda/shared'
+import { prodPathOverlaps, type InfraAsset, type InfraChangeView, type InfraPlan, type InfraPolicy } from '@yoda/shared'
 import { errorKey } from './errors'
 
 type Translate = (key: string, values?: Record<string, unknown>) => string
@@ -54,4 +54,42 @@ export function pathOverlapLines(paths: Record<string, string>): string[] {
     return globs.length ? [{ repoId, environment, paths: globs }] : []
   })
   return prodPathOverlaps({ codePaths }).map((o) => `${o.environment}: ${o.glob} ↔ ${o.prodGlob}`)
+}
+
+/**
+ * Why an asset's page has no Request a change button (`infra.request.why.*`), the firmest reason first; null when it
+ * has. Which way fits (on the server, a control panel, as code) and what it needs is the dialog's to say.
+ */
+export type ChangeBlock = 'retired' | 'noAi' | 'shared' | 'noRight'
+export function changeBlock(a: Pick<InfraAsset, 'state' | 'noAi' | 'kind' | 'environment' | 'canEdit'>): ChangeBlock | null {
+  if (a.state !== 'active') return 'retired'
+  if (a.noAi) return 'noAi'
+  // A shared asset is changed on the server itself or not at all.
+  if (a.environment === 'shared' && a.kind !== 'host' && a.kind !== 'vm') return 'shared'
+  return a.canEdit ? null : 'noRight'
+}
+
+/** Why a way to change something cannot be used, in words: its own, then a server blocker's, then a change's. */
+export function wayReason(t: Translate, te: (key: string) => boolean, reason: string): string {
+  const key = [`infra.request.reason.${reason}`, `infra.ssh.blocker.${reason}`, `infra.changes.reason.${reason}`].find((k) => te(k))
+  return t(key ?? 'errors.generic')
+}
+
+/** The ways a request can go, the one offered first in front (`InfraRequestWays`). */
+export const REQUEST_WAYS = ['server', 'panel', 'code'] as const
+export type RequestWay = (typeof REQUEST_WAYS)[number]
+
+/** Where a reason is put right: a page and the words of its link (`infra.request.link.*`); null when a link does not help. */
+export function reasonLink(reason: string, at: { assetId: string | null; projectId: string | null }): { key: string; to: string } | null {
+  const project = (tab: string) => (at.projectId ? `/projects/${at.projectId}?tab=${tab}` : null)
+  if (['no_access_settings', 'no_login', 'out_of_scope', 'host_key_unconfirmed', 'host_key_changed', 'host_key_needs_manager', 'password_not_authorized', 'sudo_not_authorized'].includes(reason)) {
+    return at.assetId ? { key: 'access', to: `/infra/assets/${at.assetId}?tab=server` } : null
+  }
+  const to =
+    reason === 'no_repo' ? project('repos')
+    : reason === 'repo_write_not_allowed' ? project('ai')
+    : ['no_code_paths', 'level_not_allowed', 'no_change_window', 'prod_not_ready', 'change_in_flight'].includes(reason) ? project('infra')
+    : null
+  if (!to) return null
+  return { key: reason === 'no_repo' ? 'repos' : reason === 'repo_write_not_allowed' ? 'ai' : reason === 'change_in_flight' ? 'changes' : 'policy', to }
 }

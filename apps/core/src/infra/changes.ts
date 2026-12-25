@@ -84,7 +84,7 @@ type AssetRow = typeof infraAssets.$inferSelect
 type SourceRow = typeof infraSources.$inferSelect
 
 const unprocessable = (reason: string) => new HttpError(422, { error: 'bad_request', reason })
-const LIVE = INFRA_CHANGE_LIVE_STATES as readonly string[]
+export const LIVE = INFRA_CHANGE_LIVE_STATES as readonly string[]
 const system = { id: null, kind: 'system' as const }
 
 /** The project's infra policy (defaults filled in). */
@@ -116,7 +116,7 @@ const PANEL_REF = /^(appctl|infractl)\/instance\/([^/]+)$/
  * The scope's panel instances a direct change may use: a stack an infra-panel source reports (appctl or infractl),
  * whose source is enabled, has an infra runner, a CI credential, and is marked synthetic-data-only by an admin.
  */
-async function panelTargets(db: Conn, assets: AssetRow[]): Promise<PanelTarget[]> {
+export async function panelTargets(db: Conn, assets: AssetRow[]): Promise<PanelTarget[]> {
   const stacks = assets.filter((a) => a.kind === 'stack' && a.sourceKind === 'infra-panel' && a.sourceId && a.sourceRef && PANEL_REF.test(a.sourceRef))
   if (!stacks.length) return []
   const sources = await db.select().from(infraSources).where(inArray(infraSources.id, [...new Set(stacks.map((a) => a.sourceId!))]))

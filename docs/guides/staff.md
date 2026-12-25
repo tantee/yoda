@@ -2675,14 +2675,32 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   other by themselves; Yoda only passes the messages on and cannot add a runner of its own. The Vault page shows a
   runner that does not trust the others yet.
 
+### Asking for a change to a server or another asset
+
+Press **ขอเปลี่ยนแปลง** on an asset's page (also in its empty **ประวัติการเปลี่ยนแปลง** tab) or on the project's
+Infrastructure tab, and say in plain words what you need. Since 1.125.0 this works in every environment, and the dialog
+shows only the ways these assets have:
+
+- **On the server, through SSH (yoda-ops)**: to look into a server or work on it. Your words go to your own chat, which
+  opens. The assistant answers, or proposes a plan of steps; nothing changes on the server before that plan is approved.
+  It reads the system, packages, services, containers and the use of each file system without approval. It cannot see yet
+  which folders fill a disk.
+- **Through the control panel**: for services a control panel runs, on test-like hosts with synthetic data only.
+- **As code (merge request)**: for what is configured in a repository.
+
+A way that cannot be used yet is off, with the reason and a link to where it is set up. Under the way you choose, the
+dialog says who approves, who can do so now, what is missing, and the next maintenance window. The first change Yoda
+makes on a server needs two other people in every environment. The button is there for people who may edit the asset; if
+it is missing, the change history tab says why.
+
 ### Changing test, preview and dev environments
 
-DEVs and PMs can have the AI plan a change to a **test, preview or dev** environment, or to **production** as code
-(below): **ขอเปลี่ยนแปลง** on an asset's page or on the Infrastructure tab.
+DEVs and PMs can have the AI plan a change as code or through a control panel to a **test, preview or dev**
+environment, or to **production** as code (below).
 
 1. Say what should change, pick the environment and the assets the plan may touch, and how: **ผ่านโค้ด (merge
    request)** (the AI changes files in a repository and opens an MR; the pipeline applies it after you approve and
-   merge) or **สั่งผ่านแผงควบคุม** (the infra runner applies it through infra-control-panel, test-like hosts with
+   merge) or **ผ่านแผงควบคุม** (the infra runner applies it through the control panel, test-like hosts with
    synthetic data only).
 2. The AI plans it and a dry run checks it. The plan card (**แผนการเปลี่ยนแปลง**) shows the goal, **สิ่งที่จะเปลี่ยน**
    (each value from → to), what it affects, the expected downtime, the dry run result and how to roll back.
@@ -2695,7 +2713,7 @@ DEVs and PMs can have the AI plan a change to a **test, preview or dev** environ
    with other commits is recorded and reported. An MR may only change the files the admin allowed for that
    environment.
 
-**Production** (ระบบใช้งานจริง) is changed only as code, and more carefully:
+**Production** (ระบบใช้งานจริง) is never changed through a control panel. As code, it goes more carefully:
 
 - Write **why it is needed**. If it cannot wait for the change window the admin set (for example weekdays 07:00–17:00),
   a PM (or an admin) ticks **เร่งด่วน** and says why.
@@ -2709,7 +2727,7 @@ DEVs and PMs can have the AI plan a change to a **test, preview or dev** environ
   with other commits or outside the window is marked **merge โดยไม่ผ่านการอนุมัติ** and a PM or an admin reviews it.
 
 One change at a time per environment. The **ประวัติการเปลี่ยนแปลง** tab of an asset and the project's change list
-keep every change; **บันทึกการแก้ไขฉุกเฉิน** records a fix someone made directly, outside Yoda; a PM or an admin (not the person who
+keep every change, a server's tab its server plans and runs too; **บันทึกการแก้ไขฉุกเฉิน** records a fix someone made directly, outside Yoda; a PM or an admin (not the person who
 recorded it) then reviews it with **ตรวจทาน** on its card.
 
 ## Reporting a defect with Yoda Tester

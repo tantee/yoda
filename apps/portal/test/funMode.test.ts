@@ -259,6 +259,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/infra/add-server.vue add-server-no-access': 'none',
       "app/pages/infra/vault.vue t('infra.vault.empty')": 'none',
       'app/components/infra/ChangeHistory.vue infra-changes-empty': 'none',
+      'app/components/infra/AssetChanges.vue infra-changes-empty': 'none',
       'app/pages/workflows/index.vue `workflows-empty-${g.scope}`': 'none',
       'app/pages/workflows/report.vue workflow-report-forbidden': 'none',
       'app/pages/workflows/report.vue workflow-report-empty': 'none',
