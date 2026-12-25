@@ -75,7 +75,7 @@ const profile: ServerProfile = {
   summary: { os: 'Ubuntu 24.04', kernel: '6.8.0', updates: 12, securityUpdates: 3, rebootRequired: true, failedServices: 0, composeProjects: 2, fullestMount: { target: '/', usePercent: 71 }, observedAt: AT }, notes: [], runs: [job({})],
 }
 
-const plan: ServerPlanView = {
+export const plan: ServerPlanView = {
   id: IDS.plan, status: 'awaiting_approval', requestedByName: 'ประยุทธ์ ศรีสุข', requestedById: id(20), siteName: site.name, planHash: 'a'.repeat(64), dryRunHash: 'b'.repeat(64),
   plan: {
     planId: IDS.plan, goal: 'Format the new data disk', goalTh: `จัดรูปแบบดิสก์ข้อมูลใหม่ของ ${LONG}`, siteId: IDS.site, targets: [IDS.asset], batches: [[IDS.asset]], pauseBetween: 'none',
