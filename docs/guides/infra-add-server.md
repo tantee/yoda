@@ -81,6 +81,14 @@ When the server does not take passwords for the account, the page says so and do
 | **Long command** | The server cannot reach Yoda (a closed network), does not trust Yoda's certificate, or has neither `curl` nor GNU `wget` (Alpine without `curl`, for example). The command carries the whole script. |
 | **From your computer** | You have no session open on the server. It uses your own SSH key to copy the script, then runs it with `sudo`; `sudo` may ask for your password in your own terminal. |
 
+**To get the command yourself:** open **More options**, tick *This server takes SSH keys only, or I will run the command
+myself*, and press **Add server and get the command**. No password is needed. A runner of the site reads the server's
+host key first; the page says so while you wait, then scrolls to the command. Before that there is nothing to run: the
+script under **More options** is only for reading and has no **Copy** button (since 1.124.1).
+
+If no command appears, the page says why: no runner of the site is online (the command comes by itself when one is back),
+or the host key could not be read (fix the address, port or firewall, then press **Try again and get the command**).
+
 Each command has a **Copy** button. If the browser does not allow copying, the page selects the text for you to copy by hand.
 
 The script holds no secret: only the site's public key and the runner addresses, never the server's name or its project.
@@ -102,8 +110,8 @@ It is safe to run twice. It creates `yoda-ops` with the same limits as the autom
 - **The certificate is not trusted.** This is usual when Yoda uses its internal CA and the server does not know it.
   Use the long command, or add the CA's root to the server first. **Never add `-k`**: without the check, someone
   in between could send another script, and it would run as root.
-- **Not offered?** Yoda's public address (System settings → General) is not `https`. The page says so and shows the
-  other two ways.
+- **Not offered?** Yoda's public address (System settings → General) is not `https`. The page says so, also before
+  you press the button, and shows the other two ways.
 - **Read it first.** The page shows the whole script. Or save it, read it, then run the same file:
 
   ```sh
@@ -120,8 +128,8 @@ It is safe to run twice. It creates `yoda-ops` with the same limits as the autom
 Yoda checks the new login by itself for 15 minutes: about 20 seconds after the script is downloaded; else the first time
 a minute after the command is shown, then every 2½ minutes. It never checks more than 4 times in any 10 minutes, so a
 ban tool on the server (fail2ban) does not block the runner. The page shows when it checks next. Ran it already? Press
-**I ran it, check now** (it counts in the same 4). When the time is up, the page offers **Try again**, with a new
-command. The host key is pinned before this first login too.
+**I ran it, check now** (it counts in the same 4). When the time is up, the page offers **Get a new
+command**. The host key is pinned before this first login too.
 
 Yoda never asks for a private key and has no way to upload or paste one.
 

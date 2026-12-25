@@ -9,7 +9,7 @@ import type { SealKey } from '@yoda/shared'
 import { ASSET, mockApiFor, stateFor } from '../app/mockups/add-server/data'
 import { rememberRunnerKeys, rememberSiteKey } from '../app/utils/infraSsh'
 import AddServer from '../app/pages/infra/add-server.vue'
-import { useI18n } from './support/imports'
+import { useI18n, useState } from './support/imports'
 
 /**
  * Add server on one page (1.120.0, owner report): one form, one button, Yoda does the rest; a failure keeps the form
@@ -87,7 +87,7 @@ beforeEach(() => {
   answer = () => undefined
   route.query = {}
   localStorage.clear()
-  for (const [k, v] of Object.entries({ ...vue, useI18n, useApi: () => api, useRoute: () => route, useRouter: () => ({ replace: vi.fn() }), definePageMeta: () => {}, errorKey: () => 'errors.unknown' })) vi.stubGlobal(k, v)
+  for (const [k, v] of Object.entries({ ...vue, useI18n, useApi: () => api, useRoute: () => route, useRouter: () => ({ replace: vi.fn() }), definePageMeta: () => {}, errorKey: () => 'errors.unknown', usePublicConfig: () => ({ config: useState('publicConfig', () => null) }) })) vi.stubGlobal(k, v)
 })
 afterEach(() => {
   w.unmount()
@@ -252,19 +252,176 @@ describe('Add server: the script under More options (1.122.1)', () => {
     await b!.trigger('click')
     await settle()
   }
-  it('has a copy button; with keys only it says it is for reading and where the command comes', async () => {
+  it('is only for reading until a command exists: no copy button, and with keys only it says where the command comes', async () => {
     await open()
     await panel('infra.addServer.more')
     await panel('infra.addServer.showScript')
-    expect(w.find('[data-testid="add-server-script-copy"]').exists()).toBe(true)
+    expect(w.find('[data-testid="add-server-script-copy"]').exists()).toBe(false)
     expect(w.find('[data-testid="add-server-script"]').element.textContent).toBe(BOOTSTRAP_SCRIPT)
     expect(w.find('[data-testid="add-server-script-reading"]').exists()).toBe(false)
 
     tick('add-server-keys-only')!.vm.$emit('update:modelValue', true)
     await settle()
-    expect(w.text()).toContain('infra.addServer.showScriptKeys')
+    expect(w.text()).toContain('infra.addServer.showScriptBefore')
     expect(w.findAll('button').some((x) => x.text() === 'infra.addServer.showScript')).toBe(false)
-    expect(w.find('[data-testid="add-server-script-reading"]').text()).toBe('infra.addServer.scriptReading(button=infra.addServer.add)')
+    expect(w.find('[data-testid="add-server-script-copy"]').exists()).toBe(false)
+    expect(w.find('[data-testid="add-server-script-reading"]').text()).toBe('infra.addServer.scriptReading(button=infra.addServer.addKeys)')
+  })
+})
+
+/** 1.124.1, owner report: with the keys-only tick on, the next step must be plain. */
+describe('Add server: keys only, from the tick to the command (1.124.1)', () => {
+  const publicUrl = (url: string | null) => (useState<unknown>('publicConfig').value = url ? { extension: { publicUrl: url } } : null)
+  let scrolled: string[]
+  let tops: Record<string, number>
+  beforeEach(() => {
+    scrolled = []
+    tops = {}
+    publicUrl('https://yoda.example.org')
+    const name = (e: Element) => e.getAttribute('data-testid') ?? e.className
+    Element.prototype.scrollIntoView = function () {
+      scrolled.push(name(this))
+    }
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const top = tops[name(this)] ?? 100
+      return { top, bottom: top + 40, left: 0, right: 0, width: 0, height: 40, x: 0, y: top, toJSON: () => ({}) }
+    })
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+    publicUrl(null)
+  })
+  const text = (id: string) => w.find(`[data-testid="${id}"]`).text()
+  const has = (id: string) => w.find(`[data-testid="${id}"]`).exists()
+  const tickKeysOnly = async () => {
+    await w.findAll('button').find((x) => x.text() === 'infra.addServer.more')!.trigger('click')
+    tick('add-server-keys-only')!.vm.$emit('update:modelValue', true)
+    await settle()
+  }
+  /** Fills the form with the tick on, and presses the button; core then answers as the mock view does. */
+  const press = async (view: Parameters<typeof mockApiFor>[0]) => {
+    const own = mockApiFor(view)
+    answer = (c) => (/\/(start|key-wait)$|^\/infra\/sites$/.test(c.url) ? own(c.url, { method: c.method }) : undefined)
+    state = stateFor(view)
+    await open()
+    await tickKeysOnly()
+    await input('add-server-address').setValue('10.20.1.9')
+    await pickProject()
+    await go().trigger('click')
+    await settle()
+  }
+  const poll = async () => {
+    await new Promise((r) => setTimeout(r, 3200))
+    await settle()
+  }
+
+  it('says under the tick what the button gives, and the button says it too', async () => {
+    await open()
+    expect(go().text()).toBe('infra.addServer.add')
+    expect(has('add-server-keys-next')).toBe(false)
+    await tickKeysOnly()
+    expect(go().text()).toBe('infra.addServer.addKeys')
+    expect(text('add-server-keys-next')).toBe('infra.addServer.keysNext(button=infra.addServer.addKeys)')
+  })
+
+  it('says before the press that the short command is not offered without https', async () => {
+    publicUrl('http://yoda.example.org')
+    await open()
+    await tickKeysOnly()
+    expect(text('add-server-keys-next')).toBe('infra.addServer.keysNextNoHttps(button=infra.addServer.addKeys,url=http://yoda.example.org)')
+  })
+
+  it('does not guess about https when the public address is not known', async () => {
+    publicUrl(null)
+    await open()
+    await tickKeysOnly()
+    expect(text('add-server-keys-next')).toContain('infra.addServer.keysNext(')
+  })
+
+  it('says what it waits for after the press, then brings the command into view', async () => {
+    tops = { wizard: -900, 'add-server-command': 3000 }
+    await press('presskeys')
+    expect(scrolled).toEqual(['wizard'])
+    expect(text('add-server-command-wait')).toBe('infra.addServer.commandWait.read')
+    expect(posts('/key-wait')).toHaveLength(0)
+
+    // The key is read and pinned: the page asks for the command by itself.
+    const own = answer
+    answer = (c) => {
+      if (c.url.endsWith('/key-wait')) state = stateFor('keyonly')
+      return own(c)
+    }
+    state = stateFor('form')
+    await poll()
+    expect(text('add-server-command')).toMatch(/^curl /)
+    expect(has('add-server-command-wait')).toBe(false)
+    expect(scrolled).toEqual(['wizard', 'add-server-key-only'])
+  }, 10_000)
+
+  it('does not scroll when everything is in view', async () => {
+    await press('presskeys')
+    expect(scrolled).toEqual([])
+  })
+
+  it('says that no runner of the site is online, before and after the press', async () => {
+    await press('pressoffline')
+    expect(text('add-server-runner-offline')).toMatch(/^infra\.addServer\.commandWait\.offline\(site=/)
+    expect(has('add-server-command-wait')).toBe(false)
+    w.unmount()
+    answer = (c) => (c.url === '/infra/sites' ? mockApiFor('pressoffline')(c.url) : undefined)
+    await open()
+    await tickKeysOnly()
+    expect(text('add-server-keys-offline')).toMatch(/^infra\.addServer\.keysNextOffline\(site=/)
+  })
+
+  it('says why there is no command when the host key cannot be read, and does not ask core for one', async () => {
+    await press('pressunread')
+    expect(text('add-server-failed')).toContain('infra.addServer.fail.timeout')
+    // The step that failed is the reading, not the one after it.
+    expect(w.findAll('[data-testid="add-server-steps"] li').map((x) => x.classes()[0])).toEqual(['p-failed', 'p-todo', 'p-todo', 'p-todo'])
+    expect(text('add-server-no-command')).toBe('infra.addServer.commandWait.failed(button=infra.addServer.tryAgainKeys)')
+    expect(go().text()).toBe('infra.addServer.tryAgainKeys')
+    expect(posts('/key-wait')).toHaveLength(0)
+    expect(has('add-server-error')).toBe(false)
+  })
+
+  it('says that the site key is being made, while a runner makes it', async () => {
+    state = stateFor('form')
+    answer = (c) => (c.url.endsWith('/key-wait') ? { status: 'pending', until: '', onServer: null, fromComputer: null, script: null, link: null } : undefined)
+    route.query = { asset: ASSET }
+    await open()
+    await tickKeysOnly()
+    await go().trigger('click')
+    await settle()
+    expect(text('add-server-command-wait')).toBe('infra.addServer.commandWait.key')
+  })
+
+  it('after the wait ended the old command is no command any more: the form says how to get a new one', async () => {
+    const own = mockApiFor('keyonly')
+    answer = (c) => (c.url.endsWith('/key-wait') ? own(c.url, { method: 'POST' }) : undefined)
+    state = stateFor('keyonly')
+    route.query = { asset: ASSET }
+    await open()
+    expect(has('add-server-command')).toBe(true)
+    state = { ...stateFor('keyonly'), stage: 'failed', failure: { reason: 'key_wait_expired', step: null, prompt: null } }
+    await poll()
+    expect(text('add-server-key-again')).toBe('infra.addServer.keyAgain')
+    expect(go().text()).toBe('infra.addServer.tryAgainKeys')
+    await w.findAll('button').find((x) => x.text() === 'infra.addServer.more')!.trigger('click')
+    await settle()
+    expect(has('add-server-keys-next')).toBe(true)
+  }, 10_000)
+
+  it('the long command has the script to read, with its copy button, under it', async () => {
+    const own = mockApiFor('keynohttps')
+    answer = (c) => (c.url.endsWith('/key-wait') ? own(c.url, { method: 'POST' }) : undefined)
+    state = stateFor('keynohttps')
+    route.query = { asset: ASSET }
+    await open()
+    await w.find('[data-testid="add-server-read"] button').trigger('click')
+    await settle()
+    expect(text('add-server-script-full')).toContain('yoda_ops_setup() {')
+    expect(has('add-server-script-full-copy')).toBe(true)
   })
 })
 

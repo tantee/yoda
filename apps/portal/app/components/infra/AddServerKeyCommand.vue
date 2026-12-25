@@ -69,6 +69,14 @@ const fetched = computed(() => (props.link?.lastFetchedAt && !ended.value ? { at
       <template v-else>
         <v-alert v-if="!commands.link" type="info" variant="tonal" density="compact" class="mb-2" data-testid="add-server-no-short">{{ t('infra.addServer.short.noHttps') }}</v-alert>
         <CopyBox :text="(way === 'computer' ? commands.fromComputer : commands.onServer) ?? ''" testid="add-server-command" />
+        <v-expansion-panels variant="accordion" class="mt-3">
+          <v-expansion-panel :title="t('infra.addServer.showScriptKeys')" data-testid="add-server-read">
+            <v-expansion-panel-text>
+              <p class="text-body-2 mb-2">{{ t('infra.addServer.scriptReadingAbove') }}</p>
+              <CopyBox :text="commands.script ?? ''" testid="add-server-script-full" />
+            </v-expansion-panel-text>
+          </v-expansion-panel>
+        </v-expansion-panels>
       </template>
     </template>
   </div>

@@ -156,11 +156,14 @@ describe('the key-only script and its short address (1.123.0)', () => {
   }, 60_000)
 
   it('the address is under the public URL, https and plain characters only', async () => {
-    const { setupScriptUrl, setupScriptCommands } = await import('../src/index.js')
+    const { setupScriptBase, setupScriptUrl, setupScriptCommands } = await import('../src/index.js')
     expect(setupScriptUrl('https://yoda.example.org/', TOKEN)).toBe(`https://yoda.example.org/api/s/${TOKEN}`)
     expect(setupScriptUrl('https://10.0.0.5:8443/yoda', TOKEN)).toBe(`https://10.0.0.5:8443/yoda/api/s/${TOKEN}`)
     for (const u of ['http://yoda.example.org', 'https://u:p@yoda.example.org', 'https://yoda.example.org/?a=1', 'https://yoda.example.org/;id', 'https://yoda.example.org/#x', 'https://[fd00::1]', 'javascript:alert(1)', '']) expect(setupScriptUrl(u, TOKEN), u).toBeNull()
     expect(setupScriptUrl('https://yoda.example.org', 'x; id')).toBeNull()
+    // 1.124.1: the page asks the same question before a command exists.
+    expect(setupScriptBase('https://yoda.example.org/')).toBe('https://yoda.example.org')
+    expect(setupScriptBase('http://yoda.example.org')).toBeNull()
     const url = setupScriptUrl('https://yoda.example.org', TOKEN)!
     expect(setupScriptCommands(url)).toEqual({ curl: `curl -fsS ${url} | sudo sh`, wget: `wget --max-redirect=0 -qO- ${url} | sudo sh`, read: `curl -fsS ${url} -o ~/yoda-setup.sh && less ~/yoda-setup.sh`, run: 'sudo sh ~/yoda-setup.sh' })
     expect(setupScriptCommands(url, true).curl).toBe(`curl -fsS ${url} | sh`)

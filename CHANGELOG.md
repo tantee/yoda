@@ -4,6 +4,23 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.124.1 — 2026-12-25
+
+**Add server: from the "keys only" tick to the command, the next step is now plain.** No migration.
+
+- **The cause:** the script preview under **More options** had a Copy button and looked like the thing to run. The short `curl`
+  command comes only after the main button is pressed.
+- **Under the tick** the page says that the button gives a one-line `curl` command and that no password is needed. The button
+  says it too: **Add server and get the command**, and **Try again and get the command**.
+- **The preview is only for reading** until a command exists: its title says so and it has no Copy button. After that, the script
+  is under the real command, with its Copy button (now under the long command too).
+- **After the press** the page scrolls to what is happening, says in words that the server's host key is read first, and scrolls to the
+  command when it comes.
+- **No command yet? The page says why:** no infra runner of the site is online (also said before the press), the host key could not be
+  read, or the server holds patient data and its key must be trusted first. A host key that could not be read is
+  no longer shown as read in the progress list.
+- **Yoda's public address is not https:** the page says before the press that it will be the long command, and where to change it.
+
 ## 1.124.0 — 2026-12-25
 
 **The infra runner has its own menu and updates itself.** Migration `0142_infra_runner_update` adds three columns to `runners`.
