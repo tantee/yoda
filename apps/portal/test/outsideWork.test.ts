@@ -176,7 +176,7 @@ describe('OutsideWork', () => {
         gets++
         return gets === 1
           ? view({ mark, canPaste: true, canLink: true, link })
-          : view({ mark, canPaste: true, canLink: true, link: gets < 5 ? posted : { ...posted, state: 'revoked' as const, fileCount: 2 }, proposal: { id: 'p1', postedAt: posted.resultPostedAt, data: null, text: 'AI text', files: [], warnings: [], notes: [] }, draftFiles: gets < 3 ? [f] : gets < 4 ? [f, late] : [] })
+          : view({ mark, canPaste: true, canLink: true, link: gets < 5 ? posted : { ...posted, state: 'revoked' as const, fileCount: 2 }, proposal: { id: 'p1', postedAt: posted.resultPostedAt, data: null, text: 'AI text', files: [], warnings: [], notes: [], needsReason: false }, draftFiles: gets < 3 ? [f] : gets < 4 ? [f, late] : [] })
       },
     })
     await flushPromises()

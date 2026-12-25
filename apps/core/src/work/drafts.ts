@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { OUTSIDE_LINK_MAX_FILES, TaskDraftResponse, cleanViewData, type Attachment, type Me, type OutsideProposal, type TaskDraftInput, type TaskViewData, type WaitingDraft } from '@yoda/shared'
+import { OUTSIDE_LINK_MAX_FILES, TaskDraftResponse, cleanViewData, settleProposal, type Attachment, type Me, type OutsideProposal, type TaskDraftInput, type TaskViewData, type WaitingDraft } from '@yoda/shared'
 import { and, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
 import { HttpError, invalidState } from '../auth/plugin.js'
 import { attachmentsByIds, taskDraftFile } from '../attachments/service.js'
@@ -118,7 +118,7 @@ export async function outsideDraftOf(db: Db | Tx, taskId: string, personId: stri
     .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
   if (!row) return null
   if (!row.proposal) return { proposal: null, canRestore: !!row.previous }
-  const { linkId: _linkId, ...proposal } = row.proposal
+  const { linkId: _linkId, ...proposal } = settleProposal(row.proposal)
   return { proposal, canRestore: !!row.previous }
 }
 

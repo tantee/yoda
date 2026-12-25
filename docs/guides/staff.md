@@ -1043,7 +1043,9 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
   with a reason, which goes on the timeline. The result then fills the form: check it, attach files, and submit as
   usual.
 - **Decisions are yours in Yoda.** A review or approval can be prepared outside, but you approve or ask for changes
-  here yourself.
+  here yourself. What only you can confirm (the code review checklist, the verdict on each part of a design, why you do
+  not approve, what was delivered) is never filled from a result. Since 1.123.1 this is no warning and needs no reason:
+  use the result, read the findings, then tick the form yourself before you decide.
 
 ### Result files and a temporary link for an AI assistant (1.117.11)
 
@@ -1062,7 +1064,7 @@ Any step, not only code, can be done outside Yoda by hand or with any AI tool, a
   an admin can revoke it too. Files the AI already sent stay in your draft until you remove them. The link stops by
   itself if the task is reassigned or given back, the project becomes no-AI or archived, or you leave the project.
 - **A result from the AI waits for you.** The open panel checks every 15 seconds. When a result arrives, what you typed
-  stays as it is: choose to use the result (with a reason if it has warnings) or dismiss it. After using it you can
+  stays as it is: choose to use the result (with a reason if something in the result itself is missing) or dismiss it. After using it you can
   bring back the last draft you typed, even after using several results in a row. You still review the form and files and press Submit yourself.
 
 ### The requirements workspace (1.89)

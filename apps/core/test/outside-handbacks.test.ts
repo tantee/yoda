@@ -820,3 +820,92 @@ describe('draft result files on the task page (the วางผลงาน drop
     expect((await app.inject({ url: '/outside/handback', headers: auth(ba) })).statusCode).toBe(401)
   })
 })
+
+describe('1.123.1: what only the reviewer can say is left to them, without a warning', () => {
+  const CHECKS = ['design', 'tests', 'noPatientData', 'pipeline'] as const
+  const review = { view: 'code-review', version: 1, checks: [...CHECKS], comments: [{ file: 'src/Payer.java', line: 177, text: 'Uses the old payer id' }] }
+
+  async function reviewTask(): Promise<string> {
+    const id = await taskAt('dev', 'review-code', 'review', 'DEV', dev.id)
+    expect((await call(pm, 'PUT', `/tasks/${id}/outside`, { mode: 'outside' })).statusCode).toBe(200)
+    return id
+  }
+
+  it('a code review through a link: posted, used without a reason, ticked and submitted by the reviewer', async () => {
+    const id = await reviewTask()
+    const { token } = await issueLink(id, dev)
+    const post = await publicCall('POST', `/outside/handback/${token}`, { bundle: fence(id, { kind: 'decision', decision: 'approve', data: review, text: 'One thing to fix' }) })
+    expect(post.statusCode, post.body).toBe(200)
+    const answer = post.json() as OutsideResultOutcome
+    expect(answer).toMatchObject({ ok: true, proposed: true, applied: false, needsReason: false, warnings: [], blocking: [], data: { checks: [] } })
+    expect(answer.notes.map((n) => n.key)).toEqual(['attestations_cleared', 'decide_in_yoda'])
+
+    const waiting = await proposalOf(id, dev)
+    expect(waiting).toMatchObject({ needsReason: false, warnings: [], data: { checks: [], comments: [{ line: 177 }] } })
+    const used = await decide(dev, id, { action: 'use', id: waiting.id })
+    expect(used.json(), used.body).toMatchObject({ applied: true, needsReason: false })
+    const ev = (await eventsOf(id)).find((e) => e.type === 'task.outside_result')!
+    expect(ev).toMatchObject({ reason: null, payload: { channel: 'link', warnings: [] } })
+
+    // D16: nothing is ticked or decided for the reviewer; they tick and decide in their draft.
+    const draft = await draftOf(id, dev.id)
+    expect(draft).toMatchObject({ text: 'One thing to fix', data: { checks: [], comments: [{ text: 'Uses the old payer id' }] } })
+    const [before] = await (await testDb()).select().from(tasks).where(eq(tasks.id, id))
+    expect(before).toMatchObject({ state: 'open', result: null })
+    const ticked = { ...review, checks: ['design', 'tests'] }
+    expect((await call(dev, 'PUT', `/tasks/${id}/draft`, { data: ticked, text: 'One thing to fix', checks: [], basis: draft!.appliedId })).statusCode).toBe(200)
+    const sent = await call(dev, 'POST', `/tasks/${id}/submit`, { text: 'One thing to fix', data: ticked, decision: 'changes' })
+    expect(sent.statusCode, sent.body).toBe(200)
+    const [after] = await (await testDb()).select().from(tasks).where(eq(tasks.id, id))
+    expect(after!.result).toMatchObject({ decision: 'changes', data: { checks: ['design', 'tests'] } })
+  })
+
+  it('the same review pasted goes straight into the draft; a result without the checklist is just as good', async () => {
+    const id = await reviewTask()
+    const paste = async (data: object) => (await call(dev, 'POST', `/tasks/${id}/outside/result`, { bundle: fence(id, { data }) })).json() as OutsideResultOutcome
+    expect(await paste(review)).toMatchObject({ applied: true, needsReason: false, warnings: [], data: { checks: [] } })
+    const { checks: _checks, ...bare } = review
+    const kept = await paste(bare)
+    expect(kept).toMatchObject({ applied: true, needsReason: false, warnings: [], data: { checks: [] } })
+    expect(kept.notes.map((n) => n.key)).toEqual(['decide_in_yoda'])
+  })
+
+  it('a result posted before the upgrade shows and is used under the same rule, without posting again', async () => {
+    const id = await reviewTask()
+    // As 1.123.1 stored it: the ticks cleared, then each one warned about.
+    const stored = {
+      id: randomUUID(),
+      postedAt: START.toISOString(),
+      linkId: randomUUID(),
+      data: { view: 'code-review' as const, version: 1 as const, checks: [], comments: review.comments },
+      text: 'One thing to fix',
+      files: [],
+      warnings: CHECKS.map((k) => ({ key: `check:${k}`, th: k, en: k })),
+      notes: [{ key: 'attestations_cleared', th: 'x', en: 'x' }],
+    }
+    const db = await testDb()
+    await db.insert(taskDrafts).values({ taskId: id, personId: dev.id, proposal: stored })
+    expect(await proposalOf(id, dev)).toMatchObject({ id: stored.id, needsReason: false, warnings: [], text: 'One thing to fix' })
+    expect((await decide(dev, id, { action: 'use', id: stored.id })).json()).toMatchObject({ applied: true, needsReason: false })
+    expect((await eventsOf(id)).find((e) => e.type === 'task.outside_result')!.payload).toMatchObject({ warnings: [] })
+
+    // A real warning stored then still asks for its reason; a tick stored in an acceptance is taken out.
+    const thin = await marked()
+    const warn = { key: 'check:ac', th: 'ac', en: 'ac' }
+    const old = { ...stored, id: randomUUID(), data: { view: 'requirements' as const, version: 1 as const, stories: [story(1)], outOfScope: [], openQuestions: [] }, warnings: [warn], notes: [] }
+    await db.insert(taskDrafts).values({ taskId: thin, personId: ba.id, proposal: old })
+    expect(await proposalOf(thin)).toMatchObject({ needsReason: true, warnings: [warn] })
+    expect((await decide(ba, thin, { action: 'use', id: old.id })).json()).toMatchObject({ applied: false, needsReason: true })
+    expect((await decide(ba, thin, { action: 'use', id: old.id, reason: 'comes Monday' })).json()).toMatchObject({ applied: true })
+  })
+
+  it('the link says a reason is needed exactly when the page asks for one (D17)', async () => {
+    const id = await marked()
+    const { token } = await issueLink(id)
+    for (const [ac, needsReason] of [[1, true], [2, false]] as const) {
+      const posted = await publicCall('POST', `/outside/handback/${token}`, { bundle: fence(id, { data: { view: 'requirements', version: 1, stories: [story(ac)] } }) })
+      expect(posted.json()).toMatchObject({ proposed: true, needsReason })
+      expect(await proposalOf(id)).toMatchObject({ needsReason })
+    }
+  })
+})

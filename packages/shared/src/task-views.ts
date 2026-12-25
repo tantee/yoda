@@ -516,7 +516,13 @@ export function composeResultText(data: TaskViewData | null | undefined, own: st
 }
 
 /** One done-when item a view checks itself ("ตรวจจากแบบฟอร์ม"). */
-export type ViewCheck = { key: string; label: { th: string; en: string }; done: boolean }
+export type ViewCheck = {
+  key: string
+  label: { th: string; en: string }
+  done: boolean
+  /** Only the task's person can meet it (`withoutAttestations` clears it), so a result from outside is never asked for it. */
+  attested?: true
+}
 
 /** The view's own done-when checks over its data (proposal §3.4); none for views without a form. */
 export function viewChecks(data: TaskViewData | null | undefined): ViewCheck[] {
@@ -550,7 +556,7 @@ export function viewChecks(data: TaskViewData | null | undefined): ViewCheck[] {
     case 'design': {
       const of = (k: DesignSectionKey) => data.sections.find((x) => x.key === k)
       return [
-        { key: 'verdicts', label: { th: 'ทุกส่วนของแบบมีผลการตรวจ', en: 'Every part of the design has a verdict' }, done: DESIGN_SECTIONS.every((k) => !!of(k)?.verdict) },
+        { key: 'verdicts', label: { th: 'ทุกส่วนของแบบมีผลการตรวจ', en: 'Every part of the design has a verdict' }, done: DESIGN_SECTIONS.every((k) => !!of(k)?.verdict), attested: true },
         { key: 'comments', label: { th: 'ส่วนที่มีความเห็นหรือทำไม่ได้ มีคำอธิบาย', en: 'Parts with comments or not feasible are explained' }, done: data.sections.every((x) => x.verdict !== 'comments' && x.verdict !== 'no' ? true : !!x.comment.trim()) },
       ]
     }
@@ -566,6 +572,7 @@ export function viewChecks(data: TaskViewData | null | undefined): ViewCheck[] {
         key: k,
         label: { th: WORDS.th.reviewChecks[k], en: WORDS.en.reviewChecks[k] },
         done: data.checks.includes(k),
+        attested: true,
       }))
     case 'deploy': {
       const steps = data.steps.filter((x) => x.text.trim())
@@ -576,8 +583,8 @@ export function viewChecks(data: TaskViewData | null | undefined): ViewCheck[] {
     }
     case 'acceptance':
       return [
-        { key: 'items', label: { th: 'ได้ครบทุกข้อที่ตกลงไว้', en: 'Everything agreed was delivered' }, done: data.items.length > 0 && data.items.every((i) => i.ok) },
-        { key: 'tried', label: { th: 'ลองใช้งานแล้ว', en: 'Tried it' }, done: data.tried },
+        { key: 'items', label: { th: 'ได้ครบทุกข้อที่ตกลงไว้', en: 'Everything agreed was delivered' }, done: data.items.length > 0 && data.items.every((i) => i.ok), attested: true },
+        { key: 'tried', label: { th: 'ลองใช้งานแล้ว', en: 'Tried it' }, done: data.tried, attested: true },
       ]
   }
 }

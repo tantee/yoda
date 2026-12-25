@@ -7,6 +7,10 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import PanelBoundary from '../app/components/PanelBoundary.vue'
+import TaskCodeReviewForm from '../app/components/task/CodeReviewForm.vue'
+import TaskOutsideResult from '../app/components/task/OutsideResult.vue'
+import TaskOutsideWork from '../app/components/task/OutsideWork.vue'
+import TaskSubmitPreview from '../app/components/task/SubmitPreview.vue'
 import TaskWorkspaceCard from '../app/components/task/WorkspaceCard.vue'
 import TaskAiDraft from '../app/components/task/AiDraft.vue'
 import TaskDesignReview from '../app/components/task/DesignReview.vue'
@@ -102,7 +106,7 @@ const workItem = { id: 'w1', title: 'T-HIS', steps: [], description: '' }
 /** The dialog's content in place, without the overlay. */
 const AppDialog = vue.defineComponent({ props: ['modelValue'], setup: (p, { slots }) => () => (p.modelValue ? vue.h('div', [slots.default?.(), slots.actions?.()]) : null) })
 
-async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: string[] = ['BA']) {
+async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: string[] = ['BA'], own: Record<string, vue.Component> = {}) {
   const api = vi.fn(async (url: string, _opts?: unknown) => {
     const own = answer?.(url, _opts as never)
     if (own !== undefined) return own
@@ -145,7 +149,7 @@ async function mountPage(task: TaskWithContext, me: typeof ME = ME, roles: strin
   const w = mount(Page as never, {
     global: {
       plugins: [createVuetify({ components, directives })],
-      components: { AppDialog, TaskAiDraft, TaskDesignReview, PanelBoundary, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }) },
+      components: { AppDialog, TaskAiDraft, TaskDesignReview, PanelBoundary, TaskWorkspaceCard, TaskOutsideWork: vue.defineComponent({ setup: (_p, { expose }) => (expose({ refresh: refreshPanel }), () => null) }), ...own },
       config: { errorHandler: (e: unknown) => void errors.push(e), warnHandler: () => undefined },
     },
     attachTo: document.body,
@@ -217,6 +221,49 @@ describe('the task page with the AI draft’s requirements as input', () => {
     expect(page.text).toBe('typed')
     await page.send()
     expect(sent[1]).toEqual(['seen', 'late'])
+  })
+
+  it('1.123.1: a code review from outside is used without a reason; the reviewer ticks the checklist and approves', async () => {
+    const mark = { mode: 'outside', by: ME.id, at: '2026-12-25T03:00:00Z', reason: null, source: 'person', assigneeId: ME.id, byName: 'BA', assigneeName: 'BA' }
+    const data = { view: 'code-review', version: 1, checks: [], comments: [{ file: 'src/Payer.java', line: 177, text: 'old payer id' }] }
+    const proposal = { id: 'r1', postedAt: '2026-12-25T03:34:00Z', data, text: 'One thing to fix', files: [], warnings: [], notes: [{ key: 'attestations_cleared', th: 'ติ๊กเอง', en: 'Tick it yourself' }], needsReason: false }
+    let used = false
+    const sent: Record<string, unknown>[] = []
+    answer = (url, opts) => {
+      if (url === '/tasks/t-clarify/outside')
+        return { taskId: 't-clarify', mark, expected: { kind: 'decision', outputs: [{ kind: 'decision' }], checks: [] }, blocked: null, canPaste: true, canBrief: true, link: null, draftFiles: [], handoff: null, canRestore: used, proposal: used ? null : proposal }
+      if (url === '/tasks/t-clarify/outside/proposal') {
+        expect(opts?.body).toEqual({ action: 'use', id: 'r1' })
+        used = true
+        return { applied: true, needsReason: false }
+      }
+      if (url === '/tasks/t-clarify/draft' && !opts?.method) return { draft: used ? { data, text: proposal.text, checks: [], updatedAt: 'x', appliedId: 'a1' } : null }
+      if (url !== '/tasks/t-clarify/submit') return undefined
+      sent.push(opts!.body!)
+      return clarifyTask({ state: 'accepted' } as never)
+    }
+    const task = clarifyTask({ type: 'review', view: 'code-review', templateTaskKey: 'review-code', workspace: null, inputs: [] } as never)
+    const { w, errors } = await mountPage(task, ME, ['BA'], { TaskOutsideWork, TaskOutsideResult, TaskCodeReviewForm, TaskSubmitPreview })
+    expect(w.find('[data-testid="outside-proposal-warnings"]').exists()).toBe(false)
+    expect(w.find('[data-testid="outside-proposal-reason"]').exists()).toBe(false)
+    expect(w.get('[data-testid="outside-proposal-use"]').attributes('disabled')).toBeUndefined()
+    await w.get('[data-testid="outside-proposal-use"]').trigger('click')
+    await flushPromises()
+    await flushPromises()
+    // In the form now, with nothing ticked for the reviewer (D16).
+    expect(w.findAll('[data-testid="code-review-comment"]')).toHaveLength(1)
+    const box = (k: string) => w.get(`[data-testid="code-review-check-${k}"] input`)
+    for (const k of ['design', 'tests', 'noPatientData', 'pipeline']) expect((box(k).element as HTMLInputElement).checked).toBe(false)
+    for (const k of ['design', 'tests', 'noPatientData']) await box(k).setValue(true)
+    ;(w.vm as unknown as { approve: () => void }).approve()
+    await flushPromises()
+    // The normal rule at the decision: what is still unticked is named, and it can go on.
+    expect(w.get('[data-testid="preview-unmet"]').findAll('li')).toHaveLength(1)
+    expect(sent).toEqual([])
+    await w.get('[data-testid="preview-send"]').trigger('click')
+    await flushPromises()
+    expect(sent).toMatchObject([{ decision: 'approve', text: 'One thing to fix', data: { checks: ['design', 'tests', 'noPatientData'], comments: [{ line: 177 }] } }])
+    expect(errors).toEqual([])
   })
 
   it('1.117.15: a submit naming a file removed in another tab refreshes the files, so the next one goes through', async () => {

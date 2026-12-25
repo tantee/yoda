@@ -315,7 +315,7 @@ describe('OutsideResult', () => {
     expect(planner.w.find('[data-testid="outside-files"]').exists()).toBe(false)
   })
 
-  const proposal = { id: 'p1', postedAt: '2026-12-23T10:30:00Z', data: null, text: 'What the AI wrote', files: ['minutes.docx'], warnings: [{ key: 'check:ac', th: 'เกณฑ์น้อย', en: 'Few criteria' }], notes: [] }
+  const proposal = { id: 'p1', postedAt: '2026-12-23T10:30:00Z', data: null, text: 'What the AI wrote', files: ['minutes.docx'], warnings: [{ key: 'check:ac', th: 'เกณฑ์น้อย', en: 'Few criteria' }], notes: [], needsReason: true }
 
   it('1.117.11: a result the AI posted is shown and used only when the person says so, with their reason for its warnings', async () => {
     const order: string[] = []
@@ -338,7 +338,7 @@ describe('OutsideResult', () => {
   })
 
   it('1.117.11: nothing is replaced when the typing could not be saved; dismissing and bringing the draft back', async () => {
-    const failing = mountWith({}, { proposal: { ...proposal, warnings: [] }, flush: async () => false })
+    const failing = mountWith({}, { proposal: { ...proposal, warnings: [], needsReason: false }, flush: async () => false })
     await failing.w.get('[data-testid="outside-proposal-use"]').trigger('click')
     await flushPromises()
     expect(failing.api).not.toHaveBeenCalled()
