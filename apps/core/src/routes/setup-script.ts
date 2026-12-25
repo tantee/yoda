@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify'
 import { createHash } from 'node:crypto'
-import { fetchSetupScript } from '../infra/ssh/setup-link.js'
+import { fetchSetupScript, setupTokenLookup } from '../infra/ssh/setup-link.js'
 import { RateLimiter } from '../settings/rate-limit.js'
 
 /**
@@ -26,18 +26,25 @@ function plain(reply: FastifyReply): FastifyReply {
 }
 
 export function setupScriptRoutes(app: FastifyInstance): void {
-  // One hospital's servers often share one address, so the limit per address is wide; the token is not guessable anyway.
-  const perAddress = new RateLimiter([{ max: 60, windowMs: 60_000 }])
-  // Each fetch is an audit row. Per token and address, so a scanner that keeps asking does not lock the server out.
-  const perToken = new RateLimiter([{ max: 10, windowMs: 60_000 }, { max: 40, windowMs: 15 * 60_000 }])
+  // A right token is never held back by wrong ones: it is looked up first (setupTokenLookup keeps that cheap), and only
+  // failures count against an address, which may be a whole hospital's. Each fetch is an audit row, so a right token has a
+  // limit of its own, per address: a scanner that keeps asking does not lock the server out.
+  const failures = new RateLimiter([{ max: 60, windowMs: 60_000 }], undefined, 10_000)
+  const perToken = new RateLimiter([{ max: 10, windowMs: 60_000 }, { max: 40, windowMs: 15 * 60_000 }], undefined, 10_000)
+  const known = setupTokenLookup(app.deps.db)
 
   app.get<{ Params: { token: string } }>('/s/:token', { config: { public: true }, exposeHeadRoute: false }, async (request, reply) => {
     plain(reply)
-    let r = perAddress.take(request.ip)
-    if (r.ok) r = perToken.take(`${createHash('sha256').update(request.params.token).digest('base64url')} ${request.ip}`)
-    if (!r.ok) return reply.status(429).header('retry-after', String(r.retryAfter)).send(SLOW_DOWN)
-    const script = await fetchSetupScript(app.deps.db, request.params.token, request.ip)
-    return script === null ? reply.status(404).send(ENDED) : reply.send(script)
+    const { token } = request.params
+    const slowDown = (retryAfter: number) => reply.status(429).header('retry-after', String(retryAfter)).send(SLOW_DOWN)
+    if (await known(token)) {
+      const r = perToken.take(`${createHash('sha256').update(token).digest('base64url')} ${request.ip}`)
+      if (!r.ok) return slowDown(r.retryAfter)
+      const script = await fetchSetupScript(app.deps.db, token, request.ip)
+      if (script !== null) return reply.send(script)
+    }
+    const f = failures.take(request.ip)
+    return f.ok ? reply.status(404).send(ENDED) : slowDown(f.retryAfter)
   })
 
   // Answered here, so the framework never writes the address in a "route not found" line. No body is read.

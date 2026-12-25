@@ -7282,7 +7282,7 @@
       "keysServer": "This server does not take passwords for {user}, so Yoda did not use the password and shows the key-only way.",
       "onServer": "Long command",
       "fromComputer": "From your computer",
-      "onServerHint": "Use this when the server cannot reach Yoda, or has neither curl nor wget: paste it in a session you already have on the server. sudo asks for your password as usual (as root, leave out sudo).",
+      "onServerHint": "Use this when the server cannot reach Yoda, or has neither curl nor GNU wget: paste it in a session you already have on the server. sudo asks for your password as usual (as root, leave out sudo).",
       "fromComputerHint": "Use this when you have no session open on the server: paste it in a terminal on your computer. It uses your own SSH key to copy the script, then runs it with sudo; sudo may ask for your password.",
       "short": {
         "tab": "Short command",
@@ -7291,6 +7291,7 @@
         "trouble": "If curl cannot connect, or says the certificate is not trusted, use the long command. Never add -k: without the check, someone in between could send another script.",
         "fetched": "The script was downloaded at {at} from {from} (times so far: {n}). Yoda checks the new login soon after.",
         "wget": "No curl on the server? Use wget",
+        "wgetNote": "On Alpine, and wherever wget is BusyBox, this stops with an error about --max-redirect and runs nothing: that wget may not check the certificate. Install curl there, or use the long command.",
         "read": "Read it first",
         "readHow": "This saves the script to a file and opens it. Nothing runs. Opening the address in a browser, or curl without sh, also only shows the text.",
         "readRun": "When you have read it, run that same file:",

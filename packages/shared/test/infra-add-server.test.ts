@@ -162,7 +162,7 @@ describe('the key-only script and its short address (1.123.0)', () => {
     for (const u of ['http://yoda.example.org', 'https://u:p@yoda.example.org', 'https://yoda.example.org/?a=1', 'https://yoda.example.org/;id', 'https://yoda.example.org/#x', 'https://[fd00::1]', 'javascript:alert(1)', '']) expect(setupScriptUrl(u, TOKEN), u).toBeNull()
     expect(setupScriptUrl('https://yoda.example.org', 'x; id')).toBeNull()
     const url = setupScriptUrl('https://yoda.example.org', TOKEN)!
-    expect(setupScriptCommands(url)).toEqual({ curl: `curl -fsS ${url} | sudo sh`, wget: `wget -qO- ${url} | sudo sh`, read: `curl -fsS ${url} -o yoda-setup.sh && less yoda-setup.sh`, run: 'sudo sh yoda-setup.sh' })
+    expect(setupScriptCommands(url)).toEqual({ curl: `curl -fsS ${url} | sudo sh`, wget: `wget --max-redirect=0 -qO- ${url} | sudo sh`, read: `curl -fsS ${url} -o ~/yoda-setup.sh && less ~/yoda-setup.sh`, run: 'sudo sh ~/yoda-setup.sh' })
     expect(setupScriptCommands(url, true).curl).toBe(`curl -fsS ${url} | sh`)
   })
 })

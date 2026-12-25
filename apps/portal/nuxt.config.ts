@@ -186,6 +186,12 @@ export default defineNuxtConfig({
     '/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
     '/extension/**': { headers: { 'Content-Security-Policy': "frame-ancestors 'none'; img-src 'self' data: blob:; font-src 'self' data:", 'X-Frame-Options': 'DENY' } },
   },
+  hooks: {
+    // Errors other than a browser's page never quote the address (server/error.ts); then Nuxt's own handler.
+    'nitro:config': (nitro) => {
+      nitro.errorHandler = [fileURLToPath(new URL('./server/error.ts', import.meta.url)), ...[nitro.errorHandler ?? []].flat()]
+    },
+  },
   css: ['~/assets/fonts.css', '@mdi/font/css/materialdesignicons.css', 'vuetify/styles', '~/assets/main.css'],
   build: { transpile: ['vuetify'] },
   vite: { vue: { template: { transformAssetUrls } } },

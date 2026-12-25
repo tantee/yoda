@@ -1,7 +1,9 @@
-import { b64uEncode, bootstrapAad, ed25519PublicLine, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
+import { spawnSync } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
+import { maskFeedToken, b64uEncode, bootstrapAad, ed25519PublicLine, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildApp, LOGGER_OPTIONS, maskFeedToken, type AppDeps } from '../src/app.js'
+import { buildApp, LOGGER_OPTIONS, type AppDeps } from '../src/app.js'
 import { infraAssetProjects, infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSetupLinks, infraSites, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
 import { addServerKey, cancelRemoveOps, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
 import { addServerState, keyWaitTick, removeOpsView, requestRemoveOps, retargetAddServer, startKeyWait } from '../src/infra/ssh/add-server-flow.js'
@@ -1003,12 +1005,72 @@ describe('Add server 1.123.0: the short address of the key-only command', () => 
     expect((await get(token, { 'x-forwarded-for': '10.20.1.77' })).statusCode).toBe(200)
   })
 
+  it('wrong tokens never hold back a right one from the same address, and cost one small read at a time', async () => {
+    const { token } = await serverWithLink()
+    const a = await http()
+    const reads = vi.spyOn(deps.db, 'select')
+    const wrong = (n: number) => Promise.all([...Array(n).keys()].map((i) => a.inject({ method: 'GET', url: `/s/${String(i).padStart(32, 'A')}` })))
+    const flood = wrong(1000)
+    const right = await get(token)
+    expect(right.statusCode).toBe(200)
+    const codes = (await flood).map((x) => x.statusCode)
+    expect(codes.filter((c) => c === 404)).toHaveLength(60)
+    expect(codes.filter((c) => c === 429)).toHaveLength(940)
+    // 1,001 requests: a few reads of the live links, not one each.
+    expect(reads.mock.calls.length).toBeLessThan(20)
+    reads.mockRestore()
+    // The address is over its limit of failures now: the right token still works, and a malformed one costs no read.
+    expect((await get('A'.repeat(32))).statusCode).toBe(429)
+    expect((await get(token)).statusCode).toBe(200)
+  })
+
+  it('a token made while others ask is found', async () => {
+    const { assetId } = await serverWithLink()
+    await http()
+    for (let i = 0; i < 3; i++) {
+      const noise = Promise.all([...Array(20).keys()].map(() => get('B'.repeat(32))))
+      expect((await get(tokenOf((await wait(assetId)).link!.url))).statusCode).toBe(200)
+      await noise
+    }
+  })
+
+  it('no answer without a sign-in quotes the address: piped into sh without -f, none runs what is in it (S1)', async () => {
+    const a = await http()
+    const base = await a.listen({ port: 0, host: '127.0.0.1' })
+    const evil = '$(echo$IFS$9RAN>&2)`echo$IFS$9RAN`'
+    const raw = (method: string, path: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const rq = httpRequest({ host: '127.0.0.1', port: Number(new URL(base).port), method, path }, (rs) => {
+          let body = ''
+          rs.on('data', (d) => (body += d)).on('end', () => resolve({ status: rs.statusCode!, body }))
+        })
+        rq.on('error', reject).end()
+      })
+    const seen = new Set<number>()
+    for (const prefix of ['/s/', '/cal/', '/%73/', '/outside/handback/', '/nowhere/'])
+      for (const rest of [evil, evil + 'A'.repeat(120), `${evil}%zz`, `x/${evil}`, `?q=${evil}`, `${evil}?q=${evil}`])
+        for (const method of ['GET', 'POST', 'OPTIONS']) {
+          const x = await raw(method, prefix + rest)
+          seen.add(x.status)
+          const what = `${method} ${prefix}${rest}: ${x.status} ${x.body}`
+          expect(x.status, what).toBeGreaterThanOrEqual(400)
+          expect(x.body, what).not.toMatch(/IFS|RAN/)
+          const sh = spawnSync('sh', { input: x.body, encoding: 'utf8' })
+          expect(sh.stdout, what).toBe('')
+          expect(sh.stderr, what).not.toContain('RAN')
+        }
+    // Fastify's own two are among them.
+    for (const s of [400, 404, 405, 414]) expect([...seen]).toContain(s)
+    const long = await raw('GET', `/s/${evil}${'A'.repeat(120)}`)
+    expect(long).toEqual({ status: 414, body: "# Yoda\necho 'Yoda: this address is not valid.' >&2\nexit 1\n" })
+  }, 60_000)
+
   it('the token is masked in the request log', () => {
     const token = 'Ab-_'.repeat(8)
-    for (const url of [`/s/${token}`, `/api/s/${token}?x=1`, `/%73/${token}`]) {
+    for (const url of [`/s/${token}`, `/api/s/${token}?x=1`, `/%73/${token}`, `/api/s%2F${token}`, `/api/s//${token}`, `/api/s/x/${token}`, `/api/c%61l/${token}.ics`, `/api/cal/${token}.ics?x=1`, `/api/outside//handback/${token}`]) {
       expect(maskFeedToken(url)).not.toContain(token)
       expect(LOGGER_OPTIONS.serializers.req({ method: 'GET', url }).url).not.toContain(token)
     }
-    expect(maskFeedToken('/projects/s1/tasks')).toBe('/projects/s1/tasks')
+    for (const url of ['/projects/s1/tasks', '/projects/x/tasks?q=s', '/calendar/2026', '/me/calendar-feeds/1']) expect(maskFeedToken(url)).toBe(url)
   })
 })

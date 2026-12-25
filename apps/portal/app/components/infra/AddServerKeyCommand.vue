@@ -48,7 +48,10 @@ const fetched = computed(() => (props.link?.lastFetchedAt && !ended.value ? { at
           <v-alert v-if="fetched" type="info" variant="tonal" density="compact" class="mb-2" data-testid="add-server-fetched">{{ t('infra.addServer.short.fetched', fetched) }}</v-alert>
           <v-expansion-panels variant="accordion">
             <v-expansion-panel :title="t('infra.addServer.short.wget')" data-testid="add-server-wget">
-              <v-expansion-panel-text><CopyBox :text="short.wget" testid="add-server-command-wget" /></v-expansion-panel-text>
+              <v-expansion-panel-text>
+                <CopyBox :text="short.wget" testid="add-server-command-wget" />
+                <p class="text-body-2 mt-2 mb-0" data-testid="add-server-wget-note">{{ t('infra.addServer.short.wgetNote') }}</p>
+              </v-expansion-panel-text>
             </v-expansion-panel>
             <v-expansion-panel :title="t('infra.addServer.short.read')" data-testid="add-server-read">
               <v-expansion-panel-text>

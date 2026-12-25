@@ -734,14 +734,16 @@ export function setupScriptUrl(publicUrl: string, token: string): string | null 
 
 /**
  * The one short line, for curl and for wget, and the same address read first. No `-L`: the address answers by itself,
- * and following a redirect could only fetch something else.
+ * and following a redirect could only fetch something else. GNU wget follows them unless told not to; and BusyBox wget,
+ * which often checks no certificate, does not know that option, so it stops before it asks (security review of #286, M1).
+ * The file read first goes in the person's home folder: in a shared one, another user could change it before it runs.
  */
 export function setupScriptCommands(url: string, asRoot = false): { curl: string; wget: string; read: string; run: string } {
   const sh = asRoot ? 'sh' : 'sudo sh'
-  const file = 'yoda-setup.sh'
+  const file = '~/yoda-setup.sh'
   return {
     curl: `curl -fsS ${url} | ${sh}`,
-    wget: `wget -qO- ${url} | ${sh}`,
+    wget: `wget --max-redirect=0 -qO- ${url} | ${sh}`,
     // Apart: pasted together, leaving `less` would run a script the reader has just turned down.
     read: `curl -fsS ${url} -o ${file} && less ${file}`,
     run: `${sh} ${file}`,

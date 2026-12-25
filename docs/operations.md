@@ -2957,15 +2957,21 @@ name, never the password), `infra.bootstrap.done` (`created: false` when the acc
 - **The short command's address** (1.123.0): `https://portal.example.org/api/s/<token>`, open without a login, serves the
   key-only script as `text/plain` for `curl -fsS … | sudo sh`. Like the calendar links it is under `/api`, which the
   built-in proxy and any outside proxy already pass on: an upgrade needs no step, and no other path is opened.
-  - The token is 24 random bytes. Only its SHA-256 is stored (`infra_setup_links`, migration `0139`, one row per
+  - The token is 24 random bytes. Only its SHA-256 is stored (`infra_setup_links`, migration `0141`, one row per
     server), with its server and key wait. It works until the wait ends (15 minutes), can be fetched again until then,
     and goes earlier when the login works, a new command is made, or the server is retired, restored, deleted or started
     again. A key, site, host key or runner address changed meanwhile also ends it.
   - The address is built from the public URL (`org.publicUrl`), never from the request's host. When that is not a plain
     `https` address, the page offers only the long commands and says why.
-  - An unknown, expired or ended token gets the same `404`; another method `405`; too many requests `429` (60 a
-    minute per client address, and 10 a minute and 40 in 15 minutes per token and client address). Each body is a
-    line of shell that prints a message and exits 1, so it is harmless even without `curl -f`.
+  - An unknown, expired or ended token gets the same `404`; another method `405`. The token is looked up first, so wrong
+    ones never hold back a right one from the same address: only failures count against an address (over 60 a minute they
+    get `429`), and a right token has its own limit (10 a minute and 40 in 15 minutes per client address). The lookup is
+    one small read of the live links, shared by all who ask, at most 20 times a second.
+  - Each refusal is a line of shell that prints a message and exits 1, so it is harmless even without `curl -f`. No error
+    answer of core or the portal quotes the address (also an address they cannot read, and the portal's 502 when core is
+    down): `sh` would run a `$(…)` in it.
+  - The `wget` form has `--max-redirect=0`: GNU `wget` then follows no redirect. BusyBox `wget` (Alpine), which may not check
+    certificates, refuses the option and runs nothing. Those servers need `curl` or the long command.
   - Each fetch is in the server operations audit (`infra.add_server.script_fetched`, with the time and client address),
     and Yoda checks the login about 20 seconds later, within the same 4 checks in 10 minutes. The client address is right
     only when `YODA_TRUSTED_PROXY_HOPS` is (section 5).

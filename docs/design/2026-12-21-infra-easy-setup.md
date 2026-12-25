@@ -316,5 +316,7 @@ runs as root, so the choices are:
 | A link that leaks (chat, shell history, a proxy's log) | short life; it shows a public key and the runner addresses, and changes nothing in Yoda except the fetch count and one early login check, within the usual limit |
 | Another script in its place | `https` only, from the configured public URL and never the request's host; the page warns against `-k`; the same script can be read on the page |
 | A download cut off | the script is one function, called on the last line: a part of it is a syntax error |
-| An error page piped into `sh` | HTTP errors (`curl -f` prints nothing), and each body is a line that prints a message and exits 1 |
+| An error page piped into `sh` | HTTP errors (`curl -f` prints nothing), and each body is a line that prints a message and exits 1; no error answer of core or the portal quotes the address |
+| `wget` that checks no certificate (BusyBox) or follows redirects (GNU) | `--max-redirect=0`: BusyBox refuses the option and stops, GNU follows none |
+| Wrong tokens sent to shut out a right one | the token is looked up first; only failures count against an address |
 | Core itself taken over | not covered, as for the long command: core shows both. Reading the script first is the check |

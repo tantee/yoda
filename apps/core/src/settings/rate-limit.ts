@@ -11,12 +11,18 @@ export const UPLOAD_LIMITS: Limit[] = [
 ]
 
 export class RateLimiter {
+  /** By key, in the order of each key's last counted call: the oldest first. */
   private hits = new Map<string, number[]>()
   private readonly longest: number
 
+  /**
+   * `maxKeys`: the most keys kept, for a limit anyone can fill with keys of their own (no sign-in). Beyond it the key
+   * whose last call is the oldest is forgotten, so its count starts again.
+   */
   constructor(
     private readonly limits: Limit[],
     private readonly now: () => number = Date.now,
+    private readonly maxKeys = Infinity,
   ) {
     this.longest = Math.max(...limits.map((l) => l.windowMs))
   }
@@ -31,10 +37,19 @@ export class RateLimiter {
       return { ok: false, retryAfter: Math.max(1, Math.ceil(wait / 1000)) }
     }
     kept.push(now)
+    this.hits.delete(key)
     this.hits.set(key, kept)
-    // Keeps the map small: drop keys with nothing left in any window.
-    if (this.hits.size > 1000) for (const [k, ts] of this.hits) if (!ts.some((t) => t > now - this.longest)) this.hits.delete(k)
+    // Drops the keys with nothing left in any window. They are the first ones, so a call looks only at what it drops.
+    for (const [k, ts] of this.hits) {
+      if (this.hits.size <= this.maxKeys && ts[ts.length - 1]! > now - this.longest) break
+      this.hits.delete(k)
+    }
     return { ok: true }
+  }
+
+  /** How many keys are kept. */
+  get size(): number {
+    return this.hits.size
   }
 
   /** As `take`, but never records a call: for limits that count only failures, checked before the attempt. */

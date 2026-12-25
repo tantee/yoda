@@ -7,11 +7,11 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 ## 1.123.0 — 2026-12-25
 
 **Add server on a keys-only server is one short line: `curl -fsS https://<yoda>/api/s/<code> | sudo sh`.** Migration
-`0139_setup_links` (one new table). No manual step: the address is under `/api`, which every proxy already passes on.
+`0141_setup_links` (one new table). No manual step: the address is under `/api`, which every proxy already passes on.
 
 - **The short command** comes first in the key-only way, with a copy button, a form without `sudo` and a `wget` form. The
   address serves the complete script, with the site's public key and the runner addresses filled in. The **long
-  command** (for a server that cannot reach Yoda, or has neither `curl` nor `wget`) and **from your computer** stay,
+  command** (for a server that cannot reach Yoda, or has neither `curl` nor GNU `wget`, such as Alpine without `curl`) and **from your computer** stay,
   each with one line on when to use it. All three run the same script with the same limits on `yoda-ops`.
 - **Read it first:** the page shows the whole script, and a form that saves it to a file before it runs.
 - **How the address is protected:** a random 192-bit code, stored only as a hash, for one server and one key wait. It works
@@ -20,6 +20,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   nothing up. The script holds no secret and no server or project name. Unknown and ended codes answer the same 404, and a
   download cut off half way runs nothing.
 - **Only over https:** when Yoda's public address is not `https`, the page shows only the long commands and says why.
+- **Safe to pipe into `sh`:** no error answer of core or the portal quotes the address any more, for every address of Yoda. An
+  address core cannot read gets a fixed text (400 or 414) in place of Fastify's JSON.
 - **Downloads are visible:** the page shows when and from where the script was downloaded, the audit keeps each one, and
   Yoda checks the login about 20 seconds later instead of waiting for the next round.
 - The built-in proxy's error log no longer holds the codes of these addresses, calendar links or hand-back links, nor

@@ -63,6 +63,29 @@ export async function setupLinkState(db: Conn, assetId: string): Promise<{ id: s
 }
 
 /**
+ * Says whether a token is one that has not expired. Anyone may ask, as fast as they like, and a limit before this would let wrong
+ * tokens shut out a right one that comes from the same address. So all who ask share one small read (only the live links:
+ * one row for a server that waits now): at most one at a time and `gapMs` apart, however many ask. Each answer comes from
+ * a read that began after the question, so a token just made is found.
+ */
+export function setupTokenLookup(db: Db, gapMs = 50): (token: string) => Promise<boolean> {
+  let next: Promise<Set<string>> | null = null
+  let running: Promise<unknown> = Promise.resolve()
+  const read = async (before: Promise<unknown>) => {
+    await before.catch(() => undefined)
+    await new Promise((r) => setTimeout(r, gapMs))
+    next = null
+    const rows = await db.select({ hash: infraSetupLinks.tokenHash }).from(infraSetupLinks).where(gt(infraSetupLinks.expiresAt, new Date()))
+    return new Set(rows.map((r) => r.hash))
+  }
+  return async (token) => {
+    if (!SETUP_TOKEN_RE.test(token)) return false
+    if (!next) running = next = read(running)
+    return (await next).has(sha256(token))
+  }
+}
+
+/**
  * The script for a token, or null. The server must be as it was when the command was made: in use, at that site, with
  * that active key and a pinned host key; and the text must be the very one the page showed. Each fetch is written down.
  */
