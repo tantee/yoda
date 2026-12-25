@@ -27,7 +27,9 @@ import { personAsMe } from '../proposals/service.js'
 import type { Storage } from '../storage/s3.js'
 import { fence } from '../knowledge/context-pack.js'
 import { DATA_RULES } from '../work/briefing.js'
+import { behindOf } from '../workspace/behind.js'
 import { readAll } from '../workspace/screens.js'
+import { visibleWorkspace } from '../workspace/service.js'
 import { pptxIsolated } from './pptx-isolated.js'
 import { loadSource, requireReadable, screenPage, type PresentationDeps, type PresentationOf } from './source.js'
 
@@ -91,7 +93,13 @@ async function outlineOf(storage: Storage, personId: string, id: string): Promis
 /** `GET …/presentation`: the parts that have something to show, and whether the AI may shorten. */
 export async function presentationOptions(deps: PresentationDeps, me: Me, of: PresentationOf): Promise<PresentationOptions> {
   const { source, ai, versionLabel } = await loadSource(deps, me, of)
-  return { title: source.title, versionN: source.versionN, versionLabel, parts: presentationCounts(presentationOutline(source)), ai }
+  let outdated = false
+  if (of.kind === 'workspace') {
+    // An older version picked in the history is meant to be old; the newest one should have the newest pages.
+    const ws = await visibleWorkspace(deps.db, me, of.id)
+    outdated = of.n === ws.headN && !!(await behindOf(deps.db, me, ws, of.n))
+  }
+  return { title: source.title, versionN: source.versionN, versionLabel, parts: presentationCounts(presentationOutline(source)), ai, outdated }
 }
 
 /** `POST …/presentation`: fixes what the slides say, and answers with the pictures the browser has to draw. */

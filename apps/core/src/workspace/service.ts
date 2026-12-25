@@ -703,7 +703,10 @@ export async function putVersion(ctx: WorkCtx, ws: WorkspaceRow, v: NewVersion, 
   const line = v.line ?? null
   const head = await versionOf(tx, ws.id, headOf(ws, line))
   const headModel = WorkspaceModel.parse(head.model)
-  if (!diffModels(headModel, v.model).length) return null
+  // 1.125.1: a design moved onto a newer requirement version is a change even when no element differs: its mock screens
+  // are that version's.
+  const rebased = headModel.basedOn?.workspaceId !== v.model.basedOn?.workspaceId || headModel.basedOn?.n !== v.model.basedOn?.n
+  if (!rebased && !diffModels(headModel, v.model).length) return null
   // Id counters only move forward: a restored or adopted model keeps the head's, so an id is never given to a second
   // element (security re-review of PR #182, N4: a reused id could take an answer meant for another question).
   const seq = { ...v.model.seq }
@@ -958,26 +961,31 @@ export async function agreeVersion(deps: WorkDeps, me: Me, id: string, n: number
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
     const ws = await lockWorkspace(ctx.tx, id)
     await requireAgree(ctx.tx, me, ws)
-    const v = await versionOf(ctx.tx, ws.id, n)
-    // Only the main line is agreed (1.93.0): an alternative is made the main line first ("use this alternative").
-    if (v.alternativeId) throw invalidState('not_main_line')
-    if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
-    if (v.agreedAt) return
-    await ctx.tx.update(workspaceVersions).set({ agreedAt: sql`now()`, agreedBy: me.id }).where(eq(workspaceVersions.id, v.id))
-    // L4 (security review of #189): the timeline says when the person agreeing also made the version, and as whose
-    // task they acted (a review or an approval the design was turned on from).
-    const line = await ctx.tx.select({ n: workspaceVersions.n, authorId: workspaceVersions.authorId, agreedAt: workspaceVersions.agreedAt, alternativeId: workspaceVersions.alternativeId }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), lte(workspaceVersions.n, n)))
-    const ownEdits = editedSinceAgreed(line, n, me.id)
-    const task = await liveTask(ctx.tx, ws)
-    const asTask = task && task.assigneeId === me.id ? task.type : null
-    await recordEvent(ctx, {
-      type: 'workspace.agreed',
-      projectId: ws.projectId,
-      workItemId: ws.workItemId,
-      taskId: ws.taskId,
-      reason: ownEdits ? 'own_edits' : null,
-      payload: { workspaceId: ws.id, n, ownEdits, ...(asTask ? { asTask } : {}) },
-    })
+    await agreeLocked(ctx, me, ws, n)
+  })
+}
+
+/** Marks version `n` agreed (the workspace row locked, `me` allowed to agree). */
+export async function agreeLocked(ctx: WorkCtx, me: Me, ws: WorkspaceRow, n: number): Promise<void> {
+  const v = await versionOf(ctx.tx, ws.id, n)
+  // Only the main line is agreed (1.93.0): an alternative is made the main line first ("use this alternative").
+  if (v.alternativeId) throw invalidState('not_main_line')
+  if ((ws.agreedN ?? 0) < n) await ctx.tx.update(workspaces).set({ agreedN: n, updatedAt: sql`now()` }).where(eq(workspaces.id, ws.id))
+  if (v.agreedAt) return
+  await ctx.tx.update(workspaceVersions).set({ agreedAt: sql`clock_timestamp()`, agreedBy: me.id }).where(eq(workspaceVersions.id, v.id))
+  // L4 (security review of #189): the timeline says when the person agreeing also made the version, and as whose
+  // task they acted (a review or an approval the design was turned on from).
+  const line = await ctx.tx.select({ n: workspaceVersions.n, authorId: workspaceVersions.authorId, agreedAt: workspaceVersions.agreedAt, alternativeId: workspaceVersions.alternativeId }).from(workspaceVersions).where(and(eq(workspaceVersions.workspaceId, ws.id), lte(workspaceVersions.n, n)))
+  const ownEdits = editedSinceAgreed(line, n, me.id)
+  const task = await liveTask(ctx.tx, ws)
+  const asTask = task && task.assigneeId === me.id ? task.type : null
+  await recordEvent(ctx, {
+    type: 'workspace.agreed',
+    projectId: ws.projectId,
+    workItemId: ws.workItemId,
+    taskId: ws.taskId,
+    reason: ownEdits ? 'own_edits' : null,
+    payload: { workspaceId: ws.id, n, ownEdits, ...(asTask ? { asTask } : {}) },
   })
 }
 

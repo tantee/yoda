@@ -12823,7 +12823,8 @@
       "title": "Your draft of this task still holds work you have not sent. Going on deletes it. Nothing has been handed in yet.",
       "proposal": "A result an AI posted, waiting for you to use or dismiss",
       "open": "Open the task to send it",
-      "drop": "Delete it and go on"
+      "drop": "Delete it and go on",
+      "typed": "Text you typed on the task page"
     },
     "restoreHint": "A result from outside replaced your draft.",
     "restore": "Bring back the earlier draft",
@@ -13174,7 +13175,7 @@
       "area": "Area",
       "change": "Change",
       "tableName": "Table name",
-      "page": "Mock page (edited by hand)",
+      "page": "Mockup",
       "pos": "position on the diagram",
       "style": "API style",
       "apiKind": "Kind",
@@ -13278,7 +13279,8 @@
       "handedOff": "This step was already handed off",
       "askLimit": "Too many asks today for this workspace. Try again tomorrow",
       "headMoved": "The workspace changed after you read the questions. Open the send dialog again to read them as they are now",
-      "askTooLarge": "These questions are too long to send at once. Send fewer at a time"
+      "askTooLarge": "These questions are too long to send at once. Send fewer at a time",
+      "documentOutdated": "The document is older than the workspace. Check what changed, then update it or choose to send the older one"
     },
     "rowCol": {
       "name": "Name (code)",
@@ -13878,6 +13880,23 @@
       "item_cancelled": "This work item was cancelled, so this workspace is read only. The story map, the diagrams and the mock screens cannot be moved or changed.",
       "project_archived": "The project is archived, so this workspace is read only. The story map, the diagrams and the mock screens cannot be moved or changed.",
       "not_editor": "Read only for you: the task's assignee and teammates, the project's BA, PM and SA, and admins change this workspace."
+    },
+    "behind": {
+      "title": "This document is older than the workspace (made from version {n})",
+      "sending": "Send the older document? It does not have these changes",
+      "added": "added",
+      "changed": "changed",
+      "removed": "removed",
+      "picture": "mockup redrawn",
+      "inRequirements": "(in the requirements)",
+      "showAll": "Show all {n} changes",
+      "hint": "Updating agrees the workspace as it is now and makes the document again. The older version stays in the history.",
+      "hintBoth": "Updating agrees the requirements and this design as they are now and makes the document again. The older versions stay in the history.",
+      "askOwner": "Ask the owner of the task, or a BA, SA or PM of the project, to update the document.",
+      "update": "Update the document",
+      "sendAnyway": "Send the older one",
+      "note": "The document of agreed version {n} is older than the workspace. Newer: {what}",
+      "open": "See changes and update"
     }
   },
   "inbox": {
@@ -14824,6 +14843,7 @@
       "failed": "The slides could not be made. Try again.",
       "busy": "Too many presentations in a short time. Wait a moment and try again.",
       "download": "The download failed. Press download again."
-    }
+    },
+    "outdated": "There are newer changes or mockups than this agreed version. For slides with the newest ones, make the document and press Update the document first."
   }
 }

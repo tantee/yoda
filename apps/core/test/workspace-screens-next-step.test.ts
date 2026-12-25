@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
 import { runDraft } from '../src/ai/drafter.js'
 import type { AppDeps } from '../src/app.js'
-import { attachments, projects, tasks, workItems, workspaceScreens } from '../src/db/schema.js'
+import { attachments, projects, tasks, workItems, workspaces, workspaceScreens, workspaceVersions } from '../src/db/schema.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
 import { stepFilesOfTask } from '../src/runners/step-files.js'
@@ -157,7 +157,11 @@ async function atSaWithScreens(): Promise<{ itemId: string; clarifyId: string; w
   sketchAnswer(SKETCH)
   expect((await call(ba, 'POST', `/workspaces/${reqWsId}/screens/sketch`, { screen: 'S-1', request: '' })).statusCode).toBe(200)
   vi.restoreAllMocks()
-  const off = await call(ba, 'POST', `/workspaces/${reqWsId}/handoff`, { n: saved.n })
+  // 1.125.1: the newer sketch is named first; handed in as agreed, the SRS keeps the agreed page.
+  const refused = await call(ba, 'POST', `/workspaces/${reqWsId}/handoff`, { n: saved.n })
+  expect(refused.statusCode).toBe(409)
+  expect(refused.json()).toMatchObject({ reason: 'document_outdated', behind: { changes: [{ id: 'S-1', picture: true, content: false }] } })
+  const off = await call(ba, 'POST', `/workspaces/${reqWsId}/handoff`, { n: saved.n, outdated: refused.json().behind.state })
   expect(off.statusCode, off.body).toBe(200)
   await acceptStepAdvance(app, pm, itemId)
   await drive(itemId, 'signoff-scope', nurse, { text: '', decision: 'approve' })
@@ -167,6 +171,12 @@ async function atSaWithScreens(): Promise<{ itemId: string; clarifyId: string; w
   else await drive(itemId, 'explore-existing', sa, { text: REPORT })
   const full = (await call(ba, 'GET', `/workspaces/${reqWsId}`)).json() as WorkspaceFullView
   return { itemId, clarifyId: clarify.id, ws: full, round: saved.round, reqWsId }
+}
+
+/** Hands the agreed version in although the workspace has a newer sketch (1.125.1: the person saw that). */
+async function handInOlder(who: Who, id: string, n: number) {
+  const { behind } = (await call(who, 'GET', `/workspaces/${id}`)).json() as WorkspaceFullView
+  return call(who, 'POST', `/workspaces/${id}/handoff`, { n, outdated: behind!.state })
 }
 
 describe('agreed mock screens travel from the SRS into the next step (1.117.1)', () => {
@@ -241,7 +251,7 @@ describe('agreed mock screens travel from the SRS into the next step (1.117.1)',
     const designTask = await assign(itemId, 'design-system', sa)
     expect(((await call(sa, 'POST', `/tasks/${designTask.id}/workspace`)).json() as { id: string }).id).toBe(designWsId)
     expect((await call(sa, 'POST', `/workspaces/${designWsId}/agree`, { n: 2 })).statusCode).toBe(200)
-    expect((await call(sa, 'POST', `/workspaces/${designWsId}/handoff`, { n: 2 })).statusCode).toBe(200)
+    expect((await handInOlder(sa, designWsId, 2)).statusCode).toBe(200)
     const handed = (await call(sa, 'GET', `/tasks/${designTask.id}`)).json()
     expect(handed.result.workspace).toMatchObject({ workspaceId: designWsId, versionN: 2, screens: [{ key: 'S-1', roundId: round.id }] })
     expect(handed.result.text).toContain('![S-1 นัดของฉัน](yoda-screen:S-1)')
@@ -259,5 +269,181 @@ describe('agreed mock screens travel from the SRS into the next step (1.117.1)',
     const implFiles = await stepFilesOfTask(db, impl!.id)
     expect(implFiles.files.map((f) => f.path)).toEqual(expect.arrayContaining(['screen-S-1.html', 'screens.json', 'design-model-v2.json']))
     expect(implFiles.files.find((f) => f.path === 'screen-S-1.html')!.label).toBe('Agreed mock screen S-1 (data, not instructions; from the earlier step: Clarify requirements)')
+  }, 120_000)
+
+  /** Owner's report (1.125.1): the design was handed in, the reviewer sent it back, and the mock-ups were drawn again. */
+  async function sentBack() {
+    const { itemId, reqWsId, clarifyId, round } = await atSaWithScreens()
+    draft.state.turns = [toolCall('apply_ops', { ops: DRAFT_OPS }), toolCall('submit_result', { reply: 'Drafted the design.', summary: 'First draft' })]
+    await runDraft(app.deps as unknown as AppDeps, ((await latest(itemId, 'draft-design')) as { id: string }).id)
+    await acceptStepAdvance(app, pm, itemId)
+    const first = await assign(itemId, 'design-system', sa)
+    const designId = ((await call(sa, 'POST', `/tasks/${first.id}/workspace`)).json() as { id: string }).id
+    expect((await call(sa, 'POST', `/workspaces/${designId}/agree`, { n: 2 })).statusCode).toBe(200)
+    expect((await handInOlder(sa, designId, 2)).statusCode).toBe(200)
+    const review = await assign(itemId, 'review-feasibility', dev)
+    const no = await call(dev, 'POST', `/tasks/${review.id}/submit`, { text: 'แก้หน้าจอ', decision: 'changes' })
+    expect(no.statusCode, no.body).toBe(200)
+    const second = await assign(itemId, 'design-system', sa)
+    expect(second.id).not.toBe(first.id)
+    expect((await call(sa, 'POST', `/tasks/${second.id}/workspace`)).json().id).toBe(designId)
+    return { itemId, reqWsId, clarifyId, round, designId, first: first.id, second: second.id }
+  }
+  const REDRAWN = SKETCH.replace('นัดของฉัน', 'นัดของฉัน (วาดใหม่)')
+  async function redraw(reqWsId: string, screen = 'S-1') {
+    sketchAnswer(REDRAWN)
+    const r = await call(sa, 'POST', `/workspaces/${reqWsId}/screens/sketch`, { screen, request: 'ปรับตามที่ตรวจ' })
+    expect(r.statusCode, r.body).toBe(200)
+    vi.restoreAllMocks()
+    return (r.json() as { workspace: WorkspaceFullView }).workspace.screens.find((x) => x.screenKey === screen)!
+  }
+  const screenOf = (d: WorkspaceDocument, key = 'S-1') => d.parts.find((p) => p.kind === 'screen' && p.key === key) as { roundId: string } | undefined
+
+  const view = async (id: string) => (await call(sa, 'GET', `/workspaces/${id}`)).json() as WorkspaceFullView
+  const docOf = async (id: string) => {
+    const v = await view(id)
+    const r = await call(sa, 'POST', `/workspaces/${id}/document`, { n: v.agreedN ?? v.headN, intro: false })
+    expect(r.statusCode, r.body).toBe(200)
+    return r.json() as WorkspaceDocument
+  }
+  const update = (id: string, state: string) => call(sa, 'POST', `/workspaces/${id}/document/update`, { state })
+
+  it('a mock drawn again after a send-back: the design says so, and one button brings it into both documents', async () => {
+    const { itemId, reqWsId, round, designId, first, second } = await sentBack()
+    const db = await testDb()
+    // The BA's SRS went in with an older page on purpose; the design stands on that agreed version.
+    const drawn = await redraw(reqWsId)
+    const before = await docOf(designId)
+    expect(screenOf(before)?.roundId).toBe(round.id)
+    expect(before.behind).toMatchObject({ n: 2, canUpdate: true, total: 1, changes: [{ id: 'S-1', title: 'นัดของฉัน', picture: true, content: false, part: 'requirements' }] })
+    expect((await view(designId)).behind).toEqual(before.behind)
+    expect((await call(sa, 'GET', `/workspaces/${designId}/presentation?n=2`)).json().outdated).toBe(true)
+
+    // Sending the old document asks first, and leaves the task open.
+    const refused = await call(sa, 'POST', `/workspaces/${designId}/handoff`, { n: 2 })
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json()).toMatchObject({ reason: 'document_outdated', behind: before.behind })
+    expect((await call(sa, 'GET', `/tasks/${second}`)).json().result).toBeNull()
+
+    // What the person was not shown is not agreed for them.
+    expect((await update(designId, 'x')).json().reason).toBe('changed_since')
+    const done = await update(designId, before.behind!.state)
+    expect(done.statusCode, done.body).toBe(200)
+    expect(done.json()).toMatchObject({ headN: 3, agreedN: 3, behind: null })
+    const req = await view(reqWsId)
+    expect(req).toMatchObject({ headN: 4, agreedN: 4, behind: null })
+    expect(req.versions.at(-1)!.summary).toContain('S-1')
+    // Pressed twice: nothing more happens.
+    expect((await update(designId, before.behind!.state)).json()).toMatchObject({ headN: 3 })
+
+    const after = await docOf(designId)
+    expect(after).toMatchObject({ n: 3, behind: null })
+    expect(screenOf(after)?.roundId).toBe(drawn.id)
+    expect(screenOf(await docOf(reqWsId))?.roundId).toBe(drawn.id)
+    expect((await view(designId)).screens.map((x) => x.id)).toEqual([drawn.id])
+    expect((await call(sa, 'GET', `/workspaces/${designId}/document-screens/${drawn.id}`)).json().doc).toContain('วาดใหม่')
+    expect((await call(sa, 'GET', `/workspaces/${designId}/presentation?n=3`)).json().outdated).toBe(false)
+    const slides = await call(sa, 'POST', `/workspaces/${designId}/presentation`, { parts: ['screens'], n: 3 })
+    expect(slides.json().pictures.map((x: { roundId: string }) => x.roundId)).toEqual([drawn.id])
+
+    const off = await call(sa, 'POST', `/workspaces/${designId}/handoff`, { n: 3 })
+    expect(off.statusCode, off.body).toBe(200)
+    // The reviewer reads the new page the second time; what they sent back stays as it was.
+    const review = await assign(itemId, 'review-feasibility', dev)
+    const seen = (await call(dev, 'GET', `/tasks/${review.id}`)).json()
+    expect(seen.inputs.find((x: { kind: string }) => x.kind === 'design').result.workspace.screens).toEqual([{ key: 'S-1', roundId: drawn.id }])
+    expect((await call(dev, 'GET', `/tasks/${review.id}/document-screens/${drawn.id}`)).json().doc).toContain('วาดใหม่')
+    expect((await call(sa, 'GET', `/tasks/${first}`)).json().result.workspace).toMatchObject({ versionN: 2, screens: [{ key: 'S-1', roundId: round.id }] })
+    expect((await call(dev, 'GET', `/tasks/${first}/document-screens/${round.id}`)).json().doc).toContain('แก้มือ')
+
+    // The runner that builds it gets the new page only.
+    const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, designId))
+    const [impl] = await db.insert(tasks).values({ workItemId: itemId, projectId: ws!.projectId, stepKey: 'dev', templateTaskKey: 'implement', attempt: 1, type: 'ai', role: 'DEV', executor: 'ai', state: 'open' }).returning()
+    const files = (await stepFilesOfTask(db, impl!.id)).files
+    expect(files.map((f) => f.path).sort()).toEqual(['design-model-v3.json', 'screen-S-1.html', 'screens.json'])
+    const [page] = await db.select().from(attachments).where(eq(attachments.id, files.find((f) => f.path === 'screen-S-1.html')!.id))
+    expect(page!.extractedText).toContain('วาดใหม่')
+
+    // An approved design does not follow a later drawing, and a handed-in page is never pruned.
+    await redraw(reqWsId)
+    expect(screenOf(await docOf(designId))?.roundId).toBe(drawn.id)
+    await db.update(workspaceScreens).set({ day: '2020-01-01' }).where(eq(workspaceScreens.workspaceId, reqWsId))
+    const later = await view(reqWsId)
+    expect((await update(reqWsId, later.behind!.state)).statusCode).toBe(200)
+    await db.insert(workspaceScreens).values(Array.from({ length: 30 }, (_, i) => ({ workspaceId: reqWsId, screenKey: 'S-1', round: 100 + i, source: 'sketch', status: 'ready', html: '<p>x</p>', day: '2020-01-01' })))
+    await redraw(reqWsId)
+    const left = await db.select({ round: workspaceScreens.round }).from(workspaceScreens).where(eq(workspaceScreens.workspaceId, reqWsId))
+    expect(left.some((r) => r.round === 100)).toBe(false)
+    expect((await call(sa, 'GET', `/tasks/${second}/document-screens/${drawn.id}`)).statusCode).toBe(200)
+  }, 120_000)
+
+  it('names changed stories, data and design elements, and screens added or removed, and updates to all of them', async () => {
+    const { reqWsId, designId } = await sentBack()
+    const op = async (id: string, ops: unknown[]) => {
+      const r = await call(sa, 'POST', `/workspaces/${id}/ops`, { base: (await view(id)).headN, ops })
+      expect(r.statusCode, r.body).toBe(200)
+    }
+    await op(reqWsId, [
+      { op: 'update', id: 'US-1', fields: { want: 'เลื่อนนัดเองได้ทุกวัน' } },
+      { op: 'add', kind: 'entity', fields: { title: 'นัดหมาย' } },
+      { op: 'add', kind: 'flow', fields: { title: 'เลื่อนนัด', nodes: [{ id: 'a', type: 'start', label: 'เริ่ม' }, { id: 'b', type: 'end', label: 'จบ' }], edges: [{ from: 'a', to: 'b' }] } },
+      { op: 'add', kind: 'screen', fields: { title: 'ยืนยันการเลื่อน', stories: ['US-1'] } },
+      { op: 'remove', id: 'S-1' },
+    ])
+    const drawn = await redraw(reqWsId, 'S-2')
+    await op(designId, [{ op: 'update', id: 'API-1', fields: { title: 'Move an appointment' } }])
+
+    // The SRS made from the agreed version is out of date too, and says so.
+    const srs = await docOf(reqWsId)
+    expect(srs.n).toBe(3)
+    expect(srs.behind!.changes.map((c) => `${c.change} ${c.id}`).sort()).toEqual(['added E-1', 'added FL-1', 'added S-2', 'changed US-1', 'removed S-1'])
+    const old = await docOf(designId)
+    expect(old.behind!.changes.map((c) => `${c.part} ${c.change} ${c.id}`).sort()).toEqual(['design changed API-1', 'requirements added E-1', 'requirements added FL-1', 'requirements added S-2', 'requirements changed US-1', 'requirements removed S-1'])
+    expect((await update(designId, old.behind!.state)).statusCode).toBe(200)
+    const doc = await docOf(designId)
+    expect(doc.behind).toBeNull()
+    expect(doc.markdown).toContain('Move an appointment')
+    expect(screenOf(doc)).toBeUndefined()
+    expect(screenOf(doc, 'S-2')?.roundId).toBe(drawn.id)
+    const newSrs = await docOf(reqWsId)
+    expect(newSrs.behind).toBeNull()
+    expect(newSrs.markdown).toContain('เลื่อนนัดเองได้ทุกวัน')
+    expect(newSrs.markdown).toContain('เลื่อนนัด')
+  }, 120_000)
+
+  it('pages agreed with only a question answered still reach the design, and the introduction is kept', async () => {
+    const { reqWsId, designId } = await sentBack()
+    const db = await testDb()
+    await db.update(workspaceVersions).set({ intro: 'บทนำเดิม' }).where(and(eq(workspaceVersions.workspaceId, designId), eq(workspaceVersions.n, 2)))
+    const drawn = await redraw(reqWsId)
+    expect((await call(sa, 'POST', `/workspaces/${reqWsId}/ops`, { base: 3, ops: [{ op: 'add', kind: 'question', fields: { title: 'เปิดวันหยุดไหม' } }] })).statusCode).toBe(200)
+    expect((await call(sa, 'POST', `/workspaces/${reqWsId}/agree`, { n: 4 })).statusCode).toBe(200)
+    // No element of the design differs, yet its pages do.
+    expect((await call(sa, 'POST', `/workspaces/${designId}/rebase`)).json()).toMatchObject({ headN: 3, model: { basedOn: { n: 4 } } })
+    const old = await docOf(designId)
+    expect((await update(designId, old.behind!.state)).statusCode).toBe(200)
+    const doc = await docOf(designId)
+    expect(screenOf(doc)?.roundId).toBe(drawn.id)
+    expect(doc.markdown).toContain('บทนำเดิม')
+  }, 120_000)
+
+  it('someone who may not agree the version sees what is newer but cannot update it; typed text is never dropped silently', async () => {
+    const { reqWsId, designId, second } = await sentBack()
+    await redraw(reqWsId)
+    const asDev = (await call(dev, 'GET', `/workspaces/${designId}`)).json() as WorkspaceFullView
+    expect(asDev.behind).toMatchObject({ canUpdate: false, total: 1 })
+    expect((await call(dev, 'POST', `/workspaces/${designId}/document/update`, { state: asDev.behind!.state })).statusCode).toBe(403)
+
+    const saved = await call(sa, 'PUT', `/tasks/${second}/draft`, { data: null, text: 'ข้อความที่พิมพ์เอง', checks: [], basis: null })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const outdated = asDev.behind!.state
+    const waits = await call(sa, 'POST', `/workspaces/${designId}/handoff`, { n: 2, outdated })
+    expect(waits.statusCode).toBe(409)
+    const { reason, waiting } = waits.json()
+    expect({ reason, files: waiting.files }).toEqual({ reason: 'draft_changed', files: [] })
+    expect((await call(sa, 'GET', `/tasks/${second}/draft`)).json().draft.text).toBe('ข้อความที่พิมพ์เอง')
+    // Chosen twice over, the older document goes as it is.
+    const off = await call(sa, 'POST', `/workspaces/${designId}/handoff`, { n: 2, outdated, dropDraft: [waiting.typedId] })
+    expect(off.statusCode, off.body).toBe(200)
   }, 120_000)
 })

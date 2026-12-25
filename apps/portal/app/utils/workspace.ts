@@ -372,6 +372,7 @@ export function workspaceErrorKey(reason: string | undefined, status?: number): 
   if (reason === 'rate_limited') return 'workspace.error.tooFast'
   if (reason === 'too_many_versions') return 'workspace.error.tooManyVersions'
   if (reason === 'model_too_large') return 'workspace.error.tooLarge'
+  if (reason === 'document_outdated') return 'workspace.error.documentOutdated'
   if (reason === 'not_newest_agreed') return 'workspace.error.notNewestAgreed'
   if (reason === 'sketch_limit') return 'workspace.error.sketchLimit'
   if (reason === 'too_many_alternatives') return 'workspace.error.tooManyAlternatives'

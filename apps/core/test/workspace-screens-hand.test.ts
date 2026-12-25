@@ -151,7 +151,9 @@ describe('requirements workspace: the hand editor of the mock screens', { timeou
     expect((await call(outsider, 'GET', base + path)).statusCode).toBe(404)
     expect((await call(nurse, 'GET', base + path)).statusCode).toBe(403)
 
-    const result = await call(ba, 'POST', `${base}/handoff`, { n })
+    // 1.125.1: the newer sketch is named first; the person hands the agreed page in anyway.
+    expect((await call(ba, 'POST', `${base}/handoff`, { n })).json().reason).toBe('document_outdated')
+    const result = await call(ba, 'POST', `${base}/handoff`, { n, outdated: doc.json().behind.state })
     expect(result.statusCode, result.body).toBe(200)
     const task = `/tasks/${ws.taskId}`
     const submitted = (await call(ba, 'GET', task)).json().result

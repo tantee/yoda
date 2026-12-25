@@ -1,4 +1,4 @@
-import { applyOps, compileLook, composeShell, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type LookApp, type RequesterAsk, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WorkspaceTeamPart, type WsOp } from '@yoda/shared'
+import { applyOps, compileLook, composeShell, diffModels, emptyModel, MOCK_RUNTIME, mockCsp, mockFrameDocument, plainModel, srsChecks, srsMarkdown, srsParts, type LookApp, type RequesterAsk, type WorkspaceBehind, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePlainView, type WorkspaceScreenRound, type WorkspaceTeamPart, type WsOp } from '@yoda/shared'
 
 /**
  * Sample data for the requirements workspace screenshots (1.89.0): an OPD follow-up booking requirement built with the
@@ -388,6 +388,21 @@ export function sampleDocument(): WorkspaceDocument {
     parts: srsParts(v6, o),
     checks: srsChecks(v6, true),
     aiIntro: true,
+  }
+}
+
+/** 1.125.1: what the workspace has that the agreed version's document does not. */
+export function sampleBehind(n: number): WorkspaceBehind {
+  return {
+    n,
+    state: 'sample',
+    canUpdate: true,
+    total: 3,
+    changes: [
+      { id: 'S-1', kind: 'screen', change: 'changed', title: 'รายการนัดของฉัน', picture: true, content: false, part: 'requirements' },
+      { id: 'S-2', kind: 'screen', change: 'changed', title: 'เลื่อนนัด', picture: true, content: true, part: 'requirements' },
+      { id: 'US-6', kind: 'story', change: 'added', title: 'รับการแจ้งเตือนก่อนวันนัด', picture: false, content: true, part: 'requirements' },
+    ],
   }
 }
 

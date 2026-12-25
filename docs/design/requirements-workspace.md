@@ -536,6 +536,11 @@ The BA submits the generated document as the result of `clarify-requirements`:
   `documentPages` set as the SRS, so hand edits, adopted alternatives and the latest ready rounds match.
   The runner-backed tasks of the next step copy them into `in/`; the design workspace, its document and the design
   AI see the same selected screens, and its hand-off keeps the same screen references and round ids.
+- 1.125.1: `documentPages` keeps the rounds an agreed version was agreed with, and an AI or runner round makes no version. So the
+  view, the document and the slides carry `behind` (`workspace/behind.ts`): the difference between the agreed version and the workspace now,
+  worked out on each read (nothing stored). `POST /workspaces/:id/document/update` takes the `state` the person saw, makes
+  a version that names the current rounds, agrees it and, from a design, rebases and agrees the design in the same transaction. The hand-off answers
+  409 `document_outdated` until the request repeats that `state` as `outdated`. Rounds pinned by a result are never pruned.
 
 Then: `signoff-scope` shows the pictures and the document; `capture: requirements` drafts knowledge as today, plus
 the glossary and the rules as their own entries; the **story map's release slices** are offered to the dev phase plan

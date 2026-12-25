@@ -3,7 +3,7 @@ import MockShell from '../task-views/MockShell.vue'
 import WorkspaceScreen from '~/components/workspace/Screen.vue'
 import AskForm from '~/components/questions/AskForm.vue'
 import WorkspaceTeamBar from '~/components/workspace/TeamBar.vue'
-import { lookSample, sampleAsk, sampleDoc, sampleDocument, samplePlainView, sampleView, diff7, SAMPLE_ME } from './sample'
+import { lookSample, sampleAsk, sampleBehind, sampleDoc, sampleDocument, samplePlainView, sampleView, diff7, SAMPLE_ME } from './sample'
 import { applyOps, shown, type WorkspaceModel, type WsOp } from '@yoda/shared'
 import { WORKSPACE_TEAM } from '~/utils/workspaceTeam'
 
@@ -27,6 +27,7 @@ import { WORKSPACE_TEAM } from '~/utils/workspaceTeam'
  * `screens-look-neutral` (no confirmed document: the neutral look and why) and `plain-look` (what the requester sees of it).
  * 1.116.2: `done`, `done-screens` and `done-diagram`: a finished work item's workspace, read only (the note, no drag,
  * no edit controls on the story map, the mock screens and the diagram canvas).
+ * 1.125.1: `behind` (the agreed version's document is older than the workspace) and `doc-behind` (that document).
  */
 const route = useRoute()
 const view = computed(() => (typeof route.params.view === 'string' ? route.params.view : 'map'))
@@ -45,6 +46,7 @@ const data = computed(() => {
   if (view.value === 'screens-locked') v.screenLocks = [{ screenKey: 'S-2', personId: nok.personId, name: nok.name, mine: false }]
   // 1.116.2: a finished work item: read only for everyone (core sends canEdit false and why).
   if (look) v.screens = look.rounds
+  if (view.value === 'behind') Object.assign(v, { agreedN: v.headN, behind: sampleBehind(v.headN) })
   if (view.value.startsWith('done')) Object.assign(v, { canEdit: false, readOnly: 'item_done', canAgree: false, ai: { ...v.ai, available: false, reason: 'not_editor' } })
   return v
 })
@@ -92,7 +94,8 @@ const chat = computed(() =>
     ? { busy: true, error: '', working: [{ kind: 'lookup', label: 'ค้นความรู้โครงการ: "ใครแจ้งผู้ป่วยเมื่อแพทย์ลา"', status: 'done' as const }, { kind: 'lookup', label: 'อ่านข้อกำหนดฉบับ 7', status: 'done' as const }, { kind: 'workspace', label: 'ปรับข้อกำหนด 2 จุด', status: 'running' as const }] }
     : { busy: false, working: [], error: '' },
 )
-const doc = computed(() => ({ open: view.value === 'doc', loading: false, value: view.value === 'doc' ? sampleDocument() : null, busy: false, error: '' }))
+const docOpen = computed(() => view.value === 'doc' || view.value === 'doc-behind')
+const doc = computed(() => ({ open: docOpen.value, loading: false, value: docOpen.value ? { ...sampleDocument(), ...(view.value === 'doc-behind' ? { behind: sampleBehind(5) } : {}) } : null, busy: false, error: '' }))
 const crumbs = [{ label: 'โครงการ', to: '/projects' }, { label: 'OPD Digital', to: '/projects' }, { label: 'WI-482 นัดตรวจติดตามผู้ป่วยนอกออนไลน์', to: '/projects' }, { label: 'พื้นที่ทำงานข้อกำหนด' }]
 const screen = ref<InstanceType<typeof WorkspaceScreen> | null>(null)
 /** The sample as edited on this page (null: as it comes). */

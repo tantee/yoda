@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { OUTSIDE_LINK_MAX_FILES, TaskDraftResponse, cleanViewData, settleProposal, type Attachment, type Me, type OutsideProposal, type TaskDraftInput, type TaskViewData, type WaitingDraft } from '@yoda/shared'
 import { and, eq, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm'
@@ -85,9 +85,10 @@ export async function unseenDraftFiles(tx: Tx, taskId: string, personId: string,
 
 /**
  * What would be lost with the person's draft of a task: files not sent, and an AI's result they have not decided on.
- * Null when there is neither. The files are locked; the caller holds the task's lock.
+ * Null when there is neither. The files are locked; the caller holds the task's lock. `typed` (1.125.1, a workspace's
+ * hand-off, whose document replaces the result): text the person typed on the task page counts too.
  */
-export async function waitingDraft(tx: Tx, taskId: string, personId: string): Promise<WaitingDraft | null> {
+export async function waitingDraft(tx: Tx, taskId: string, personId: string, opts: { typed?: boolean } = {}): Promise<WaitingDraft | null> {
   const files = await tx
     .select({ id: attachments.id, fileName: attachments.fileName })
     .from(attachments)
@@ -95,18 +96,25 @@ export async function waitingDraft(tx: Tx, taskId: string, personId: string): Pr
     .orderBy(attachments.createdAt, attachments.id)
     .for('update')
   const [row] = await tx
-    .select({ proposal: taskDrafts.proposal })
+    .select({ proposal: taskDrafts.proposal, text: taskDrafts.text })
     .from(taskDrafts)
     .where(and(eq(taskDrafts.taskId, taskId), eq(taskDrafts.personId, personId)))
   const proposalId = row?.proposal?.id ?? null
-  return files.length || proposalId ? { taskId, files, proposalId } : null
+  const typedId = opts.typed && row?.text.trim() ? textId(row.text) : null
+  return files.length || proposalId || typedId ? { taskId, files, proposalId, ...(typedId ? { typedId } : {}) } : null
+}
+
+/** A uuid of exactly this text: typing more makes another, so agreeing to lose it never covers what came after. */
+function textId(text: string): string {
+  const h = createHash('sha256').update(text).digest('hex')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`
 }
 
 /** A hand-off from outside the task page: 409 `draft_changed`, saying what waits, unless the person agreed to drop all of it. */
-export async function requireDraftDropped(tx: Tx, taskId: string, personId: string, agreed: readonly string[]): Promise<void> {
-  const waiting = await waitingDraft(tx, taskId, personId)
+export async function requireDraftDropped(tx: Tx, taskId: string, personId: string, agreed: readonly string[], typed = false): Promise<void> {
+  const waiting = await waitingDraft(tx, taskId, personId, { typed })
   if (!waiting) return
-  const ids = [...waiting.files.map((f) => f.id), ...(waiting.proposalId ? [waiting.proposalId] : [])]
+  const ids = [...waiting.files.map((f) => f.id), ...(waiting.proposalId ? [waiting.proposalId] : []), ...(waiting.typedId ? [waiting.typedId] : [])]
   if (ids.some((id) => !agreed.includes(id))) throw new HttpError(409, { error: 'invalid_state', reason: 'draft_changed', waiting })
 }
 

@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { designChecks, designMarkdown, designParts, screensOf, toDesignData, traceability, unknownIdsIn, WorkspaceModel, type Me, type SrsScreenPage, type WorkspaceDocument } from '@yoda/shared'
-import { and, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpError, invalidState } from '../auth/plugin.js'
-import { attachments, workItems, workspaceVersions } from '../db/schema.js'
+import { attachments, tasks, workItems, workspaceVersions } from '../db/schema.js'
 import { errorSummary } from '../ai/gateway.js'
 import { projectLanguages, toTeamLanguage } from '../ai/language.js'
 import type { Storage } from '../storage/s3.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { requireCanSubmit, submitTask } from '../work/engine.js'
-import { openPins } from './design.js'
+import { behindOf, requireSeenBehind } from './behind.js'
+import { openPins, requirementsWorkspaceOf } from './design.js'
 import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenWorkspace, takeIntroTurn, versionOf, visibleWorkspace, type WorkspaceRow } from './service.js'
 import { modelForPrompt, type TurnDeps } from './turn.js'
-import { designScreens } from './screens.js'
+import { designScreens, handoffScreenFiles } from './screens.js'
 
 /**
  * The design document (1.92.0, §3.2 step 6, §9): built by template from a design version (no AI needed), with a short
@@ -70,6 +71,7 @@ export async function designDocument(deps: TurnDeps, me: Me, ws: WorkspaceRow, i
     parts: designParts(model, o),
     checks: designChecks(model, !!v.agreedAt, (await openPins(deps.db, ws.id)).length),
     aiIntro: !!intro,
+    behind: await behindOf(deps.db, me, ws, input.n),
   }
 }
 
@@ -115,13 +117,38 @@ export function designFiles(model: WorkspaceModel, n: number, pages: SrsScreenPa
   return files
 }
 
+/**
+ * The mock pages of a design whose requirement hand-off shows other ones (1.125.1: drawn again after it was handed in):
+ * they travel with the design, so the next steps build the pages that were approved (`step-files.ts` lets these win).
+ * None when the requirement's own files are the same pages.
+ */
+async function newerScreenFiles(deps: HandOffDeps, ws: WorkspaceRow, model: WorkspaceModel, pages: SrsScreenPage[]): Promise<DesignFile[]> {
+  if (!pages.length) return []
+  const rws = await requirementsWorkspaceOf(deps.db, ws.workItemId)
+  if (!rws) return []
+  const [handed] = await deps.db
+    .select({ screens: sql<{ roundId: string }[] | null>`${tasks.result}->'workspace'->'screens'` })
+    .from(tasks)
+    .where(and(eq(tasks.workItemId, ws.workItemId), eq(tasks.state, 'accepted'), isNull(tasks.supersededAt), sql`${tasks.result}->'workspace'->>'workspaceId' = ${rws.id}`))
+    .orderBy(desc(tasks.attempt))
+    .limit(1)
+  const had = new Set((handed?.screens ?? []).map((s) => s.roundId))
+  if (pages.every((p) => had.has(p.roundId))) return []
+  const files = await handoffScreenFiles(deps.db, deps.storage, rws, model.basedOn?.n ?? rws.headN, model, pages)
+  // The design's own `screens.json` says which rounds these are.
+  return files.filter((f) => f.format).map((f) => ({ name: f.fileName, type: f.contentType, body: f.body, title: f.title, format: f.format, text: f.extractedText }))
+}
+
+type DesignFile = { name: string; type: string; body: string | Buffer; title: string; format?: 'html' | 'png' | null; text?: string | null }
+
 export type HandOffDeps = TurnDeps & { storage: Storage }
 
 /**
  * `POST /workspaces/:id/handoff` on a design workspace: the design document of the newest agreed version is handed in
  * as the result of the workspace's task (its assignee only), with the design model as a file for the implement step.
  */
-export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow, n: number, dropDraft: string[]): Promise<{ taskId: string }> {
+export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow, input: { n: number; dropDraft: string[]; outdated?: string }): Promise<{ taskId: string }> {
+  const { n, dropDraft } = input
   const v = await versionOf(deps.db, ws.id, n)
   if (!v.agreedAt) throw invalidState('not_agreed')
   if (ws.agreedN !== n) throw invalidState('not_newest_agreed')
@@ -140,11 +167,12 @@ export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow,
   // An archived project takes no hand-off (1.90.3), checked before the storage writes and again under the lock.
   await requireOpenWorkspace(deps.db, ws)
   await requireCanSubmit(deps.db, me, taskId)
+  await requireSeenBehind(deps.db, me, ws, n, input.outdated)
   // Then the files (bytes are written outside the transaction and removed when it fails).
-  const stored: { key: string; f: ReturnType<typeof designFiles>[number] }[] = []
-  for (const f of designFiles(model, n, pages)) {
+  const stored: { key: string; f: DesignFile }[] = []
+  for (const f of [...designFiles(model, n, pages), ...(await newerScreenFiles(deps, ws, model, pages))]) {
     const key = `projects/${ws.projectId}/workspaces/${ws.id}/${randomUUID()}/${f.name}`
-    await deps.storage.put(key, Buffer.from(f.body, 'utf8'), f.type)
+    await deps.storage.put(key, typeof f.body === 'string' ? Buffer.from(f.body, 'utf8') : f.body, f.type)
     stored.push({ key, f })
   }
   try {
@@ -164,7 +192,8 @@ export async function designHandOff(deps: HandOffDeps, me: Me, ws: WorkspaceRow,
             fileName: f.name,
             contentType: f.type,
             sizeBytes: Buffer.byteLength(f.body),
-            extractedText: f.body.slice(0, 200_000),
+            extractedText: f.text === undefined ? f.body.toString().slice(0, 200_000) : f.text,
+            ...(f.format ? { format: f.format } : {}),
             uploadedBy: me.id,
             title: f.title,
           })

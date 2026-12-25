@@ -200,7 +200,7 @@ export const WsScreen = z.object({
   /**
    * 1.96.0: the round of the mock page a person last saved by hand in this version (the hand editor). Set by core when
    * the page is saved, never by an operation (it is not an input field), so the save is a version: it shows in the
-   * history and marks the screen changed. Null: the page was never edited by hand.
+   * history and marks the screen changed. 1.125.1: also the drawn round a document was updated to. Null: neither.
    */
   page: z.number().int().min(1).nullable().default(null),
 })
@@ -1705,6 +1705,21 @@ export type WorkspaceMessage = z.infer<typeof WorkspaceMessage>
 export const WorkspaceReadOnly = z.enum(['project_archived', 'item_done', 'item_cancelled', 'not_editor'])
 export type WorkspaceReadOnly = z.infer<typeof WorkspaceReadOnly>
 
+/**
+ * 1.125.1: a document made from version `n` is older than the workspace. `changes` names what is newer: an element, or
+ * only its mock page (`picture`), in the workspace itself or, for a design, in the requirements it is based on. `state`
+ * is what the person was shown: updating, and handing in the older document anyway, send it back.
+ */
+export const WorkspaceBehind = z.object({
+  n: z.number().int(),
+  state: z.string(),
+  canUpdate: z.boolean(),
+  total: z.number().int(),
+  changes: z.array(z.object({ id: z.string(), kind: z.string(), change: z.enum(['added', 'changed', 'removed']), title: z.string(), picture: z.boolean(), content: z.boolean(), part: z.enum(['requirements', 'design']) })),
+})
+export type WorkspaceBehind = z.infer<typeof WorkspaceBehind>
+export const WorkspaceDocumentUpdate = z.object({ state: z.string().min(1).max(100) })
+
 export const WorkspaceView = z.object({
   id: z.string().uuid(),
   kind: WorkspaceKind,
@@ -1750,6 +1765,8 @@ export const WorkspaceView = z.object({
     .nullable()
     .default(null),
   drafting: z.boolean().default(false),
+  /** 1.125.1: the agreed version's document is older than the workspace (null: it is not, or nothing is agreed). */
+  behind: WorkspaceBehind.nullable().optional(),
 })
 export type WorkspaceView = z.infer<typeof WorkspaceView>
 
@@ -1789,6 +1806,7 @@ export const WorkspaceDocument = z.object({
   checks: z.array(z.object({ key: z.string(), ok: z.boolean(), count: z.number().int(), total: z.number().int() })),
   /** The AI wrote the introduction (false: template only). */
   aiIntro: z.boolean(),
+  behind: WorkspaceBehind.nullable().optional(),
 })
 export type WorkspaceDocument = z.infer<typeof WorkspaceDocument>
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, useI18n, watch } from '#imports'
+import { computed, nextTick, reactive, ref, useI18n, watch } from '#imports'
 import { withScreenImages, type WaitingDraft, type WorkspaceDocument } from '@yoda/shared'
 
 /**
@@ -21,7 +21,7 @@ const props = defineProps<{
   /** The design document (1.92.0) has its own title and checks. */
   kind?: 'requirements' | 'design'
 }>()
-const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: [dropDraft?: string[]]; download: [markdown: string] }>()
+const emit = defineEmits<{ 'update:modelValue': [boolean]; handoff: [dropDraft?: string[], outdated?: string]; update: [state: string]; download: [markdown: string] }>()
 const { t } = useI18n()
 /**
  * The SRS as the server cut it: Markdown, and the diagrams it made by code from the model. Nothing in the Markdown is
@@ -33,6 +33,37 @@ const images = reactive(new Map<string, string>())
 const pending = computed(() => screens.value.some((p) => !images.has(p.key)))
 watch(() => props.doc, () => images.clear())
 
+/** 1.125.1: an out-of-date document asks once more before it is handed in; `seen` is the state the person chose to send. */
+const asking = ref(false)
+const seen = ref<string | undefined>()
+watch([() => props.modelValue, () => props.doc?.behind?.state], () => {
+  asking.value = false
+  seen.value = undefined
+})
+/** The question stands at the top of a long document: bring the person to it. */
+const notice = ref<HTMLElement | null>(null)
+function ask() {
+  asking.value = true
+  nextTick(() => {
+    notice.value?.scrollIntoView?.({ block: 'nearest' })
+    notice.value?.focus({ preventScroll: true })
+  })
+}
+function send() {
+  if (props.doc?.behind && seen.value !== props.doc.behind.state) return ask()
+  emit('handoff', undefined, seen.value)
+}
+/** A refusal is answered under the document, which may be long: show it. */
+const answer = ref<HTMLElement | null>(null)
+watch([() => props.error, () => props.waiting], ([e, w]) => {
+  if (e || w) nextTick(() => answer.value?.scrollIntoView?.({ block: 'nearest' }))
+})
+function sendOlder() {
+  seen.value = props.doc?.behind?.state
+  asking.value = false
+  send()
+}
+
 function download() {
   if (!props.doc || pending.value) return
   emit('download', screens.value.length ? withScreenImages(props.doc.markdown, images) : props.doc.markdown)
@@ -43,6 +74,9 @@ function download() {
   <AppDialog :model-value="modelValue" :title="t(kind === 'design' ? 'workspace.design.docTitle' : 'workspace.doc.title', { n: doc?.n ?? '' })" :size="screens.length ? 'document' : 'editor'" :busy="busy" scrollable data-testid="ws-document" @update:model-value="(v: boolean) => emit('update:modelValue', v)">
     <v-skeleton-loader v-if="loading" type="article, paragraph@3" />
     <template v-else-if="doc">
+      <div v-if="doc.behind" ref="notice" class="mb-4" tabindex="-1">
+        <WorkspaceBehind :sending="asking" :behind="doc.behind" :kind="kind" :busy="busy" @update="emit('update', doc.behind.state)" @send="sendOlder" />
+      </div>
       <ul class="ws-checks" data-testid="ws-doc-checks">
         <li v-for="c in doc.checks" :key="c.key" class="text-body-2">
           <v-icon :icon="c.ok ? 'mdi-check-circle' : 'mdi-alert-circle-outline'" :color="c.ok ? 'success' : 'warning-dot'" size="18" aria-hidden="true" />
@@ -65,8 +99,10 @@ function download() {
         </template>
       </article>
     </template>
-    <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="ws-doc-error">{{ error }}</v-alert>
-    <TaskWaitingDraft v-if="waiting" :waiting="waiting" :busy="busy" class="mt-3" @confirm="(ids: string[]) => emit('handoff', ids)" />
+    <div ref="answer">
+      <v-alert v-if="error" type="warning" variant="tonal" density="compact" class="mt-3" data-testid="ws-doc-error">{{ error }}</v-alert>
+      <TaskWaitingDraft v-if="waiting" :waiting="waiting" :busy="busy" class="mt-3" @confirm="(ids: string[]) => emit('handoff', ids, seen)" />
+    </div>
     <template #start>
       <v-btn v-if="doc" variant="text" prepend-icon="mdi-download" :loading="pending" @click="download">{{ t('workspace.doc.download') }}</v-btn>
     </template>
@@ -75,7 +111,7 @@ function download() {
       <v-tooltip v-if="canHandOff" :disabled="agreed" :text="t('workspace.doc.agreeFirst')" location="top">
         <template #activator="{ props: p }">
           <span v-bind="p">
-            <v-btn color="primary" variant="flat" prepend-icon="mdi-send-check-outline" :loading="busy" :disabled="!doc || !agreed" data-testid="ws-handoff" @click="emit('handoff')">{{ t('workspace.doc.handoff') }}</v-btn>
+            <v-btn color="primary" variant="flat" prepend-icon="mdi-send-check-outline" :loading="busy" :disabled="!doc || !agreed" data-testid="ws-handoff" @click="send">{{ t('workspace.doc.handoff') }}</v-btn>
           </span>
         </template>
       </v-tooltip>

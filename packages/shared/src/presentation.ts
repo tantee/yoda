@@ -88,6 +88,8 @@ export const PresentationOptions = z.object({
   versionLabel: z.string(),
   parts: z.array(z.object({ part: PresentationPart, count: z.number().int() })),
   ai: PresentationAi,
+  /** 1.125.1: the version on screen is the newest, but its agreed document is older than the workspace. */
+  outdated: z.boolean().optional(),
 })
 export type PresentationOptions = z.infer<typeof PresentationOptions>
 

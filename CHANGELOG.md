@@ -4,6 +4,23 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.125.1 — 2026-12-25
+
+**The SRS and the design document no longer keep old mockups without saying so.** No migration.
+
+- **The cause:** a document is made from the agreed version, with the mockups as they were when it was agreed. A mockup drawn
+  again by the AI or a runner made no new version, so the workspace still said "agreed", there was nothing to agree again, and the
+  document kept the old pictures. Nothing on the page said so.
+- **A document older than its workspace now says so,** in the workspace and in the document, and names what is newer: mockups, stories,
+  flows, data, API and the rest, with what was added, changed or removed. A design also looks at the requirements it is made from.
+- **One button, อัปเดตเอกสาร (Update the document),** agrees the workspace as it is now and makes the document again with the current
+  mockups. In a design it agrees the requirements too, and says that first. Who may not agree reads whom to ask.
+- **Handing in an older document asks first.** So do the slides: the window says when they would show an older version.
+- **Text typed on the task page** is no longer replaced without asking when a workspace document is handed in.
+- **What was reviewed stays as it was.** Handed-in results keep their text and pictures, and an agreed version never changes by itself.
+- **Work already in this state** is not changed by the upgrade. Open its document and press the button once, then hand it in again.
+- The developer's runner gets the design's own mockups when they are newer than the ones the requirements were handed in with.
+
 ## 1.125.0 — 2026-12-25
 
 **Ask for a change to any server from its own page, production too.** No migration. No approval rule changed.
