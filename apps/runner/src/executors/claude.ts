@@ -1,10 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { delimiter } from 'node:path'
 import { RunUsage, TOKEN_SAVERS, bashRuleMatches } from '@yoda/shared'
-import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, RUNNER_SECRET_DENIALS, agentFileTools, agentGitDenials, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
+import { AGENT_ALLOWED_TOOLS, AGENT_DISALLOWED_TOOLS, AGENT_MOCK_RULES, AGENT_OUT_RULES, RUNNER_ONLY_TOOL_RULES, RUNNER_SECRET_DENIALS, agentFileTools, agentGitDenials, agentGitRules, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentWriteRules, type RunnerConfig } from '../config.js'
 import { claudeStream, type ClaudeResultEvent } from '../session.js'
 import { CODE_GIT_DENIALS, codeDenials, deniedCalls } from '../build-tools.js'
 import { installGitGuard } from '../git-guard.js'
+import { gitGuardOptions } from './git-options.js'
 import { isolatedSettingsArgs } from '../agent-settings.js'
 import { AUTO_GATE_MATCHER, PRE_TOOL_MATCHER, checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
@@ -220,11 +221,12 @@ export const resetClaudeAutoModeSupport = () => {
  */
 export function claudeRules(
   cfg: Pick<RunnerConfig, 'permissionMode' | 'allowedTools' | 'disallowedTools'> & Partial<Pick<RunnerConfig, 'agentExecTools' | 'infra'>>,
-  input: Pick<ExecutorInput, 'agent' | 'code' | 'extraDirs' | 'baseline'>,
+  input: Pick<ExecutorInput, 'agent' | 'code' | 'extraDirs' | 'baseline'> & Partial<Pick<ExecutorInput, 'dir'>>,
   isolated: boolean,
 ): { allowed: string[]; disallowed: string[]; mode: string } {
   const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
   const preHook = input.code?.supervisor ? (input.code.supervisor.hook ?? saver?.hook ?? null) : null
+  const gitRules = input.agent?.repoDirs?.length ? agentGitRules(input.dir ?? '.', input.agent.repoDirs) : []
   const tools = input.agent
     ? agentTools(cfg, input.agent.exec, input.agent.web, input.agent.knowledge, input.agent.files, input.agent.toolRules, input.agent.write ?? null, input.agent.infraChange ?? false, input.agent.mockup ?? false)
     : input.code
@@ -237,7 +239,7 @@ export function claudeRules(
   const baseline = input.baseline ?? null
   const supervisor = input.code?.supervisor ?? null
   return {
-    allowed: tools.allowed,
+    allowed: [...tools.allowed, ...gitRules],
     // The supervisor's tool is Claude Code's to call, never the agent's (Claude Code still asks it about prompts).
     // The baseline's cache is read-only to the agent (the files are 0400 too).
     disallowed: [...new Set([...tools.disallowed, ...RUNNER_ONLY_TOOL_RULES(), ...RUNNER_SECRET_DENIALS(cfg as Pick<RunnerConfig, 'infra'> & { codexHome?: string }), ...readOnly, ...(isolated && baseline ? readOnlyRules(baseline.dir) : []), ...(supervisor ? [`mcp__${supervisor.server}`] : [])])],
@@ -305,7 +307,7 @@ export function claudeExecutor(
       // 1.80.0: an approval may wait for a person: the prompt tool's call may last as long as the run.
       if (supervisor) env.MCP_TOOL_TIMEOUT = String(Math.max(60_000, input.timeoutMs))
       // The agent's git works only inside its folders (security re-review N1): prefix rules cannot say so.
-      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {}) : null
+      const guard = input.agent || input.code ? await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], gitGuardOptions(input)) : null
       // Re-review 2 of PR #169, R2: sed -i is read as the sed on exactly this PATH reads it.
       if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')
       const p = await runProcess('claude', args, {

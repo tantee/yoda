@@ -569,10 +569,10 @@ const selfCheckMessage = (problems: string[], round: number, rounds: number, mod
 // ---------------------------------------------------------------------------------------------------------------
 // Runner delegation
 
-/** Is a runner that takes agent tasks for the project online now (agent capability, not revoked, its owner a member)? */
-export async function agentRunnerOnline(db: Db | Tx, projectId: string): Promise<boolean> {
-  const [row] = await db
-    .select({ one: sql<number>`1` })
+/** The runners that take agent tasks for the project and are online now (agent capability, not revoked, their owner a member). */
+export async function agentRunnersOnline(db: Db | Tx, projectId: string): Promise<Pick<typeof runners.$inferSelect, 'version' | 'lastPoll'>[]> {
+  return db
+    .select({ version: runners.version, lastPoll: runners.lastPoll })
     .from(runners)
     .innerJoin(people, eq(people.id, runners.ownerId))
     .where(
@@ -583,9 +583,9 @@ export async function agentRunnerOnline(db: Db | Tx, projectId: string): Promise
         sql`(${people.isAdmin} or exists (select 1 from ${projectMembers} pm where pm.project_id = ${projectId} and pm.person_id = ${runners.ownerId}))`,
       ),
     )
-    .limit(1)
-  return !!row
 }
+/** Is one of them online? */
+export const agentRunnerOnline = async (db: Db | Tx, projectId: string): Promise<boolean> => (await agentRunnersOnline(db, projectId)).length > 0
 
 const RUNNER_KINDS = { explore: 'explore', try: 'investigate', design: 'ui-mockup' } as const
 

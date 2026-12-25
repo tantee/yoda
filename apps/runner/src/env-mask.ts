@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, constants, fstatSync, lstatSync, mkdirSync, opendirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
+import { isEnvFileName, isEnvTemplateName } from '@yoda/shared'
 
 /**
  * 1.87.0: a runner agent reads a .env file masked (docs/design/runner-supervised-approvals.md, "Masked .env reads").
@@ -13,15 +14,7 @@ import { basename, join } from 'node:path'
  * is read only by the runner, so its secrets never reach the agent, core's AI, the task page or the logs.
  */
 
-/** A .env file's name: `.env`, `.env.local`, `.env.production`, … (any case). */
-const ENV_NAME = /^\.env(\.[^/]+)?$/i
-/** The templates a repository keeps beside it, read as they are. */
-const ENV_TEMPLATE = /^\.env\.(example|sample)$/i
-
-/** A .env file whose values are masked (not `.env.example` / `.env.sample`). */
-export const isEnvFileName = (name: string): boolean => ENV_NAME.test(name) && !ENV_TEMPLATE.test(name)
-/** `.env.example` / `.env.sample`. */
-export const isEnvTemplateName = (name: string): boolean => ENV_TEMPLATE.test(name)
+export { isEnvFileName, isEnvTemplateName }
 
 /** Names whose value may stay visible (only when the value has no credentials in it). */
 const PLAIN_NAME = /^(NODE_ENV|APP_ENV|ENV|ENVIRONMENT|PORT|HOST|HOSTNAME|TZ|LOG_LEVEL|[A-Z0-9_]*_(URL|URI|HOST|PORT|ENV)|[A-Z0-9_]*SCHEMA[A-Z0-9_]*)$/i
@@ -182,7 +175,7 @@ export function envFileUnder(dir: string, cap = 20_000, nodeModules = false, exc
     for (const e of entries) {
       if (++seen > cap) return true
       // (`except`: the files the runner masked are not counted, nor templates.)
-      if (ENV_NAME.test(e.name) && !(except && (except.has(join(d, e.name)) || ENV_TEMPLATE.test(e.name)))) return true
+      if ((isEnvFileName(e.name) || isEnvTemplateName(e.name)) && !(except && (except.has(join(d, e.name)) || isEnvTemplateName(e.name)))) return true
       if (e.isDirectory() && e.name !== '.git' && (nodeModules || e.name !== 'node_modules')) stack.push(join(d, e.name))
     }
   }
@@ -240,7 +233,7 @@ export async function envFileUnderAsync(dir: string, cap = 20_000, nodeModules =
     }
     for (const e of entries) {
       if (++seen > cap) return true
-      if (ENV_NAME.test(e.name) && !(except && (except.has(join(d, e.name)) || ENV_TEMPLATE.test(e.name)))) return true
+      if ((isEnvFileName(e.name) || isEnvTemplateName(e.name)) && !(except && (except.has(join(d, e.name)) || isEnvTemplateName(e.name)))) return true
       if (e.isDirectory() && e.name !== '.git' && (nodeModules || e.name !== 'node_modules')) stack.push(join(d, e.name))
     }
   }

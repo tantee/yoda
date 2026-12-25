@@ -17,9 +17,34 @@ export const TaskAiDraftState = z.enum(['none', 'pending', 'runner', 'ready', 'f
 export type TaskAiDraftState = z.infer<typeof TaskAiDraftState>
 
 /** The reasons the page explains; any other reason (rules that keep a task from the AI) shows nothing at all. */
-export const TASK_AI_DRAFT_REASONS = ['no_helper', 'budget', 'unavailable', 'failed', 'runner_failed'] as const
+export const TASK_AI_DRAFT_REASONS = [
+  'no_helper',
+  'budget',
+  'unavailable',
+  'failed',
+  'runner_failed',
+  // 1.122.2, a review of code: no runner new enough to read the merge request, or why its code could not be read.
+  'runner_old',
+  'no_mr',
+  'code_gone',
+  'code_no_access',
+  'code_too_big',
+  'code_unreadable',
+] as const
 export const TaskAiDraftReason = z.enum(TASK_AI_DRAFT_REASONS)
 export type TaskAiDraftReason = z.infer<typeof TaskAiDraftReason>
+
+/**
+ * 1.122.2: the code a review's draft is about, for staff. `merges`: what it read, at which commit; empty: not recorded (a
+ * draft from before 1.122.2, which may have read the default branch). `outdated`: the merge requests have changed since.
+ */
+export const TaskAiDraftCode = z.object({
+  merges: z.array(z.object({ iid: z.number().int(), url: z.string(), repo: z.string(), commit: z.string() })),
+  /** Read as the diff only, without the code around it. */
+  diffOnly: z.boolean(),
+  outdated: z.boolean(),
+})
+export type TaskAiDraftCode = z.infer<typeof TaskAiDraftCode>
 
 export const TaskAiDraft = z.object({
   /** The form's fields, without anything that is the person's to say (`suggestedViewData`); null: text only. */
@@ -30,6 +55,8 @@ export const TaskAiDraft = z.object({
   missing: z.array(z.string()),
   /** A runner wrote it from the code. */
   byRunner: z.boolean(),
+  /** A review of code: what it read; null for every other draft. */
+  code: TaskAiDraftCode.nullable(),
   updatedAt: z.string(),
 })
 export type TaskAiDraft = z.infer<typeof TaskAiDraft>

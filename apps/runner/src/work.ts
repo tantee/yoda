@@ -5,15 +5,15 @@ import { homedir } from 'node:os'
 import { basename, join, relative, sep } from 'node:path'
 import { startGitBroker, type GitBroker } from './git-broker.js'
 import { claudeAutoModeSupport } from './executors/claude.js'
-import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
+import { classifyGitRemote, giveBackOfErrno, redactGiveBack, type GiveBackCategory, type GiveBackCause, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_FILES, artifactFormatOf, artifactMaxFiles, artifactNotes, codeUnreadOf, evidenceContentType, evidenceUrlProblem, redactLog, splitAgentResult, splitDigest, type AgentResult, type PackSession, type RecordConventionInput, type SessionDigest, type RunnerCapability, type RunnerPartialCode, type RunTests, type RunUsage, type StepFile, UI_MOCKUP_CAPTURE_MINUTES } from '@yoda/shared'
 import { withMcpConfigFile, type RunnerConfig } from './config.js'
 import { McpToolError, type CoreClient, type RunCode } from './core.js'
 import type { Executor, ExecutorInput, ExecutorResult } from './executors/index.js'
-import { changedFiles, commitLeftovers, EnvironmentError, remoteGitFailure, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
+import { changedFiles, CodeUnreadable, commitLeftovers, EnvironmentError, remoteGitFailure, extractAtRef, fileAtRef, defaultBranchCommit, filesAtRef, treeAtRef, filesWithMarkers, finishMerge, hasNewCommits, headCommit, mergeBaseOf, mergeFolder, prepareMerge, prepareReadOnly, prepareWorkspace, startMerge, type MergeStart, pushBranch, refreshKeptWorkspace, RemoteMoved, releaseWorktree, resolutionDelta, reuseWorkspace, scrub, type Workspace } from './git.js'
 import { dropKept, keepSession, markIdle, takeKept } from './kept.js'
 import { backoffMs, isTransient, retryTransient, sleepFor, type Sleep } from './net.js'
 import { loadRunState, removeRunState, saveRunState } from './runstate.js'
-import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout } from './prompt.js'
+import { buildAgentPrompt, buildPrompt, followUpPrompt, type UpstreamCheckout, type AgentRepoDir } from './prompt.js'
 import { contractFiles, detectCodegen, type Codegen } from './codegen.js'
 import { writeXpContracts } from './xp-contracts.js'
 import { SessionSink, type SinkOptions } from './session.js'
@@ -733,10 +733,39 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       // A conflict resolution (phase D): the write branch starts from the item branch, and the target is merged in.
       const resolve = 'resolve' in agent ? (agent.resolve ?? null) : null
       if (resolve && !write) throw new Error('a conflict resolution without its branch')
-      const repoDirs: { path: string; dir: string }[] = []
+      const repoDirs: AgentRepoDir[] = []
+      // 1.122.2: the item's open merge requests (core 1.122.2+): each is checked out at its head commit instead of the
+      // default branch. A task that reviews them ends when one cannot be read: a report on other code is no review.
+      const review = write ? null : (pack.code.review ?? null)
+      if (review?.required && (review.missing.length || !review.merges.length)) {
+        const m = review.missing[0]
+        throw new CodeUnreadable(codeUnreadOf(m?.why) ?? (m ? 'code_unreadable' : 'no_mr'), m?.iid ? `core could not read !${m.iid}` : 'no open merge request to read')
+      }
       let writable: { repo: RunCode['repos'][number]; ws: Workspace; dir: string } | undefined
       for (const r of pack.code.repos) {
-        if (!r.defaultBranch) continue
+        const merges = review?.merges.filter((m) => m.repoId === r.repoId) ?? []
+        let read = 0
+        for (const [i, m] of merges.entries()) {
+          const folder = mergeFolder(r.path, m.iid, i === 0)
+          try {
+            const ws = resuming
+              ? await reuseWorkspace(cfg, r, pack.code.branch, { runId: worktreeKey, detach: true, folder })
+              : await withRepoLock(r.path, () => prepareMerge(cfg, r, m, { runId: worktreeKey, folder }))
+            // (A merge request the run went on without had no folder before the restart either.)
+            if (!ws && !review!.required) continue
+            if (!ws) return await lost(`the worktree of !${m.iid} of ${r.path} is gone`)
+            agentSpaces.push({ key: r.path, ws })
+            const base = 'base' in ws ? (ws as { base: string | null }).base : await mergeBaseOf(ws.clone, m)
+            repoDirs.push({ path: r.path, dir: relative(runDir, ws.dir), merge: { iid: m.iid, headSha: m.headSha, base } })
+            if (i === 0) read++
+          } catch (err) {
+            if (review!.required) throw err instanceof CodeUnreadable ? err : new CodeUnreadable(giveBackCategoryOf(err) === 'git_auth' ? 'code_no_access' : 'code_unreadable', `!${m.iid} of ${r.path}: ${shortError(err)}`, { cause: err })
+            // An access or network failure of this machine is told as for any repository.
+            if (!(err instanceof CodeUnreadable)) throw err
+            log(`run ${runId}: ${err.message}; reading the default branch of ${r.path} instead`)
+          }
+        }
+        if (read || !r.defaultBranch) continue
         const own = !!write && r.repoId === write.repoId
         const branch = own ? write!.branch : pack.code.branch
         const ws = resuming
@@ -851,6 +880,7 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
             write: writable?.dir ?? null,
             infraChange: agent.presetKey === 'infra-change',
             ...(mockup ? { mockup: true } : {}),
+            repoDirs: repoDirs.map((r) => r.dir),
           },
         }
       // A kept mockup session continues with the reviewers' comments (the goal of this round, in the pack).
@@ -1545,6 +1575,11 @@ export async function workTask(deps: WorkDeps, target: WorkTarget): Promise<Work
       return err.result
     }
     const error = shortError(err)
+    // 1.122.2: the code to review cannot be read: core ends the task with this reason, and the step says so.
+    if (err instanceof CodeUnreadable) {
+      await release(true, `${err.why}: ${error}`.slice(0, 500))
+      return { status: 'failed', runId, error }
+    }
     // 1.81.0: a failed remote git command of the code host's (its 5xx, the network, the runner's access) is this
     // machine's, not the agent's: released without a strike, with its cause, like an `EnvironmentError`. Security
     // review of 1.81.0 (M2): the category comes from structured fields only (the remote command's own stderr lines,

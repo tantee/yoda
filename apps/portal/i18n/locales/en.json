@@ -5444,6 +5444,10 @@
       "not_in_task": "That entry is not part of this task",
       "not_proposed": "This task is no longer waiting for confirmation.",
       "repo_not_in_task": "Only repositories already in the task can be kept.",
+      "code_gone": "the merge request's branch or commit is no longer on the code host",
+      "code_no_access": "the runner has no access to the merge request's repository",
+      "code_too_big": "the merge request's code is too big to read",
+      "code_unreadable": "the merge request's code could not be read",
       "not_reroutable": "This task can no longer move to the built-in AI.",
       "not_confirmed": "Nobody confirmed it within 7 days.",
       "unknown_preset": "That preset is no longer available.",
@@ -9196,6 +9200,8 @@
       "undo": "Undo",
       "show": "Show the draft",
       "hide": "Hide the draft",
+      "outdated": "The merge requests have changed since the AI read them. Draft again to have the code reviewed as it is now.",
+      "unrecorded": "This draft does not say which code it read, so it may not be about the merge request. Draft again to be sure.",
       "failed": "That did not work. Please try again.",
       "replaceTitle": "Replace what you have typed?",
       "replaceText": "Your work on this task has something in it. The AI draft takes its place. You can undo right after.",
@@ -9205,7 +9211,13 @@
         "budget": "The AI could not prepare a draft: the project's AI budget for this month is used up.",
         "unavailable": "The AI could not prepare a draft: its model is not available for this project.",
         "failed": "The AI could not prepare a draft this time.",
-        "runner_failed": "The runner could not finish a draft."
+        "runner_failed": "The runner could not finish a draft.",
+        "runner_old": "The AI could not prepare a review: the runners online are too old to check out a merge request (they need 1.122.2 or later). Update a runner, then ask again.",
+        "no_mr": "The AI has no code to review: this work has no open merge request in Yoda. Open or link one, then ask again.",
+        "code_gone": "The AI could not read the merge request's code: its branch or commit is no longer on the code host. Check the merge request, then ask again.",
+        "code_no_access": "The AI could not read the merge request's code: Yoda or the runner has no access to the repository. Ask an admin to check the access, then ask again.",
+        "code_too_big": "The AI could not read the merge request's code: it is too big. Review it yourself, or split it and ask again.",
+        "code_unreadable": "The AI could not read the merge request's code this time, so there is no draft. Ask again in a while."
       }
     },
     "designReview": {

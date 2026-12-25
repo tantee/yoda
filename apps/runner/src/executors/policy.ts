@@ -27,6 +27,8 @@ export type RuleContext = {
   /** Folders added beside it (Claude Code's `--add-dir`): reads there need no rule, as in the cwd. */
   dirs?: string[]
   home?: string
+  /** 1.122.2: an agent task's checkouts: a command may start with a `cd` into one (Codex and OpenCode name a folder that way). */
+  repos?: string[]
 }
 
 export type RuleDecision = { decision: 'allow' | 'deny' | 'ask'; why: string }
@@ -84,6 +86,18 @@ function pathMatches(spec: string, path: string, ctx: RuleContext, mode: 'allow'
 /** A redirection a Bash allow rule may carry: to /dev/null or into another stream only. */
 const harmlessRedirect = (r: { op: string; target: string }) => r.target === '/dev/null' || /^&\d$/.test(r.target)
 
+type Read = Extract<ReturnType<typeof readCommand>, { ok: true }>
+/** The commands of a line a rule must name: all of them, but for a first plain `cd <a checkout> &&`. */
+function withoutRepoCd(read: Read, ctx: RuleContext): Read['segments'] {
+  const [first, ...rest] = read.segments
+  if (!ctx.repos?.length || !rest.length || read.operators[0] !== '&&') return read.segments
+  if (first!.argv.length !== 2 || first!.argv[0] !== 'cd' || first!.assigns.length || first!.redirects.length) return read.segments
+  const to = first!.argv[1]!
+  if (!to || /^[-~]/.test(to)) return read.segments
+  const there = canon(isAbsolute(to) ? to : resolve(ctx.cwd, to))
+  return ctx.repos.some((r) => there === canon(r) || there.startsWith(`${canon(r)}/`)) ? rest : read.segments
+}
+
 /** Does one rule name this call? `mode` says which way: a deny rule matches any part of a command line, an allow rule all of it. */
 export function ruleMatches(rule: string, call: ClaudeCall, ctx: RuleContext, mode: 'allow' | 'deny'): boolean {
   const tool = call.tool_name
@@ -104,7 +118,7 @@ export function ruleMatches(rule: string, call: ClaudeCall, ctx: RuleContext, mo
     }
     // Allow: one simple command (or a chain of them), each matching, nothing in it the rule does not name.
     if (!read.ok || read.operators.includes('&')) return false
-    return read.segments.every((s) => s.argv.length > 0 && !s.assigns.length && s.redirects.every(harmlessRedirect) && bashRuleMatches(rule, s.argv.join(' ')))
+    return withoutRepoCd(read, ctx).every((s) => s.argv.length > 0 && !s.assigns.length && s.redirects.every(harmlessRedirect) && bashRuleMatches(rule, s.argv.join(' ')))
   }
   const cls = toolClass(name)
   if (cls !== toolClass(tool)) return false

@@ -7,6 +7,7 @@ import { RunUsage } from '@yoda/shared'
 import { AGENT_YODA_TOOLS, YODA_TOOLS, agentFileTools, agentInfraChangeTools, agentKnowledgeTools, agentWebTools, agentYodaTools, mcpUrl, type RunnerConfig } from '../config.js'
 import { codexStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
+import { gitGuardOptions } from './git-options.js'
 import { checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { agentRunDir, copySkills, runsRoot, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
@@ -192,7 +193,7 @@ export function codexExecutor(
         gate = await startGate({
           agent: 'codex',
           rules,
-          ctx: { cwd: input.dir, dirs: (input.extraDirs ?? []).map((d) => d.path), home: realHome },
+          ctx: { cwd: input.dir, dirs: (input.extraDirs ?? []).map((d) => d.path), home: realHome, repos: (input.agent?.repoDirs ?? []).map((d) => join(input.dir, d)) },
           supervisor: sup,
           toolGate: input.agent?.gate ?? null,
           mcpTools: YODA_TOOLS,
@@ -283,7 +284,7 @@ export function codexExecutor(
         const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
         saverLink = saver ? await installSaverLink(saver) : null
         if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
-        guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {})
+        guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], gitGuardOptions(input))
         // Setup yielded to the caller. Check again before launching the CLI.
         if (input.signal?.aborted) return stopped
         // Re-review 2 of PR #169, R2: sed -i is read as the sed on exactly this PATH reads it.

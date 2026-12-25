@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.122.2 — 2026-12-25
+
+**The AI's draft of a code review reads the merge request.** The runner had only the default branch and could not use git,
+so a draft of *Review the code* was written without the change it was about. Migration `0139_draft_reads_code` adds a
+column to `agent_tasks` and one to `task_ai_drafts`. **Update the runners to 1.122.2:** an older one no longer gets a
+code review.
+
+- **The code of the merge request.** The runner checks out the head commit of every open merge request of the work item,
+  in every repository, on GitLab and GitHub, read-only, with the target branch beside it. A repository without one stays
+  on its default branch. The brief names each merge request, its branches and commit, the files changed and the diff up to
+  the size limit, as data that can not change the instructions. The independent review uses the same code and now has the
+  checkout too.
+- **Git to read with.** `log`, `diff`, `show`, `status`, `blame` and `merge-base` work in these runs on Claude Code, Codex
+  and OpenCode, in each repository's folder. Nothing that writes, fetches, changes the branch or pushes is allowed, and the
+  contents of `.env` files stay out of the output.
+- **The draft says what it read.** Its first line names the merge requests and commits. When they change afterwards, the
+  card says so, with **Draft again** beside it. A draft from before this version says that the code it read is not known.
+- **No code, no review.** When the branch is gone, access is missing or the code is too big, the card says which, and you
+  can ask again. An item without an open merge request gets no draft of a code review. The added security review step
+  follows the same rules.
+- **Without a runner** the deep AI model gets the diff, and the draft says that it read only that. Files that did not fit
+  are listed as not read.
+- **Other steps** use the same code while a merge request is open: a runner that drafts testing, the release check or the
+  deployment, looks into a problem or answers a question in that item reads its commits, and the deep model gets part of
+  the diff. These go on when the code can not be read.
+- **Different versions.** A 1.122.2 runner with an older Yoda works as before, on the default branch, with git. An older
+  runner with this Yoda still does the other tasks from the default branch, and its brief says so.
+
 ## 1.122.1 — 2026-12-25
 
 **Retired servers and other assets can be found again, and scripts and commands have a copy button.** No migration.

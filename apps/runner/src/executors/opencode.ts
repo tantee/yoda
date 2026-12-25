@@ -8,6 +8,7 @@ import { AGENT_PACKAGES, opencodeMajor } from '../agent-info.js'
 import { YODA_TOOLS, mcpUrl, type RunnerConfig } from '../config.js'
 import { opencodeStream } from '../session.js'
 import { installGitGuard } from '../git-guard.js'
+import { gitGuardOptions } from './git-options.js'
 import { checkAgentSed } from '../supervisor.js'
 import { installSaverLink, saverEnv } from '../token-saver.js'
 import { agentRunDir, copySkills, loadAgentSession, readBaseline, saveAgentSession } from './agent-home.js'
@@ -218,7 +219,7 @@ export function opencodeExecutor(
         gate = await startGate({
           agent: 'opencode',
           rules,
-          ctx: { cwd: input.dir, dirs: (input.extraDirs ?? []).map((d) => d.path), home: realHome },
+          ctx: { cwd: input.dir, dirs: (input.extraDirs ?? []).map((d) => d.path), home: realHome, repos: (input.agent?.repoDirs ?? []).map((d) => join(input.dir, d)) },
           supervisor: sup,
           toolGate: input.agent?.gate ?? null,
           mcpTools: YODA_TOOLS,
@@ -253,7 +254,7 @@ export function opencodeExecutor(
         const saver = input.code?.supervisor ? (input.code.tokenSaver ?? null) : null
         saverLink = saver ? await installSaverLink(saver) : null
         if (saver && saverLink) Object.assign(env, saverEnv(env, saver, saver.db), { PATH: [saverLink.dir, env.PATH ?? ''].join(delimiter) })
-        guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], input.code ? { repo: input.dir, ...(input.code.gitBroker ? { broker: input.code.gitBroker } : {}) } : {})
+        guard = await installGitGuard(env, [input.dir, ...(input.extraDirs ?? []).map((d) => d.path)], gitGuardOptions(input))
         // Setup yielded to the caller. Check again before launching the CLI.
         if (input.signal?.aborted) return stopped
         if (input.code) checkAgentSed((guard?.env ?? env).PATH ?? '')

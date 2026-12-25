@@ -994,7 +994,7 @@ describe('workTask (agent task)', () => {
       { taskId: TASK_ID },
     )
     expect(res).toMatchObject({ status: 'submitted', mrUrl: null })
-    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [], write: null, infraChange: false })
+    expect(seen!.agent).toEqual({ exec: true, web: false, knowledge: false, files: false, toolRules: [], write: null, infraChange: false, repoDirs: ['group-demo'] })
     expect(seen!.files).toEqual(['group-demo'])
     expect(seen!.head).toBe('HEAD')
     // The task's own 5 minutes (an older core sends one) does not stop it: the runner's ceiling and silence do.
@@ -1049,7 +1049,7 @@ describe('workTask (agent task)', () => {
     expect(res).toMatchObject({ status: 'submitted' })
     expect(seen!.input).toBe('สรุปการประชุม')
     // Security review of PR #194, B1: a tag's host commands (set by hand) only for a task that may run commands.
-    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: [], write: null, infraChange: false })
+    expect(seen!.agent).toEqual({ exec: false, web: false, knowledge: false, files: true, toolRules: [], write: null, infraChange: false, repoDirs: [] })
     expect(seen!.prompt).toContain('./out/')
     expect(seen!.prompt).toContain('notes.txt')
     const attached = fake.named('attach_artifact').map((c) => c.args)

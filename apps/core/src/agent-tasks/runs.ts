@@ -7,7 +7,9 @@ import {
   AGENT_RUN_IDLE_MINUTES,
   AGENT_RUN_STRIKES,
   AvailableTask,
+  codeUnreadOf,
   INFRA_CHANGE_RUNNER_VERSION,
+  MR_CODE_RUNNER_VERSION,
   UI_MOCKUP_RENDER_MINUTES,
   UI_MOCKUP_RUNNER_VERSION,
   olderVersion,
@@ -43,6 +45,7 @@ import { canSeeProject, tasksWithContext } from '../work/queries.js'
 import { definitionOf } from '../work/engine.js'
 import { recordAgentEvent, type AgentTaskRow } from './service.js'
 import { minutesUse, overBudget, warnMinutes } from './budget.js'
+import { mergeRunner, runMerges, runMergesText, type AgentTaskMerges, type MergeCodeDeps } from './mr-code.js'
 import { webPolicy } from '../web/policy.js'
 import { refreshList } from './knowledge.js'
 import { markReposRead } from './onboarding.js'
@@ -213,7 +216,7 @@ export type GateRunner = {
 
 type GateTask = Pick<
   AgentTaskRow,
-  'presetKey' | 'writeRepoId' | 'writeApprovedBy' | 'outputs' | 'needs' | 'attachmentIds' | 'textOnly' | 'agendaId' | 'fileTemplateId' | 'workItemId' | 'excludedRunnerIds'
+  'presetKey' | 'writeRepoId' | 'writeApprovedBy' | 'outputs' | 'needs' | 'attachmentIds' | 'textOnly' | 'agendaId' | 'fileTemplateId' | 'workItemId' | 'excludedRunnerIds' | 'merges'
 >
 
 const isWriteTask = (a: Pick<AgentTaskRow, 'writeRepoId' | 'outputs'>) => !!a.writeRepoId || a.outputs.includes('merge_request')
@@ -246,6 +249,8 @@ export function agentRunnerBlock(a: GateTask, repos: Pick<RepoRow, 'path' | 'web
   if (a.presetKey === 'resolve-conflicts' && !resolveRunner(r)) return { code: 'runner_version', version: RESOLVE_RUNNER_VERSION }
   // A UI mockup needs a runner that renders and captures it in its sandbox (1.52+).
   if (a.presetKey === 'ui-mockup' && !mockupRunner(r)) return { code: 'runner_version', version: UI_MOCKUP_RUNNER_VERSION }
+  // A review of code needs a runner that checks out the merge requests (1.122.2+): an older one would read other code.
+  if (a.merges?.required && !mergeRunner(r)) return { code: 'runner_version', version: MR_CODE_RUNNER_VERSION }
   // A write task: a runner that may write (`agent-write`, 1.27+, asking for them); its owner a DEV or PM of the project.
   if (isWriteTask(a)) {
     if (!r.write || !writeRunner(r)) return { code: 'runner_no_write' }
@@ -318,6 +323,7 @@ export async function claimAgentTask(
     if (row.presetKey === 'infra-change' && !infraPlanRunner(runner)) throw invalidState('task_unavailable')
     if (row.presetKey === 'resolve-conflicts' && !resolveRunner(runner)) throw invalidState('task_unavailable')
     if (row.presetKey === 'ui-mockup' && !mockupRunner(runner)) throw invalidState('task_unavailable')
+    if (row.merges?.required && !mergeRunner(runner)) throw invalidState('task_unavailable')
     // A revision round goes to the runner that holds the earlier round's session first (affinity, 1.52).
     if (await mockupWaitsForHome(tx, row, runner.id, now)) throw invalidState('waiting_for_home_runner')
     // A template needs a runner that copies it into in/templates/ (runner 1.30+), unless run text only.
@@ -430,7 +436,8 @@ export async function getAgentContextPack(
 ): Promise<{ text: string; code: RunCode; capability: 'agent'; agent: AgentPackInfo }> {
   const { task: a } = await liveAgentRun(deps, rc, runId)
   if (!(await canSeeProject(deps.db, rc.owner, a.projectId))) throw notFound()
-  const brief = await agentBrief(deps, a, { light: false, owner: rc.owner, runId })
+  const merges = await runMerges(deps as MergeCodeDeps, a, runId)
+  const brief = await agentBrief(deps, a, { light: false, owner: rc.owner, runId, merges, checksOut: mergeRunner(rc.runner) })
   runPackBuilt(runId, brief.foreign)
   if (a.presetKey === 'codebase-onboarding') await recordReadCommits({ ...deps, gitlab: (deps as Partial<CodeHostDeps>).gitlab ?? null } as CodeHostDeps, a.id, runId)
   const repos = await reposOf(deps.db, a.repoIds)
@@ -439,6 +446,16 @@ export async function getAgentContextPack(
   const code: RunCode = {
     repos: repos.map((r) => ({ repoId: r.id, path: r.path, webUrl: r.webUrl, defaultBranch: r.defaultBranch, issueIid: null, issueUrl: null, host: hostOf(r.webUrl), connection: r.connection })),
     branch: agentBranch(a.id),
+    // 1.122.2: an older runner drops this and reads the default branch (its brief says so).
+    ...(merges
+      ? {
+          review: {
+            required: merges.required,
+            merges: merges.merges.map((m) => ({ repoId: m.repoId, iid: m.iid, url: m.url, sourceBranch: m.sourceBranch, targetBranch: m.targetBranch, headSha: m.headSha })),
+            missing: merges.missing,
+          },
+        }
+      : {}),
   }
   const resolve = a.presetKey === 'resolve-conflicts' ? await resolvePackInfo(deps.db, a.id) : undefined
   if (resolve) {
@@ -490,7 +507,14 @@ export async function agentBrief(
   deps: Pick<RunnerWorkDeps, 'db' | 'ai' | 'config'>,
   a: AgentTaskRow,
   /** `runId`: the runner run reading it (its earlier runs are handed over); none for a light run. */
-  opts: { light: boolean; owner?: Me; runId?: string },
+  opts: {
+    light: boolean
+    owner?: Me
+    runId?: string
+    /** The merge requests the run reads (mr-code.ts), and whether its runner checks them out (1.122.2+). */
+    merges?: AgentTaskMerges | null
+    checksOut?: boolean
+  },
 ): Promise<{ text: string; web: boolean; foreign: boolean }> {
   const [project] = await deps.db.select().from(projects).where(eq(projects.id, a.projectId))
   if (!project) throw notFound()
@@ -553,15 +577,31 @@ export async function agentBrief(
     ...(web ? ['', ...WEB_RULES.map((r) => `- ${r}`)] : []),
     '',
   ]
+  const merges = opts.light ? null : (opts.merges ?? null)
+  const mergesText = merges ? await runMergesText(deps as MergeCodeDeps, a, merges) : ''
+  /** Where a repository is checked out: at its open merge requests' commits, or on its default branch. */
+  const checkedOut = (id: string) => {
+    const own = opts.checksOut ? (merges?.merges.filter((m) => m.repoId === id) ?? []) : []
+    return own.length ? `; checked out at ${own.map((m) => `merge request !${m.iid}, commit ${m.headSha}`).join(' and at ')}` : ''
+  }
   if (!opts.light) {
     lines.push(
-      writeRepo ? '## Repositories (on their default branch; only the one marked writable may be changed)' : '## Repositories (read-only, on their default branch)',
+      writeRepo ? '## Repositories (on their default branch; only the one marked writable may be changed)' : opts.checksOut && merges?.merges.length ? '## Repositories (read-only; on their default branch unless a merge request is given)' : '## Repositories (read-only, on their default branch)',
       '',
       ...(repos.length
-        ? repos.map((r) => `- ${r.path} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}${r.id === writeRepo?.id ? ' (writable, on its own branch)' : ''}`)
+        ? repos.map((r) => `- ${r.path} (${r.webUrl}), default branch ${r.defaultBranch ?? 'none'}${r.id === writeRepo?.id ? ' (writable, on its own branch)' : ''}${checkedOut(r.id)}`)
         : ['No repository is attached to this task.']),
       '',
     )
+    if (mergesText) {
+      lines.push(mergesText)
+      lines.push(
+        opts.checksOut
+          ? 'Each of them is checked out at its head commit (the rules above name the folders). Say in the report which commit you read.'
+          : 'This runner has only the default branch checked out: the diff above is all there is of these merge requests here. Say so in the report.',
+        '',
+      )
+    }
   }
   // A design review a person sent to a runner: the design, the findings and the thread, before the rest is cut to size.
   // Loaded here: it reads the design workspace, which imports this module.
@@ -664,7 +704,7 @@ export async function agentBrief(
       lines.push(`### ${from}${h.status === 'draft' ? '[UNVERIFIED DRAFT] ' : ''}${h.title.replace(/\s+/g, ' ')}`, '', fence([...h.body].slice(0, 3000).join('')), '')
     }
   }
-  const text = [...lines.join('\n')].slice(0, opts.light ? LIGHT_CONTEXT_CHARS : 60_000).join('')
+  const text = [...lines.join('\n')].slice(0, opts.light ? LIGHT_CONTEXT_CHARS : 60_000 + mergesText.length).join('')
   return { text, web, foreign: hits.some((h) => !!h.sharedFrom) }
 }
 
@@ -888,6 +928,10 @@ export async function agentRelease(deps: RunnerDeps, rc: RunnerCtx, input: { run
   const now = nowOf(deps)
   await runWork(deps, asOwner(rc), async (ctx) => {
     const { run, task } = await lockLiveAgentRun(ctx.tx, rc, input.runId, now)
+    // 1.122.2: the code a review is about cannot be read: another run would find the same, so the task ends and the
+    // step says why (a person can try again).
+    const unread = input.failed && task.merges?.required ? codeUnreadOf(input.reason) : null
+    if (unread) return void (await endAgentRun(ctx, run, task, { state: 'failed', reason: unread, error: input.reason, note: input.reason, failTask: true, now }))
     await endAgentRun(ctx, run, task, {
       state: input.failed ? 'failed' : 'released',
       reason: input.failed ? 'runner_failed' : 'runner_released',

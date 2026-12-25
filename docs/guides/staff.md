@@ -161,6 +161,14 @@ The draft comes from the project's deep AI model, or from a runner that reads th
 month's AI budget is spent, the card says why. Projects that do not use AI, sensitive defects and restricted requests get
 none. Requesters see a short summary on their approvals only.
 
+**When the task is to review code** (since 1.122.2), the draft is about the work's open merge requests, in every repository:
+
+- Its first line names the merge requests and the commits it read. "The diff only" means no runner read the code around it.
+- **The merge requests have changed since the AI read them** appears after new commits, or when one was opened or closed.
+  Press **Draft again** to have the current code read.
+- When the code can not be read, there is no draft and the card says why: no open merge request, a branch that is gone, no
+  access, too big, or runners that are too old. Fix that and press **Ask the AI to draft this**, or review it yourself.
+
 ### Deep AI review of a design (1.117.41)
 
 When *อนุมัติการออกแบบ* (*Approve the design*) is assigned, the AI reads the whole design with its requirements and earlier
