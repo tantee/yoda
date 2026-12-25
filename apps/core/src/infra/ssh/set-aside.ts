@@ -30,6 +30,7 @@ export async function setAsideRows(db: Db, me: Me, assetId: string): Promise<Set
     bytes: r.bytes,
     movedAt: r.movedAt.toISOString(),
     planId: r.planId,
+    whole: r.whole,
     openPlanId: open.find((p) => p.plan.origin?.kind === 'aside' && p.plan.origin.asideId === r.id && !(p.expiresAt && p.expiresAt <= new Date()))?.id ?? null,
     canAct,
   }))
@@ -52,10 +53,10 @@ export async function finishAside(ctx: WorkCtx, me: Me, id: string, action: 'del
     ctx,
     me,
     {
-      goal: del ? `Delete ${r.fromPath}, which was moved aside` : `Put ${r.fromPath} back`,
-      goalTh: del ? `ลบ ${r.fromPath} ที่ย้ายพักไว้` : `ย้าย ${r.fromPath} กลับที่เดิม`,
+      goal: del ? `Delete ${r.whole ? '' : 'what is left of '}${r.fromPath}, which was moved aside` : `Put ${r.fromPath} back`,
+      goalTh: del ? `ลบ${r.whole ? '' : 'ส่วนที่เหลือของ'} ${r.fromPath} ที่ย้ายพักไว้` : `ย้าย ${r.fromPath} กลับที่เดิม`,
       targets: [r.assetId],
-      steps: [{ id: 's1', kind: 'aside.finish', params: { from: r.fromPath, at: r.atPath, hash: r.hash, entries: r.entries, action }, title: del ? 'Delete the folder' : 'Move the folder back', titleTh: del ? 'ลบโฟลเดอร์' : 'ย้ายโฟลเดอร์กลับ', why: '', rollback: del ? 'manual' : 'none-needed' }],
+      steps: [{ id: 's1', kind: 'aside.finish', params: { from: r.fromPath, at: r.atPath, hash: del && !r.whole ? null : r.hash, entries: r.entries, action }, title: del ? 'Delete the folder' : 'Move the folder back', titleTh: del ? 'ลบโฟลเดอร์' : 'ย้ายโฟลเดอร์กลับ', why: '', rollback: del ? 'manual' : 'none-needed' }],
     },
     { origin: { kind: 'aside', asideId: r.id }, now },
   )

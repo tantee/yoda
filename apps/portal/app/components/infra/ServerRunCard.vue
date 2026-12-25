@@ -114,6 +114,7 @@ const progress = computed(() => (r.value ? runProgress(r.value) : { done: 0, tot
       <template v-if="r.space && !runLive(r.status)">
         <div v-if="r.space.measured !== null" class="text-caption text-medium-emphasis">{{ t('infra.ops.space.why') }}</div>
         <div v-if="r.space.aside" class="text-caption text-warning">{{ t('infra.ops.space.aside', { n: r.space.aside }) }} <NuxtLink v-if="r.hosts[0]" :to="`/infra/assets/${r.hosts[0].assetId}?tab=server`">{{ t('infra.ops.space.asideOpen') }}</NuxtLink></div>
+        <div v-if="r.space.unsure" class="text-body-2 text-error" data-testid="server-run-unsure">{{ t('infra.ops.space.unsure', { n: r.space.unsure }) }}</div>
         <div v-if="r.space.skipped" class="text-caption text-warning" data-testid="server-run-skipped">{{ t('infra.ops.space.skipped', { n: r.space.skipped }) }}</div>
       </template>
 

@@ -7,7 +7,7 @@ import { credentialCooling, credentialSetBy } from '../../auth/credential-coolin
 import { approversOf, candidates, projectsOwning } from '../approvers.js'
 import { canManageCredentials, cannotOperate } from './access.js'
 import { oneAdminApproval } from './one-admin.js'
-import { aloneVoid, approvalsOf, approverRoles, mayStartUrgent, neverAlone, waitingFor } from './ops.js'
+import { aloneVoid, approvalsOf, approverRoles, mayStartUrgent, neverAlone, secondCheckNow, waitingFor } from './ops.js'
 import { windowState } from './ops-windows.js'
 import { productionWhy } from './production.js'
 import { proposingOn } from './propose-switch.js'
@@ -94,8 +94,6 @@ async function earlierRejections(db: Conn, p: PlanRow): Promise<ServerPlanView['
     .limit(3)
   return rows.map((r) => ({ planId: r.planId, goal: r.plan.goal, goalTh: r.plan.goalTh, byName: r.byName, reason: r.reason ?? '', at: r.at.toISOString() }))
 }
-
-const SECOND_CHECK_MS = 5 * 60_000
 
 export async function planView(db: Conn, me: Me, id: string, now = new Date()): Promise<ServerPlanView> {
   const p = await planRow(db, me, id)
@@ -185,7 +183,7 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
     error: p.error,
     production: [...(await productionWhy(db, p.plan.targets, now)).values()],
     // The check runs beside the dry run; one that never came back counts as not run.
-    secondCheck: p.secondCheck?.state === 'running' && now.getTime() - p.createdAt.getTime() > SECOND_CHECK_MS ? { state: 'not_run', steps: [] } : p.secondCheck,
+    secondCheck: secondCheckNow(p, now),
     proposingOff,
   }
 }
@@ -268,7 +266,8 @@ async function runSpace(db: Conn, plan: PlanRow, runId: string): Promise<ServerR
     freed: ran.reduce((n, s) => n + s.freed, 0),
     measured: measured.length ? measured.reduce((a, b) => a + b, 0) : null,
     aside: ran.filter((s) => s.aside).length,
-    skipped: ran.reduce((n, s) => n + s.skipped.length, 0),
+    skipped: ran.reduce((n, s) => n + s.skipped.filter((k) => k.why !== 'unknown').length, 0),
+    unsure: ran.filter((s) => s.unsure).length,
   }
 }
 

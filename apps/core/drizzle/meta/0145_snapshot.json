@@ -1,5 +1,5 @@
 {
-  "id": "ac1b488d-3153-44cd-8104-f5141f67494c",
+  "id": "1b691a9d-51b2-4b61-b4a2-c7b147cc5c5c",
   "prevId": "3eaa2f73-d200-48a0-917f-a2833e222928",
   "version": "7",
   "dialect": "postgresql",
@@ -28575,6 +28575,13 @@
           "notNull": true,
           "default": "'aside'"
         },
+        "whole": {
+          "name": "whole",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "moved_at": {
           "name": "moved_at",
           "type": "timestamp with time zone",
@@ -28652,7 +28659,7 @@
       "checkConstraints": {
         "server_set_aside_state_check": {
           "name": "server_set_aside_state_check",
-          "value": "\"server_set_aside\".\"state\" in ('aside', 'deleted', 'restored')"
+          "value": "\"server_set_aside\".\"state\" in ('aside', 'deleted', 'restored', 'gone')"
         }
       },
       "isRLSEnabled": false

@@ -5,7 +5,7 @@ import type { FastifyInstance } from 'fastify'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { infraAssetProjects, infraAssets, infraHostFacts, infraLinks, infraLookItems, infraLookProposals, infraLookSessions, infraOpsAudit, infraProductionLeft, infraSshHosts, notifications, people, projectMembers, projects, runners, serverPlans, serverSetAside } from '../src/db/schema.js'
+import { infraSshJobs, serverRunHosts, infraAssetProjects, infraAssets, infraHostFacts, infraLinks, infraLookItems, infraLookProposals, infraLookSessions, infraOpsAudit, infraProductionLeft, infraSshHosts, notifications, people, projectMembers, projects, runners, serverPlans, serverSetAside } from '../src/db/schema.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { claimSshJob, reportSshJob } from '../src/infra/ssh/jobs.js'
 import { claimLook, sweepLooks } from '../src/infra/ssh/look.js'
@@ -157,7 +157,7 @@ const seenFor = (s: { kind: string; params: Record<string, unknown> }): RemoveSe
   const mtime = Math.floor(Date.now() / 1000) - 200 * 86_400
   if (s.kind === 'remove.files') return { what: 'files', items: (s.params.paths as string[]).map((path) => ({ path, identity: '1:2:3', bytes: 1000, mtime })) }
   if (s.kind === 'journal.trim') return { what: 'journal', items: [{ path: '/var/log/journal/a/system@1.journal', identity: '1', bytes: 5000, mtime }], keptFrom: mtime }
-  if (s.kind === 'remove.folder' || s.kind === 'aside.finish') return { what: 'folder', items: [{ path: String(s.params.path ?? s.params.at), hash: 'a'.repeat(64), entries: 3, bytes: 7000, mtime }] }
+  if (s.kind === 'remove.folder' || s.kind === 'aside.finish') return { what: 'folder', items: [{ path: String(s.params.path ?? s.params.at), hash: 'a'.repeat(64), entries: 3, bytes: 7000, mtime, signIn: { count: 0, names: [] }, young: { count: 0, names: [] } }] }
   return null
 }
 /** The runner takes every fact run on the way, then the plan's job, and reports it. */
@@ -181,7 +181,7 @@ async function work(kind: 'ops_check' | 'ops_run', over: (s: { id: string; kind:
     return job
   }
 }
-const space = (o: Partial<StepSpace> = {}): StepSpace => ({ removed: 1, freed: 1000, atMost: false, aside: false, before: 50_000, after: 50_900, skipped: [], ...o })
+const space = (o: Partial<StepSpace> = {}): StepSpace => ({ removed: 1, freed: 1000, atMost: false, aside: false, unsure: false, before: 50_000, after: 50_900, skipped: [], ...o })
 const plan = async (id: string, who = 'boss') => (await call(who, 'GET', `/infra/ops/plans/${id}`)).body as ServerPlanView
 async function seen(id: string, who = 'boss') {
   const v = await plan(id, who)
@@ -345,13 +345,47 @@ describe("the AI's run", () => {
     expect(prompts).toEqual([])
   })
 
+  it('a patient number never stays in the plan: hidden in every sentence, refused in a name, and not told of a dry run', async () => {
+    const { lookId } = await looked()
+    const said = 'of HN123456'
+    const bad = [st('s1', 'remove.files', { paths: ['/opt/app/log/HN123456.log'] })]
+    const args = [st('s1', 'program', { program: 'docker', args: ['restart', 'HN123456'], asRoot: true, back: null })]
+    const good = { ...FILES, title: said, titleTh: said, why: said, raiseReason: said, claim: { effect: said, effectTh: said, steps: [1] } }
+    const v = await planned(lookId, [propose(bad), propose(args), propose([good], { notes: said, goalTh: said })])
+    expect(v.proposal!.status).toBe('planned')
+    for (const i of [1, 2]) expect(prompts[i]!.text).toContain('leave that item out')
+    const [row] = await app.deps.db.select().from(serverPlans)
+    expect(JSON.stringify(row!.plan)).not.toContain('123456')
+    expect(row!.plan.steps[0]!.claim!.effectTh).toBe('[hidden]')
+    // Its dry run fails with a line of the server that names one.
+    await work('ops_check', () => ({ status: 'failed', note: said, expect: null, space: space({ removed: 0, skipped: [{ item: '/opt/HN123456', why: 'in_use' }] }) }))
+    await app.deps.db.update(serverPlans).set({ status: 'check_failed' })
+    prompts = []
+    await planned(lookId, [propose([FILES])])
+    expect(prompts[0]!.text).toContain('in_use')
+    expect(prompts[0]!.text).not.toContain('123456')
+  }, 20_000)
+
+  it('nobody approves while the second AI still compares; after it a doubt, or no answer in time, does not stop anybody', async () => {
+    await approvers()
+    const { planId } = await ready([FILES])
+    const set = (secondCheck: ServerPlanView['secondCheck'], minutes = 0) => app.deps.db.update(serverPlans).set({ secondCheck, createdAt: new Date(Date.now() - minutes * 60_000) }).where(eq(serverPlans.id, planId))
+    await set({ state: 'running', steps: [] })
+    expect(await approve(planId, 'ann')).toMatchObject({ status: 409, body: { reason: 'second_check_running' } })
+    await set({ state: 'running', steps: [] }, 6)
+    expect((await plan(planId)).secondCheck!.state).toBe('not_run')
+    expect((await approve(planId, 'ann')).status).toBe(200)
+    await set({ state: 'done', steps: [{ stepId: 's1', says: 'does_not_match' }] })
+    expect((await approve(planId, 'ben')).body.status).toBe('approved')
+  })
+
   it('a second AI gets the typed steps and the claims only; what it leaves out it could not tell, and a failure is said', async () => {
     const { lookId } = await looked()
     verdict = JSON.stringify({ steps: [{ stepId: 's1', says: 'does_not_match' }] })
     const v = await planned(lookId, [propose([FILES, st('s2', 'remove.images', { ids: [ID('a')] })])])
     expect((await plan(v.proposal!.planId!)).secondCheck).toEqual({ state: 'done', steps: [{ stepId: 's1', says: 'does_not_match' }, { stepId: 's2', says: 'cannot_tell' }] })
     expect(prompts[1]!.tools).toEqual([])
-    expect(prompts[1]!.text).toContain('effect of s1')
+    for (const said of ['effect of s1', 'ผลของ s1', 'do s1', 'ทำ s1']) expect(prompts[1]!.text).toContain(said)
     expect(prompts[1]!.text).not.toMatch(/Old logs|"old"|keeps this month/)
     await app.deps.db.update(serverPlans).set({ status: 'rejected' })
     verdict = null
@@ -387,6 +421,36 @@ describe('production', () => {
     expect(prompts[2]!.text).toContain('at least 90 days')
     const test = await looked({}, 'web-2')
     expect((await planned(test.lookId, [propose([auth, { ...JOURNAL(30), id: 's2' }])])).proposal!.status).toBe('planned')
+  }, 20_000)
+
+  it('a folder for sign-in logs is refused there by its name; what is inside others the runner sees, which hears of production with every job', async () => {
+    await always()
+    const { lookId, assetId } = await looked({ environment: 'prod' })
+    const folder = (path: string) => st('s1', 'remove.folder', { path, now: true })
+    const v = await planned(lookId, [propose([folder('/srv/app/logs/audit')]), propose([folder('/srv/app/old')])])
+    expect(prompts[1]!.text).toContain('sign-in and audit logs of a production server')
+    expect(v.proposal!.status).toBe('planned')
+    expect((await work('ops_check'))!.production).toEqual([assetId])
+    // A plan of the chat has no `production` of its own: the job says it (note 5).
+    const post = async (id: string) => (await call('boss', 'POST', '/infra/ops/plans', { goal: 'g', goalTh: 'g', targets: [id], steps: [{ id: 'c', kind: 'command', params: { command: 'uptime', asRoot: false }, title: 't', titleTh: 't', why: '' }] })).status
+    const [prod, test] = [await host('web-3', { environment: 'prod' }), await host('web-4')]
+    expect(await post(prod)).toBe(201)
+    const job = (await work('ops_check'))!
+    expect([job.plan.production, job.production]).toEqual([undefined, [prod]])
+    expect(await post(test)).toBe(201)
+    expect((await work('ops_check'))!.production).toEqual([])
+  }, 20_000)
+
+  it('an approved command that touches sign-in logs stops with words of its own when its server counts as production', async () => {
+    await always()
+    await approvers()
+    const { assetId } = await looked()
+    const made = (await call('boss', 'POST', '/infra/ops/plans', { goal: 'g', goalTh: 'g', targets: [assetId], steps: [{ id: 'c', kind: 'command', params: { command: 'rm /var/log/auth.log.1', asRoot: true }, title: 't', titleTh: 't', why: '' }] })).body as { id: string }
+    await work('ops_check')
+    await approve(made.id, 'ann')
+    await approve(made.id, 'ben')
+    await app.deps.db.update(infraAssets).set({ environment: 'prod' }).where(eq(infraAssets.id, assetId))
+    expect((await startPlan(made.id)).body.problems).toEqual([{ reason: 'production_logs' }])
   }, 20_000)
 
   it.each([
@@ -531,7 +595,7 @@ describe('after the run', () => {
     const job = await work('ops_run', (s) => ({ space: s.id === 's1' ? space({ skipped: [{ item: '/opt/app/log/b.log', why: 'changed' }] }) : space({ freed: 0, aside: true, before: 50_900, after: 50_900 }) }))
     expect(job).toMatchObject({ plan: { origin: { kind: 'look' } } })
     const run = (await call('boss', 'GET', `/infra/ops/runs/${body.runId}`)).body as ServerRunView
-    expect(run.space).toEqual({ promised: 2000, promisedAtMost: false, freed: 1000, measured: 900, aside: 1, skipped: 1 })
+    expect(run.space).toEqual({ promised: 2000, promisedAtMost: false, freed: 1000, measured: 900, aside: 1, skipped: 1, unsure: 0 })
     const log = (await call('boss', 'GET', `/infra/ops/runs/${body.runId}/log`)).body as RunLogEntry[]
     expect(log[0]!.space!.skipped).toEqual([{ item: '/opt/app/log/b.log', why: 'changed' }])
   })
@@ -566,4 +630,80 @@ describe('after the run', () => {
     expect(await list()).toEqual([])
     expect((await db.select().from(serverSetAside))[0]).toMatchObject({ state: 'deleted' })
   }, 20_000)
+
+  describe('a removal that broke off', () => {
+    const FOLDER = (now: boolean) => st('s1', 'remove.folder', { path: '/opt/app/old', now })
+    const list = async (assetId: string) => (await call('boss', 'GET', `/infra/assets/${assetId}/set-aside`)).body as SetAsideRow[]
+    const finish = async (id: string, action: string) => {
+      const { planId } = (await call('boss', 'POST', `/infra/set-aside/${id}`, { action })).body as { planId: string }
+      return { planId, step: (await plan(planId)).plan.steps[0]! as { params: { hash: string | null; action: string } } }
+    }
+    const approved = async (planId: string) => {
+      await approve(planId, 'ann')
+      await approve(planId, 'ben')
+      const r = await startPlan(planId)
+      expect(r.status).toBe(201)
+      return r.body.runId as string
+    }
+    const cut = () => ({ status: 'failed' as const, space: space({ removed: 0, freed: 0, unsure: true, skipped: [{ item: '/opt/app/old', why: 'unknown' as const }] }) })
+
+    it('leaves the folder on the list as not certain; what is left can be deleted, also when that breaks off too', async () => {
+      await approvers()
+      const { planId, assetId } = await ready([FOLDER(true)])
+      const runId = await approved(planId)
+      await work('ops_run', cut)
+      expect(((await call('boss', 'GET', `/infra/ops/runs/${runId}`)).body as ServerRunView).space).toMatchObject({ freed: 0, skipped: 0, unsure: 1 })
+      const [row] = await list(assetId)
+      expect(row).toMatchObject({ path: '/opt/app/old', whole: false })
+      const back = await finish(row!.id, 'restore')
+      expect(back.step.params.hash).toBe('a'.repeat(64))
+      await app.deps.db.update(serverPlans).set({ status: 'rejected' }).where(eq(serverPlans.id, back.planId))
+      for (const outcome of [cut, () => ({ space: space({ freed: 7000 }) })]) {
+        const del = await finish(row!.id, 'delete')
+        expect(del.step.params.hash).toBeNull()
+        await work('ops_check')
+        await approved(del.planId)
+        await work('ops_run', outcome)
+      }
+      expect(await list(assetId)).toEqual([])
+      expect((await app.deps.db.select().from(serverSetAside))[0]).toMatchObject({ state: 'deleted' })
+    }, 30_000)
+
+    it('a dry run that finds nothing there takes it off the list, but never one that was moved for certain', async () => {
+      await approvers()
+      const { planId, assetId } = await ready([FOLDER(false)])
+      await approved(planId)
+      await work('ops_run', () => ({ space: space({ freed: 0, aside: true }) }))
+      const [row] = await list(assetId)
+      expect(row!.whole).toBe(true)
+      const nothing = () => ({ status: 'failed' as const, expect: null, space: space({ removed: 0, skipped: [{ item: row!.at, why: 'gone' as const }] }) })
+      await finish(row!.id, 'delete')
+      await work('ops_check', nothing)
+      expect(await list(assetId)).toHaveLength(1)
+      await app.deps.db.update(serverPlans).set({ status: 'check_failed' })
+      await app.deps.db.update(serverSetAside).set({ whole: false })
+      await finish(row!.id, 'delete')
+      await work('ops_check', nothing)
+      expect(await list(assetId)).toEqual([])
+      expect((await app.deps.db.select().from(serverSetAside))[0]).toMatchObject({ state: 'gone' })
+    }, 30_000)
+
+    it('a runner that went away in the middle leaves it as not certain too, not when it had not come to that step', async () => {
+      await approvers()
+      const { planId, assetId } = await ready([FOLDER(true)])
+      const runId = await approved(planId)
+      const db = app.deps.db
+      const job = await claimSshJob(app.deps, runner)
+      expect(job!.kind).toBe('ops_run')
+      const end = async () => {
+        await db.update(infraSshJobs).set({ status: 'running', claimedAt: new Date(0), heartbeatAt: new Date(0) }).where(eq(infraSshJobs.id, job!.id))
+        await claimSshJob(app.deps, runner)
+      }
+      await end()
+      expect(await list(assetId)).toEqual([])
+      await db.update(serverRunHosts).set({ status: 'running', currentStep: 's1' }).where(eq(serverRunHosts.runId, runId))
+      await end()
+      expect(await list(assetId)).toMatchObject([{ path: '/opt/app/old', whole: false }])
+    })
+  })
 })

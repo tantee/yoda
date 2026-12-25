@@ -349,8 +349,8 @@ export async function planContextProblem(db: Conn, p: PlanRow): Promise<string |
     // Also a run that waited: for a window, or for a runner that was away.
     if (p.expiresAt && p.expiresAt <= new Date()) return 'plan_expired'
   }
-  // What production refuses (sign-in logs), for a server that became production after the plan was made.
-  if (planProblems({ ...inputOf(p.plan), origin: p.plan.origin, production }).some((x) => x.reason === 'sign_in_log_on_production' || x.reason === 'journal_too_young_on_production')) return 'production_now'
+  // What production refuses, for a server that became production after the plan was made, or a plan from before 1.128.0.
+  if (planProblems({ ...inputOf(p.plan), origin: p.plan.origin, production }).some((x) => x.reason === 'sign_in_log_on_production' || x.reason === 'journal_too_young_on_production')) return 'production_logs'
   // The first-run rule looks at runs before this plan only: this run's own canary must not raise the rest.
   const ctx = p.plan.targets.map((id) => ({ ...hosts.get(id)!, firstRun: p.plan.stepRisks.some((r) => r.reasons.includes('first_run')) ? true : hosts.get(id)!.firstRun }))
   const now = planRisk(inputOf(p.plan), ctx)
@@ -366,6 +366,10 @@ export async function planContextProblem(db: Conn, p: PlanRow): Promise<string |
   }
   return null
 }
+
+/** The second AI's answer comes within this time, or the check counts as not run. */
+const SECOND_CHECK_MS = 5 * 60_000
+export const secondCheckNow = (p: Pick<PlanRow, 'secondCheck' | 'createdAt'>, now: Date): SecondCheck | null => (p.secondCheck?.state === 'running' && now.getTime() - p.createdAt.getTime() > SECOND_CHECK_MS ? { state: 'not_run', steps: [] } : p.secondCheck)
 
 /**
  * `twoPeopleAlways`, with the servers as they are now too: moved to production or shared, marked as holding patient data
@@ -626,6 +630,8 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: O
   // The page the approval came from loaded the whole dry-run log (re-review of #210, N6).
   if (input.logDigest !== (await dryRunLogDigestOf(ctx.tx, p))) throw new HttpError(409, { error: 'conflict', reason: 'log_not_seen' })
   if (p.plan.origin?.kind === 'look' && !(await proposingOn(ctx.tx))) throw invalidState('proposing_off')
+  // What the second AI finds must be on the page before anybody decides; a doubt, or no answer, never blocks (review of #296, S4).
+  if (secondCheckNow(p, now)?.state === 'running') throw invalidState('second_check_running')
   const approvals = await approvalsOf(ctx.tx, planId)
   const { plan } = p
   const requester = p.requestedBy === me.id
@@ -1045,8 +1051,9 @@ export async function buildOpsJob(
   }
   if (!hosts.length) return 'nothing'
   const plan = ResolvedPlan.parse(found.plan.plan)
+  const production = [...(await productionWhy(tx, hosts.map((h) => h.assetId))).keys()]
   return job.kind === 'ops_check'
-    ? { id: job.id, kind: 'ops_check', plan, planHash: found.plan.planHash, hosts, skipped }
+    ? { id: job.id, kind: 'ops_check', plan, planHash: found.plan.planHash, hosts, skipped, production }
     : {
         id: job.id,
         kind: 'ops_run',
@@ -1058,6 +1065,7 @@ export async function buildOpsJob(
         skipped,
         expect: await dryRunExpect(tx, found.plan, hosts.map((h) => h.assetId)),
         failBudget: await failBudget(tx, plan, found.run!.id),
+        production,
       }
 }
 
@@ -1161,7 +1169,7 @@ async function storeSteps(ctx: WorkCtx, rc: RunnerCtx | null, job: JobRow, planI
       .onConflictDoNothing()
       .returning({ id: serverRunSteps.id })
     if (!inserted.length) continue
-    if (runId && plan) await noteAside(ctx, plan, row!.dryRunJobId, runId, r)
+    if (plan) await noteAside(ctx, plan, row!.dryRunJobId, runId, r)
     if (hidden) await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc?.runner.id ?? null, siteId: job.siteId, jobId: job.id, assetId: r.assetId, action: 'infra.secret_rejected', summary: `ซ่อนบรรทัดที่ดูเหมือนความลับ ${hidden} บรรทัด (${r.stepId})`, payload: { stepId: r.stepId, lines: hidden } })
     if (runId && r.phase !== 'check') {
       await opsAudit(ctx.tx, {
@@ -1180,20 +1188,38 @@ async function storeSteps(ctx: WorkCtx, rc: RunnerCtx | null, job: JobRow, planI
   return hiddenTotal
 }
 
-/** A folder a run moved aside goes on the server's list; one it put back or deleted leaves it (1.128.0). */
-async function noteAside(ctx: WorkCtx, plan: ResolvedPlan, dryRunJobId: string | null, runId: string, r: OpsStepResult): Promise<void> {
+/**
+ * The server's list of folders that were moved aside (1.128.0): one a run moved goes on it, one it put back or deleted leaves
+ * it. After a removal that broke off the folder is on it as not certain (`whole: false`), so a person sees it and can finish it;
+ * a dry run that finds no such folder takes it off again. `lost`: the runner went away in the step and said nothing.
+ */
+async function noteAside(ctx: WorkCtx, plan: ResolvedPlan, dryRunJobId: string | null, runId: string | null, r: Pick<OpsStepResult, 'stepId' | 'assetId' | 'phase' | 'space'> & { lost?: boolean }): Promise<void> {
   const step = plan.steps.find((s) => s.id === r.stepId)
-  if (r.phase !== 'run' || !r.space?.removed || !step) return
-  if (step.kind === 'aside.finish' && plan.origin?.kind === 'aside') {
-    await ctx.tx.update(serverSetAside).set({ state: step.params.action === 'delete' ? 'deleted' : 'restored', doneAt: new Date() }).where(and(eq(serverSetAside.id, plan.origin.asideId), eq(serverSetAside.assetId, r.assetId), eq(serverSetAside.state, 'aside')))
+  const { space } = r
+  const unsure = !!space?.unsure || !!r.lost
+  if (step?.kind === 'aside.finish' && plan.origin?.kind === 'aside') {
+    const mine = and(eq(serverSetAside.id, plan.origin.asideId), eq(serverSetAside.assetId, r.assetId), eq(serverSetAside.state, 'aside'))
+    if (space?.skipped[0]?.why === 'gone') await ctx.tx.update(serverSetAside).set({ state: 'gone', doneAt: new Date() }).where(and(mine, eq(serverSetAside.whole, false)))
+    else if (r.phase === 'run' && space?.removed) await ctx.tx.update(serverSetAside).set({ state: step.params.action === 'delete' ? 'deleted' : 'restored', doneAt: new Date() }).where(mine)
+    else if (r.phase === 'run' && unsure) await ctx.tx.update(serverSetAside).set({ whole: false }).where(mine)
     return
   }
-  if (step.kind !== 'remove.folder' || !r.space.aside || !dryRunJobId) return
+  if (step?.kind !== 'remove.folder' || r.phase !== 'run' || !runId || !dryRunJobId) return
+  const atPath = asidePath(step.params.path, runId, step.id)
+  const aside = !!space?.removed && space.aside
+  if (!aside && (!unsure || space?.removed)) {
+    // Heard after all, from a runner that had been given up: it is not there.
+    if (space) await ctx.tx.update(serverSetAside).set({ state: space.removed ? 'deleted' : 'gone', doneAt: new Date() }).where(and(eq(serverSetAside.assetId, r.assetId), eq(serverSetAside.atPath, atPath), eq(serverSetAside.state, 'aside'), eq(serverSetAside.whole, false)))
+    return
+  }
   const [check] = await ctx.tx.select({ expect: serverRunSteps.expect }).from(serverRunSteps).where(and(eq(serverRunSteps.jobId, dryRunJobId), eq(serverRunSteps.stepId, step.id), eq(serverRunSteps.assetId, r.assetId), eq(serverRunSteps.phase, 'check')))
   const seen = parseSeen(check?.expect)
   if (seen?.what !== 'folder') return
   const f = seen.items[0]!
-  await ctx.tx.insert(serverSetAside).values({ assetId: r.assetId, planId: plan.planId, fromPath: step.params.path, atPath: asidePath(step.params.path, runId, step.id), hash: f.hash, entries: f.entries, bytes: f.bytes }).onConflictDoNothing()
+  await ctx.tx
+    .insert(serverSetAside)
+    .values({ assetId: r.assetId, planId: plan.planId, fromPath: step.params.path, atPath, hash: f.hash, entries: f.entries, bytes: f.bytes, whole: !unsure })
+    .onConflictDoUpdate({ target: [serverSetAside.assetId, serverSetAside.atPath], set: { whole: !unsure }, setWhere: eq(serverSetAside.state, 'aside') })
 }
 
 /** `infra_ssh_ops_progress`: step results as they finish, the hosts' current steps, and a sign of life. */
@@ -1351,6 +1377,13 @@ export async function opsJobEnded(ctx: WorkCtx, job: JobRow, reason: string): Pr
     return
   }
   const [run] = await ctx.tx.select().from(serverRuns).where(eq(serverRuns.id, String(job.payload.runId))).for('update')
+  // The runner went away in the middle of a step: a folder it was moving or deleting may be anywhere between (S6).
+  if (run) {
+    for (const h of await ctx.tx.select().from(serverRunHosts).where(and(eq(serverRunHosts.runId, run.id), inArray(serverRunHosts.assetId, job.assetIds), eq(serverRunHosts.status, 'running')))) {
+      if (!h.currentStep || (await ctx.tx.select({ id: serverRunSteps.id }).from(serverRunSteps).where(and(eq(serverRunSteps.jobId, job.id), eq(serverRunSteps.assetId, h.assetId), eq(serverRunSteps.stepId, h.currentStep)))).length) continue
+      await noteAside(ctx, plan.plan, plan.dryRunJobId, run.id, { assetId: h.assetId, stepId: h.currentStep, phase: 'run', space: null, lost: true })
+    }
+  }
   if (run && run.jobId === job.id && ['running', 'pausing', 'stopping'].includes(run.status)) await finishRun(ctx, run, plan, reason === 'timed_out' ? 'failed' : 'stopped', reason.slice(0, 300))
 }
 

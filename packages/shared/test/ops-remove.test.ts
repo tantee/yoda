@@ -11,9 +11,11 @@ import {
   planProblems,
   programCallProblem,
   programText,
+  programTouchesSignInLogs,
   removeFileProblem,
   removeFolderProblem,
   removePackageProblem,
+  SEEN_LOG_NAMES,
   seenWarnings,
   signInLog,
   twoPeopleAlways,
@@ -38,7 +40,7 @@ describe('files, folders and packages by name', () => {
     for (const p of ['/var/log/nginx/access.log.4.gz', '/srv/app/old.tar.gz', '/var/lib/systemd/coredump/core.x.zst', '/home/a/big.iso']) expect(removeFileProblem(p), p).toBeNull()
   })
   it('takes a folder only two levels below a few places', () => {
-    for (const p of ['/opt/app', '/srv/www', '/home/a/x/y', '/var/lib/x/y', '/opt', '/opt/app/.git', '/opt/app/.yoda-aside-12345678-s1/x']) expect(removeFolderProblem(p), p).not.toBeNull()
+    for (const p of ['/var/tmp/a/b', '/opt/app', '/srv/www', '/home/a/x/y', '/var/lib/x/y', '/opt', '/opt/app/.git', '/opt/app/.yoda-aside-12345678-s1/x']) expect(removeFolderProblem(p), p).not.toBeNull()
     for (const p of ['/opt/app/releases', '/srv/www/old/2024', '/var/cache/app/x']) expect(removeFolderProblem(p), p).toBeNull()
   })
   it('never takes a package that keeps the server reachable or accountable', () => {
@@ -64,6 +66,9 @@ describe('who may write these steps', () => {
     expect(problems([files], { origin: undefined })).toContain('only_after_a_look')
     expect(problems([files], { targets: [A, '22222222-2222-4222-8222-222222222222'] })).toContain('one_server_only')
     expect(problems([step('command', { command: 'uptime', asRoot: false })])).toContain('no_shell_after_a_look')
+    const rest = { from: '/opt/app/x', at: '/opt/app/.yoda-aside-01234567-s2/x', hash: null, entries: 1 }
+    expect(problems([step('aside.finish', { ...rest, action: 'restore' })], { origin: { kind: 'aside', asideId: A } })).toContain('item_not_allowed')
+    expect(problems([step('aside.finish', { ...rest, action: 'delete' })], { origin: { kind: 'aside', asideId: A } })).toEqual([])
     const finish = step('aside.finish', { from: '/opt/app/x', at: '/opt/app/.yoda-aside-01234567-s2/x', hash: 'a'.repeat(64), entries: 1, action: 'delete' })
     expect(problems([finish])).toContain('only_by_yoda')
     expect(problems([finish], { origin: { kind: 'aside', asideId: A } })).toEqual([])
@@ -78,6 +83,14 @@ describe('a program and its arguments', () => {
     for (const c of ['rm -rf /srv/x', 'bash -c ls', 'env ls', 'find / -delete', 'python3.12 x.py', 'tee /srv/x', 'logrotate -f /etc/logrotate.conf', 'systemd-tmpfiles --clean', 'apt-get remove x', 'kill 1', 'docker system prune', 'docker run x', 'docker exec web ls', 'journalctl --vacuum-size=1M', 'journalctl --rotate', 'systemctl stop nginx', 'systemctl disable nginx', 'systemctl -H other restart x', 'cp /srv/a /srv/b', 'mv -f /srv/a /srv/b', 'touch /etc/x', 'gzip -r /srv/a', 'sysctl -p', 'nginx -s stop']) expect(call(c), c).not.toBeNull()
     for (const c of ['docker stop web', 'systemctl restart nginx.service', 'mv -n /srv/a /srv/b', 'gzip /srv/logs/a.txt', 'df -h']) expect(call(c), c).toBeNull()
   })
+  it('takes only options it knows, whole, so no path hides behind a letter', () => {
+    for (const c of ['cp -n -t/etc/cron.d /srv/app/job', 'mv -n -t/etc /srv/a', 'cp -nt /srv/x /srv/a', 'cp -n --target-directory=/etc /srv/a', 'cp -an /srv/a /srv/b', 'cp -n --parents /srv/a /srv/b', 'ln -s -t/etc/cron.d /srv/a', 'touch -r/etc/shadow /srv/a', 'gzip -S/etc/x /srv/a', 'zstd -o/etc/x /srv/a', 'chmod -s /etc/x', 'chmod --reference=/etc/shadow /srv/a', 'mkdir -m4755 /srv/a', 'xz -T/etc/x /srv/a']) expect(call(c), c).not.toBeNull()
+    for (const c of ['cp -n -v -p /srv/a /srv/b', 'cp -npv /srv/a /srv/b', 'mv --no-clobber /srv/a /srv/b', 'mkdir -p /srv/a/b', 'mkdir --mode=0750 /srv/a/b', 'gzip -k -9 /srv/a', 'chmod -v 640 /srv/a', 'ln -s /srv/a /srv/b', 'touch -c /srv/a']) expect(call(c), c).toBeNull()
+  })
+  it('refuses more programs that lose data or cut the server off', () => {
+    for (const c of ['postsuper -d ALL', 'dropdb ward', 'zfs destroy tank/x', 'zpool destroy tank', 'gpasswd -a name sudo', 'ip link set eth0 down', 'sysctl -qp /srv/x', 'sysctl -p/srv/x', 'systemctl start logrotate.service', 'systemctl start systemd-tmpfiles-clean.service', 'lvremove vg/x']) expect(call(c), c).not.toBeNull()
+    for (const c of ['zfs set compression=on tank/x', 'sysctl -w vm.swappiness=10']) expect(call(c), c).toBeNull()
+  })
   it('refuses characters a shell or an eye reads differently', () => {
     for (const a of ['*.log', '$(id)', '`id`', 'a;b', 'a|b', 'a>b', "a'b", 'a\u202eb', 'a\u200bb', '\u0430bc', '~/x', 'a\nb']) expect(programCallProblem({ program: 'df', args: [a] }), JSON.stringify(a)).not.toBeNull()
     expect(programText({ program: 'docker', args: ['stop', 'web 1'] })).toBe('docker stop "web 1"')
@@ -89,8 +102,8 @@ describe('a program and its arguments', () => {
 
 describe('logs', () => {
   it('knows sign-in and audit logs, their rotated copies too', () => {
-    for (const p of ['/var/log/auth.log', '/var/log/auth.log.2.gz', '/var/log/wtmp', '/var/log/btmp.1', '/var/log/secure-20261201', '/var/log/audit/audit.log.1', '/var/log/journal/x/y.journal', '/var/log/sudo.log']) expect(signInLog(p), p).toBe(true)
-    for (const p of ['/var/log/syslog.1', '/srv/app/secure.tar', '/var/log/nginx/access.log']) expect(signInLog(p), p).toBe(false)
+    for (const p of ['/var/log/auth.log', '/var/log/auth.log.2.gz', '/var/log/wtmp', '/var/log/btmp.1', '/var/log/secure-20261201', '/var/log/audit/audit.log.1', '/var/log/journal/x/y.journal', '/var/log/sudo.log', '/srv/logs/web1/auth.log', '/srv/logs/web1/secure', '/srv/logs/web1_auth.log.gz', '/opt/app/audit.log', '/opt/app/logs/audit/2024.txt']) expect(signInLog(p), p).toBe(true)
+    for (const p of ['/var/log/syslog.1', '/srv/app/secure.tar', '/var/log/nginx/access.log', '/srv/app/oauth.log', '/srv/app/audit/readme']) expect(signInLog(p), p).toBe(false)
   })
   it('never deletes them on production, and trims the journal there only beyond 90 days', () => {
     const auth = [step('remove.files', { paths: ['/var/log/auth.log.1'] })]
@@ -100,6 +113,24 @@ describe('logs', () => {
     expect(problems([step('journal.trim', { keepDays: 90 })], { production: [A] })).toEqual([])
     expect(problems([step('journal.trim', { keepDays: 7 })])).toEqual([])
     expect(problems([step('program', { program: 'gzip', args: ['/var/log/auth.log.1'], asRoot: true, back: null })], { production: [A] })).toContain('sign_in_log_on_production')
+  })
+  it('a program that names them, or the folder that holds them all, in any way is refused on production', () => {
+    const line = (l: string) => ({ program: l.split(' ')[0]!, args: l.split(' ').slice(1) })
+    for (const l of ['mv -n /var/log /srv/old/log', 'x /var', 'x /var/log/', 'x //var/./log', 'x -f/var/log/audit/a', 'x --file=/var/log/auth.log', 'x var/log', 'x a:/var/log/wtmp', 'x -o/srv/a,/run/log/journal']) {
+      expect(programTouchesSignInLogs(line(l)), l).toBe(true)
+      expect(problems([step('program', { ...line(l), asRoot: true, back: null })], { production: [A] }).length, l).toBeGreaterThan(0)
+    }
+    for (const l of ['x /var/log/nginx/access.log.1', 'x /srv/app/log', 'x /var/cache/a']) expect(programTouchesSignInLogs(line(l)), l).toBe(false)
+  })
+  it('a folder for them is refused on production by its name, deleted at once, moved aside, or deleted from there', () => {
+    const at = '/srv/logs/.yoda-aside-01234567-s2/audit'
+    for (const now of [true, false]) {
+      expect(problems([step('remove.folder', { path: '/srv/logs/audit', now })], { production: [A] })).toEqual(['sign_in_log_on_production'])
+      expect(problems([step('remove.folder', { path: '/srv/logs/audit', now })])).toEqual([])
+    }
+    const finish = (action: string) => problems([step('aside.finish', { from: '/srv/logs/audit', at, hash: 'a'.repeat(64), entries: 1, action })], { origin: { kind: 'aside', asideId: A }, production: [A] })
+    expect(finish('delete')).toEqual(['sign_in_log_on_production'])
+    expect(finish('restore')).toEqual([])
   })
   it('refuses a free command on production that could drop them', () => {
     for (const c of ['journalctl --vacuum-time=100d', 'journalctl --vac=1', 'truncate -s0 /var/log/auth.log', '> /var/log/wtmp', 'find /var/log -mtime +10', 'gzip /var/log/*.log', 'sed -i s/x/y/ /etc/systemd/journald.conf']) {
@@ -112,7 +143,10 @@ describe('logs', () => {
     const at = new Date('2026-12-26T00:00:00Z')
     const f = (path: string, days: number) => ({ path, identity: 'x', bytes: 1, mtime: at.getTime() / 1000 - days * 86_400 })
     const got = seenWarnings('remove.files', null, { what: 'files', items: [f('/var/log/auth.log.1', 200), f('/srv/a.log', 5), f('/srv/x.dump', 400), f('/srv/b.txt', 1)] }, at)
-    expect(got).toEqual([{ warning: 'sign_in_logs', items: ['/var/log/auth.log.1'] }, { warning: 'young_logs', items: ['/srv/a.log'] }, { warning: 'backup_like', items: ['/srv/x.dump'] }])
+    expect(got).toEqual([{ warning: 'sign_in_logs', items: ['/var/log/auth.log.1'], more: 0 }, { warning: 'young_logs', items: ['/srv/a.log'], more: 0 }, { warning: 'backup_like', items: ['/srv/x.dump'], more: 0 }])
+    const folder = (signIn: number, young: number) => seenWarnings('remove.folder', null, { what: 'folder', items: [{ path: '/srv/a/b', hash: 'a'.repeat(64), entries: 9, bytes: 1, mtime: 1, signIn: { count: signIn, names: ['/srv/a/b/auth.log'].slice(0, signIn) }, young: { count: young, names: ['/srv/a/b/x.log'].slice(0, young) } }] }, at)
+    expect(folder(SEEN_LOG_NAMES + 1, 1)).toEqual([{ warning: 'sign_in_logs', items: ['/srv/a/b/auth.log'], more: SEEN_LOG_NAMES }, { warning: 'young_logs', items: ['/srv/a/b/x.log'], more: 0 }])
+    expect(folder(0, 0)).toEqual([])
     expect(seenWarnings('journal.trim', 90, null, at).map((w) => w.warning)).toEqual(['journal_sign_in'])
     expect(seenWarnings('journal.trim', 30, null, at).map((w) => w.warning)).toEqual(['journal_sign_in', 'young_logs'])
   })

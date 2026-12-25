@@ -58,10 +58,11 @@ async function finish(r: SetAsideRow, action: 'delete' | 'restore', tries = 24) 
           <div class="text-caption text-medium-emphasis">
             <span :title="dateTime(r.movedAt)">{{ t('infra.ops.setAside.moved', { when: relative(r.movedAt) }) }}</span> · {{ t('infra.ops.remove.aside.now') }} <code class="name">{{ r.at }}</code> · <NuxtLink :to="`/infra/ops/plans/${r.planId}`">{{ t('infra.ops.action.openPlan') }}</NuxtLink>
           </div>
+          <div v-if="!r.whole" class="text-warning" data-testid="server-set-aside-unsure"><v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ t('infra.ops.setAside.unsure') }}</div>
           <NuxtLink v-if="r.openPlanId" :to="`/infra/ops/plans/${r.openPlanId}`" data-testid="server-set-aside-open">{{ t('infra.ops.setAside.open') }}</NuxtLink>
           <div v-else-if="r.canAct" class="d-flex flex-wrap ga-2 mt-1">
             <v-btn size="small" variant="tonal" :disabled="!!busy" :loading="busy === `${r.id}:restore`" data-testid="server-set-aside-restore" @click="finish(r, 'restore')">{{ t('infra.ops.setAside.restore') }}</v-btn>
-            <v-btn size="small" variant="text" color="error" :disabled="!!busy" :loading="busy === `${r.id}:delete`" data-testid="server-set-aside-delete" @click="finish(r, 'delete')">{{ t('infra.ops.setAside.delete') }}</v-btn>
+            <v-btn size="small" variant="text" color="error" :disabled="!!busy" :loading="busy === `${r.id}:delete`" data-testid="server-set-aside-delete" @click="finish(r, 'delete')">{{ t(r.whole ? 'infra.ops.setAside.delete' : 'infra.ops.setAside.deleteRest') }}</v-btn>
           </div>
         </li>
       </ul>

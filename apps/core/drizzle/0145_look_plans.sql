@@ -31,10 +31,11 @@ CREATE TABLE "server_set_aside" (
 	"entries" integer NOT NULL,
 	"bytes" bigint NOT NULL,
 	"state" text DEFAULT 'aside' NOT NULL,
+	"whole" boolean DEFAULT true NOT NULL,
 	"moved_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"done_at" timestamp with time zone,
 	"reminded_at" timestamp with time zone,
-	CONSTRAINT "server_set_aside_state_check" CHECK ("server_set_aside"."state" in ('aside', 'deleted', 'restored'))
+	CONSTRAINT "server_set_aside_state_check" CHECK ("server_set_aside"."state" in ('aside', 'deleted', 'restored', 'gone'))
 );
 --> statement-breakpoint
 ALTER TABLE "department_settings" ADD COLUMN "server_propose" boolean DEFAULT false NOT NULL;--> statement-breakpoint

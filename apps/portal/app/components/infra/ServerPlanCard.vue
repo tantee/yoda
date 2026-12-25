@@ -87,6 +87,8 @@ const goes = computed(() => (p.value ? removal(p.value.plan.steps, props.log) : 
 const size = (bytes: number, atMost = false) => (atMost ? t('infra.ops.space.atMost', { size: byteSize(bytes) }) : byteSize(bytes))
 const lookId = computed(() => (p.value?.plan.origin?.kind === 'look' ? p.value.plan.origin.sessionId : null))
 const doubts = computed(() => (p.value?.secondCheck?.steps ?? []).filter((x) => x.says !== 'matches').map((x) => ({ ...x, n: p.value!.plan.steps.findIndex((s) => s.id === x.stepId) + 1 })))
+/** On production with the one-admin setting one person may approve named items; the AI picked them, and the page says so. */
+const aiChose = computed(() => !!lookId.value && !!goes.value && !!p.value?.production.length && !!p.value.oneAdmin?.on && !p.value.oneAdmin.never)
 const approveLabel = computed(() => (goes.value?.items ? t('infra.ops.remove.approve', { n: goes.value.items, size: size(goes.value.bytes, goes.value.atMost) }) : t('infra.ops.action.approve')))
 const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.name ?? id
 const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
@@ -94,7 +96,9 @@ const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
 const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm || p.value.can.approveAlone))
 const urgentMissing = computed(() => missingText(t, t('infra.ops.plan.urgentReason'), urgentReason.value, 10))
 const rejectMissing = computed(() => missingText(t, t('infra.ops.plan.rejectReason'), rejectReason.value))
-const decideReady = computed(() => props.full && !!props.logDigest)
+/** Core refuses an approval until the second AI has compared the steps, or its time is up. */
+const comparing = computed(() => p.value?.secondCheck?.state === 'running')
+const decideReady = computed(() => props.full && !!props.logDigest && !comparing.value)
 
 const serials = computed(() => serialText.value.split(/[\s,]+/).filter(Boolean))
 const serialsOk = computed(() => !p.value?.serialsNeeded || serials.value.length >= p.value.serialsNeeded)
@@ -180,10 +184,12 @@ function recheck() {
             <div v-if="goes.aside">{{ t('infra.ops.remove.totalAside', { n: goes.aside, size: byteSize(goes.asideBytes) }) }}</div>
             <div v-if="goes.forGood.length" class="text-error font-weight-medium">{{ t('infra.ops.remove.forGood', { steps: goes.forGood.join(', ') }) }}</div>
             <div v-if="goes.programs.length">{{ t('infra.ops.remove.programs', { steps: goes.programs.join(', ') }) }}</div>
+            <div v-if="goes.programs.length && p.production.length" class="text-error font-weight-medium" data-testid="server-plan-program-production">{{ t('infra.ops.remove.programsProduction') }}</div>
           </section>
           <div v-for="w in p.production" :key="w.assetId" class="text-body-2 mt-2" data-testid="server-plan-production">
             {{ t(`infra.ops.production.${w.why}`, { host: hostName(w.assetId), name: w.name ?? '', until: w.until ? dateTime(w.until) : '' }) }}
           </div>
+          <v-alert v-if="aiChose" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-ai-chose">{{ t('infra.ops.remove.aiChose') }}</v-alert>
           <p v-if="lookId" class="text-body-2 mt-2 mb-0">{{ t('infra.ops.remove.fromLook') }} <NuxtLink :to="`/infra/looks/${lookId}`">{{ t('infra.ops.remove.openLook') }}</NuxtLink></p>
           <v-alert v-if="p.secondCheck?.state === 'done' && doubts.length" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-doubts">
             <div v-for="d in doubts" :key="d.stepId">{{ t(`infra.ops.second.${d.says}`, { n: d.n }) }}</div>
@@ -277,6 +283,7 @@ function recheck() {
         </div>
 
         <div v-if="full && canDecide && !logDigest" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
+        <div v-if="full && canDecide && comparing" role="status" class="text-body-2 text-warning mt-1" data-testid="server-plan-comparing">{{ t('infra.ops.second.wait') }}</div>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
         <v-checkbox
           v-if="full && p.can.approve && p.plan.blastRadiusAck"

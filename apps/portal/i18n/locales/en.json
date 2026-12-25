@@ -6761,7 +6761,8 @@
         "proposing_off": "Stopped: plans from the AI after a look were turned off.",
         "patient_data_server": "Stopped: the server holds patient data now.",
         "production_now": "Stopped: the server counts as production now, and the plan was approved for one that did not.",
-        "plan_expired": "Stopped: the plan was no longer valid when it was its turn."
+        "plan_expired": "Stopped: the plan was no longer valid when it was its turn.",
+        "production_logs": "Stopped: the plan touches sign-in or audit logs, or young journal entries. This server counts as production, where those always stay."
       },
       "outcome": {
         "ok": "OK",
@@ -6857,7 +6858,8 @@
         "proposing_off": "Stopped: plans from the AI after a look were turned off.",
         "patient_data_server": "Stopped: the server holds patient data now.",
         "production_now": "Stopped: the server counts as production now, and the plan was approved for one that did not.",
-        "plan_expired": "Stopped: the plan was no longer valid when it was its turn."
+        "plan_expired": "Stopped: the plan was no longer valid when it was its turn.",
+        "production_logs": "Stopped: the plan touches sign-in or audit logs, or young journal entries. This server counts as production, where those always stay."
       },
       "hostStatus": {
         "waiting": "Waiting",
@@ -6927,7 +6929,8 @@
         "alone_steps_not_read": "Tick every step in the list as read, then approve.",
         "proposing_off": "An admin turned off plans from the AI after a look, so this plan cannot be approved or started.",
         "already_finished": "This folder was deleted or put back already.",
-        "host_not_found": "This server is not in the inventory any more."
+        "host_not_found": "This server is not in the inventory any more.",
+        "second_check_running": "A second AI is still comparing the steps with what the first one says. Try again in a moment, after 5 minutes at the latest."
       },
       "detail": {
         "aiWords": "AI:",
@@ -7056,7 +7059,7 @@
         "folderNow": "Deletes this folder and everything in it.",
         "folderAside": "Moves this folder aside on the same disk. This frees nothing yet. Somebody deletes it, or puts it back, on the server page.",
         "images": "Deletes these {n} Docker images. One that a container uses by then stays.",
-        "packages": "Uninstalls these {n} packages, and only if no other package goes with them. Their settings files stay.",
+        "packages": "Uninstalls these {n} packages, and only if no other package goes with them. Their settings files stay. A service that comes with one of them stops.",
         "journal": "Deletes the archived system journal files whose entries are all older than {n} days.",
         "keptFrom": "Entries remain from {when} on.",
         "keptUnknown": "Yoda could not read from what date entries remain.",
@@ -7064,7 +7067,8 @@
         "aside": {
           "delete": "Deletes this folder, which was moved aside:",
           "restore": "Moves this folder back to where it was:",
-          "now": "now in"
+          "now": "now in",
+          "deleteRest": "Deletes what is left of this folder after a removal that broke off:"
         },
         "list": "What the dry run found",
         "changed": "last changed {when}",
@@ -7075,7 +7079,7 @@
         "notReadYet": "Named in the plan. Sizes and dates show once the dry run log has loaded:",
         "shared": "Images can share data, so the space that comes back can be less than this.",
         "warning": {
-          "sign_in_logs": "These are records of who signed in or what was audited. After this nobody can look that up",
+          "sign_in_logs": "There are records here of who signed in or what was audited. After this nobody can look that up",
           "journal_sign_in": "The journal also holds who signed in and who used sudo. Those entries go too.",
           "young_logs": "Logs younger than 90 days go too. Check that nobody still needs them",
           "backup_like": "This looks like a backup. Check that a newer one exists and works"
@@ -7084,7 +7088,7 @@
           "none": "This cannot be undone. Yoda keeps no copy.",
           "put_back": "Can be put back from the server page until somebody deletes it. A program that uses the folder misses it at once.",
           "pull_again": "Comes back only if the same image can still be pulled or built.",
-          "install_again": "Can be installed again, if the package source still has it.",
+          "install_again": "Can be installed again, if the package source still has it. Until then its service stays stopped.",
           "command": "The AI says this command undoes it. Nobody has tried it, and Yoda does not run it by itself:",
           "unknown": "The AI names no way back, so count on there being none."
         },
@@ -7106,8 +7110,14 @@
           "in_use": "it is in use",
           "referenced": "something else needs it",
           "not_allowed": "plans may not remove it",
-          "failed": "it could not be removed"
-        }
+          "failed": "it could not be removed",
+          "sign_in_log": "it holds sign-in or audit logs, which stay on a production server",
+          "unknown": "not known: the removal broke off, so it may be gone"
+        },
+        "programUnknown": "Yoda blocks some known programs, but cannot know what this one does. It could remove logs or data. Read it word for word.",
+        "programsProduction": "This is a production server. Yoda keeps sign-in and audit logs safe in its own steps, but cannot promise that for a command. Do not approve a command you do not fully understand.",
+        "aiChose": "The AI chose the items on this list, not a person, and this is a production server. With the one-admin setting on, one admin may approve them alone. If you do, nobody else has checked the choice.",
+        "more": "and {n} more"
       },
       "space": {
         "promised": "Promised before approval",
@@ -7119,7 +7129,8 @@
         "why": "Other programs write and delete at the same time, so the two last numbers can differ.",
         "aside": "{n} folder(s) were only moved aside and still take their space.",
         "asideOpen": "Delete or put back",
-        "skipped": "{n} item(s) stayed. The log says why for each."
+        "skipped": "{n} item(s) stayed. The log says why for each.",
+        "unsure": "{n} step(s) broke off part way. More may be gone than the size above. The log shows what is not known; a folder is listed on the server page."
       },
       "production": {
         "environment": "{host} is a production server.",
@@ -7132,7 +7143,8 @@
         "running": "A second AI is comparing each step with what the first one says about it.",
         "not_run": "The second AI did not check this plan. Read each step with more care.",
         "does_not_match": "Step {n}: a second AI says it does not do what the AI claims. Go by the step itself.",
-        "cannot_tell": "Step {n}: a second AI could not tell whether it does what the AI claims."
+        "cannot_tell": "Step {n}: a second AI could not tell whether it does what the AI claims.",
+        "wait": "Approving opens when the second AI has finished comparing, after 5 minutes at the latest."
       },
       "setAside": {
         "title": "Folders moved aside",
@@ -7142,7 +7154,9 @@
         "delete": "Delete for good",
         "open": "A plan for this is open",
         "reading": "Reading the server first, then the plan opens. Stay on this page.",
-        "notRead": "The server could not be read in time. Read its facts, then try again."
+        "notRead": "The server could not be read in time. Read its facts, then try again.",
+        "unsure": "Not certain: a removal broke off here. The folder may be incomplete, still in its old place, or gone. Put back works only if all of it is there.",
+        "deleteRest": "Delete what is left"
       }
     },
     "vault": {

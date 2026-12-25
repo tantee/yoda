@@ -72,7 +72,7 @@ const steps = [
 ]
 const log = [
   row('s1', { what: 'files', items: [file('/srv/a/old.log', 300 * MB, 10)] }),
-  row('s2', { what: 'folder', items: [{ path: '/opt/app/releases', hash: 'b'.repeat(64), entries: 12, bytes: 700 * MB, mtime: NOW }] }),
+  row('s2', { what: 'folder', items: [{ path: '/opt/app/releases', hash: 'b'.repeat(64), entries: 12, bytes: 700 * MB, mtime: NOW, signIn: { count: 0, names: [] }, young: { count: 0, names: [] } }] }),
   row('s3', { what: 'images', items: [{ id: ID, tags: ['web:1'], bytes: 200 * MB, shared: true, created: '2026-01-02T00:00:00Z' }] }),
 ]
 const planView = (over: Partial<ServerPlanView> = {}): ServerPlanView => ({
@@ -154,6 +154,55 @@ describe('the plan page', () => {
     expect(at('server-plan-doubts').exists()).toBe(false)
   })
 
+  it('a folder with sign-in logs or young logs in it says how many, with some names', async () => {
+    const seen = { what: 'folder' as const, items: [{ path: '/srv/logs/web1', hash: 'b'.repeat(64), entries: 12, bytes: MB, mtime: NOW, signIn: { count: 11, names: ['/srv/logs/web1/auth.log'] }, young: { count: 1, names: ['/srv/logs/web1/app.log'] } }] }
+    await open(ServerStepDetail, { step: step('f', 'remove.folder', { path: '/srv/logs/web1', now: true }), hostName: (x: string) => x, row: row('f', seen) })
+    expect(w.findAll('[data-testid="server-remove-warning"]').map((x) => x.text())).toEqual([
+      'infra.ops.remove.warning.sign_in_logs: /srv/logs/web1/auth.log infra.ops.remove.more(n=10)',
+      'infra.ops.remove.warning.young_logs: /srv/logs/web1/app.log',
+    ])
+  })
+
+  it('a command says that Yoda cannot know what it does, and more on production', async () => {
+    const why = { assetId: sample.hosts[0]!.assetId, why: 'environment' as const, name: null, until: null }
+    await openPlan()
+    expect(at('server-remove-program-warning').text()).toBe('infra.ops.remove.programUnknown')
+    expect(at('server-plan-program-production').exists()).toBe(false)
+    w.unmount()
+    await openPlan({ production: [why] })
+    expect(at('server-plan-program-production').text()).toBe('infra.ops.remove.programsProduction')
+  })
+
+  it('on production, where one admin may approve alone, it says that the AI chose the items', async () => {
+    const why = { assetId: sample.hosts[0]!.assetId, why: 'environment' as const, name: null, until: null }
+    const shown = async (over: Partial<ServerPlanView>) => {
+      await openPlan(over)
+      const is = at('server-plan-ai-chose').exists()
+      w.unmount()
+      return is
+    }
+    expect(await shown({ production: [why], oneAdmin: { on: true, never: null } })).toBe(true)
+    expect(await shown({ production: [], oneAdmin: { on: true, never: null } })).toBe(false)
+    expect(await shown({ production: [why], oneAdmin: { on: false, never: null } })).toBe(false)
+    expect(await shown({ production: [why], oneAdmin: { on: true, never: { reason: 'ai_command', asset: null, path: [], until: null } } })).toBe(false)
+    await openPlan({ plan: { ...planView().plan, origin: undefined }, production: [why], oneAdmin: { on: true, never: null } })
+    expect(at('server-plan-ai-chose').exists()).toBe(false)
+  })
+
+  it('cannot be approved while the second AI compares; a doubt does not stop anybody', async () => {
+    await openPlan({ secondCheck: { state: 'running', steps: [] } })
+    expect(at('server-plan-approve').attributes('disabled')).toBeDefined()
+    expect(at('server-plan-comparing').exists()).toBe(true)
+    w.unmount()
+    for (const secondCheck of [{ state: 'done' as const, steps: [{ stepId: 's1', says: 'does_not_match' as const }] }, { state: 'not_run' as const, steps: [] }]) {
+      await openPlan({ secondCheck })
+      expect(at('server-plan-approve').attributes('disabled')).toBeUndefined()
+      expect(at('server-plan-comparing').exists()).toBe(false)
+      w.unmount()
+    }
+    await openPlan()
+  })
+
   it('cannot be approved before the list has loaded; the chat card only leads here', async () => {
     await openPlan({}, { log: null, logDigest: null })
     expect(at('server-plan-approve').attributes('disabled')).toBeDefined()
@@ -189,7 +238,7 @@ describe('the plan page', () => {
 
 describe('the log and the run', () => {
   it('gives the rows together with their digest, and names what stayed', async () => {
-    const rows = [...log, row('s1', null, { seq: 9, phase: 'run', space: { removed: 1, freed: 5, atMost: false, aside: false, before: null, after: null, skipped: [{ item: '/srv/a/old.log', why: 'in_use' }] } })]
+    const rows = [...log, row('s1', null, { seq: 9, phase: 'run', space: { removed: 1, freed: 5, atMost: false, aside: false, unsure: false, before: null, after: null, skipped: [{ item: '/srv/a/old.log', why: 'in_use' }] } })]
     answer = (url) => (url === '/log' ? rows : {})
     await open(ServerRunLog, { url: '/log' })
     const [digest, entries] = w.emitted('loaded')![0] as [string, RunLogEntry[]]
@@ -199,10 +248,11 @@ describe('the log and the run', () => {
   })
 
   it('puts the promise beside what went and what the disk really gained', async () => {
-    const run = { id: 'r', planId: 'p', status: 'done', hosts: [{ assetId: 'h', name: 'web-1', batch: 0, status: 'ok' }], counts: { ok: 1, running: 0, waiting: 0, failed: 0, stopped: 0 }, batchCount: 1, batchIndex: 0, can: {}, createdAt: '', summary: 'x', space: { promised: 500 * MB, promisedAtMost: true, freed: 300 * MB, measured: -2 * MB, aside: 1, skipped: 2 } } as unknown as ServerRunView
+    const run = { id: 'r', planId: 'p', status: 'done', hosts: [{ assetId: 'h', name: 'web-1', batch: 0, status: 'ok' }], counts: { ok: 1, running: 0, waiting: 0, failed: 0, stopped: 0 }, batchCount: 1, batchIndex: 0, can: {}, createdAt: '', summary: 'x', space: { promised: 500 * MB, promisedAtMost: true, freed: 300 * MB, measured: -2 * MB, aside: 1, skipped: 2, unsure: 1 } } as unknown as ServerRunView
     answer = () => run
     await open(ServerRunCard, { runId: 'r' })
     expect(at('server-run-space').findAll('dd').map((x) => x.text())).toEqual(['infra.ops.space.atMost(size=500 MB)', '300 MB', 'infra.ops.space.less(size=2 MB)'])
+    expect(at('server-run-unsure').text()).toBe('infra.ops.space.unsure(n=1)')
     expect(at('server-run-skipped').text()).toBe('infra.ops.space.skipped(n=2)')
     expect(w.text()).toContain('infra.ops.space.aside(n=1)')
   })
@@ -237,7 +287,14 @@ describe('asking for a plan', () => {
 })
 
 describe('folders moved aside', () => {
-  const aside = (over: Partial<SetAsideRow> = {}): SetAsideRow => ({ id: 'a1', path: '/opt/app/releases', at: '/opt/app/.yoda-aside-12345678-s2/releases', entries: 12, bytes: 700 * MB, movedAt: '2026-12-20T00:00:00Z', planId: 'p1', openPlanId: null, canAct: true, ...over })
+  const aside = (over: Partial<SetAsideRow> = {}): SetAsideRow => ({ id: 'a1', path: '/opt/app/releases', at: '/opt/app/.yoda-aside-12345678-s2/releases', entries: 12, bytes: 700 * MB, movedAt: '2026-12-20T00:00:00Z', planId: 'p1', whole: true, openPlanId: null, canAct: true, ...over })
+
+  it('one whose removal broke off says it is not certain, and offers to delete what is left', async () => {
+    answer = () => [aside(), aside({ id: 'a2', whole: false })]
+    await open(ServerSetAside, { assetId: 'h' })
+    expect(w.findAll('[data-testid="server-set-aside-unsure"]')).toHaveLength(1)
+    expect(w.findAll('[data-testid="server-set-aside-delete"]').map((x) => x.text())).toEqual(['infra.ops.setAside.delete', 'infra.ops.setAside.deleteRest'])
+  })
 
   it('waits while the server is read, then opens the plan', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

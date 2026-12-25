@@ -7159,11 +7159,13 @@ export const serverSetAside = pgTable(
     entries: integer('entries').notNull(),
     bytes: bigint('bytes', { mode: 'number' }).notNull(),
     state: text('state').notNull().default('aside'),
+    /** False: a removal broke off, so nobody knows whether it is there and how much of it (security review of #296, S6). */
+    whole: boolean('whole').notNull().default(true),
     movedAt: timestamp('moved_at', { withTimezone: true }).notNull().defaultNow(),
     doneAt: timestamp('done_at', { withTimezone: true }),
     remindedAt: timestamp('reminded_at', { withTimezone: true }),
   },
-  (t) => [check('server_set_aside_state_check', sql`${t.state} in ('aside', 'deleted', 'restored')`), uniqueIndex('server_set_aside_place_idx').on(t.assetId, t.atPath)],
+  (t) => [check('server_set_aside_state_check', sql`${t.state} in ('aside', 'deleted', 'restored', 'gone')`), uniqueIndex('server_set_aside_place_idx').on(t.assetId, t.atPath)],
 )
 
 /** What Yoda learned about a host (§10): short notes with a source; the AI's are drafts until a person keeps them. */

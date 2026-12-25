@@ -53,8 +53,9 @@ const keptFrom = computed(() => (seen.value?.what === 'journal' ? seen.value.kep
       <div>{{ t(s.params.asRoot ? 'infra.ops.detail.commandRoot' : 'infra.ops.detail.commandUser') }}</div>
       <CopyBox :text="programText(s.params)" testid="server-step-command" :max-height="360" />
       <div class="text-medium-emphasis">{{ t('infra.ops.remove.program') }}</div>
+      <div class="text-warning" data-testid="server-remove-program-warning"><v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ t('infra.ops.remove.programUnknown') }}</div>
     </template>
-    <div v-else-if="s.kind === 'aside.finish'">{{ t(`infra.ops.remove.aside.${s.params.action}`) }} <code>{{ s.params.from }}</code> · {{ t('infra.ops.remove.aside.now') }} <code>{{ s.params.at }}</code></div>
+    <div v-else-if="s.kind === 'aside.finish'">{{ t(`infra.ops.remove.aside.${s.params.hash === null ? 'deleteRest' : s.params.action}`) }} <code>{{ s.params.from }}</code> · {{ t('infra.ops.remove.aside.now') }} <code>{{ s.params.at }}</code></div>
 
     <ul v-if="lines.length" class="items" tabindex="0" :aria-label="t('infra.ops.remove.list')" data-testid="server-remove-items">
       <li v-for="l in lines" :key="l.key"><span class="items__name"><code>{{ l.name }}</code> <span class="text-medium-emphasis">{{ l.more }}</span></span><span class="tabular-nums items__size">{{ l.size }}</span></li>
@@ -66,7 +67,7 @@ const keptFrom = computed(() => (seen.value?.what === 'journal' ? seen.value.kep
     <div v-if="seen?.what === 'images' && seen.items.some((i) => i.shared)" class="text-medium-emphasis">{{ t('infra.ops.remove.shared') }}</div>
 
     <div v-for="w in warnings" :key="w.warning" class="text-warning mt-1" data-testid="server-remove-warning">
-      <v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ t(`infra.ops.remove.warning.${w.warning}`) }}<template v-if="w.items.length">: <code>{{ w.items.join(', ') }}</code></template>
+      <v-icon icon="mdi-alert-outline" size="14" aria-hidden="true" /> {{ t(`infra.ops.remove.warning.${w.warning}`) }}<template v-if="w.items.length">: <code>{{ w.items.join(', ') }}</code></template> <span v-if="w.more">{{ t('infra.ops.remove.more', { n: w.more }) }}</span>
     </div>
     <div v-if="back" class="mt-1" :class="back === 'none' || back === 'unknown' ? 'text-error font-weight-medium' : 'text-medium-emphasis'" data-testid="server-remove-back">{{ t(`infra.ops.remove.back.${back}`) }}</div>
     <CopyBox v-if="s.kind === 'program' && s.params.back" :text="programText(s.params.back)" read-only testid="server-remove-back-command" />
