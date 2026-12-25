@@ -3,7 +3,8 @@ import { InfraImport, dryRunLogDigest, b64uEncode, runnerKeyFingerprint, sealAad
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { accountCredentialSets, departmentSettings, infraAssetProjects, infraAssets, infraHostFacts, infraLinks, infraOpsAudit, infraPatientMarksLifted, infraSshHosts, notifications, people, projectMembers, projects, runners, serverPlanApprovals, serverPlans, serverRunHosts, serverRuns, settingsAudit } from '../src/db/schema.js'
+import { accountCredentialSets, departmentSettings, infraAssetProjects, infraAssets, infraHostFacts, infraLinks, infraOpsAudit, infraPatientMarksLifted, infraSources, infraSshHosts, notifications, people, projectMembers, projects, runners, serverPlanApprovals, serverPlans, serverRunHosts, serverRuns, settingsAudit } from '../src/db/schema.js'
+import { reportSnapshot } from '../src/infra/collect.js'
 import { deleteAssetForever, importAssets } from '../src/infra/service.js'
 import { requestWays } from '../src/infra/request-ways.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
@@ -39,10 +40,10 @@ const now = () => Math.floor(Date.now() / 1000)
 const token = (username: string, signedIn: number | null = 30, claims: Record<string, unknown> = {}) =>
   signToken({ sub: `sub-${username}`, preferred_username: username, name: username, groups: ['/it-dev'], ...(signedIn === null ? {} : { auth_time: now() - signedIn }), ...claims })
 
-async function call(as: string | { token: string }, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, payload?: object) {
+async function call(as: string | { token: string }, method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object) {
   const bearer = typeof as === 'string' ? await token(as) : as.token
   const res = await app.inject({ method, url, headers: { authorization: `Bearer ${bearer}` }, ...(payload ? { payload } : {}) })
-  return { status: res.statusCode, body: res.json() }
+  return { status: res.statusCode, body: res.body ? res.json() : null }
 }
 
 async function person(username: string, set: Partial<typeof people.$inferInsert> = {}): Promise<Me> {
@@ -543,12 +544,124 @@ describe('the patient-data mark', () => {
     expect(await view('boss', id)).toMatchObject({ oneAdmin: { never: { reason: 'patient_data_lifted', asset: { id: store } } } })
     await age(8)
     expect((await view('boss', id)).can.approveAlone).toBe(true)
-    // The mark back, and the wrong link corrected.
+    // The mark back, and the wrong link corrected: at once in the inventory, approving alone after the 7 days.
     await db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, store))
     expect((await view('boss', id)).can.approveAlone).toBe(false)
-    await db.delete(infraLinks).where(eq(infraLinks.id, wrong!.id))
-    await link(store, web, 'depends_on')
-    expect((await view('boss', id)).can.approveAlone).toBe(true)
+    expect((await unlink(wrong!.id)).status).toBeLessThan(300)
+    // `depends_on` neither blocks nor keeps a date.
+    const [other] = await link(store, web, 'depends_on')
+    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { never: { reason: 'patient_data_unlinked', asset: { name: 'image-db' } } } })
+    expect(await alone('boss', id)).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
+    await age(7.1)
+    await unlink(other!.id)
+    expect((await alone('boss', id)).status).toBe(200)
+  })
+
+  const asset = async (kind: string, name: string, extra: Partial<typeof infraAssets.$inferInsert> = {}) => (await app.deps.db.insert(infraAssets).values({ kind, name, environment: 'test', ...extra }).returning())[0]!.id
+  const unlink = (id: string) => call('boss', 'DELETE', `/infra/links/${id}`)
+  const alerts = async () => (await app.deps.db.select().from(notifications).where(eq(notifications.kind, 'security_alert'))).map((n) => [n.personId, n.body] as const)
+
+  it('a person removes such a link, direct or on the way: the server waits, every admin is told, a plan approved alone stops', async () => {
+    const second = await person('second', { isAdmin: true })
+    await turn(true)
+    const web = await host('web-1')
+    const direct = await host('web-2')
+    const archive = await asset('service', 'archive')
+    const store = await asset('database', 'image-db', { holdsPatientData: true })
+    await link(store, archive, 'part_of')
+    const [way] = await link(archive, web)
+    const [near] = await link(store, direct)
+    await app.deps.db.delete(notifications)
+    await unlink(way!.id)
+    const told = await alerts()
+    expect(told.map((t) => t[0]).sort()).toEqual([boss.id, second.id].sort())
+    for (const [, body] of told) expect(body).toMatch(/image-db.*web-1/)
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_unlinked', asset: { name: 'image-db' }, until: expect.any(String) })
+    // The one still linked is not freed or dated by it.
+    expect(await never(direct)).toMatchObject({ reason: 'patient_data_linked' })
+    await unlink(near!.id)
+    expect(await never(direct)).toMatchObject({ reason: 'patient_data_unlinked' })
+
+    // Approved alone once free; a marked asset linked and unlinked again stops it.
+    await age(8)
+    const id = await plan('boss', [web])
+    expect((await alone('boss', id)).status).toBe(200)
+    const [again] = await link(store, web)
+    await unlink(again!.id)
+    expect(await call('boss', 'POST', `/infra/ops/plans/${id}/start`, {})).toMatchObject({ status: 409, body: { problems: [{ reason: 'two_people_always' }] } })
+  })
+
+  it('clearing the mark and then the link neither frees the server nor starts the 7 days over, and is told once', async () => {
+    await turn(true)
+    const web = await host('web-1')
+    const store = await asset('database', 'image-db', { holdsPatientData: true })
+    const [l] = await link(store, web)
+    await clear('boss', store)
+    await age(5)
+    await app.deps.db.delete(notifications)
+    await unlink(l!.id)
+    const said = await never(web)
+    expect(said).toMatchObject({ reason: 'patient_data_unlinked' })
+    expect(Math.round((Date.parse(said!.until!) - Date.now()) / 86_400_000)).toBe(2)
+    expect(await alerts()).toEqual([])
+  })
+
+  it('a collector that loses the marked asset, finds it, and loses it again: the server waits each time, nobody is mailed', async () => {
+    await turn(true)
+    const web = await host('web-1')
+    const other = await host('web-2')
+    const [src] = await app.deps.db.insert(infraSources).values({ kind: 'proxmox', label: 'PVE', runnerId: runner.runner.id, settings: {}, intervalHours: 24, enabled: true, createdBy: boss.id } as never).returning()
+    const node = (key: string, name: string) => ({ key, kind: 'vm' as const, name, attributes: {}, links: [] })
+    const vm = (to: string) => ({ key: 'db', kind: 'database' as const, name: 'image-db', attributes: {}, links: [{ kind: 'runs_on' as const, to }] })
+    const collect = (items: object[], complete = true) => reportSnapshot(app.deps, runner, { sourceId: src!.id, complete, items: items as never, error: null })
+    const hostsSeen = [node('a', 'web-1'), node('b', 'web-2')]
+    await collect([...hostsSeen, vm('a')])
+    const [store] = await app.deps.db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.name, 'image-db')).returning()
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_linked' })
+    await app.deps.db.delete(notifications)
+    // An incomplete collection says nothing about what it did not see.
+    await collect(hostsSeen, false)
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_linked' })
+    await collect(hostsSeen)
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_unlinked', asset: { name: 'image-db' } })
+    expect(await marked(store!.id)).toBe(true)
+    // Seen again after a while and lost again: a new date, for it was there until now.
+    await age(8)
+    expect(await never(web)).toBeNull()
+    await collect([...hostsSeen, vm('a')])
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_linked' })
+    await collect(hostsSeen)
+    const until = (await never(web))!.until!
+    expect(Math.round((Date.parse(until) - Date.now()) / 86_400_000)).toBe(7)
+    // Still missing on the next runs: nothing to keep, the date does not move.
+    await collect(hostsSeen)
+    expect((await never(web))!.until).toBe(until)
+    // Moved to another host: the old one waits, the new one is linked.
+    await collect([...hostsSeen, vm('a')])
+    await collect([...hostsSeen, vm('b')])
+    expect([(await never(web))!.reason, (await never(other))!.reason]).toEqual(['patient_data_unlinked', 'patient_data_linked'])
+    expect(await alerts()).toEqual([])
+  })
+
+  it('deleting what stands between the marked asset and the server, or replacing a marked server, dates what is under it', async () => {
+    await turn(true)
+    const web = await host('web-1')
+    const store = await asset('database', 'image-db', { holdsPatientData: true })
+    const archive = await asset('service', 'archive', { state: 'retired' })
+    await link(store, archive, 'part_of')
+    await link(archive, web)
+    await app.deps.db.delete(notifications)
+    await as(boss, (ctx) => deleteAssetForever(ctx, boss, archive))
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_unlinked', asset: { id: null, name: 'image-db' } })
+    expect((await alerts())[0]![1]).toMatch(/image-db.*web-1/)
+
+    // "Add as new" for a retired marked server puts the mark on the new record; the machine under it loses the link.
+    const metal = await host('metal-1')
+    const pacs = await asset('vm', 'pacs', { holdsPatientData: true, state: 'retired' })
+    await link(pacs, metal)
+    await as(boss, (ctx) => deleteAssetForever(ctx, boss, pacs, { markCarried: true }))
+    expect(await never(metal)).toMatchObject({ reason: 'patient_data_unlinked', asset: { name: 'pacs' } })
+    expect((await alerts()).at(-1)![1]).toMatch(/pacs.*metal-1/)
   })
 
   it('deleting the marked asset that ran on a server leaves its date on the server', async () => {
@@ -558,7 +671,7 @@ describe('the patient-data mark', () => {
     await link(store!.id, web)
     expect(await never(web)).toMatchObject({ reason: 'patient_data_linked' })
     await as(boss, (ctx) => deleteAssetForever(ctx, boss, store!.id))
-    expect(await never(web)).toMatchObject({ reason: 'patient_data_lifted', asset: { id: null, name: 'image-db' } })
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_unlinked', asset: { id: null, name: 'image-db' } })
   })
 })
 

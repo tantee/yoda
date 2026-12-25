@@ -4553,7 +4553,7 @@
       "lostCheck": "Nobody else checks the plan before it runs, so a mistake is not caught. The same admin may also start it at once, outside the maintenance window, with a reason.",
       "lostAccount": "One stolen admin account is enough to change your servers.",
       "keepsTitle": "What stays",
-      "keepsTwo": "Two people always approve: servers that hold patient data or carry something marked as holding it (also for {days} days after a mark is taken off); formatting a disk; and adding archive storage on production or shared servers.",
+      "keepsTwo": "Two people always approve: servers that hold patient data or carry something marked as holding it (also for {days} days after the mark is taken off or that link is removed); formatting a disk; and adding archive storage on production or shared servers.",
       "keepsCode": "A production change made as code (a merge request) keeps its two approvers.",
       "keepsMarks": "The admin opens the plan with its dry-run log, ticks each command, SSH, firewall and code-loading step as read, writes a reason and signs in again. The plan, the run and the audit log say \"approved alone\", and every admin is told each time.",
       "turnOn": "Turn on",
@@ -6996,9 +6996,10 @@
         "fix": "A PM adds members to the project, or an administrator gives someone the right.",
         "never": {
           "patient_data": "{name} holds patient data, so two people always approve.",
-          "patient_data_linked": "{name} holds patient data and runs on a server in this plan ({path}), so two people always approve. If a link is wrong, correct it in the inventory.",
+          "patient_data_linked": "{name} holds patient data and runs on a server in this plan ({path}), so two people always approve. If a link is wrong, correct it in the inventory; approving alone then waits {days} days.",
           "patient_data_address": "{name} has the same address as a server in this plan and holds patient data, so two people always approve.",
           "patient_data_lifted": "The patient-data mark of {name} was taken off lately, so two people approve until {until}.",
+          "patient_data_unlinked": "{name}, marked as holding patient data, was linked to a server in this plan until lately, so two people approve until {until}.",
           "storage_format": "This plan formats a disk, so two people always approve.",
           "archive_storage": "This plan adds archive storage on a production or shared server, so two people always approve."
         },

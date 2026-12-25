@@ -795,7 +795,7 @@ export function planRisk(plan: Pick<ServerPlanInput, 'steps' | 'targets' | 'unsu
  * patient images). Null: an admin may approve their own plan alone while the setting is on. Core adds what only the
  * inventory knows (`NeverAlone`: marked assets on the server, a mark taken off lately).
  */
-export const TwoPeopleAlways = z.enum(['patient_data', 'patient_data_linked', 'patient_data_address', 'patient_data_lifted', 'storage_format', 'archive_storage'])
+export const TwoPeopleAlways = z.enum(['patient_data', 'patient_data_linked', 'patient_data_address', 'patient_data_lifted', 'patient_data_unlinked', 'storage_format', 'archive_storage'])
 export type TwoPeopleAlways = z.infer<typeof TwoPeopleAlways>
 export function twoPeopleAlways(plan: { steps: readonly { id: string; kind: string }[]; ownerNeededFor: readonly string[]; stepRisks: readonly { stepId: string; reasons: readonly string[] }[] }): TwoPeopleAlways | null {
   if (plan.ownerNeededFor.length) return 'patient_data'

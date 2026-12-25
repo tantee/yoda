@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { NeverAlone } from '@yoda/shared'
+import { PATIENT_MARK_WAIT_DAYS, type NeverAlone } from '@yoda/shared'
 import { computed, useDateFormat, useI18n } from '#imports'
 
 /**
@@ -9,7 +9,7 @@ import { computed, useDateFormat, useI18n } from '#imports'
 const props = defineProps<{ never: NeverAlone }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
-const text = computed(() => t(`infra.ops.tooFew.never.${props.never.reason}`, { name: props.never.asset?.name ?? '', path: props.never.path.join(' → '), until: props.never.until ? dateTime(props.never.until) : '' }))
+const text = computed(() => t(`infra.ops.tooFew.never.${props.never.reason}`, { name: props.never.asset?.name ?? '', path: props.never.path.join(' → '), days: PATIENT_MARK_WAIT_DAYS, until: props.never.until ? dateTime(props.never.until) : '' }))
 </script>
 
 <template>

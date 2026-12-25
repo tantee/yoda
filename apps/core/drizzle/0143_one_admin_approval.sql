@@ -8,7 +8,7 @@ CREATE TABLE "infra_patient_marks_lifted" (
 	"how" text NOT NULL,
 	"reason" text,
 	"by" uuid,
-	CONSTRAINT "infra_patient_marks_lifted_how_check" CHECK ("infra_patient_marks_lifted"."how" in ('cleared', 'deleted', 'moved'))
+	CONSTRAINT "infra_patient_marks_lifted_how_check" CHECK ("infra_patient_marks_lifted"."how" in ('cleared', 'deleted', 'moved', 'unlinked'))
 );
 --> statement-breakpoint
 ALTER TABLE "department_settings" ADD COLUMN "one_admin_since" timestamp with time zone;--> statement-breakpoint

@@ -184,7 +184,7 @@ export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: S
     const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, credentialId))
     if (!c || c.siteId !== site.id) throw hostRefused('credential')
   }
-  if (moved) await keepPatientMarkDate(ctx, a, 'moved')
+  if (moved) await keepPatientMarkDate(ctx, assetId, { how: 'moved' })
   await endSetupLink(ctx.tx, assetId)
   const values = { siteId: input.siteId, address: input.address, port: input.port, credentialId, tags }
   await ctx.tx
@@ -214,7 +214,7 @@ export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Prom
   const [pin] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (pin?.confirmedByManager && !(await canManageCredentials(ctx.tx, me))) throw forbidden()
   if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
-  await keepPatientMarkDate(ctx, a, 'moved')
+  await keepPatientMarkDate(ctx, assetId, { how: 'moved' })
   await endSetupLink(ctx.tx, assetId)
   await ctx.tx.delete(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   const rows = await ctx.tx.delete(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).returning({ siteId: infraSshHosts.siteId })

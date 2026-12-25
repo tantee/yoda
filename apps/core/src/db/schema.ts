@@ -4832,8 +4832,8 @@ export const infraLinks = pgTable(
 )
 
 /**
- * When a patient-data mark went away (1.126.0, security review of #294, M1): cleared, its asset deleted, or its server moved
- * to another address. Kept by asset and by site and address, without references, so it outlives a server that is deleted
+ * When a patient-data mark went away (1.126.0, security review of #294, M1 and R1): cleared, its asset deleted, its server moved
+ * to another address, or its link to the server gone (`unlinked`: the row is the server's, with the marked asset's name). Kept by asset and by site and address, without references, so it outlives a server that is deleted
  * and added again. For some days nobody approves a plan on that server alone.
  */
 export const infraPatientMarksLifted = pgTable(
@@ -4850,7 +4850,7 @@ export const infraPatientMarksLifted = pgTable(
     reason: text('reason'),
     by: uuid('by'),
   },
-  (t) => [check('infra_patient_marks_lifted_how_check', sql`${t.how} in ('cleared', 'deleted', 'moved')`), index('infra_patient_marks_lifted_at_idx').on(t.at)],
+  (t) => [check('infra_patient_marks_lifted_how_check', sql`${t.how} in ('cleared', 'deleted', 'moved', 'unlinked')`), index('infra_patient_marks_lifted_at_idx').on(t.at)],
 )
 
 /** Every change to an asset or a source (§6.9): who, what, when. Never deleted (also not with its asset); never holds a secret. */

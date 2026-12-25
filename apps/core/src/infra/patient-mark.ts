@@ -12,6 +12,9 @@ import type { WorkCtx } from '../work/context.js'
  */
 
 type Conn = Db | Tx
+/** The links that lead from what holds the data to the server under it. */
+const UNDER = ['runs_on', 'part_of'] as const
+export const isUnderLink = (kind: string): boolean => (UNDER as readonly string[]).includes(kind)
 const DAY = 86_400_000
 
 /** Every admin hears of it, the one who did it too (their own copy shows a stolen account at work). */
@@ -26,7 +29,7 @@ async function along(db: Conn, ids: string[], way: 'on_them' | 'under_them'): Pr
   const [near, far] = way === 'on_them' ? [infraLinks.toId, infraLinks.fromId] : [infraLinks.fromId, infraLinks.toId]
   let next = ids
   while (next.length) {
-    const rows = await db.select({ near, far }).from(infraLinks).where(and(inArray(near, next), inArray(infraLinks.kind, ['runs_on', 'part_of'])))
+    const rows = await db.select({ near, far }).from(infraLinks).where(and(inArray(near, next), inArray(infraLinks.kind, [...UNDER])))
     next = []
     for (const r of rows) {
       if (from.has(r.far)) continue
@@ -79,21 +82,48 @@ export async function patientDataBlock(db: Conn, targets: string[], now = new Da
   if (!lift) return null
   // Its page, if it is still there. (A row kept for a server carries the name of the asset that ran on it.)
   const [still] = await db.select({ id: infraAssets.id }).from(infraAssets).where(and(eq(infraAssets.id, lift.assetId), eq(infraAssets.name, lift.assetName)))
-  return { reason: 'patient_data_lifted', asset: { id: still?.id ?? null, name: lift.assetName }, path: [], until: new Date(lift.at.getTime() + PATIENT_MARK_WAIT_DAYS * DAY).toISOString(), liftedAt: lift.at }
+  return { reason: lift.how === 'unlinked' ? 'patient_data_unlinked' : 'patient_data_lifted', asset: { id: still?.id ?? null, name: lift.assetName }, path: [], until: new Date(lift.at.getTime() + PATIENT_MARK_WAIT_DAYS * DAY).toISOString(), liftedAt: lift.at }
 }
 
+/** Which date to keep: for the asset itself, for it and what it runs on or is part of, for the latter only, or for what a link leads to. */
+type Leaving = { how: 'cleared'; reason: string } | { how: 'moved' | 'deleted' | 'replaced' } | { how: 'unlinked'; toIds: string[] }
+
 /**
- * Before the mark is taken off, or the record that carries it (or its links) goes or moves to another address: keeps the
- * date by asset, and by site and address, so a server deleted and added again is still held back. A server held back only by
- * an earlier date keeps that date.
+ * Before the mark is taken off, or the record that carries it or a link from it goes, or its server moves to another
+ * address: keeps the date by asset, and by site and address, so a server deleted and added again is still held back. The
+ * servers a marked asset no longer leads to keep it too (`unlinked`). Held back only by an earlier date: that date stays.
+ * Returns the marked asset's name when a mark that was still there goes, for the admins' notice; null otherwise.
  */
-export async function keepPatientMarkDate(ctx: WorkCtx, asset: { id: string; name: string }, how: 'cleared' | 'deleted' | 'moved', reason: string | null = null): Promise<boolean> {
-  const block = await patientDataBlock(ctx.tx, [asset.id])
-  if (!block) return false
-  // Deleting it cuts the links to the servers under it: they keep the date themselves.
-  const ids = how === 'deleted' ? [...(await along(ctx.tx, [asset.id], 'under_them')).keys()] : [asset.id]
+export async function keepPatientMarkDate(ctx: WorkCtx, assetId: string, l: Leaving): Promise<{ marked: string; servers: string[] } | null> {
+  const block = await patientDataBlock(ctx.tx, [assetId])
+  if (!block) return null
+  const under = l.how === 'cleared' || l.how === 'moved' ? [] : [...(await along(ctx.tx, l.how === 'unlinked' ? l.toIds : [assetId], 'under_them')).keys()].filter((id) => id !== assetId)
+  const ids = l.how === 'unlinked' || l.how === 'replaced' ? under : [assetId, ...under]
+  if (!ids.length) return null
   const hosts = new Map((await ctx.tx.select({ id: infraSshHosts.assetId, siteId: infraSshHosts.siteId, address: infraSshHosts.address }).from(infraSshHosts).where(inArray(infraSshHosts.assetId, ids))).map((h) => [h.id, h]))
   const at = block.liftedAt ?? new Date()
-  await ctx.tx.insert(infraPatientMarksLifted).values(ids.map((id) => ({ assetId: id, assetName: asset.name, siteId: hosts.get(id)?.siteId ?? null, address: hosts.get(id)?.address ?? null, how, reason, by: ctx.actorId, at })))
-  return !block.liftedAt
+  await ctx.tx.insert(infraPatientMarksLifted).values(
+    ids.map((id) => ({
+      assetId: id,
+      assetName: block.asset!.name,
+      siteId: hosts.get(id)?.siteId ?? null,
+      address: hosts.get(id)?.address ?? null,
+      how: id !== assetId || l.how === 'replaced' ? 'unlinked' : l.how,
+      reason: l.how === 'cleared' ? l.reason : null,
+      by: ctx.actorId,
+      at,
+    })),
+  )
+  if (block.liftedAt) return null
+  const names = under.length ? await ctx.tx.select({ name: infraAssets.name }).from(infraAssets).where(inArray(infraAssets.id, under)).orderBy(infraAssets.name) : []
+  return { marked: block.asset!.name, servers: names.map((n) => n.name) }
+}
+
+/** A person cut a marked asset off from what it ran on: every admin hears of it (security re-check of #294, R1). */
+export async function tellUnlinked(ctx: WorkCtx, by: string, gone: { marked: string; servers: string[] }, link: string): Promise<void> {
+  await tellAdmins(ctx, {
+    title: 'ความเชื่อมโยงของรายการที่มีข้อมูลผู้ป่วยถูกเอาออก',
+    body: `${by} ทำให้ ${gone.marked} ซึ่งมีเครื่องหมายข้อมูลผู้ป่วย ไม่เชื่อมโยงกับ ${gone.servers.join(', ').slice(0, 300)} แล้ว จะอนุมัติแผนบนเครื่องเหล่านี้คนเดียวไม่ได้ ${PATIENT_MARK_WAIT_DAYS} วัน หากไม่ถูกต้อง ให้เชื่อมโยงกลับทันที`,
+    link,
+  })
 }

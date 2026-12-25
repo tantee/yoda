@@ -433,6 +433,7 @@ off by default and turned on only by an admin, lets an admin approve a server pl
   `storage.format`; `app.dcm4chee.storage` on production and shared servers. Production changes as code keep their two approvers.
 - **The patient-data mark** comes off only with a reason and a recent sign-in, every admin is told, and for 7 days nobody approves
   alone on that server. The date is kept by site and address too, so deleting and adding the server again does not reset it.
+  A server whose link to a marked asset goes, by hand or by a collector, waits the same 7 days; admins are told when a person did it.
 - Everything else in this section and §8 stays. The 7 days after an administrator set someone's sign-in count for the lone admin too.
 - What is lost: nobody else checks, one stolen admin account is enough, and the same admin may start outside the window with the
   urgent start.

@@ -21,7 +21,7 @@ import { HttpError, forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { infraAssetProjects, infraAssets, infraAudit, infraLinks, people, projectMembers, projects } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
-import { keepPatientMarkDate, tellAdmins } from './patient-mark.js'
+import { isUnderLink, keepPatientMarkDate, tellAdmins, tellUnlinked } from './patient-mark.js'
 import { assertNoSecrets } from './secrets.js'
 import { endSetupLink } from './ssh/setup-link.js'
 
@@ -396,7 +396,7 @@ export async function updateAsset(ctx: WorkCtx, me: Me, id: string, input: Infra
     if (!patientDataReason) throw new HttpError(422, { error: 'bad_request', reason: 'patient_data_reason_required' })
     if (!page.recentSignIn) throw new HttpError(401, { error: 'reauth_required' })
     assertNoSecrets({ notes: patientDataReason })
-    await keepPatientMarkDate(ctx, row, 'cleared', patientDataReason)
+    await keepPatientMarkDate(ctx, id, { how: 'cleared', reason: patientDataReason })
     guarded.push(`reason: ${patientDataReason}`)
   }
   if (patch.name && patch.name.toLowerCase() !== row.name.toLowerCase()) await assertNameFree(ctx.tx, row.kind, patch.name, id)
@@ -476,20 +476,21 @@ export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<vo
 /**
  * Delete a retired asset for good (1.120.0), with the rights retiring needs. Its links, projects and access settings
  * go with it; its history stays (the audit rows keep the id, and this last one keeps the name). A patient-data mark that
- * goes with it leaves its date behind, and the admins are told, unless the caller puts the mark on the next record
- * (`markCarried`).
+ * goes with it leaves its date behind, and the admins are told. When the caller puts the mark on the next record
+ * (`markCarried`), only the servers under this one need the date: their links go.
  */
 export async function deleteAssetForever(ctx: WorkCtx, me: Me, id: string, opts: { markCarried?: boolean } = {}): Promise<void> {
   const row = await assetRow(ctx.tx, me, id, true)
   await assertCanEdit(ctx.tx, me, row)
   if (row.state !== 'retired') throw invalidState('not_retired')
-  if (!opts.markCarried && (await keepPatientMarkDate(ctx, row, 'deleted')) && row.holdsPatientData) {
+  const gone = await keepPatientMarkDate(ctx, id, { how: opts.markCarried ? 'replaced' : 'deleted' })
+  if (gone && row.holdsPatientData && !opts.markCarried) {
     await tellAdmins(ctx, {
       title: 'ลบรายการที่มีเครื่องหมายข้อมูลผู้ป่วย',
-      body: `${me.displayName} ลบ ${row.name} ถาวร ถ้าเพิ่มเครื่องเดิมกลับมา จะอนุมัติแผนบนเครื่องนั้นคนเดียวไม่ได้ ${PATIENT_MARK_WAIT_DAYS} วัน`,
+      body: `${me.displayName} ลบ ${row.name} ถาวร${gone.servers.length ? ` (เคยเชื่อมโยงกับ ${gone.servers.join(', ').slice(0, 200)})` : ''} จะอนุมัติแผนบนเครื่องที่เกี่ยวข้อง หรือบนเครื่องเดิมที่เพิ่มกลับมา คนเดียวไม่ได้ ${PATIENT_MARK_WAIT_DAYS} วัน`,
       link: '/infra',
     })
-  }
+  } else if (gone?.servers.length) await tellUnlinked(ctx, me.displayName, gone, '/infra')
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'deleted', summary: `deleted ${row.kind} ${row.name}`, payload: { kind: row.kind, name: row.name } })
   await ctx.tx.delete(infraAssets).where(eq(infraAssets.id, id))
 }
@@ -530,8 +531,11 @@ export async function removeLink(ctx: WorkCtx, me: Me, linkId: string): Promise<
   }
   // A collector's link comes back on its next run: only people's links are removed here.
   if (link.sourceKind !== 'manual') throw new HttpError(422, { error: 'source_field', key: 'link' })
+  // Servers under a marked asset stay held back for some days: a wrong link is corrected at once, approving alone waits.
+  const gone = isUnderLink(link.kind) ? await keepPatientMarkDate(ctx, link.fromId, { how: 'unlinked', toIds: [link.toId] }) : null
   await ctx.tx.delete(infraLinks).where(eq(infraLinks.id, linkId))
   await writeAudit(ctx.tx, { assetId: link.fromId, ...actorOf(ctx), action: 'unlinked', summary: `${link.kind} → ${to.kind} ${to.name}` })
+  if (gone) await tellUnlinked(ctx, me.displayName, gone, `/infra/assets/${link.fromId}`)
 }
 
 /** Keys present on both sides whose values differ (what was recorded vs what a collector saw). */

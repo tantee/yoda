@@ -15852,7 +15852,7 @@
       "checkConstraints": {
         "infra_patient_marks_lifted_how_check": {
           "name": "infra_patient_marks_lifted_how_check",
-          "value": "\"infra_patient_marks_lifted\".\"how\" in ('cleared', 'deleted', 'moved')"
+          "value": "\"infra_patient_marks_lifted\".\"how\" in ('cleared', 'deleted', 'moved', 'unlinked')"
         }
       },
       "isRLSEnabled": false

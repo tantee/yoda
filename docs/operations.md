@@ -3433,8 +3433,9 @@ change the servers.
 - **What always needs two people** (`two_people_always`, looked at when approving, at the start, on continuing and for every
   batch): `storage.format`; `app.dcm4chee.storage` on production and shared servers; and a server that holds patient data. That
   is a server marked so, one that a marked asset *runs on* or is *part of* (through any number of links, retired assets too), one
-  with the same site and address as a marked record, and one whose mark came off in the last 7 days. The plan page names the
-  asset and the links, so a wrong link can be corrected. Production changes as code (section 8d) do not read this setting.
+  with the same site and address as a marked record, and one whose mark came off, or that lost such a link, in the last 7 days. The plan
+  page names the asset and the links, so a wrong link can be corrected; approving alone then waits the 7 days. The address
+  check ignores the port: servers behind one shared address are all held to two people when one of them is marked. Production changes as code (section 8d) do not read this setting.
 - **Every admin is told of each approval alone,** the approver too (`security_alert`): who, which servers, the reason and a
   link to the plan. An alert about an approval you did not give means somebody uses your account: press Stop on the run, turn the
   setting off, and end your sessions.
@@ -3456,8 +3457,11 @@ change the servers.
   10 minutes, with the setting on or off (`patient_data_reason_required`, `reauth_required`). It is audited (`protection_changed`) and
   every admin is told. `infra_patient_marks_lifted` keeps the date by asset and by site and address, so deleting the server or
   moving it, and adding it again at the same address, does not start afresh. An import never takes the mark off.
+- **When a link goes** (*runs on*, *part of*) between a marked asset and a server, directly or through others, the server
+  keeps the same 7 days: when a person removes the link or deletes an asset on the way (every admin is told), and when a collector no longer
+  sees the asset (no notice; the asset shows as missing). It needs no reason or sign-in, and two people can approve meanwhile.
 - **What this does not see:** the same machine added under another name or address of its own, and a marked asset that was never
-  linked to its server, or whose link somebody removed (the history has it). Keep the links right, and protect the admin account (two-step sign-in in
+  linked to its server, or whose link went more than 7 days ago while its data stayed there. Keep the links right, and protect the admin account (two-step sign-in in
   Keycloak).
 
 **maxFailPercent (O8).** A plan may say `stopOn: {maxFailPercent: n}` (at most 10): the run goes on past failed hosts

@@ -1167,7 +1167,8 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
 - **Asset owners and the patient-data flag**: only an asset's owner or an admin changes its owners or turns the flag
   off; each change is in the asset's audit.
   From 1.126.0 turning the flag off needs a reason and a sign-in within the last 10 minutes, every admin is told, and for 7 days
-  nobody can approve a plan on that server alone. An import keeps the flag.
+  nobody can approve a plan on that server alone. An import keeps the flag. A server whose link to a flagged asset is removed waits
+  the same 7 days, and every admin is told.
 
 ## Fun touches (the "Jedi" switch)
 

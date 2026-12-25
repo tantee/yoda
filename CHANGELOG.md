@@ -20,7 +20,8 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   (*runs on*, *part of*; the page names the asset and the links); formatting a disk; adding archive storage on a
   production or shared server. A production change as code (a merge request) keeps its two approvers too.
 - **Taking the patient-data mark off an asset** now needs a reason and a sign-in from the last 10 minutes, and every admin is told.
-  For 7 days nobody approves a plan on that server alone, also when it is deleted and added again. An import no
+  For 7 days nobody approves a plan on that server alone, also when it is deleted and added again. The same
+  holds for a server that loses its link to a marked asset. An import no
   longer takes the mark off. This holds for every install, with the setting on or off.
 - **Only a signed-in person on the page.** Not the assistant, an API token, LINE, Telegram or a runner.
 - **Turning it off counts at once and for good:** a plan approved alone that has not finished does not start or continue, also when the
