@@ -2687,10 +2687,11 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
 - **Ask the AI about a server** (since 1.127.0, when an admin turned it on): **Server access** → **Ask the AI** (ถาม AI). Write
   what you want to know, such as "why is this disk full?", and press **Start looking** (เริ่มดู). The AI reads the server step by step, changes
   nothing, and explains the cause. Each point links to the step that showed it; open the step and check before you act.
-  - **What it reads goes to the AI provider** named on the card. Tick container and app logs, or names in home folders and on data disks, only when the question needs them.
-  - The first time, someone who manages the server answers whether it holds patient data. A server that does, or that runs something marked so, is never looked at. If you are not sure, answer **Yes, or it might**.
+  - **What it reads goes to the AI provider** named on the card. Without a tick it sees the logs of a few system services only, and no names of apps, homes and data disks. Tick the logs of containers and apps, or those names, only when the question needs them.
+  - The first time, someone who manages the server answers whether it holds patient data. A server that does, or that runs something marked so, is never looked at. If you are not sure, answer **Yes, or it might**. Do not write a patient's number in the question: Yoda refuses it.
   - **Stop** (หยุด) ends it at once, on the server too. It ends by itself after 30 steps or 20 minutes.
   - You need DEV, OPS or PM on a project that owns the server; on production and shared servers OPS, an infra operator or an admin.
+    On those servers only they, and the person who asked, can read what a look found.
   - Did a password or a person's data show up in an output? Change the password first, then press **Delete what was read** (ลบสิ่งที่อ่านมา) and tell an admin.
   - Do not rely on it for a server that may have been broken into: such a server can show anything.
 - **A second SSH runner in a site** (since 1.116.0, for whoever installs runners): pair it with a code an admin made

@@ -3409,6 +3409,18 @@ A person asks about one server; the AI reads it step by step and explains the ca
    `mode` is `off`, `readers` or `commands`. `servers` lists the addresses it may look at, as entered in Yoda; empty means all its servers.
    Core cannot change this file, so a stolen admin account alone cannot start looks.
 
+**Which servers should stay on `readers`.** Commands the AI writes can read the program folders `/usr/bin`, `/usr/sbin`, `/usr/lib`, `/usr/libexec` and `/usr/share`. Yoda closes the web and script folders it
+knows there (nginx, Apache, Tomcat, `cgi-bin`, Nagios, Zabbix and a few more), but cannot tell other home-made files from programs. Do not use `commands` for a server where people put their own scripts, settings or web
+pages in those folders. On Debian and Ubuntu this lists the files there that no package brought:
+
+```sh
+find /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share -xdev -type f ! -name '*.pyc' ! -name '*.cache' 2>/dev/null | sort >/tmp/have
+cat /var/lib/dpkg/info/*.list | sed -E 's#^/(bin|sbin|lib|lib64)/#/usr/\1/#' | sort -u | comm -23 /tmp/have -; rm /tmp/have
+```
+
+A few generated files are normal. A script with a password in it is not: move it to `/usr/local`, which is never in the box. The mode is one for the whole runner: while such a server is in its site, leave that runner on `readers`,
+or list the other servers in `servers` (a server that is not listed gets no looks at all).
+
 **What it needs on a server:** systemd, and a login that is root or has sudo without a password. For commands the AI writes also systemd 247, `/bin` as a link to `/usr/bin`, Perl, and x86-64 or
 arm64. Tested: Debian 12 and 13, Ubuntu 22.04 and 24.04. Ubuntu 20.04 and RHEL 8 get the readers. Nothing is installed.
 

@@ -104,6 +104,7 @@ async function start() {
           <div>{{ t('infra.look.patient.signs') }}</div>
           <ul class="signs mb-2"><li v-for="s in offer.patient.signs" :key="s">{{ s }}</li></ul>
         </template>
+        <p v-if="offer.patient.factsMissing" class="mb-2" data-testid="server-look-no-facts">{{ t('infra.look.patient.noFacts') }}</p>
         <template v-if="offer.patient.canAnswer">
           <v-radio-group v-model="holds" hide-details density="compact" class="mb-3">
             <v-radio value="no" :label="t('infra.look.patient.no')" data-testid="server-look-patient-no" />

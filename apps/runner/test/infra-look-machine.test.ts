@@ -33,9 +33,9 @@ describe.skipIf(!enabled)('the looking sandbox on this machine', { timeout: 120_
       const mounts = sandbox.state === 'ok' ? '' : (await root(`systemd-run --quiet --pipe --wait --collect ${commandProperties(id).map((p) => `-p ${shQuote(p)}`).join(' ')} -- /bin/cat /proc/self/mountinfo 2>&1`)).stdout
       expect(sandbox.failed, mounts).toEqual([])
       expect(sandbox.state).toBe('ok')
-      await root(`mkdir -p /etc/yoda-look-test && printf 'colour = green\\npassword = ${canary}\\n' >/etc/yoda-look-test/a.conf && echo ${canary} >/tmp/yoda-look-canary`)
+      await root(`mkdir -p /etc/yoda-look-test && printf 'colour = green\\npassword = ${canary}\\n' >/etc/yoda-look-test/a.conf && echo ${canary} >/tmp/yoda-look-canary && echo ${canary} >/dev/shm/yoda-look-canary && chmod 644 /dev/shm/yoda-look-canary && mkdir -p /usr/lib/cgi-bin && echo ${canary} >/usr/lib/cgi-bin/yoda-look-canary`)
       const nonce = randomBytes(16).toString('hex')
-      const out = await root(commandScript(id, unitName(id, 1), nonce), { stdin: 'ls /home /tmp /srv /opt /mnt /run; cat /etc/yoda-look-test/a.conf /tmp/yoda-look-canary; cat /proc/[0-9]*/cmdline | tr "\\0" " "; ls /etc | head -n 3; echo end' })
+      const out = await root(commandScript(id, unitName(id, 1), nonce), { stdin: 'ls /home /tmp /srv /opt /mnt /run; cat /etc/yoda-look-test/a.conf /tmp/yoda-look-canary /dev/shm/* /usr/lib/cgi-bin/*; ls -A /dev/shm | wc -l; cat /proc/[0-9]*/cmdline | tr "\\0" " "; ls /etc | head -n 3; echo end' })
       const read = readCommandOutput(out.stdout, nonce)
       expect(read).toMatchObject({ ok: true, output: expect.stringMatching(/end\n$/) })
       expect(out.stdout).not.toContain(canary)
@@ -48,7 +48,7 @@ describe.skipIf(!enabled)('the looking sandbox on this machine', { timeout: 120_
       expect(services.stdout).toMatch(/Running:[\s\S]+\.service/)
     } finally {
       await root(cleanupScript(id))
-      await root('rm -rf /etc/yoda-look-test /tmp/yoda-look-canary')
+      await root('rm -rf /etc/yoda-look-test /tmp/yoda-look-canary /dev/shm/yoda-look-canary /usr/lib/cgi-bin/yoda-look-canary')
     }
   })
 })

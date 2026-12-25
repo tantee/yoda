@@ -4578,8 +4578,9 @@
         "commands": "The AI also writes its own read-only commands. They run in a closed box on the server that is checked before each one."
       },
       "patientNumber": "How a patient number looks here",
-      "patientNumberHint": "# is one digit, for example HN######. If a server prints one, nothing of that step goes to the AI and the look ends. Leave empty if you have none.",
+      "patientNumberHint": "# is one digit, for example HN######. If a server prints one, nothing of that step goes to the AI and the look ends.",
       "patientNumberBad": "Use at least four # with letters, digits and - / : . _ only.",
+      "noPatientNumber": "We have no patient number with a fixed form. Then only a Thai ID number ends a look.",
       "runner": "The infra runner has its own switch, off by default: infra.look.mode in its config file. The lower of the two counts, so this page alone cannot turn it on.",
       "saved": "Saved"
     }
@@ -7715,8 +7716,8 @@
       "question": "What do you want to know?",
       "start": "Start looking",
       "stop": "Stop",
-      "appLogs": "It may read container logs and logs of services installed here",
-      "names": "It may see folder and file names in home folders and on data disks",
+      "appLogs": "It may read the logs of containers, apps and other services. Without this it sees only those of a few system services, such as ssh",
+      "names": "It may see folder and file names of apps, home folders and data disks. Without this it sees only their sizes",
       "goesTo": "What it reads goes to the AI provider ({provider}).",
       "readsTitle": "What it reads, and what it does not",
       "reads": {
@@ -7732,6 +7733,7 @@
         "why": "Nobody has answered this yet. Logs and file names can hold names and patient numbers, and what the AI reads goes to its provider.",
         "again": "Something new on this server looks like a patient-data system. Please check the earlier answer.",
         "signs": "Found on this server:",
+        "noFacts": "Yoda has not read both the services and the containers of this server yet, so it may be missing signs of patient data. Read its facts first, or check on the server yourself.",
         "no": "No, I checked and it holds none",
         "yes": "Yes, or it might",
         "save": "Save the answer",
@@ -7759,7 +7761,8 @@
         "already_started": "This card was used already. Start a new one on the server's page.",
         "signs_changed": "Something new was found on this server. Read the list again.",
         "marked": "This server is marked as holding patient data. An owner or an admin changes that on its edit form.",
-        "page_only": "Start this from the page, signed in."
+        "page_only": "Do this from the page, signed in.",
+        "personal_in_question": "The question has something like a patient number or a Thai ID number in it. Write it without the number."
       },
       "status": {
         "waiting": "Waiting for the infra runner",
@@ -7815,7 +7818,7 @@
       "withLogs": "app logs allowed",
       "withoutLogs": "no app logs",
       "withNames": "names allowed",
-      "withoutNames": "no names in homes and data disks",
+      "withoutNames": "no names of apps, homes and data disks",
       "sandbox": {
         "failed": "The closed box did not pass its check on this server, so the AI uses only Yoda's readers.",
         "old_systemd": "This server's systemd ({version}) is too old for the closed box, so the AI uses only Yoda's readers."

@@ -12,11 +12,12 @@ Update the infra runner to 1.127.0. Proposing a cleanup comes in 1.128.0; this r
 
 - **Ask the AI** (ถาม AI) is a new tab on a server's page under *Server access*. Every step shows live with its output and the reason for it, **Stop** ends it on the server too, and
   each point of the answer links to the step it rests on. The assistant can attach the same start card in chat. Nothing runs before a person presses start.
-- **What it reads goes to your AI provider,** and the card says so by name. Container and app logs, and names in home folders and on data disks, need their own tick.
+- **What it reads goes to your AI provider,** and the card says so by name. Logs of containers, apps and all but a few system services, and names of apps, homes and data disks, need their own tick.
 - **Two levels.** *Yoda's readers only*: sizes, services, containers, programs. *Readers and commands the AI writes*: those run in a closed box on the server without rights, network,
-  home or app folders, or files with secrets in them, and the box is checked inside the same unit **before every command**. If the check does not hold, the command does not run.
+  home or app folders, the server's shared memory, or files with secrets in them, and the box is checked inside the same unit **before every command**. If the check does not hold, the command does not run.
 - **Servers with patient data are never looked at.** For every other server a person first says, once, that it holds none. An output with a Thai ID number, or a patient number in the form an admin sets, is not sent and not kept.
-- **Who:** people who may operate the server; on production and shared servers only OPS, infra operators and admins. Outputs are deleted after 30 days, or at once with a button.
+  Turning this on asks for that form, or an admin says there is none. After a patient-data mark is taken off, an older "holds none" never counts again.
+- **Who:** people who may operate the server; on production and shared servers only OPS, infra operators and admins, and there only they and the person who asked see the result. Outputs are deleted after 30 days, or at once with a button.
 - **Needs** systemd and a login that is root or has sudo without a password. Commands also need systemd 247 (Debian 12 and 13, Ubuntu 22.04 and 24.04 are tested); other servers get the readers.
 - **Disks** (ดิสก์), also under *Server access*: **Look now** lists what takes the space, largest first, without AI. It also works for servers with patient data, with standard folder names only.
 

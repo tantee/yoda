@@ -1,4 +1,4 @@
-import { ApprovePlanInput, InfraRequestWaysQuery, LookSettings, LookStartInput, OneAdminApproval, PatientAnswerInput, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
+import { ApprovePlanInput, InfraRequestWaysQuery, type LookSettings, LookSettingsInput, LookStartInput, OneAdminApproval, PatientAnswerInput, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { forbidden, HttpError, requireAdmin, requireStaff } from '../auth/plugin.js'
@@ -165,7 +165,8 @@ export function infraOpsRoutes(app: FastifyInstance): void {
 
   /**
    * Looking sessions (1.127.0): the AI looks at one server for a person's question. Only a person signed in on the page starts
-   * one, stops one or answers for patient data: a token without a sign-in time is not a page's.
+   * one, answers for patient data or deletes what was read: a token without a sign-in time is not a page's. Stopping is open to
+   * any of the person's tokens.
    */
   const onPage = (request: FastifyRequest) => {
     if (request.authTime === null) throw new HttpError(403, { error: 'forbidden', reason: 'page_only' })
@@ -176,7 +177,7 @@ export function infraOpsRoutes(app: FastifyInstance): void {
   })
   app.put('/infra/looks/settings', async (request): Promise<LookSettings> => {
     requireAdmin(request)
-    const body = LookSettings.parse(request.body)
+    const body = LookSettingsInput.parse(request.body)
     const me = request.me
     const store = app.deps.settings
     if (!store) throw new HttpError(503, { error: 'settings_unavailable' })
@@ -222,6 +223,7 @@ export function infraOpsRoutes(app: FastifyInstance): void {
   })
   app.delete('/infra/looks/:id/outputs', async (request) => {
     requireStaff(request)
+    onPage(request)
     const { id } = IdParams.parse(request.params)
     const me = request.me
     await asPerson(me.id, (ctx) => deleteLookOutputs(ctx, me, id))

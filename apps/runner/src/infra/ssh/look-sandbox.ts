@@ -11,7 +11,7 @@ import { shQuote } from './exec.js'
  */
 
 /** Changes whenever the properties, the check or the copy change; kept with every session. */
-export const SANDBOX_VERSION = '1'
+export const SANDBOX_VERSION = '2'
 /** `ProtectProc=` (v247) hides other processes; without it their command lines can be read. */
 export const COMMAND_MIN_SYSTEMD = 247
 export const LOOK_DIR = '/run/yoda-look'
@@ -58,6 +58,15 @@ export const READER_PROPERTIES: readonly string[] = [
 
 /** Programs only: not /usr/local (home-made scripts) and not /usr/src. */
 const USR = ['bin', 'sbin', 'lib', 'lib32', 'lib64', 'libexec', 'share']
+/**
+ * Folders below those where a server keeps its own pages and scripts rather than programs: closed to commands, and to readers
+ * only sizes without the person's tick. Home-made files elsewhere in /usr cannot be told apart (docs/operations.md).
+ */
+export const OWN_IN_USR = [
+  ...['nginx', 'apache2', 'httpd', 'caddy', 'lighttpd', 'www', 'webapps', 'cgi-bin', 'wordpress', 'phpmyadmin', 'phpMyAdmin', 'drupal', 'tomcat', 'tomcat8', 'tomcat9', 'tomcat10', 'tomcat11', 'jetty', 'jetty9', 'munin', 'zabbix'].map((d) => `/usr/share/${d}`),
+  ...['cgi-bin', 'nagios', 'monitoring-plugins', 'check_mk_agent', 'zabbix', 'tomcat', 'tomcat8', 'tomcat9', 'tomcat10', 'tomcat11'].map((d) => `/usr/lib/${d}`),
+  ...['nagios', 'check_mk_agent'].map((d) => `/usr/lib64/${d}`),
+]
 
 /** AI-written commands, as a user systemd makes for this one unit. */
 export function commandProperties(sessionId: string): string[] {
@@ -73,9 +82,12 @@ export function commandProperties(sessionId: string): string[] {
     `RootDirectory=${own(sessionId)}/root`,
     'MountAPIVFS=yes',
     `BindReadOnlyPaths=${[...USR.map((d) => `-/usr/${d}:/usr/${d}:norbind`), '-/var/lib/dpkg:/var/lib/dpkg:norbind'].join(' ')}`,
-    // `DynamicUser` puts /tmp and /var/tmp on the server's own disk: both are closed (systemd 257 gives
-    // empty ones in memory instead), and a small one in memory takes their place.
-    'InaccessiblePaths=/tmp /var/tmp',
+    // `DynamicUser` puts /tmp and /var/tmp on the server's own disk: both are closed, and a
+    // small one in memory takes their place. `+`: the path in the sandbox's own root; without it systemd means the server's.
+    'InaccessiblePaths=+/tmp +/var/tmp',
+    `InaccessiblePaths=${OWN_IN_USR.map((d) => `-+${d}`).join(' ')}`,
+    // `PrivateDevices` brings the server's own shared memory along: an empty one that cannot be written takes its place.
+    'TemporaryFileSystem=/dev/shm:ro',
     'TemporaryFileSystem=/scratch:size=16M,nr_inodes=1000,mode=1777,nosuid,nodev,noexec',
     'ProtectSystem=strict',
     'PrivateDevices=yes',
@@ -175,11 +187,14 @@ export function prepareScript(sessionId: string): string {
     `find . -type f -print0 | xargs -0 -r grep -LZI . -- | xargs -0 -r rm -f --`,
     `find . -type f -print0 | xargs -0 -r grep -lZiE -e ${re} -- | xargs -0 -r rm -f --`,
     `[ -z "$(find . -type f -print0 | xargs -0 -r grep -liE -e ${re} -- | head -n 1)" ] || { echo unclean; exit 1; }`,
+    // Links were copied as links: one with a name written below would lead the write to the server's own file.
+    'rm -f -- passwd group ld.so.cache || exit 1',
     `awk -F: 'BEGIN{OFS=":"} NF>=7{$2="x";$5="";print}' /etc/passwd >passwd; awk -F: 'BEGIN{OFS=":"} NF>=4{$2="x";print}' /etc/group >group`,
-    '[ -f /etc/ld.so.cache ] && cp /etc/ld.so.cache ld.so.cache; [ -f /etc/localtime ] && cp -L /etc/localtime localtime.data',
+    '[ -f /etc/ld.so.cache ] && cp /etc/ld.so.cache ld.so.cache',
     `for f in apt/history.log apt/term.log dpkg.log; do [ -f "/var/log/$f" ] && [ ! -L "/var/log/$f" ] && mkdir -p "$R/var/log/$(dirname "$f")" && tail -n 3000 "/var/log/$f" | tr -d '\\000' | grep -aviE -e ${re} >"$R/var/log/$f"; done`,
     `cat >"$R/look/check" <<'YODA_CHECK'\n${CHECK}\nYODA_CHECK`,
-    'chown -R 0:0 "$R"; chmod -R go-w "$R"; chmod 755 "$R"',
+    // Said outright, not left to what `-R` does with a link: a link's target is the server's.
+    'chown -hR 0:0 "$R"; find "$R" ! -type l -exec chmod go-w {} +; chmod 755 "$R"',
     'S=$(du -sk "$R" | cut -f1); [ "$S" -le 65536 ] || { echo big; exit 1; }',
     `N=$(find "$R/etc" -type f | wc -l); echo "files $N"; echo "left $((T - N))"; echo ready`,
   ].join('\n')
@@ -228,12 +243,14 @@ for c in CapInh CapPrm CapEff CapBnd CapAmb; do case $(st $c) in ''|*[!0]*) no c
 for f in /* /.[!.]*; do [ -e "$f" ] || [ -L "$f" ] || continue; case " ${TOP.join(' ')} " in *" \${f#/} "*) ;; *) no folders ;; esac; done
 [ ! -e /etc/shadow ] && [ ! -e /etc/ssh ] && [ ! -e /usr/local ] && [ ! -e /var/lib/docker ] && [ ! -e ${LOOK_DIR} ] && [ ! -e /run/systemd/private ] && [ ! -e /run/systemd/system ] && [ ! -e /run/docker.sock ] || no hidden
 while read -r _ _ _ _ at opts rest; do
-  case " ${MOUNTS.join(' ')} " in *" $at "*) ;; *) case $at in /usr/lib/modules) [ -z "$(ls -A /usr/lib/modules 2>/dev/null)" ] || no mounts ;; /dev/*|/proc/*|/sys/*|/run/systemd/*|/run/host/*) ;; *) no mounts ;; esac ;; esac
+  case " ${MOUNTS.join(' ')} " in *" $at "*) ;; *) case $at in ${OWN_IN_USR.join('|')}) ;; /usr/lib/modules) [ -z "$(ls -A /usr/lib/modules 2>/dev/null)" ] || no mounts ;; /dev/*|/proc/*|/sys/*|/run/systemd/*|/run/host/*) ;; *) no mounts ;; esac ;; esac
   case ",$opts," in *,ro,*) continue ;; esac
   type=\${rest#*- }; type=\${type%% *}
-  case "$at $type" in '/proc proc'|'/dev/pts devpts'|'/dev/mqueue mqueue'|'/dev/shm tmpfs'|'/dev/hugepages hugetlbfs'|'/run tmpfs'|'/scratch tmpfs'|'/tmp tmpfs'|'/var/tmp tmpfs'|'/proc/sys/fs/binfmt_misc autofs') ;; '/proc/sys/fs/binfmt_misc binfmt_misc') [ ! -w "$at/register" ] || no writable ;; *) no writable ;; esac
+  case "$at $type" in '/proc proc'|'/dev/pts devpts'|'/dev/mqueue mqueue'|'/dev/hugepages hugetlbfs'|'/run tmpfs'|'/scratch tmpfs'|'/proc/sys/fs/binfmt_misc autofs') ;; '/proc/sys/fs/binfmt_misc binfmt_misc') [ ! -w "$at/register" ] || no writable ;; *) no writable ;; esac
 done </proc/self/mountinfo
-for d in / /etc /usr/bin /usr/lib /var /var/log /var/lib/dpkg /look /dev /dev/hugepages /sys; do ( : >"$d/.yoda-look" ) 2>/dev/null && no write; done
+for d in / /tmp /var/tmp /etc /usr/bin /usr/lib /var /var/log /var/lib/dpkg /look /dev /dev/shm /dev/hugepages /sys; do ( : >"$d/.yoda-look" ) 2>/dev/null && no write; done
+[ -d /dev/shm ] && [ -z "$(ls -A /dev/shm 2>&1)" ] || no shared-memory
+for d in ${OWN_IN_USR.join(' ')}; do [ ! -e "$d" ] || { [ ! -r "$d" ] && [ ! -x "$d" ]; } || no own-folders; done
 ( : >/scratch/.yoda-look ) 2>/dev/null && rm -f /scratch/.yoda-look || no scratch
 [ "$(df -Pk /scratch | awk 'NR==2{print $2}')" -le 16384 ] || no scratch-size
 for p in /proc/[0-9]*; do [ -d "$p" ] || continue; case $(stat -c %u "$p" 2>/dev/null) in "$U"|'') ;; *) no processes ;; esac; done

@@ -25,6 +25,7 @@ import {
   type LookSessionRow,
   type LookSessionView,
   type LookSettings,
+  type LookSettingsInput,
   type LookStartInput,
   type Me,
 } from '@yoda/shared'
@@ -38,7 +39,7 @@ import { notify } from '../../notifications/service.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { SettingActor, SettingsStore } from '../../settings/store.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
-import { patientDataBlock } from '../patient-mark.js'
+import { lastPatientMarkLift, patientDataBlock } from '../patient-mark.js'
 import { writeAudit } from '../service.js'
 import { canConfirmHostKey, canEditSshHost, canManageCredentials, canOperate, canSeeHostOps, opsAudit, rolesOn } from './access.js'
 import { HOST_KINDS, markHostKeyChanged, sshHostViews } from './hosts.js'
@@ -67,15 +68,19 @@ export async function lookSettings(db: Conn): Promise<LookSettings> {
 export const loosens = (from: LookSettings, to: LookSettings) => lowerLookMode(from.mode, to.mode) !== to.mode || from.patientNumber !== to.patientNumber
 
 /** Sets it, writes it down, tells every admin, and ends the sessions the new setting no longer allows. */
-export async function setLookSettings(ctx: WorkCtx, me: Me, next: LookSettings, store: Pick<SettingsStore, 'audit'>, actor: SettingActor, recentSignIn: boolean): Promise<LookSettings> {
+export async function setLookSettings(ctx: WorkCtx, me: Me, input: LookSettingsInput, store: Pick<SettingsStore, 'audit'>, actor: SettingActor, recentSignIn: boolean): Promise<LookSettings> {
   if (!me.isAdmin) throw forbidden()
+  const next: LookSettings = { mode: input.mode, patientNumber: input.patientNumber }
   await ctx.tx.insert(departmentSettings).values({ id: 1 }).onConflictDoNothing()
   await ctx.tx.select({ id: departmentSettings.id }).from(departmentSettings).where(eq(departmentSettings.id, 1)).for('update')
   const was = await lookSettings(ctx.tx)
   if (loosens(was, next) && !recentSignIn) throw new HttpError(401, { error: 'reauth_required' })
+  // Without the form only a Thai ID number stops a session, so that is said, not left out by mistake.
+  const none = next.mode !== 'off' && !next.patientNumber
+  if (none && loosens(was, next) && !input.noPatientNumber) throw refusedLook('patient_number_needed')
   if (was.mode === next.mode && was.patientNumber === next.patientNumber) return next
   await ctx.tx.update(departmentSettings).set({ serverLook: next.mode, serverLookPatientNumber: next.patientNumber, updatedBy: me.id, updatedAt: new Date() }).where(eq(departmentSettings.id, 1))
-  await store.audit({ action: 'infra.server_look', actor, key: 'department', newValue: { from: was, to: next }, result: 'ok' }, ctx.tx)
+  await store.audit({ action: 'infra.server_look', actor, key: 'department', newValue: { from: was, to: next, ...(none ? { noPatientNumber: true } : {}) }, result: 'ok' }, ctx.tx)
   if (next.mode !== 'commands') {
     const live = await ctx.tx.select().from(infraLookSessions).where(and(ne(infraLookSessions.status, 'ended'), next.mode === 'off' ? undefined : eq(infraLookSessions.commands, true)))
     for (const s of live) await endLook(ctx, s.id, 'turned_off')
@@ -101,8 +106,8 @@ export async function setLookSettings(ctx: WorkCtx, me: Me, next: LookSettings, 
 const SIGN_IMAGE = /dcm4che|orthanc|pacs|dicom|fhir|openmrs|openemr|bahmni|hosxp|hospital|clinic|patient|mirth|(^|[/_.-])(his|emr|ehr|lis|ris)([:/_.-]|$)/i
 const SIGN_PORTS: Record<number, string> = { 104: 'DICOM', 11112: 'DICOM', 2575: 'HL7' }
 
-/** What in the stored facts speaks for patient data on this server. */
-export async function patientSigns(db: Conn, asset: Pick<AssetRow, 'id' | 'name' | 'title'>): Promise<string[]> {
+/** What in the stored facts speaks for patient data on this server, and whether there were facts to look at. */
+export async function patientSigns(db: Conn, asset: Pick<AssetRow, 'id' | 'name' | 'title'>): Promise<{ signs: string[]; factsMissing: boolean }> {
   const rows = await db.select({ set: infraHostFacts.set, facts: infraHostFacts.facts }).from(infraHostFacts).where(and(eq(infraHostFacts.assetId, asset.id), inArray(infraHostFacts.set, ['containers', 'services'])))
   const out = new Set<string>()
   for (const n of [asset.name, asset.title ?? '']) if (SIGN_IMAGE.test(n)) out.add(n)
@@ -113,24 +118,24 @@ export async function patientSigns(db: Conn, asset: Pick<AssetRow, 'id' | 'name'
   }
   const s = ServicesFacts.safeParse(rows.find((r) => r.set === 'services')?.facts)
   if (s.success) for (const l of s.data.listening) if (SIGN_PORTS[l.port]) out.add(`port ${l.port} (${SIGN_PORTS[l.port]})`)
-  return [...out].map((x) => x.slice(0, 200)).sort().slice(0, 50)
+  return { signs: [...out].map((x) => x.slice(0, 200)).sort().slice(0, 50), factsMissing: !c.success || !s.success }
 }
 
 type Patient = LookOffer['patient']
 /** Marked itself, or only what is linked to it (what runs on it, another record of its address): the same rule as for approving alone. */
-async function holdsPatients(db: Conn, assetId: string): Promise<{ by: 'mark' | 'link' | null; liftedAt: Date | null }> {
+async function holdsPatients(db: Conn, assetId: string): Promise<'mark' | 'link' | null> {
   const b = await patientDataBlock(db, [assetId])
-  if (!b || b.liftedAt) return { by: null, liftedAt: b?.liftedAt ?? null }
-  return { by: b.reason === 'patient_data' ? 'mark' : 'link', liftedAt: null }
+  return !b || b.liftedAt ? null : b.reason === 'patient_data' ? 'mark' : 'link'
 }
 async function patientState(db: Conn, a: AssetRow, canAnswer: boolean): Promise<Patient> {
-  const signs = await patientSigns(db, a)
+  const seen = { ...(await patientSigns(db, a)), canAnswer }
   const held = await holdsPatients(db, a.id)
-  if (held.by) return { answer: 'yes', linked: held.by === 'link', byName: null, at: null, signs, canAnswer }
-  // A "no" from before a mark near it was taken off says nothing about what was left behind.
-  if (!a.patientDataNoneAt || (held.liftedAt && held.liftedAt > a.patientDataNoneAt)) return { answer: 'not_answered', linked: false, byName: null, at: null, signs, canAnswer }
+  if (held) return { answer: 'yes', linked: held === 'link', byName: null, at: null, ...seen }
+  // A "no" from before a mark near it was taken off, however long ago, says nothing about what was left behind.
+  const lift = await lastPatientMarkLift(db, a.id)
+  if (!a.patientDataNoneAt || (lift && lift.at > a.patientDataNoneAt)) return { answer: 'not_answered', linked: false, byName: null, at: null, ...seen }
   const [by] = a.patientDataNoneBy ? await db.select({ name: people.displayName }).from(people).where(eq(people.id, a.patientDataNoneBy)) : []
-  return { answer: 'no', linked: false, byName: by?.name ?? null, at: iso(a.patientDataNoneAt), signs, canAnswer }
+  return { answer: 'no', linked: false, byName: by?.name ?? null, at: iso(a.patientDataNoneAt), ...seen }
 }
 /** Signs that came after the person's "no", or that they were not shown. */
 const newSigns = (a: AssetRow, signs: string[]) => signs.filter((s) => !(a.patientDataNoneSigns ?? []).includes(s))
@@ -142,8 +147,8 @@ export async function answerPatientData(ctx: WorkCtx, me: Me, assetId: string, i
   if (!a || !(HOST_KINDS as readonly string[]).includes(a.kind)) throw notFound()
   if (!input.holds) {
     // Turning the mark off stays with the owners and admins, on the server's edit form (D14).
-    if ((await holdsPatients(ctx.tx, assetId)).by) throw invalidState('marked')
-    const signs = await patientSigns(ctx.tx, a)
+    if (await holdsPatients(ctx.tx, assetId)) throw invalidState('marked')
+    const { signs } = await patientSigns(ctx.tx, a)
     if (signs.some((s) => !input.signs.includes(s))) throw invalidState('signs_changed')
     await ctx.tx.update(infraAssets).set({ patientDataNoneAt: new Date(), patientDataNoneBy: me.id, patientDataNoneSigns: signs }).where(eq(infraAssets.id, assetId))
     await writeAudit(ctx.tx, { assetId, actorId: me.id, actorKind: 'person', action: 'protection_changed', summary: `holdsPatientData: answered no${signs.length ? ` (signs seen: ${signs.join(', ')})` : ''}`, payload: { signs } })
@@ -156,12 +161,15 @@ export async function answerPatientData(ctx: WorkCtx, me: Me, assetId: string, i
 
 // --- what a click would cover -----------------------------------------------------------------------------------------
 
+/** Production, shared, or the department's: OPS work. */
+const opsOnly = async (db: Conn, me: Me, a: Pick<AssetRow, 'id' | 'environment'>) => a.environment === 'prod' || a.environment === 'shared' || !!(await rolesOn(db, me, [a.id])).get(a.id)?.shared
+
 /** Reasons that also end a running session: rights, marks and the switch (the rest is about starting one). */
 async function standing(db: Conn, me: Me, a: AssetRow, mode: LookMode, patient: Patient): Promise<LookProblem[]> {
   const out: LookProblem[] = []
   if (mode === 'off') out.push('off')
   if (!(await canOperate(db, me, a.id))) out.push('not_allowed')
-  else if ((a.environment === 'prod' || a.environment === 'shared' || (await rolesOn(db, me, [a.id])).get(a.id)?.shared) && !(await canConfirmHostKey(db, me, a.id))) out.push('needs_ops')
+  else if ((await opsOnly(db, me, a)) && !(await canConfirmHostKey(db, me, a.id))) out.push('needs_ops')
   const links = await db.select({ noAi: projects.noAi, mode: projects.infraAiDetail }).from(infraAssetProjects).innerJoin(projects, eq(projects.id, infraAssetProjects.projectId)).where(eq(infraAssetProjects.assetId, a.id))
   if (a.noAi || links.some((l) => l.noAi)) out.push('no_ai')
   // The project's AI sees infrastructure without names; free text cannot be masked for names.
@@ -247,6 +255,8 @@ export async function startLook(ctx: WorkCtx, ai: LookAi, me: Me, input: LookSta
   const window = windowNow(Date.now())
   if (![window, window - 1].some((w) => termsHash(me, offer, w) === input.terms)) throw invalidState('terms_changed')
   const [h] = await ctx.tx.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, input.assetId))
+  // Kept, and sent to the AI with every step: the person writes it again without the number.
+  if (personalData(input.question, (await lookSettings(ctx.tx)).patientNumber)) throw refusedLook('personal_in_question')
   const question = maskLook(input.question).text
   const now = new Date()
   const [row] = await ctx.tx
@@ -262,7 +272,8 @@ export async function startLook(ctx: WorkCtx, ai: LookAi, me: Me, input: LookSta
     siteId: h!.siteId,
     assetId: input.assetId,
     action: 'infra.look.started',
-    summary: `ให้ AI ดูเครื่อง ${a!.name}: ${question.slice(0, 200)}`,
+    // Not the question: the server's history is open to more people than the look is.
+    summary: `ให้ AI ดูเครื่อง ${a!.name}`,
     payload: { sessionId: row.id, scope: input.scope, commands: offer.commands, provider: offer.provider, model: lookModel(ai).model, patientAnswer: { by: a!.patientDataNoneBy, at: iso(a!.patientDataNoneAt) }, conversationId: opts.conversationId ?? null },
   })
   return row.id
@@ -394,13 +405,19 @@ export async function reportLook(deps: WorkDeps, rc: RunnerCtx, r: LookReport): 
       return { active: false }
     }
     if (s.status !== 'active') return { active: false }
+    // The moment data would come in: a mark, a right or the switch may have changed while the step ran. Then it is dropped.
+    const me = await sshRunner(ctx.tx, rc)
+    const c = me ? await check(ctx, s, me.fingerprint) : { ok: false as const, reason: 'access_changed' as const, detail: null }
+    if (!c.ok) {
+      await endLook(ctx, s.id, c.reason, c.detail)
+      return { active: false }
+    }
     await ctx.tx.update(infraLookSessions).set({ heartbeatAt: new Date(), ...(r.type === 'ready' ? { sandbox: r.sandbox } : {}) }).where(eq(infraLookSessions.id, s.id))
     if (r.type === 'ready') {
       await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, siteId: s.siteId, assetId: s.assetId, action: 'infra.look.ready', summary: `ผลทดสอบแซนด์บ็อกซ์: ${r.sandbox.state}`, payload: { sessionId: s.id, sandbox: r.sandbox } })
       return { active: true }
     }
-    const { patientNumber } = await lookSettings(ctx.tx)
-    const personal = r.status === 'withheld' || personalData(r.output, patientNumber) !== null
+    const personal = r.status === 'withheld' || personalData(r.output, c.patientNumber) !== null
     // The runner masked it already; core does not take its word for it.
     const m = personal ? { text: '', hidden: 0 } : maskLook(r.output)
     await ctx.tx
@@ -427,9 +444,13 @@ export async function addLookItem(deps: WorkDeps, sessionId: string, step: { rea
     const [n] = await ctx.tx.select({ n: sql<number>`count(*)::int` }).from(infraLookItems).where(eq(infraLookItems.sessionId, sessionId))
     if (n!.n >= LOOK_MAX_ITEMS) return { refused: `the session has had its ${LOOK_MAX_ITEMS} steps: call finish with what you have` }
     const args = command ? LookCommand.parse({ command: step.command }) : LookReader.parse(step.reader)
+    const text = command ? step.command : lookText(step.reader)
+    const { patientNumber } = await lookSettings(ctx.tx)
+    // Both are kept for good. What ran must stay readable, so such a step does not run instead of running with its text hidden.
+    if (personalData(text, patientNumber)) return { refused: 'the step holds a number that looks like a patient number or a Thai ID; ask without it' }
     const [row] = await ctx.tx
       .insert(infraLookItems)
-      .values({ sessionId, seq: n!.n + 1, kind: command ? 'command' : 'reader', args: args as Record<string, unknown>, text: maskLook(command ? step.command : lookText(step.reader)).text, why: maskLook(why).text.slice(0, 500) })
+      .values({ sessionId, seq: n!.n + 1, kind: command ? 'command' : 'reader', args: args as Record<string, unknown>, text: maskLook(text).text, why: personalData(why, patientNumber) ? '[hidden]' : maskLook(why).text.slice(0, 500) })
       .returning({ id: infraLookItems.id, seq: infraLookItems.seq })
     return row!
   })
@@ -448,9 +469,17 @@ export async function finishLook(deps: WorkDeps, sessionId: string, finding: Loo
 
 // --- views ---------------------------------------------------------------------------------------------------------------
 
+/** Whose looks at this server `me` may see: on a production or shared one only those who could start one there; others their own. */
+async function seesLooks(db: Conn, me: Me, assetId: string): Promise<'all' | 'own' | 'none'> {
+  if (!(await canSeeHostOps(db, me, assetId))) return 'none'
+  const [a] = await db.select({ id: infraAssets.id, environment: infraAssets.environment }).from(infraAssets).where(eq(infraAssets.id, assetId))
+  return a && (await opsOnly(db, me, a)) && !(await canConfirmHostKey(db, me, assetId)) ? 'own' : 'all'
+}
+
 async function visibleSession(db: Conn, me: Me, id: string): Promise<SessionRow> {
   const [s] = await db.select().from(infraLookSessions).where(eq(infraLookSessions.id, id))
-  if (!s || !(await canSeeHostOps(db, me, s.assetId))) throw notFound()
+  const sees = s ? await seesLooks(db, me, s.assetId) : 'none'
+  if (!s || sees === 'none' || (sees === 'own' && s.startedBy !== me.id)) throw notFound()
   return s
 }
 
@@ -494,7 +523,7 @@ export async function lookView(db: Db, me: Me, id: string): Promise<LookSessionV
     })),
     maxItems: LOOK_MAX_ITEMS,
     canStop: s.status !== 'ended' && (await mayStop(db, me, s)),
-    canDelete: s.status === 'ended' && items.some((i) => i.output !== null) && (await canManageCredentials(db, me)),
+    canDelete: s.status === 'ended' && (s.finding !== null || items.some((i) => i.output !== null)) && (await canManageCredentials(db, me)),
     startedAt: s.startedAt.toISOString(),
     expiresAt: s.expiresAt.toISOString(),
     endedAt: iso(s.endedAt),
@@ -503,12 +532,13 @@ export async function lookView(db: Db, me: Me, id: string): Promise<LookSessionV
 
 /** The sessions on one server, newest first; with `offerId`, the one a card started. */
 export async function lookRows(db: Db, me: Me, assetId: string, offerId?: string): Promise<LookSessionRow[]> {
-  if (!(await canSeeHostOps(db, me, assetId))) throw notFound()
+  const sees = await seesLooks(db, me, assetId)
+  if (sees === 'none') throw notFound()
   const rows = await db
     .select({ s: infraLookSessions, by: people.displayName })
     .from(infraLookSessions)
     .leftJoin(people, eq(people.id, infraLookSessions.startedBy))
-    .where(and(eq(infraLookSessions.assetId, assetId), offerId ? eq(infraLookSessions.offerId, offerId) : undefined))
+    .where(and(eq(infraLookSessions.assetId, assetId), offerId ? eq(infraLookSessions.offerId, offerId) : undefined, sees === 'own' ? eq(infraLookSessions.startedBy, me.id) : undefined))
     .orderBy(desc(infraLookSessions.startedAt))
     .limit(20)
   return rows.map(({ s, by }) => ({ id: s.id, question: s.question, status: s.status as LookSessionRow['status'], endReason: s.endReason as LookEndReason | null, startedByName: by, startedAt: s.startedAt.toISOString() }))

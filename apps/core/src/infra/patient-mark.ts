@@ -43,6 +43,27 @@ async function along(db: Conn, ids: string[], way: 'on_them' | 'under_them'): Pr
 const sameAddress = (site: typeof infraSshHosts.siteId | typeof infraPatientMarksLifted.siteId, address: typeof infraSshHosts.address | typeof infraPatientMarksLifted.address, hosts: { siteId: string; address: string }[]) =>
   or(...hosts.map((h) => and(eq(site, h.siteId), sql`lower(${address}) = ${h.address.toLowerCase()}`)))
 
+/** The latest date a mark was taken off any of these assets or addresses; `since` for only the recent ones. */
+async function latestLift(db: Conn, ids: string[], hosts: { siteId: string; address: string }[], since?: Date) {
+  const l = infraPatientMarksLifted
+  const [lift] = await db
+    .select()
+    .from(l)
+    .where(and(since && gt(l.at, since), or(inArray(l.assetId, ids), ...(hosts.length ? [sameAddress(l.siteId, l.address, hosts)] : []))))
+    .orderBy(desc(l.at))
+    .limit(1)
+  return lift ?? null
+}
+const addressesOf = (db: Conn, ids: string[]) => db.select({ siteId: infraSshHosts.siteId, address: infraSshHosts.address }).from(infraSshHosts).where(inArray(infraSshHosts.assetId, ids))
+
+/**
+ * When a mark near this server (its own, of what runs on it, of its address) was last taken off, however long ago: the data it
+ * stood for does not go after `PATIENT_MARK_WAIT_DAYS`, so a "no patient data" from before that date says nothing (1.127.0).
+ */
+export async function lastPatientMarkLift(db: Conn, assetId: string): Promise<{ at: Date; assetName: string } | null> {
+  return latestLift(db, [...(await along(db, [assetId], 'on_them')).keys()], await addressesOf(db, [assetId]))
+}
+
 /**
  * Why patient data keeps a plan on these servers with two people, or null: one is marked, a marked asset runs on or is
  * part of one (retired ones count: their data may still be there), another record of the same address is marked, or a mark
@@ -62,7 +83,7 @@ export async function patientDataBlock(db: Conn, targets: string[], now = new Da
     for (let id: string | null | undefined = linked; id; id = from.get(id)) path.push(ref(id).name)
     return { reason: 'patient_data_linked', asset: ref(linked), path, until: null }
   }
-  const hosts = await db.select({ siteId: infraSshHosts.siteId, address: infraSshHosts.address }).from(infraSshHosts).where(inArray(infraSshHosts.assetId, targets))
+  const hosts = await addressesOf(db, targets)
   if (hosts.length) {
     const [twin] = await db
       .select({ id: infraAssets.id, name: infraAssets.name })
@@ -72,13 +93,7 @@ export async function patientDataBlock(db: Conn, targets: string[], now = new Da
       .limit(1)
     if (twin) return { reason: 'patient_data_address', asset: twin, path: [], until: null }
   }
-  const l = infraPatientMarksLifted
-  const [lift] = await db
-    .select()
-    .from(l)
-    .where(and(gt(l.at, new Date(now.getTime() - PATIENT_MARK_WAIT_DAYS * DAY)), or(inArray(l.assetId, ids), ...(hosts.length ? [sameAddress(l.siteId, l.address, hosts)] : []))))
-    .orderBy(desc(l.at))
-    .limit(1)
+  const lift = await latestLift(db, ids, hosts, new Date(now.getTime() - PATIENT_MARK_WAIT_DAYS * DAY))
   if (!lift) return null
   // Its page, if it is still there. (A row kept for a server carries the name of the asset that ran on it.)
   const [still] = await db.select({ id: infraAssets.id }).from(infraAssets).where(and(eq(infraAssets.id, lift.assetId), eq(infraAssets.name, lift.assetName)))
@@ -91,21 +106,23 @@ type Leaving = { how: 'cleared'; reason: string } | { how: 'moved' | 'deleted' |
 /**
  * Before the mark is taken off, or the record that carries it or a link from it goes, or its server moves to another
  * address: keeps the date by asset, and by site and address, so a server deleted and added again is still held back. The
- * servers a marked asset no longer leads to keep it too (`unlinked`). Held back only by an earlier date: that date stays.
+ * servers a marked asset no longer leads to keep it too (`unlinked`). Held back only by an earlier date: that date stays, also
+ * when its days are over (it holds nothing back then, but still makes an older "no patient data" answer void).
  * Returns the marked asset's name when a mark that was still there goes, for the admins' notice; null otherwise.
  */
 export async function keepPatientMarkDate(ctx: WorkCtx, assetId: string, l: Leaving): Promise<{ marked: string; servers: string[] } | null> {
   const block = await patientDataBlock(ctx.tx, [assetId])
-  if (!block) return null
+  const earlier = block ? null : await lastPatientMarkLift(ctx.tx, assetId)
+  if (!block && !earlier) return null
   const under = l.how === 'cleared' || l.how === 'moved' ? [] : [...(await along(ctx.tx, l.how === 'unlinked' ? l.toIds : [assetId], 'under_them')).keys()].filter((id) => id !== assetId)
   const ids = l.how === 'unlinked' || l.how === 'replaced' ? under : [assetId, ...under]
   if (!ids.length) return null
   const hosts = new Map((await ctx.tx.select({ id: infraSshHosts.assetId, siteId: infraSshHosts.siteId, address: infraSshHosts.address }).from(infraSshHosts).where(inArray(infraSshHosts.assetId, ids))).map((h) => [h.id, h]))
-  const at = block.liftedAt ?? new Date()
+  const at = block ? (block.liftedAt ?? new Date()) : earlier!.at
   await ctx.tx.insert(infraPatientMarksLifted).values(
     ids.map((id) => ({
       assetId: id,
-      assetName: block.asset!.name,
+      assetName: block ? block.asset!.name : earlier!.assetName,
       siteId: hosts.get(id)?.siteId ?? null,
       address: hosts.get(id)?.address ?? null,
       how: id !== assetId || l.how === 'replaced' ? 'unlinked' : l.how,
@@ -114,7 +131,7 @@ export async function keepPatientMarkDate(ctx: WorkCtx, assetId: string, l: Leav
       at,
     })),
   )
-  if (block.liftedAt) return null
+  if (!block || block.liftedAt) return null
   const names = under.length ? await ctx.tx.select({ name: infraAssets.name }).from(infraAssets).where(inArray(infraAssets.id, under)).orderBy(infraAssets.name) : []
   return { marked: block.asset!.name, servers: names.map((n) => n.name) }
 }

@@ -959,7 +959,8 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   `infra-look`, three tools, never the chat's); on the runner `look-sandbox.ts` (unit properties and the check), `look-readers.ts` and `look.ts`. Change `SANDBOX_VERSION` with any
   change to the properties, the check or the copy of `/etc`. The real test needs docker and takes about a minute per system:
   `YODA_SYSTEMD_TEST=1 YODA_LOOK_IMAGE=ubuntu:24.04 pnpm exec vitest run --project runner infra-look-systemd` (default `debian:12`). It leaves out every
-  property in turn: a new one must make the check refuse, or be named in `SECOND_LAYER` with a reason.
+  property in turn: a new one must make the check refuse, or be named in `SECOND_LAYER` with a reason. `InaccessiblePaths=` needs a `+` to mean a path in the sandbox's root.
+  Whose log or names a reader shows without the person's tick is `SYSTEM_UNITS` and `OPEN` in `look-readers.ts`: name what is open, never what is closed.
   `infra-look-machine` runs the check on CI's own VM, whose mounts are a real server's; it runs nowhere else.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),

@@ -19,7 +19,7 @@ globalThis.visualViewport ??= new EventTarget() as never
 
 const ID = '11111111-1111-4111-8111-111111111111'
 const LOOK = '22222222-2222-4222-8222-222222222222'
-const offer = (over: Partial<LookOffer> = {}): LookOffer => ({ assetId: ID, assetName: 'web-1', problems: [], patient: { answer: 'no', linked: false, byName: 'Ann', at: '2026-12-01T00:00:00Z', signs: [], canAnswer: true }, commands: false, provider: 'anthropic', maxItems: 40, minutes: 30, outputDays: 30, terms: 'a'.repeat(64), ...over })
+const offer = (over: Partial<LookOffer> = {}): LookOffer => ({ assetId: ID, assetName: 'web-1', problems: [], patient: { answer: 'no', linked: false, byName: 'Ann', at: '2026-12-01T00:00:00Z', signs: [], factsMissing: false, canAnswer: true }, commands: false, provider: 'anthropic', maxItems: 40, minutes: 30, outputDays: 30, terms: 'a'.repeat(64), ...over })
 const session = (over: Partial<LookSessionView> = {}) => ({ id: LOOK, assetId: ID, assetName: 'web-1', question: 'why full', status: 'ended', endReason: 'done', endDetail: null, startedByName: 'Ann', startedAt: '2026-12-01T00:00:00Z', scope: { appLogs: false, names: false }, sandbox: { state: 'ok', systemd: 252 }, items: [], maxItems: 40, sentChars: 10, model: 'm', finding: null, canStop: false, canDelete: false, ...over }) as unknown as LookSessionView
 const step = (over: Record<string, unknown> = {}) => ({ id: ID, seq: 1, kind: 'command', text: 'du -sh /var', why: 'sizes', status: 'done', exitCode: 0, output: 'x', cut: false, hiddenLines: 0, outputGone: null, stopped: true, startedAt: null, finishedAt: null, ...over })
 
@@ -92,7 +92,7 @@ describe('the start card', () => {
   })
 
   it('asks once about patient data, with no answer chosen for the person; who may not answer sees who can', async () => {
-    const ask = offer({ problems: ['patient_not_answered'], patient: { answer: 'not_answered', linked: false, byName: null, at: null, signs: ['container his-db'], canAnswer: true } })
+    const ask = offer({ problems: ['patient_not_answered'], patient: { answer: 'not_answered', linked: false, byName: null, at: null, signs: ['container his-db'], factsMissing: false, canAnswer: true } })
     answer = (_u, method) => (method === 'POST' ? offer() : ask)
     await open(ServerLookStart, { assetId: ID })
     expect(at('server-look-go').exists()).toBe(false)
@@ -103,10 +103,12 @@ describe('the start card', () => {
     expect(sent).toEqual([{ url: `/infra/assets/${ID}/patient-data`, method: 'POST', body: { holds: false, signs: ['container his-db'] } }])
     expect(at('server-look-go').exists()).toBe(true)
     w.unmount()
-    answer = () => ({ ...ask, patient: { ...ask.patient, canAnswer: false } })
+    expect(at('server-look-no-facts').exists()).toBe(false)
+    answer = () => ({ ...ask, patient: { ...ask.patient, factsMissing: true, canAnswer: false } })
     await open(ServerLookStart, { assetId: ID })
     expect(at('server-look-patient-save').exists()).toBe(false)
     expect(w.text()).toContain('infra.look.patient.others')
+    expect(at('server-look-no-facts').text()).toBe('infra.look.patient.noFacts')
   })
 
   it('says why it cannot start, and a used card in the chat links to its session', async () => {
@@ -173,7 +175,21 @@ describe('the setting', () => {
     expect(at('server-look-state').text()).toBe('settings.serverLook.state.off')
     refuse = false
     await press('server-look-save')
-    expect(sent.at(-1)).toEqual({ url: '/infra/looks/settings', method: 'PUT', body: { mode: 'readers', patientNumber: 'HN######' } })
+    expect(sent.at(-1)).toEqual({ url: '/infra/looks/settings', method: 'PUT', body: { mode: 'readers', patientNumber: 'HN######', noPatientNumber: false } })
     expect(w.emitted('saved')).toHaveLength(1)
+  })
+
+  it('without a patient number form, turning it on waits until the admin says there is none', async () => {
+    answer = (_u, method): LookSettings => (method === 'PUT' ? { mode: 'readers', patientNumber: '' } : { mode: 'off', patientNumber: '' })
+    await open(ServerLookCard)
+    expect(at('server-look-no-number').exists()).toBe(false)
+    await at('server-look-mode-readers').find('input').setValue(true)
+    await settle()
+    expect(at('server-look-save').attributes('disabled')).toBeDefined()
+    await at('server-look-no-number').find('input').setValue(true)
+    await settle()
+    await press('server-look-save')
+    expect(sent.at(-1)!.body).toEqual({ mode: 'readers', patientNumber: '', noPatientNumber: true })
+    expect((at('server-look-no-number').find('input').element as HTMLInputElement).checked).toBe(true)
   })
 })

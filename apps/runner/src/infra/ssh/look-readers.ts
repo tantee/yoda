@@ -1,5 +1,6 @@
 import type { LookReader, LookScope } from '@yoda/shared'
 import { shQuote } from './exec.js'
+import { OWN_IN_USR } from './look-sandbox.js'
 
 /**
  * The fixed readers of a looking session (design §2.2). The AI chooses one and its arguments, which are checked and quoted; the
@@ -9,9 +10,34 @@ import { shQuote } from './exec.js'
 
 const LINES = `tr '\\n\\000' '?\\n'`
 const FOLDER_SECONDS = 60
-/** Where names are the system's own; elsewhere (homes, data disks) they are shown only when the person ticked it. */
-const SYSTEM = '^/(usr|var|etc|boot|opt|tmp|bin|sbin|lib|lib64|root/?$|snap)(/|$)'
-const DATA = '^/var/(www|mail|spool|backups|lib/(docker/volumes|mysql|mariadb|postgresql|mongodb|containers/storage/volumes|kubelet|rancher|libvirt)|log/pods|log/containers)/.'
+/**
+ * Whose names are shown without the person's tick: the first level (`/opt`, `/var/lib/mysql`), and below that only folders known
+ * to be the system's. Everything else is counted, not named: app folders, homes, data disks, wherever they are mounted.
+ */
+const OPEN = [
+  '^/[^/]*$', '^/var/[^/]+$', '^/var/lib/[^/]+$',
+  '^/(usr|etc|boot|bin|sbin|lib|lib32|lib64)/.', '^/var/(log|cache)/.', '^/var/lib/(apt|dpkg|systemd|snapd/snaps|snapd/cache)(/|$)',
+  // Docker's own folders by their ids, never what is inside an image or a container.
+  '^/var/lib/docker/[^/]+$', '^/var/lib/docker/(overlay2|containers)/[^/]+$', '^/var/lib/docker/containers/[^/]+/[^/]+$', '^/var/lib/docker/overlay2/[^/]+/(diff|merged|work)$',
+  '^/var/lib/containerd/[^/]+$', '^/var/lib/containerd/io[.]containerd[.][^/]+/[^/]+$', '^/var/lib/containerd/io[.]containerd[.][^/]+/snapshots/[0-9]+$',
+].join('|')
+const CLOSED = ['^/usr/local/.', `^(${OWN_IN_USR.join('|')})/.`, '^/var/log/(pods|containers)/.'].join('|')
+const shown = (p: string) => `(${p} ~ "${OPEN}" && ${p} !~ "${CLOSED}")`
+
+/**
+ * The few units of the system itself whose log is shown without the tick, when their file is the distribution's. Never one
+ * that carries other programs' lines (docker, containerd, user@, systemd-nspawn@) nor an app that was packaged. What people run
+ * through cron and ssh can land under those two: of them only their own lines are shown.
+ */
+const ONLY_OWN_LINES = {
+  'cron.service|crond.service|anacron.service': ['cron', 'CRON', 'crond', 'CROND', 'anacron', 'systemd'],
+  'ssh.service|sshd.service': ['sshd', 'sshd-session', 'systemd'],
+}
+export const SYSTEM_UNITS = [
+  'systemd-journald', 'systemd-logind', 'systemd-networkd', 'systemd-networkd-wait-online', 'systemd-resolved', 'systemd-timesyncd', 'systemd-udevd', 'systemd-oomd', 'systemd-modules-load', 'systemd-sysctl', 'systemd-remount-fs', 'systemd-fsck-root',
+  'apt-daily', 'apt-daily-upgrade', 'unattended-upgrades', 'dnf-makecache', 'networking', 'NetworkManager', 'dhcpcd', 'chrony', 'chronyd', 'ntp', 'ntpd', 'ntpsec', 'dbus', 'polkit', 'fstrim', 'e2scrub_all', 'irqbalance',
+  'smartd', 'smartmontools', 'mdmonitor', 'lvm2-monitor', 'multipathd', 'ufw', 'firewalld', 'qemu-guest-agent', 'open-vm-tools', 'vmtoolsd',
+].map((u) => `${u}.service`)
 
 const say = (text: string) => `printf '%s\\n' ${shQuote(text)}`
 /** The folder must be real (no link on the way), on a disk of this server, and one whose names may be shown. */
@@ -21,10 +47,10 @@ function folder(path: string, scope: LookScope): string {
     `[ "$(realpath -e -- "$P" 2>/dev/null)" = "$P" ] || { ${say('The path goes through a link. Ask for the folder it points to.')}; exit 3; }`,
     `case $(stat -f -c %T -- "$P") in nfs*|cifs|smb*|fuse*|ceph|afs|proc|sysfs|cgroup*) ${say('Network storage and system interfaces are not read.')}; exit 3 ;; esac`,
   ]
-  if (!scope.names) steps.push(`if [ "$P" != / ] && printf '%s\\n' "$P" | awk '{ exit !($0 ~ "^/[^/]+$" || ($0 ~ "${SYSTEM}" && $0 !~ "${DATA}")) }'; then :; elif [ "$P" != / ]; then ${say('The person did not allow names in home folders and on data disks.')}; exit 3; fi`)
+  if (!scope.names) steps.push(`printf '%s\\n' "$P" | awk '{ exit !${shown('$0')} }' || { ${say('The person did not allow names outside the folders of the system itself. Ask for a folder above it.')}; exit 3; }`)
   return steps.join('\n')
 }
-const visible = (scope: LookScope) => (scope.names ? '1' : `(p ~ "^/[^/]*$" || (p ~ "${SYSTEM}" && p !~ "${DATA}"))`)
+const visible = (scope: LookScope) => (scope.names ? '1' : shown('p'))
 
 const DOCKER = `command -v docker >/dev/null 2>&1 || { ${say('Docker is not installed on this server.')}; exit 3; }`
 const container = (id: string) => `${DOCKER}\nC=$(timeout 15 docker ps --all --quiet --no-trunc | grep -E '^${id}'); [ "$(printf '%s\\n' "$C" | grep -c .)" = 1 ] || { ${say('No container has this id. List the containers first.')}; exit 3; }`
@@ -51,14 +77,14 @@ echo 'Folder sizes in MB, on this file system only. A folder includes the ones b
 { timeout -k 2 ${FOLDER_SECONDS} du -0 -x -k --max-depth=${r.depth} -- "$P" 2>/dev/null; [ $? -lt 124 ] || printf '999999999999\\ttime\\000'; } | ${LINES} | sort -rn | awk -F'\\t' '
 $2=="time"{print "(the time limit came first: large folders may be missing)"; next}
 {p=$2; if (${visible(scope)}) { if (n++ < 200) printf "%d\\t%s\\n", $1/1024, p } else h++}
-END{if (n>200) print "(" n-200 " smaller ones not listed)"; if (h) print "(" h " folders in homes or on data disks counted in their parents, names not shown)"}'`
+END{if (n>200) print "(" n-200 " smaller ones not listed)"; if (h) print "(" h " folders of apps, homes and data disks counted in their parents, names not shown)"}'`
       case 'files':
         return `${folder(r.path, scope)}
 echo 'The largest files (over 1 MB) on this file system: MB, last changed, owner, path.'
 { timeout -k 2 ${FOLDER_SECONDS} find "$P" -xdev -type f -size +1024k -printf '%k\\t%TY-%Tm-%Td\\t%u\\t%p\\0' 2>/dev/null; [ $? -lt 124 ] || printf '999999999999\\t-\\t-\\ttime\\000'; } | ${LINES} | sort -rn | awk -F'\\t' '
 $4=="time"{print "(the time limit came first: large files may be missing)"; next}
 {p=$4; if (${visible(scope)}) { if (n++ < 60) printf "%d\\t%s\\t%s\\t%s\\n", $1/1024, $2, $3, p } else {h++; s+=$1}}
-END{if (n>60) print "(" n-60 " more not listed)"; if (h) printf "(%d files, %d MB in homes or on data disks, names not shown)\\n", h, s/1024}'`
+END{if (n>60) print "(" n-60 " more not listed)"; if (h) printf "(%d files, %d MB of apps, homes and data disks, names not shown)\\n", h, s/1024}'`
       case 'docker': {
         const cmd = {
           containers: `docker ps --all --format 'table {{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.Status}}'`,
@@ -75,8 +101,16 @@ END{if (n>60) print "(" n-60 " more not listed)"; if (h) printf "(%d files, %d M
         return `echo 'Failed:'; systemctl list-units --type=service --state=failed --no-legend --plain --no-pager; echo; echo 'Running:'; systemctl list-units --type=service --state=running --no-legend --plain --no-pager | head -n 150`
       case 'service': {
         const u = shQuote(r.unit)
-        const own = scope.appLogs ? '' : `case $(systemctl show -p FragmentPath --value -- ${u}) in /usr/lib/systemd/*|/lib/systemd/*) ;; *) ${say('Its log is not shown: the person did not allow logs of services people installed themselves.')}; exit 0 ;; esac\n`
-        return `systemctl show --no-pager -p ${SAFE_UNIT} -- ${u}\necho; ${own}echo 'Last log lines:'; timeout -k 2 30 journalctl --no-pager --quiet -o short-iso -n ${r.lines} --unit=${u}`
+        // By the unit's own name (an alias leads to it; the journal knows only that), and only where its file is the distribution's.
+        const own = scope.appLogs
+          ? ''
+          : `F=$(systemctl show -p FragmentPath --value -- ${u}); case "$F" in /usr/lib/systemd/system/*|/lib/systemd/system/*) ;; *) F= ;; esac
+case "\${F:+$I}" in
+${Object.entries(ONLY_OWN_LINES).map(([units, ids]) => `${units}) set -- ${ids.map((i) => `-t ${i}`).join(' ')} ;;`).join('\n')}
+${SYSTEM_UNITS.join('|')}) ;;
+*) ${say('Its log is not shown: the person did not allow logs of containers and applications, and this is not one of the few services of the system itself.')}; exit 0 ;;
+esac\n`
+        return `set --; I=$(systemctl show -p Id --value -- ${u}); [ -n "$I" ] || I=${u}\nsystemctl show --no-pager -p ${SAFE_UNIT} -- ${u}\necho; ${own}echo 'Last log lines:'; timeout -k 2 30 journalctl --no-pager --quiet -o short-iso -n ${r.lines} --unit="$I" "$@"`
       }
       case 'processes':
         return `ps -eo pid,user:24,%cpu,%mem,rss,etime,comm --sort=-${r.sort === 'cpu' ? '%cpu' : 'rss'} | head -n 41`

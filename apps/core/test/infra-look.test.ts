@@ -5,7 +5,9 @@ import type { FastifyInstance } from 'fastify'
 import { MockLanguageModelV4 } from 'ai/test'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AiGateway } from '../src/ai/gateway.js'
-import { infraAssetProjects, infraAssets, infraCredentials, infraHostFacts, infraHostKeys, infraLinks, infraLookItems, infraLookSessions, infraOpsAudit, infraPatientMarksLifted, infraRunnerKeys, notifications, people, projectMembers, projects, runners, settingsAudit } from '../src/db/schema.js'
+import { departmentSettings, infraAssetProjects, infraAssets, infraCredentials, infraHostFacts, infraHostKeys, infraLinks, infraLookItems, infraLookSessions, infraOpsAudit, infraPatientMarksLifted, infraRunnerKeys, infraSshHosts, notifications, people, projectMembers, projects, runners, settingsAudit } from '../src/db/schema.js'
+import { keepPatientMarkDate } from '../src/infra/patient-mark.js'
+import { removeLink } from '../src/infra/service.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { addLookItem, claimLook, nextLook, purgeLookOutputs, reportLook, sweepLooks } from '../src/infra/ssh/look.js'
 import { runLookAi } from '../src/infra/ssh/look-ai.js'
@@ -108,7 +110,7 @@ afterEach(async () => {
 })
 
 const SANDBOX = { state: 'ok' as const, version: '1', systemd: 252, failed: [], copied: 40, leftOut: 12 }
-const settings = (mode: LookMode, patientNumber = '') => call('boss', 'PUT', '/infra/looks/settings', { mode, patientNumber })
+const settings = (mode: LookMode, patientNumber = '') => call('boss', 'PUT', '/infra/looks/settings', { mode, patientNumber, noPatientNumber: !patientNumber })
 /** Admin on, the runner's own switch on, and a person said there is no patient data. */
 async function ready(mode: LookMode = 'commands', extra: Partial<typeof infraAssets.$inferInsert> = {}, name = 'web-1') {
   expect((await settings(mode)).status).toBe(200)
@@ -169,6 +171,19 @@ describe('the switch', () => {
     // Turning it off never waits for a sign-in; removing the patient number does.
     expect((await call({ token: await token('boss', 3600) }, 'PUT', '/infra/looks/settings', { mode: 'readers', patientNumber: '' })).status).toBe(401)
     expect((await call({ token: await token('boss', 3600) }, 'PUT', '/infra/looks/settings', { mode: 'off', patientNumber: 'HN######' })).status).toBe(200)
+  })
+
+  it('is not turned on without the form of a patient number, unless an admin says there is none; that is in the log', async () => {
+    const put = (body: object) => call('boss', 'PUT', '/infra/looks/settings', body)
+    for (const mode of ['readers', 'commands']) expect(await put({ mode, patientNumber: '' })).toMatchObject({ status: 422, body: { reason: 'patient_number_needed' } })
+    expect((await put({ mode: 'readers', patientNumber: 'HN######' })).status).toBe(200)
+    // Taking the form away again is the same question; so is going from readers to commands without one.
+    expect((await put({ mode: 'readers', patientNumber: '' })).body.reason).toBe('patient_number_needed')
+    expect((await put({ mode: 'readers', patientNumber: '', noPatientNumber: true })).body).toEqual({ mode: 'readers', patientNumber: '' })
+    expect((await put({ mode: 'commands', patientNumber: '' })).body.reason).toBe('patient_number_needed')
+    expect((await put({ mode: 'off', patientNumber: '' })).status).toBe(200)
+    const logged = (await app.deps.db.select().from(settingsAudit).where(eq(settingsAudit.action, 'infra.server_look'))).map((a) => (a.newValue as { noPatientNumber?: boolean }).noPatientNumber ?? false)
+    expect(logged.filter(Boolean)).toHaveLength(1)
   })
 
   it('turning it off ends what runs; turning commands off ends only sessions with commands', async () => {
@@ -233,6 +248,37 @@ describe('who may start, and when', () => {
     expect((await start('dev', t, {})).body.reason).toBe('busy_server')
     expect((await call('dev', 'POST', `/infra/looks/${body.id}/stop`)).status).toBe(403)
     expect((await call('ops', 'POST', `/infra/looks/${body.id}/stop`)).body).toMatchObject({ status: 'ended', endReason: 'stopped' })
+  })
+
+  it('on a production or shared server only those who could start one there see a look, and the person who asked', async () => {
+    const db = app.deps.db
+    const dev = await person('dev')
+    const pm = await person('pm')
+    const ops = await person('ops')
+    await db.insert(projectMembers).values([{ projectId, personId: dev.id, roles: ['DEV'] }, { projectId, personId: pm.id, roles: ['PM'] }, { projectId, personId: ops.id, roles: ['OPS'] }])
+    const a = await ready('commands', {}, 'web-1')
+    turns = [read({ reader: 'disks' }), finish([{ step: 1, shows: 'x' }])]
+    const { body } = await start('dev', a, { question: 'why is the ward disk full' })
+    await investigate(body.id, () => '/ 97%')
+    const rows = async (who: string) => (await call(who, 'GET', `/infra/looks?assetId=${a}`)).body.length as number
+    const opens = async (who: string) => (await call(who, 'GET', `/infra/looks/${body.id}`)).status
+    // A test server: everyone who may operate it.
+    for (const who of ['dev', 'pm', 'ops', 'boss']) expect([await opens(who), await rows(who)], who).toEqual([200, 1])
+    for (const environment of ['prod', 'shared']) {
+      await db.update(infraAssets).set({ environment }).where(eq(infraAssets.id, a))
+      for (const who of ['dev', 'ops', 'boss']) expect([await opens(who), await rows(who)], who).toEqual([200, 1])
+      expect([await opens('pm'), await rows('pm')]).toEqual([404, 0])
+      expect((await call('pm', 'POST', `/infra/looks/${body.id}/stop`)).status).toBe(404)
+      // Nor what was asked, in the server's history (the stand-in facts of this file are not real ones).
+      await db.delete(infraHostFacts)
+      const history = await call('pm', 'GET', `/infra/assets/${a}/ops-audit`)
+      expect(history.status, JSON.stringify(history)).toBe(200)
+      expect((history.body as { action: string }[]).map((r) => r.action), JSON.stringify(history)).toContain('infra.look.started')
+      expect(JSON.stringify(history.body)).not.toContain('ward disk')
+    }
+    // The one who asked, for as long as they may operate the server.
+    await db.delete(projectMembers).where(eq(projectMembers.personId, dev.id))
+    expect(await opens('dev')).toBe(404)
   })
 
   it('the click: from the page only, once, for what was shown, and one session a person', async () => {
@@ -306,6 +352,78 @@ describe('patient data', () => {
     await db.insert(infraPatientMarksLifted).values({ assetId: a, assetName: 'viewer', how: 'unlinked' })
     expect((await offer('boss', a)).problems).toEqual(['patient_not_answered'])
     expect((await call('boss', 'POST', `/infra/assets/${a}/patient-data`, { holds: false, signs: [] })).body).toMatchObject({ problems: [] })
+  })
+
+  it.each([['the server itself', 'itself'], ['something that ran on it', 'linked'], ['something that still runs on it', 'still_linked'], ['another record of its address', 'address']])('a "no" from before a mark was taken off %s never counts again, also after the 7 days', async (_n, where) => {
+    const db = app.deps.db
+    const old = new Date(Date.now() - 30 * 86_400_000)
+    const a = await ready('commands', { patientDataNoneAt: old })
+    expect((await offer('boss', a)).problems).toEqual([])
+    const ago = (days: number) => db.update(infraPatientMarksLifted).set({ at: new Date(Date.now() - days * 86_400_000) })
+    if (where === 'itself') await db.insert(infraPatientMarksLifted).values({ assetId: a, assetName: 'web-1', how: 'cleared' })
+    else if (where === 'address') {
+      const [h] = await db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, a))
+      await db.insert(infraPatientMarksLifted).values({ assetId: randomUUID(), assetName: 'gone', how: 'deleted', siteId: h!.siteId, address: h!.address })
+    } else {
+      const [stack] = await db.insert(infraAssets).values({ kind: 'service', name: 'viewer', environment: 'test', holdsPatientData: true }).returning()
+      const [link] = await db.insert(infraLinks).values({ fromId: stack!.id, toId: a, kind: 'runs_on' }).returning()
+      if (where === 'linked') await as(boss, (ctx) => removeLink(ctx, boss, link!.id))
+      else {
+        // The mark goes, and the link only after the 7 days: the server never had a date of its own.
+        await as(boss, (ctx) => keepPatientMarkDate(ctx, stack!.id, { how: 'cleared', reason: 'test' }))
+        await db.update(infraAssets).set({ holdsPatientData: false }).where(eq(infraAssets.id, stack!.id))
+        await ago(8)
+        expect((await offer('boss', a)).problems).toEqual(['patient_not_answered'])
+        await as(boss, (ctx) => removeLink(ctx, boss, link!.id))
+      }
+    }
+    for (const days of [6, 8, 29]) {
+      if (where !== 'still_linked') await ago(days)
+      expect((await offer('boss', a)).problems, `${days} days`).toEqual(['patient_not_answered'])
+      expect((await start('boss', a)).body.reason).toBe('patient_not_answered')
+    }
+    expect((await call('boss', 'POST', `/infra/assets/${a}/patient-data`, { holds: false, signs: [] })).body.problems).toEqual([])
+  })
+
+  it('says when there were no facts to look for signs in', async () => {
+    const db = app.deps.db
+    const a = await ready()
+    const missing = async () => (await offer('boss', a)).patient.factsMissing
+    expect(await missing()).toBe(true)
+    await db.insert(infraHostFacts).values({ assetId: a, set: 'containers', observedAt: new Date(), facts: { docker: null, compose: [], other: [] } })
+    expect(await missing()).toBe(true)
+    await db.insert(infraHostFacts).values({ assetId: a, set: 'services', observedAt: new Date(), facts: { failed: [], running: 1, enabled: 1, listening: [] } })
+    expect(await missing()).toBe(false)
+  })
+
+  it.each([
+    ['marked', async (id: string) => void (await app.deps.db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, id))), 'access_changed'],
+    ['"no AI"', async () => void (await app.deps.db.update(infraAssets).set({ noAi: true })), 'access_changed'],
+    ['switched off behind its back', async () => void (await app.deps.db.update(departmentSettings).set({ serverLook: 'off' })), 'turned_off'],
+    ['past its time', async () => void (await app.deps.db.update(infraLookSessions).set({ expiresAt: new Date(Date.now() - 1000) })), 'time_limit'],
+  ])('a result that arrives when the server is %s is dropped, and the session ends', async (_n, change, endReason) => {
+    const a = await ready()
+    const { body } = await start('boss', a)
+    await take()
+    await addLookItem(app.deps, body.id, { reader: { reader: 'disks' } }, '')
+    const item = (await next(body.id)).item!
+    await change(a)
+    expect(await answer(body.id, item, 'late-canary')).toEqual({ active: false })
+    expect((await app.deps.db.select().from(infraLookItems))[0]).toMatchObject({ status: 'cancelled', output: null })
+    expect((await app.deps.db.select().from(infraLookSessions))[0]).toMatchObject({ status: 'ended', endReason })
+  })
+
+  it('no patient number is kept with the question, a reason or a command', async () => {
+    const a = await ready()
+    await settings('commands', 'HN######')
+    expect(await start('boss', a, { question: 'why did HN123456 fail' })).toMatchObject({ status: 422, body: { reason: 'personal_in_question' } })
+    turns = [run('grep HN123456 /etc/hosts'), read({ reader: 'files', path: '/home/HN123456' }), read({ reader: 'disks' }, 'HN123456 is in the log'), finish([{ step: 1, shows: 'x' }])]
+    const { body } = await start('boss', a)
+    const r = await investigate(body.id, () => '/ 97%')
+    // Not run with its text hidden: not run.
+    expect(r.items.map((i) => i.args)).toEqual([{ reader: 'disks' }])
+    expect(r.view.items).toMatchObject([{ text: 'disks', why: '[hidden]' }])
+    expect(JSON.stringify([await app.deps.db.select().from(infraLookSessions), await app.deps.db.select().from(infraLookItems), await opsRows('infra.look.started')])).not.toContain('HN123456')
   })
 
   it('an output with a Thai ID or a patient number is dropped and ends the session, also when the runner missed it', async () => {
@@ -459,9 +577,22 @@ describe("the AI's run", () => {
     await app.deps.db.insert(projectMembers).values({ projectId, personId: dev.id, roles: ['OPS'] })
     expect(await view(body.id, 'dev')).toMatchObject({ canDelete: false })
     expect((await call('dev', 'DELETE', `/infra/looks/${body.id}/outputs`)).status).toBe(403)
+    // From the page only: it removes what others could check.
+    expect(await call({ token: await token('boss', null) }, 'DELETE', `/infra/looks/${body.id}/outputs`)).toMatchObject({ status: 403, body: { reason: 'page_only' } })
+    expect((await view(body.id)).items[0]!.output).toBe('something private')
     const after = (await call('boss', 'DELETE', `/infra/looks/${body.id}/outputs`)).body as LookSessionView
     expect(after).toMatchObject({ finding: null, items: [{ text: 'disks', output: null, outputGone: 'deleted' }] })
     expect(await opsRows('infra.look.outputs_deleted')).toHaveLength(1)
+    expect(await view(body.id)).toMatchObject({ canDelete: false })
+  })
+
+  it('an answer without any output can be deleted too', async () => {
+    const a = await ready()
+    turns = [finish([], 'The question says it already.')]
+    const { body } = await start('boss', a)
+    const r = await investigate(body.id, () => '')
+    expect(r.view).toMatchObject({ items: [], finding: { cause: 'The question says it already.' }, canDelete: true })
+    expect((await call('boss', 'DELETE', `/infra/looks/${body.id}/outputs`)).body).toMatchObject({ finding: null, canDelete: false })
   })
 })
 

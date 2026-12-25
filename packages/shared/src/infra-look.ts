@@ -34,9 +34,9 @@ export const lowerLookMode = (a: LookMode, b: LookMode): LookMode => LookMode.op
 /** What the person ticks on the start card, both off by default. */
 export const LookScope = z
   .object({
-    /** Container logs, and the journal of services people installed themselves. */
+    /** Container logs, and the journal of every service but a short list of the system's own. */
     appLogs: z.boolean().default(false),
-    /** Folder and file names in home folders, on data disks and in volumes (totals only without it). */
+    /** Folder and file names outside the system's own folders: apps, homes, data disks, volumes (totals only without it). */
     names: z.boolean().default(false),
   })
   .strict()
@@ -200,7 +200,7 @@ export const LookOffer = z.object({
   assetId: uuid,
   assetName: z.string(),
   problems: z.array(LookProblem),
-  patient: z.object({ answer: z.enum(['yes', 'no', 'not_answered']), /** "yes" only through what is linked to it. */ linked: z.boolean(), byName: z.string().nullable(), at: z.string().nullable(), signs: z.array(z.string()), canAnswer: z.boolean() }),
+  patient: z.object({ answer: z.enum(['yes', 'no', 'not_answered']), /** "yes" only through what is linked to it. */ linked: z.boolean(), byName: z.string().nullable(), at: z.string().nullable(), signs: z.array(z.string()), /** Its services or its containers were never read, so signs may be missing. */ factsMissing: z.boolean(), canAnswer: z.boolean() }),
   commands: z.boolean(),
   provider: z.string().nullable(),
   maxItems: z.number().int(),
@@ -270,3 +270,6 @@ export const LookSessionRow = z.object({ id: uuid, question: z.string(), status:
 export type LookSessionRow = z.infer<typeof LookSessionRow>
 export const LookSettings = z.object({ mode: LookMode, patientNumber: PatientNumberForm }).strict()
 export type LookSettings = z.infer<typeof LookSettings>
+/** `noPatientNumber`: with an empty form an admin says outright that there is none, or a look cannot be turned on. */
+export const LookSettingsInput = LookSettings.extend({ noPatientNumber: z.boolean().default(false) }).strict()
+export type LookSettingsInput = z.input<typeof LookSettingsInput>

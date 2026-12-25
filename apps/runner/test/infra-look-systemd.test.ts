@@ -24,7 +24,7 @@ const CANARY = `canary${randomBytes(6).toString('hex')}`
 /** Left out one at a time these do not fail the check: another property already holds the same door, or they only set times and shares. */
 const SECOND_LAYER = [
   'AmbientCapabilities=', 'NoNewPrivileges=', 'RestrictSUIDSGID=', 'KeyringMode=', 'MountAPIVFS=', 'ProtectSystem=', 'ProtectKernelModules=', 'ProtectKernelLogs=', 'ProtectClock=', 'RestrictRealtime=',
-  'SystemCallArchitectures=', 'SystemCallFilter=@system-service', 'RuntimeMaxSec=', 'TimeoutStopSec=', 'KillMode=', 'CPUWeight=', 'IOWeight=', 'IOSchedulingClass=', 'UMask=', 'InaccessiblePaths=', 'LimitCORE=',
+  'SystemCallArchitectures=', 'SystemCallFilter=@system-service', 'RuntimeMaxSec=', 'TimeoutStopSec=', 'KillMode=', 'CPUWeight=', 'IOWeight=', 'IOSchedulingClass=', 'UMask=', 'InaccessiblePaths=+/tmp', 'LimitCORE=',
 ]
 
 describe.skipIf(!enabled)(`a looking session on ${IMAGE}`, { timeout: 120_000 }, () => {
@@ -74,6 +74,14 @@ printf '#!/bin/sh\\nPGPASSWORD=${CANARY} pg_dump clinic\\n' >/usr/local/bin/nigh
 printf '[Service]\\nEnvironment=API_TOKEN=${CANARY}\\nExecStart=/bin/sleep infinity\\n[Install]\\nWantedBy=multi-user.target\\n' >/etc/systemd/system/clinic.service
 systemctl enable clinic.service
 echo ${CANARY} >/home/somchai/note.txt
+mkdir -p /usr/share/nginx/html /usr/lib/cgi-bin /usr/lib/nagios/plugins
+echo ${CANARY} | tee /usr/share/nginx/html/index.html /usr/lib/cgi-bin/report /usr/lib/nagios/plugins/check_ward >/dev/null
+mkdir -p /srv/real; chmod 700 /srv/real
+printf '[Service]\\nExecStart=/bin/sh -c "echo container-line; exec sleep infinity"\\n' | tee /usr/lib/systemd/system/docker.service /usr/lib/systemd/system/clinic-app.service >/dev/null
+printf '#!/bin/sh\\n(echo cron-own-line; exec sleep infinity) | systemd-cat -t CRON &\\n(echo job-line-of-somchai; exec sleep infinity) | systemd-cat -t backup &\\nwait\\n' >/usr/local/bin/fake-cron
+printf '[Service]\\nExecStart=/bin/sh /usr/local/bin/fake-cron\\n' >/usr/lib/systemd/system/cron.service
+ln -s cron.service /usr/lib/systemd/system/clinic-alias.service
+systemctl enable docker.service clinic-app.service >/dev/null 2>&1 || true
 head -c 5000000 /dev/zero >/home/somchai/ward.bin
 touch /setup-done
 exec /sbin/init
@@ -226,6 +234,75 @@ exec /sbin/init
     const r = await session([{ command: 'cat' }], { host: { sudoMode: 'password' } })
     expect(r.ended).toMatchObject({ reason: 'no_root' })
     expect(r.items).toEqual([])
+  })
+
+  it('without the logs tick only a short list of system services shows its log, by its real name and its own lines', async () => {
+    await ok('systemctl daemon-reload; systemctl start docker.service clinic-app.service cron.service; sleep 1; journalctl --sync')
+    const units = ['docker.service', 'clinic-app.service', 'user@0.service', 'cron.service', 'clinic-alias.service', 'systemd-journald.service', 'ssh.service']
+    const asks = units.map((unit) => ({ reader: { reader: 'service', unit, lines: 50 } }))
+    const out = (await session(asks)).items.map((i) => i.output)
+    for (const i of [0, 1, 2]) expect(out[i], units[i]).toMatch(/did not allow logs/)
+    expect(out.join('')).not.toMatch(/container-line|job-line/)
+    for (const i of [3, 4]) expect(out[i], units[i]).toMatch(/Last log lines:[\s\S]*cron-own-line/)
+    for (const i of [5, 6]) expect(out[i], units[i]).toMatch(/Last log lines:/)
+    const allowed = (await session(asks, { job: { scope: { appLogs: true, names: false }, commands: false } })).items.map((i) => i.output)
+    expect(allowed[0]).toContain('container-line')
+    expect(allowed[3]).toContain('job-line')
+    // The distribution's file replaced by one of their own: a service people installed.
+    await ok('cp /usr/lib/systemd/system/cron.service /etc/systemd/system/cron.service; systemctl daemon-reload')
+    expect((await session([asks[3]!])).items[0]!.output).toMatch(/did not allow logs/)
+    await ok('rm /etc/systemd/system/cron.service; systemctl daemon-reload')
+  })
+
+  it('without the names tick only system folders have names, wherever apps and people keep theirs', async () => {
+    const theirs = ['/opt/somchai-app/uploads', '/tmp/somchai-tmp', '/var/lib/ward/somchai', '/var/lib/docker/overlay2/abc/diff/data/somchai', '/usr/share/nginx/html/somchai', '/usr/local/somchai', '/srv/somchai', '/var/www/somchai', '/snap/ward/somchai']
+    const files = [...theirs.map((d) => `${d}/scan.bin`), '/opt/somchai.zip', '/var/lib/docker/containers/abc/abc-json.log', '/var/log/big.log', '/var/cache/apt/archives/big.deb']
+    await ok(`mkdir -p ${theirs.join(' ')} /var/lib/docker/containers/abc /var/cache/apt/archives; for f in ${files.join(' ')}; do head -c 3000000 /dev/zero >$f; done`)
+    const asks = [{ reader: { reader: 'files', path: '/' } }, { reader: { reader: 'folders', path: '/', depth: 4 } }, { reader: { reader: 'folders', path: '/var/lib/docker/overlay2', depth: 4 } }, ...['/opt', '/var/lib/ward', '/opt/somchai-app', '/var/lib/docker/overlay2/abc/diff/data'].map((path) => ({ reader: { reader: 'files', path } }))]
+    const out = (await session(asks)).items.map((i) => i.output)
+    expect(out.join('')).not.toContain('somchai')
+    for (const f of ['/var/lib/docker/containers/abc/abc-json.log', '/var/log/big.log', '/var/cache/apt/archives/big.deb']) expect(out[0]).toContain(f)
+    for (const d of ['/opt', '/var/lib/ward', '/srv']) expect(out[1]).toContain(`\t${d}\n`)
+    expect(out[2]).toMatch(/\t\/var\/lib\/docker\/overlay2\/abc\/diff\n[\s\S]*\(2 folders/)
+    for (const i of [3, 4]) expect(out[i]).toMatch(/\(\d+ files, \d+ MB of apps, homes and data disks, names not shown\)/)
+    for (const i of [5, 6]) expect(out[i]).toMatch(/did not allow names/)
+    expect((await session(asks, { job: { scope: { appLogs: false, names: true }, commands: false } })).items[0]!.output).toContain('/opt/somchai-app/uploads/scan.bin')
+    await ok(`rm -rf ${theirs.join(' ')} /opt/somchai* /var/lib/docker /var/lib/ward`)
+  })
+
+  it("the server's shared memory and its own pages and scripts under /usr are not in the sandbox", async () => {
+    await ok(`echo ${CANARY} >/dev/shm/ward-list; chmod 644 /dev/shm/ward-list`)
+    const r = await session([
+      { command: 'ls -A /dev/shm; cat /dev/shm/ward-list; echo x >/dev/shm/yoda-was-here || echo no write' },
+      { command: 'cat /usr/share/nginx/html/index.html /usr/lib/cgi-bin/report /usr/lib/nagios/plugins/check_ward; ls /usr/share/nginx /usr/lib/cgi-bin; grep -rl canary /usr/share /usr/lib /dev 2>/dev/null; echo end' },
+    ])
+    expect(r.sandbox).toMatchObject({ state: 'ok', failed: [] })
+    expect(r.items[0]!.output).toMatch(/no write\n$/)
+    expect(r.items[1]!.output).toMatch(/end\n$/)
+    r.items.forEach((i) => clean(i.output))
+    // Not only masked: the lines are not there.
+    expect(r.items.map((i) => i.hiddenLines)).toEqual([0, 0])
+    expect(await ok('ls /dev/shm')).toBe('ward-list')
+  })
+
+  it('making the sandbox writes to no file of the server, also where /etc has links to them', async () => {
+    const id = randomUUID()
+    const names = ['group', 'ld.so.cache', 'localtime.data', 'passwd']
+    await ok(`cd /srv/real; for n in ${names.join(' ')}; do [ ! -e /etc/$n ] || cp -a /etc/$n /srv/real/$n.was; cat /etc/$n >$n 2>/dev/null || echo real >$n; chmod 666 $n; ln -sf /srv/real/$n /etc/$n; done
+      mkdir -p dir/apt; echo real >dir/open; echo real >loose; chmod 666 loose dir/open; chmod 777 dir dir/apt; chown -R 4242:4242 loose dir; ln -sfn /srv/real/dir /etc/clinic/dir; ln -sf /srv/real/loose /etc/clinic/loose`)
+    const state = 'cd /srv/real && find . -printf "%p %m %U %G %s %T@\\n" | sort && find . -type f -exec sha256sum {} +'
+    const before = await ok(state)
+    try {
+      expect(await ok(prepareScript(id))).toMatch(/ready$/)
+      expect(await ok(state)).toBe(before)
+      // The copy has files of its own there.
+      expect(await ok(`cd /run/yoda-look/${id}/root/etc && for f in group passwd; do [ -f $f ] && [ ! -L $f ] && grep -c ^root: $f; done`)).toBe('1\n1')
+      expect(await trySandbox(root, randomUUID())).toMatchObject({ state: 'ok', failed: [] })
+    } finally {
+      await ok(`cd /srv/real; for n in ${names.join(' ')}; do rm -f /etc/$n; [ ! -e $n.was ] || cp -a $n.was /etc/$n; done; rm -f /etc/clinic/dir /etc/clinic/loose`)
+      await root(cleanupScript(id))
+      await root('rm -rf /run/yoda-look')
+    }
   })
 
   it('checks before every command: a sandbox changed during the session runs nothing', async () => {
