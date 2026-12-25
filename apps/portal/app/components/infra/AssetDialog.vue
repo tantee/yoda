@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { AssetCriticality, AssetEnvironment, AssetKind, KIND_ATTRIBUTES, SecretWhere, SOURCE_EDITABLE_FIELDS, findSecret, type InfraAsset, type Person, type SecretRef } from '@yoda/shared'
+import { AssetCriticality, AssetEnvironment, AssetKind, KIND_ATTRIBUTES, SecretWhere, PATIENT_MARK_REASON_MIN, PATIENT_MARK_WAIT_DAYS, SOURCE_EDITABLE_FIELDS, findSecret, type InfraAsset, type Person, type SecretRef } from '@yoda/shared'
+import { recentSignIn } from '~/utils/accounts'
 
 /**
  * Add or change an asset (ขอเปลี่ยนแปลง). Facts are key/value rows; secrets are references only (where the secret
@@ -29,6 +30,14 @@ const busy = ref(false)
 
 const editing = computed(() => !!props.asset)
 const imported = computed(() => !!props.asset && props.asset.sourceKind !== 'manual')
+/** Taking the patient-data mark off: a reason and a sign-in just now, asked before the reason is typed (1.126.0). */
+const unmarkReason = ref('')
+const reauthOpen = ref(false)
+const unmarking = computed(() => !!props.asset?.holdsPatientData && !holdsPatientData.value)
+watch(unmarking, (now) => {
+  const { $keycloak } = useNuxtApp()
+  if (now && !recentSignIn(($keycloak?.tokenParsed as { auth_time?: number } | undefined)?.auth_time)) reauthOpen.value = true
+})
 const locked = (field: string) => imported.value && !(SOURCE_EDITABLE_FIELDS as readonly string[]).includes(field)
 
 const opts = <T extends string>(values: readonly T[], prefix: string) => values.map((v) => ({ value: v, title: t(`${prefix}.${v}`) }))
@@ -49,6 +58,7 @@ watch(() => props.modelValue, (open) => {
   criticality.value = a?.criticality ?? 'normal'
   holdsPatientData.value = a?.holdsPatientData ?? false
   noAi.value = a?.noAi ?? false
+  unmarkReason.value = ''
   ownerIds.value = a?.owners.map((o) => o.personId).filter((x): x is string => !!x) ?? []
   facts.value = a ? Object.entries(a.attributes).map(([key, value]) => ({ key, value: String(value) })) : []
   secrets.value = a ? a.secretRefs.map((s) => ({ ...s })) : []
@@ -69,6 +79,8 @@ const problem = computed(() => {
     if (findSecret(f.value, f.key)) return t('infra.dialog.secretValue', { field: f.key })
   }
   for (const s of secrets.value) if (s.ref && findSecret(s.ref)) return t('infra.dialog.secretValue', { field: s.name || t('infra.secrets.ref') })
+  if (unmarking.value && unmarkReason.value.trim().length < PATIENT_MARK_REASON_MIN) return t('infra.dialog.unmark.missing', { n: PATIENT_MARK_REASON_MIN })
+  if (findSecret(unmarkReason.value)) return t('infra.dialog.secretValue', { field: t('infra.dialog.unmark.reason') })
   if (findSecret(notes.value)) return t('infra.dialog.secretValue', { field: t('infra.field.notes') })
   return ''
 })
@@ -90,7 +102,8 @@ function body() {
   }
   if (!editing.value) return { ...all, projects: [{ projectId: props.projectId, relation: 'owns' }] }
   const { kind: _k, ...patch } = all
-  return imported.value ? Object.fromEntries(Object.entries(patch).filter(([k]) => (SOURCE_EDITABLE_FIELDS as readonly string[]).includes(k))) : patch
+  const own = imported.value ? Object.fromEntries(Object.entries(patch).filter(([k]) => (SOURCE_EDITABLE_FIELDS as readonly string[]).includes(k))) : patch
+  return unmarking.value ? { ...own, patientDataReason: unmarkReason.value.trim() } : own
 }
 
 async function save() {
@@ -105,7 +118,8 @@ async function save() {
     emit('update:modelValue', false)
   } catch (e) {
     const code = (e as { data?: { error?: string } }).data?.error
-    error.value = code === 'name_taken' ? t('infra.dialog.nameTaken') : code === 'secret_value' ? t('infra.dialog.secretRefused') : t(errorKey(e))
+    if (code === 'reauth_required') reauthOpen.value = true
+    else error.value = code === 'name_taken' ? t('infra.dialog.nameTaken') : code === 'secret_value' ? t('infra.dialog.secretRefused') : t(errorKey(e))
   } finally {
     busy.value = false
   }
@@ -142,6 +156,10 @@ const addSecret = () => secrets.value.push({ name: '', where: 'vault', ref: '', 
       <v-switch v-model="noAi" color="warning" inset hide-details :label="t('infra.field.noAi')" data-testid="infra-no-ai" />
     </div>
     <p class="text-caption text-medium-emphasis mt-1 mb-4">{{ t('infra.field.aiHint') }}</p>
+    <v-alert v-if="unmarking" type="warning" variant="tonal" density="compact" class="mb-4 text-body-2" data-testid="infra-unmark">
+      <p class="mb-3">{{ t('infra.dialog.unmark.text', { days: PATIENT_MARK_WAIT_DAYS }) }}</p>
+      <v-textarea v-model="unmarkReason" :label="t('infra.dialog.unmark.reason')" :hint="t('infra.ops.alone.reasonHint', { n: PATIENT_MARK_REASON_MIN })" persistent-hint rows="2" auto-grow maxlength="1000" data-testid="infra-unmark-reason" />
+    </v-alert>
 
     <v-autocomplete v-if="peopleItems.length" v-model="ownerIds" :items="peopleItems" :label="t('infra.field.owners')" multiple chips closable-chips data-testid="infra-owners" />
 
@@ -184,6 +202,7 @@ const addSecret = () => secrets.value.push({ name: '', where: 'vault', ref: '', 
       <v-btn color="primary" :disabled="!!problem" :loading="busy" data-testid="infra-save" @click="save">{{ t('common.save') }}</v-btn>
     </template>
   </AppDialog>
+  <SettingsReauthDialog v-model="reauthOpen" :stash="null" :text="t('infra.dialog.unmark.reauth')" />
 </template>
 
 <style scoped>

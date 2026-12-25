@@ -9,7 +9,8 @@ server folders and resolved on the host, runs checked against what the dry run r
 start, one open plan per host, the lock-out units refused, and the approval made on the full plan page. Phase 3
 (production and shared servers with maintenance windows, two approvers and the urgent path; compose, database dump, VM
 snapshot and storage steps; the sshd and firewall lock-out guard; dcm4chee with C-ECHO; the runner-side 30-day log;
-maxFailPercent) shipped in 1.107.0, still without the Ansible engine (fixed shell commands on the runner). Phase 4
+maxFailPercent) shipped in 1.107.0, still without the Ansible engine (fixed shell commands on the runner). A setting for
+installs with one admin (§9) came in 1.126.0. Phase 4
 (short-lived certificates) is still to come. Based on main at 1.100.3.
 
 Owner request (2026-12-19): "Extend the infrastructure management to keep SSH keys and credentials. Use cases: help
@@ -419,6 +420,24 @@ at all:** an interactive shell for the AI; reading secret files into a log; `rm 
 Project modes keep D9: `auto-assign` may start fact runs and draft plans for routine items (apt on test, a
 certificate on test); it never approves or starts a medium or high step. Production rules never change with the mode.
 
+**One admin (1.126.0, owner's decision of 2026-12-25).** An install with one admin could never run a high plan. A setting,
+off by default and turned on only by an admin, lets an admin approve a server plan they asked for, alone:
+
+- They must have the dry-run log of exactly this plan loaded (the same hashes and log digest), a written reason and a sign-in
+  within the last 10 minutes. Only the plan page can do it: no API token, chat channel, AI or runner.
+- They tick each free command, `ssh.config`, `firewall.ufw`, archive storage step and the lines of files that load code, shown word
+  for word. Core refuses without. (Owner: ticks, no second person, for these.)
+- The approval is marked *approved alone* on the plan, the run and in the audit log, and every admin is told each time. Turning
+  the setting on or off is audited and told to every admin. Turned off, a plan approved alone never starts or continues again.
+- **Two people whatever the setting says:** servers that hold patient data, through the links *runs on* and *part of* too;
+  `storage.format`; `app.dcm4chee.storage` on production and shared servers. Production changes as code keep their two approvers.
+- **The patient-data mark** comes off only with a reason and a recent sign-in, every admin is told, and for 7 days nobody approves
+  alone on that server. The date is kept by site and address too, so deleting and adding the server again does not reset it.
+  A server whose link to a marked asset goes, by hand or by a collector, waits the same 7 days; admins are told when a person did it.
+- Everything else in this section and §8 stays. The 7 days after an administrator set someone's sign-in count for the lone admin too.
+- What is lost: nobody else checks, one stolen admin account is enough, and the same admin may start outside the window with the
+  urgent start.
+
 ## 10. What Yoda remembers per server
 
 The host asset gains a **profile**, kept as attributes (facts) and knowledge entries (what was learned), with
@@ -529,6 +548,7 @@ owner.
 | Confirm a host key | Admins, infra operators, OPS members of a project that owns the host |
 | **Operate** a host: ask for facts, ask for a plan | Members with DEV, OPS or PM on a project that owns the host; infra operators for shared hosts |
 | Approve | §9 |
+| Turn "one admin approves alone" on or off (1.126.0) | Admins, in the page; turning on needs a recent sign-in |
 | Read run logs | Anyone who may operate the host; the host's owners; admins |
 | Requesters (outside users) | Never: no server tools, cards or mentions |
 
@@ -539,7 +559,7 @@ The chat's server tools act with the asking person's rights, as other secretary 
 never the value), `infra.hostkey.scanned / pinned / changed`, `infra.facts.run`, `infra.ops.plan.proposed / refused
 / dry_run / approved / rejected / expired`, `infra.ops.run.started / batch / paused / stopped / finished`,
 `infra.ops.step` (per host: kind, result, exit code, changed), `infra.ops.rollback`, `infra.ops.urgent`. Approvals
-record the plan hash and dry-run hash each person saw. Admins can export a period as CSV for the hospital's change
+record the plan hash and dry-run hash each person saw, and whether it was made alone (`approvedAlone`). Admins can export a period as CSV for the hospital's change
 records.
 
 ## 13. UI
@@ -674,7 +694,7 @@ or accepts a credential. Runner tools for agents on staff runners are unchanged:
   (b) one approval per fact run. **Recommended: (a).**
 - **O7. Less approval for low risk.** (a) Low: the requester confirms; medium on dev/test/preview: one approver
   (the requester may approve their own on dev); high: two people; (b) one approver for everything non-production.
-  **Recommended: (a).**
+  **Recommended: (a).** Changed by the owner on 2026-12-25 for installs with one admin: see §9.
 - **O8. Batching default.** (a) A canary, then batches of 25% at most 5, stop on first failure, cluster members
   apart; (b) all hosts at once on non-production. **Recommended: (a).**
 - **O9. Reboots.** (a) Always a separate high-risk step, one host at a time, `no-auto-reboot` tag respected;

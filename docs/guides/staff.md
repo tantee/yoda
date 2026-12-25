@@ -2649,7 +2649,8 @@ A project's **Infrastructure** tab (โครงสร้างพื้นฐ�
 preview, …), each machine with what runs on it underneath. Chips flag what needs a look: **ค่าจริงไม่ตรงกับที่กำหนด**
 (drifted: what runs differs from what is recorded), **ไม่พบในระบบ** (missing), **ไม่มีที่มา** (found by a collector,
 nobody adopted it), **อาจล้าสมัย** (hand-entered and not confirmed for a while), **ใบรับรองหมดอายุใน N วัน**,
-**มีข้อมูลผู้ป่วย** and **ไม่ส่งให้ AI**. **Needs attention** shows only those.
+**มีข้อมูลผู้ป่วย** and **ไม่ส่งให้ AI**. **Needs attention** shows only those. From 1.126.0, taking the
+**มีข้อมูลผู้ป่วย** mark off an asset asks for a reason and a recent sign-in, and every admin is told.
 
 - **Add** (PMs and DEVs) records a machine, database, service, certificate, … with its facts (`ip`, `ramGb`,
   `version`, …), owners and secret **references**: where a secret is kept (`kv/appt/test/db`), never the password
@@ -2697,7 +2698,10 @@ shows only the ways these assets have:
 
 A way that cannot be used yet is off, with the reason and a link to where it is set up. Under the way you choose, the
 dialog says who approves, who can do so now, what is missing, and the next maintenance window. The first change Yoda
-makes on a server needs two other people in every environment. The button is there for people who may edit the asset; if
+makes on a server needs two other people in every environment. If too few people could approve, the plan's page says who
+could. Since 1.126.0 an install with one admin can let that admin approve a server plan they asked for, alone (a setting
+only an admin can turn on, never for servers with patient data, for formatting a disk, or for archive storage on production); such a plan and its run are
+marked **อนุมัติคนเดียว** (approved alone) with the reason. The button is there for people who may edit the asset; if
 it is missing, the change history tab says why.
 
 ### Changing test, preview and dev environments

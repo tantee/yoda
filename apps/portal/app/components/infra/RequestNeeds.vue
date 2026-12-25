@@ -14,6 +14,10 @@ const props = defineProps<{
   rule: 'two' | 'risk'
   why?: string[]
   canSetWindow?: boolean
+  /** 1.126.0: the person asking may approve this alone (the "one admin" setting). */
+  alone?: boolean
+  /** 1.126.0, admins only: that setting is off and would help. */
+  aloneOff?: boolean
   projectId?: string | null
 }>()
 const { t, te } = useI18n()
@@ -46,9 +50,13 @@ const windowText = computed(() => {
     <p class="mb-1">{{ ruleText }}</p>
     <p class="mb-1" data-testid="infra-request-approvers">{{ approvers.names.length ? t('infra.request.approvers', { names: approvers.names.join(', ') }) : t('infra.request.noApprovers') }}</p>
     <p v-if="approvers.cooling.length" class="mb-1">{{ t('infra.request.cooling', { names: approvers.cooling.join(', ') }) }}</p>
-    <v-alert v-if="missing.length" type="warning" variant="tonal" density="compact" class="my-2 text-body-2" data-testid="infra-request-missing">
+    <p v-if="alone" class="mb-1" data-testid="infra-request-alone">{{ t('infra.request.alone') }}</p>
+    <v-alert v-else-if="missing.length" type="warning" variant="tonal" density="compact" class="my-2 text-body-2" data-testid="infra-request-missing">
       {{ t(props.rule === 'risk' ? 'infra.request.missingRisk' : 'infra.request.missing', { needs: missing.join(', ') }) }}
       <div>{{ t('infra.request.missingFix') }}</div>
+      <div v-if="aloneOff" data-testid="infra-request-alone-off">
+        {{ t('infra.ops.tooFew.oneAdmin') }} <NuxtLink to="/admin/settings/security#one-admin">{{ t('infra.ops.tooFew.oneAdminLink') }}</NuxtLink>
+      </div>
     </v-alert>
     <template v-if="window.needed">
       <v-alert v-if="!window.set" type="warning" variant="tonal" density="compact" class="my-2 text-body-2" data-testid="infra-request-no-window">

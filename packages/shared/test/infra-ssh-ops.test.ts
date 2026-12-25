@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { OpsStep, ServerPlanInput, commandProblem, planBatches, planProblems, planRisk, protectedWritePath, secretLine, unitProblem, type OpsHostContext } from '../src/index.js'
+import { OpsStep, ServerPlanInput, aloneChecks, commandProblem, planBatches, planProblems, planRisk, protectedWritePath, secretLine, twoPeopleAlways, unitProblem, type OpsHostContext } from '../src/index.js'
 
 const ID = (n: number) => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`
 const host = (n: number, extra: Partial<OpsHostContext> = {}): OpsHostContext => ({ assetId: ID(n), environment: 'test', shared: false, holdsPatientData: false, firstRun: false, ...extra })
@@ -131,5 +131,39 @@ describe('server operations phase 2: the catalogue rules', () => {
     const p = plan([step('c', 'command', { command: 'echo hi' })])
     expect(planRisk(p, [host(1, { highCriticality: true })]).ownerOrAdminNeededFor).toEqual([ID(1)])
     expect(planRisk(p, [host(1, { highCriticality: true, holdsPatientData: true })]).ownerOrAdminNeededFor).toEqual([])
+  })
+})
+
+describe('approving alone (1.126.0): what is read word for word, and what keeps two people', () => {
+  const s = (id: string, kind: string, params: object) => ({ id, kind, params, title: id, titleTh: id, why: '' }) as unknown as OpsStep
+  const file = (path: string, content: string) => aloneChecks([s('f', 'file.write', { path, content, owner: 'root', group: 'root', mode: '0644' })])
+
+  it('lists commands, SSH, firewall and archive storage, and no ordinary step', () => {
+    const steps = [s('a', 'apt.update', {}), s('b', 'command', { command: 'id' }), s('c', 'ssh.config', { marker: 'm', block: 'X11Forwarding no' }), s('d', 'firewall.ufw', { rules: [] }), s('e', 'app.dcm4chee.storage', {}), s('f', 'service.reload', { unit: 'nginx' })]
+    expect(aloneChecks(steps).map((c) => [c.stepId, c.kind, c.code])).toEqual([['b', 'command', null], ['c', 'ssh', null], ['d', 'firewall', null], ['e', 'archive', null]])
+  })
+
+  it('shows the lines that load code, and everything when the code goes on over more lines', () => {
+    const path = '/etc/nginx/conf.d/a.conf'
+    expect(file(path, 'server_tokens off;\n')).toEqual([])
+    expect(file(path, 'server_tokens off;\nload_module modules/x.so;\ngzip on;\njs_import a.js; # b\n')[0]!.code).toBe('load_module modules/x.so;\njs_import a.js; # b')
+    for (const text of ['gzip on;\ncontent_by_lua_block {\n  os.execute("x")\n}\n', "gzip on;\nperl_set $a 'sub {\n  return 1; }';\n", 'gzip on;\nload_module\n  modules/x.so;\n', 'gzip on; "load_module" x.so;\n"js_\\\nimport" b;']) {
+      const [c] = file(path, text)
+      expect(c?.kind).toBe('code')
+      expect(text.startsWith(c!.code!) || c!.code === text.split('\n')[0]).toBe(true)
+    }
+    expect(file(path, 'gzip on;\ncontent_by_lua_block {\n  os.execute("x")\n}\n')[0]!.code).toContain('os.execute')
+    expect(file(path, "perl_set $a 'sub {\n  return 1; }';\n")[0]!.code).toContain('return 1')
+    // Taking a block out loads nothing.
+    expect(aloneChecks([s('f', 'file.edit', { path, marker: 'm', state: 'absent', block: 'load_module x.so;' })])).toEqual([])
+    expect(aloneChecks([s('f', 'file.edit', { path, marker: 'm', state: 'present', block: 'load_module x.so;' })])).toMatchObject([{ kind: 'code', code: 'load_module x.so;' }])
+  })
+
+  it('patient data, a disk format, and archive storage on production or shared servers keep two people', () => {
+    const plan = (kind: string, reasons: string[], ownerNeededFor: string[] = []) => twoPeopleAlways({ steps: [{ id: 'x', kind }], ownerNeededFor, stepRisks: [{ stepId: 'x', reasons }] })
+    expect(plan('apt.upgrade', [], ['h'])).toBe('patient_data')
+    expect(plan('storage.format', [])).toBe('storage_format')
+    expect([plan('app.dcm4chee.storage', ['production']), plan('app.dcm4chee.storage', ['shared_host']), plan('app.dcm4chee.storage', ['first_run'])]).toEqual(['archive_storage', 'archive_storage', null])
+    expect([plan('command', ['production']), plan('ssh.config', ['production']), plan('firewall.ufw', ['shared_host'])]).toEqual([null, null, null])
   })
 })

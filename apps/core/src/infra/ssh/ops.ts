@@ -10,6 +10,8 @@ import {
   ufwRuleProblems,
   type ContainersFacts,
   type StartPlanInput,
+  aloneChecks,
+  type NeverAlone,
   OPS_OUTPUT_KEEP,
   OPS_PLAN_VALID_HOURS,
   OpsStepResult,
@@ -22,6 +24,8 @@ import {
   planBatches,
   planProblems,
   planRisk,
+  OPS_REASON_MIN,
+  twoPeopleAlways,
   type ApprovePlanInput,
   type BundleHost,
   type Me,
@@ -57,6 +61,8 @@ import { credentialCooling, credentialSetBy } from '../../auth/credential-coolin
 import { notify } from '../../notifications/service.js'
 import { canManageCredentials, cannotOperate, isInfraOperator, normalizeTags, opsAudit, rolesOn } from './access.js'
 import { markHostKeyChanged, sshHostViews } from './hosts.js'
+import { patientDataBlock, tellAdmins } from '../patient-mark.js'
+import { oneAdminApproval, oneAdminSince } from './one-admin.js'
 import { batchStart, windowState } from './ops-windows.js'
 
 /**
@@ -323,12 +329,39 @@ export async function planContextProblem(db: Conn, p: PlanRow): Promise<string |
   if (RULE_RANK[now.rule] > RULE_RANK[p.plan.rule]) return 'risk_raised'
   if (now.ownerNeededFor.some((id) => !p.plan.ownerNeededFor.includes(id))) return 'risk_raised'
   if (now.ownerOrAdminNeededFor.some((id) => !(p.plan.ownerOrAdminNeededFor ?? []).includes(id))) return 'risk_raised'
+  const approvals = await approvalsOf(db, p.id)
+  if (await aloneVoid(db, approvals)) return 'approved_alone_void'
+  if (approvals.some((a) => a.alone) && (await neverAlone(db, meFromPerson(who), p.plan))) return 'two_people_always'
   if (p.plan.requesterMayApprove && !now.requesterMayApprove && p.plan.rule === 'one') {
     // Approved by the requester on dev only: still all dev?
-    const approvals = await approvalsOf(db, p.id)
     if (approvals.some((a) => a.decision === 'approve' && a.personId === p.requestedBy)) return 'risk_raised'
   }
   return null
+}
+
+/**
+ * `twoPeopleAlways`, with the servers as they are now too: moved to production or shared, marked as holding patient data
+ * since the plan was made, carrying a marked asset, or their mark taken off lately (`patientDataBlock`).
+ */
+export async function neverAlone(db: Conn, me: Me, plan: ResolvedPlan): Promise<NeverAlone | null> {
+  const { liftedAt: _, ...patient } = (await patientDataBlock(db, plan.targets)) ?? { reason: null }
+  if (patient.reason) return patient as NeverAlone
+  const now = planRisk(inputOf(plan), [...(await hostInfo(db, me, plan.targets)).values()])
+  const reason = twoPeopleAlways(plan) ?? twoPeopleAlways({ steps: plan.steps, ownerNeededFor: now.ownerNeededFor, stepRisks: now.steps })
+  return reason && { reason, asset: null, path: [], until: null }
+}
+
+/**
+ * Was the plan approved alone, and does that no longer count: the "one admin" setting was turned off since (turning it on
+ * again does not bring it back), or the person is no longer an admin or their account is off (1.126.0)? Looked at with
+ * the hosts: at the start, on continuing and for every batch.
+ */
+export async function aloneVoid(db: Conn, approvals: Pick<Approval, 'alone' | 'personId' | 'createdAt'>[]): Promise<boolean> {
+  const a = approvals.find((x) => x.alone)
+  if (!a) return false
+  const [who] = await db.select({ isAdmin: people.isAdmin, off: people.accountDisabledAt }).from(people).where(eq(people.id, a.personId))
+  const since = await oneAdminSince(db)
+  return !who?.isAdmin || !!who.off || !since || a.createdAt < since
 }
 
 /** One plan at a time per host (M3): proposals and starts on the same hosts wait for each other. */
@@ -464,12 +497,14 @@ export async function approverRoles(db: Conn, me: Me, plan: ResolvedPlan): Promi
 }
 
 /** Who the plan still waits for (empty: approved). Only approvals of the current plan and dry-run hashes count. */
-export function waitingFor(p: Pick<PlanRow, 'plan' | 'planHash' | 'dryRunHash' | 'requestedBy'>, approvals: Pick<Approval, 'personId' | 'decision' | 'planHash' | 'dryRunHash' | 'roles'>[]): string[] {
+export function waitingFor(p: Pick<PlanRow, 'plan' | 'planHash' | 'dryRunHash' | 'requestedBy'>, approvals: (Pick<Approval, 'personId' | 'decision' | 'planHash' | 'dryRunHash' | 'roles'> & { alone?: boolean })[]): string[] {
   const valid = approvals.filter((a) => a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)
   if (valid.some((a) => a.decision === 'reject')) return ['rejected']
   const { plan } = p
   if (plan.rule === 'confirm') return valid.some((a) => a.decision === 'confirm' && a.personId === p.requestedBy) ? [] : ['requester_confirm']
   const approvers = valid.filter((a) => a.decision === 'approve')
+  // The admin who asked approved it alone (1.126.0): nobody else is waited for, except where two people always decide.
+  if (approvers.some((a) => a.alone && a.personId === p.requestedBy) && !twoPeopleAlways(plan)) return []
   const people = [...new Set(approvers.map((a) => a.personId))]
   const out: string[] = []
   const need = plan.rule === 'two' ? 2 : 1
@@ -534,8 +569,12 @@ export async function dryRunLogDigestOf(db: Conn, p: Pick<PlanRow, 'dryRunJobId'
 /**
  * Confirm (low: the requester's one click), approve (medium: one approver; high: two, neither the requester) or the
  * requester's own approval on dev (O7). The person must send the plan and dry-run hashes they saw (409 otherwise).
+ *
+ * With `input.alone` (1.126.0, the "one admin" setting) an admin approves the plan they asked for without anyone else.
+ * `page` says the call comes from a person signed in to the page, and whether they signed in just now: only the HTTP
+ * route passes it, so no assistant, chat channel, runner or job can approve alone.
  */
-export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: Omit<ApprovePlanInput, 'serials'> & { serials?: string[] }, now = new Date()): Promise<{ status: string; waitingFor: string[] }> {
+export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: Omit<ApprovePlanInput, 'serials'> & { serials?: string[] }, now = new Date(), page: { recentSignIn: boolean } | null = null): Promise<{ status: string; waitingFor: string[] }> {
   const [row] = await ctx.tx.select().from(serverPlans).where(eq(serverPlans.id, planId)).for('update')
   if (!row || !me.isStaff) throw notFound()
   const p = await expireIfDue(ctx, row, now)
@@ -548,19 +587,34 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: O
   const requester = p.requestedBy === me.id
   let decision: 'confirm' | 'approve'
   let roles: string[]
+  let alone: string | null = null
   if (plan.rule === 'confirm') {
+    if (input.alone) throw new HttpError(422, { error: 'bad_request', reason: 'alone_not_needed' })
     if (!requester) throw new HttpError(403, { error: 'forbidden', reason: 'requester_confirms' })
     if ((await cannotOperate(ctx.tx, me, plan.targets)).length) throw forbidden()
     decision = 'confirm'
     roles = ['requester']
   } else {
     const q = await approverRoles(ctx.tx, me, plan)
-    if (requester && !(plan.rule === 'one' && plan.requesterMayApprove)) throw new HttpError(403, { error: 'forbidden', reason: 'requester_may_not_approve' })
+    const own = plan.rule === 'one' && plan.requesterMayApprove
+    if (input.alone && (!requester || own)) throw new HttpError(422, { error: 'bad_request', reason: 'alone_not_needed' })
+    if (requester && !own) {
+      if (!input.alone || !me.isAdmin || !(await oneAdminApproval(ctx.tx, true))) throw new HttpError(403, { error: 'forbidden', reason: 'requester_may_not_approve' })
+      if (await neverAlone(ctx.tx, me, plan)) throw new HttpError(403, { error: 'forbidden', reason: 'two_people_always' })
+      if (!page) throw new HttpError(403, { error: 'forbidden', reason: 'page_only' })
+      if (input.alone.reason.trim().length < OPS_REASON_MIN) throw new HttpError(422, { error: 'bad_request', reason: 'alone_reason_required' })
+      // What a dry run or a list cannot vouch for: each step read word for word and ticked (security review of #294, S3).
+      const read = input.alone.read
+      if (aloneChecks(plan.steps).some((c) => !read.includes(c.stepId))) throw new HttpError(422, { error: 'bad_request', reason: 'alone_steps_not_read' })
+      if (!page.recentSignIn) throw new HttpError(401, { error: 'reauth_required' })
+      alone = input.alone.reason.trim()
+    }
     if (plan.rule === 'one' ? !q.medium : !q.high) throw new HttpError(403, { error: 'forbidden', reason: 'not_an_approver' })
     if (approvals.some((a) => a.personId === me.id && a.decision === 'approve' && a.planHash === p.planHash && a.dryRunHash === p.dryRunHash)) throw invalidState('already_approved')
     // Not someone whose sign-in an administrator set within 7 days (1.105.0 re-review R4): with the requester's or
-    // another approver's, it could be one person's. (The requester's own dev approval is one person's anyway.)
-    if (!requester && (await credentialCooling(ctx.tx, me.id))) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
+    // another approver's, it could be one person's. (The requester's own dev approval is one person's anyway.) The
+    // admin approving alone too: whoever set their sign-in could be signing in as them.
+    if ((!requester || alone) && (await credentialCooling(ctx.tx, me.id))) throw new HttpError(403, { error: 'forbidden', reason: 'credential_cooling' })
     // A one-approver plan is the requester and the approver: not when the approver set the requester's sign-in within
     // 7 days (re-review 2, N2), or the two could be one person.
     if (plan.rule === 'one' && !requester && p.requestedBy && (await credentialSetBy(ctx.tx, p.requestedBy, me.id))) throw new HttpError(403, { error: 'forbidden', reason: 'credential_set_by_you' })
@@ -573,7 +627,7 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: O
   }
   const [a] = await ctx.tx
     .insert(serverPlanApprovals)
-    .values({ planId, personId: me.id, decision, planHash: p.planHash, dryRunHash: p.dryRunHash, roles, blastRadiusAck: input.blastRadiusAck })
+    .values({ planId, personId: me.id, decision, planHash: p.planHash, dryRunHash: p.dryRunHash, roles, blastRadiusAck: input.blastRadiusAck, ...(alone ? { alone: true, reason: alone, createdAt: sql`clock_timestamp()` } : {}) })
     .returning()
   const waiting = waitingFor(p, [...approvals, a!])
   const status = waiting.length ? 'awaiting_approval' : 'approved'
@@ -583,9 +637,18 @@ export async function approvePlan(ctx: WorkCtx, me: Me, planId: string, input: O
     actorKind: 'person',
     siteId: p.siteId,
     action: decision === 'confirm' ? 'infra.ops.plan.confirmed' : 'infra.ops.plan.approved',
-    summary: `${decision === 'confirm' ? 'ยืนยัน' : 'อนุมัติ'}แผน "${plan.goalTh.slice(0, 100)}" (${roles.join(', ')})${waiting.length ? ` ยังรอ ${waiting.join(', ')}` : ' ครบแล้ว'}`,
-    payload: { planId, planHash: p.planHash, dryRunHash: p.dryRunHash, roles, blastRadiusAck: input.blastRadiusAck },
+    summary: `${decision === 'confirm' ? 'ยืนยัน' : alone ? 'อนุมัติคนเดียว (ไม่มีคนอื่นตรวจ) ' : 'อนุมัติ'}แผน "${plan.goalTh.slice(0, 100)}" (${roles.join(', ')})${waiting.length ? ` ยังรอ ${waiting.join(', ')}` : ' ครบแล้ว'}${alone ? `: ${alone.slice(0, 200)}` : ''}`,
+    payload: { planId, planHash: p.planHash, dryRunHash: p.dryRunHash, roles, blastRadiusAck: input.blastRadiusAck, ...(alone ? { approvedAlone: true, reason: alone, stepsRead: aloneChecks(plan.steps).map((c) => c.stepId) } : {}) },
   })
+  // Every admin hears of each one, the approver too (security review of #294, S2).
+  if (alone) {
+    const names = (await ctx.tx.select({ name: infraAssets.name }).from(infraAssets).where(inArray(infraAssets.id, plan.targets))).map((a) => a.name)
+    await tellAdmins(ctx, {
+      title: 'มีแผนงานบนเครื่องที่อนุมัติคนเดียว',
+      body: `${me.displayName} ขอและอนุมัติแผน "${plan.goalTh.slice(0, 120)}" เอง ไม่มีคนอื่นตรวจ (${names.join(', ').slice(0, 200)}) เหตุผล: ${alone.slice(0, 300)} หากไม่ถูกต้อง ให้กดหยุดการรัน แล้วปิดการตั้งค่านี้`,
+      link: `/infra/ops/plans/${planId}`,
+    })
+  }
   return { status, waitingFor: waiting }
 }
 
@@ -655,13 +718,14 @@ export async function startRun(ctx: WorkCtx, me: Me, planId: string, input: Star
   if (when.wait) {
     await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: p.siteId, action: 'infra.ops.run.scheduled', summary: `รอช่วงเวลาบำรุงรักษา เริ่ม ${when.until!.toISOString()}${when.why === 'window_closing' ? ' (ช่วงนี้เหลือเวลาไม่พอ)' : ''}`, payload: { planId, runId: run!.id, notBefore: when.until!.toISOString(), why: when.why } })
   } else await queueBatch(ctx, p, run!, 0)
+  const alone = approvals.some((a) => a.alone)
   await opsAudit(ctx.tx, {
     actorId: me.id,
     actorKind: 'person',
     siteId: p.siteId,
     action: 'infra.ops.run.started',
-    summary: `เริ่มรันแผน "${p.plan.goalTh.slice(0, 100)}" ${p.plan.targets.length} เครื่อง ${p.plan.batches.length} ชุด`,
-    payload: { planId, runId: run!.id, planHash: p.planHash },
+    summary: `เริ่มรันแผน "${p.plan.goalTh.slice(0, 100)}" ${p.plan.targets.length} เครื่อง ${p.plan.batches.length} ชุด${alone ? ' (อนุมัติคนเดียว)' : ''}`,
+    payload: { planId, runId: run!.id, planHash: p.planHash, ...(alone ? { approvedAlone: true } : {}) },
   })
   return run!.id
 }

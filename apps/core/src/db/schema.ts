@@ -2114,6 +2114,11 @@ export const departmentSettings = pgTable(
     runnerMinutesBudget: integer('runner_minutes_budget'),
     /** 1.122.3: monthly runner minutes of each project that follows the default. */
     projectRunnerMinutes: integer('project_runner_minutes').notNull().default(3000),
+    /**
+     * 1.126.0 (admins): since when an admin may approve a server plan they asked for, alone (null: off, the default). An
+     * approval given alone before this moment no longer counts, so turning the setting off ends them for good.
+     */
+    oneAdminSince: timestamp('one_admin_since', { withTimezone: true }),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
@@ -4826,6 +4831,28 @@ export const infraLinks = pgTable(
   ],
 )
 
+/**
+ * When a patient-data mark went away (1.126.0, security review of #294, M1 and R1): cleared, its asset deleted, its server moved
+ * to another address, or its link to the server gone (`unlinked`: the row is the server's, with the marked asset's name). Kept by asset and by site and address, without references, so it outlives a server that is deleted
+ * and added again. For some days nobody approves a plan on that server alone.
+ */
+export const infraPatientMarksLifted = pgTable(
+  'infra_patient_marks_lifted',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    assetId: uuid('asset_id').notNull(),
+    /** The asset that carried the mark (for the page, once it is gone). */
+    assetName: text('asset_name').notNull(),
+    siteId: uuid('site_id'),
+    address: text('address'),
+    how: text('how').notNull(),
+    reason: text('reason'),
+    by: uuid('by'),
+  },
+  (t) => [check('infra_patient_marks_lifted_how_check', sql`${t.how} in ('cleared', 'deleted', 'moved', 'unlinked')`), index('infra_patient_marks_lifted_at_idx').on(t.at)],
+)
+
 /** Every change to an asset or a source (§6.9): who, what, when. Never deleted (also not with its asset); never holds a secret. */
 export const infraAudit = pgTable(
   'infra_audit',
@@ -7066,10 +7093,13 @@ export const serverPlanApprovals = pgTable(
     roles: text('roles').array().notNull().default(sql`'{}'::text[]`),
     blastRadiusAck: boolean('blast_radius_ack').notNull().default(false),
     reason: text('reason'),
+    /** 1.126.0: the admin who asked for the plan approved it alone (the "one admin" setting), always with a reason. */
+    alone: boolean('alone').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     check('server_plan_approvals_decision_check', sql`${t.decision} in ('confirm', 'approve', 'reject')`),
+    check('server_plan_approvals_alone_check', sql`not ${t.alone} or (${t.decision} = 'approve' and coalesce(${t.reason}, '') <> '')`),
     index('server_plan_approvals_plan_idx').on(t.planId, t.createdAt),
   ],
 )

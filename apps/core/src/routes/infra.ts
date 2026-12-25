@@ -6,6 +6,7 @@ import { HttpError, notFound, requireAdmin, requireStaff } from '../auth/plugin.
 import { infraSources, projects } from '../db/schema.js'
 import { createSource, deleteSource, listSources, requestCollect, updateSource } from '../infra/collect.js'
 import { addLink, assertMayRetire, confirmAsset, createAsset, deleteAssetForever, getAsset, graphFor, importAssets, linksAmong, listAssets, projectCounts, removeLink, restoreAsset, retireAsset, updateAsset } from '../infra/service.js'
+import { recentlyAuthenticated } from './admin-settings.js'
 import { bootstrapLive, cancelRemoveOps, removeOpsRunning } from '../infra/ssh/add-server.js'
 import { requestRemoveOps } from '../infra/ssh/add-server-flow.js'
 import type { WorkCtx } from '../work/context.js'
@@ -74,7 +75,7 @@ export function infraRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const patch = InfraAssetPatch.parse(request.body)
     const me = request.me
-    await asPerson(me.id, (ctx) => updateAsset(ctx, me, id, patch))
+    await asPerson(me.id, (ctx) => updateAsset(ctx, me, id, patch, { recentSignIn: recentlyAuthenticated(request) }))
     return getAsset(db(), me, id)
   })
 

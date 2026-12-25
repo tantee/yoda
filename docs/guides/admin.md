@@ -1089,7 +1089,16 @@ says first who can approve and which maintenance window comes next.
 
 - **Have enough approvers.** Production, shared and patient-data servers, and the first run on any server, need two people
   other than the requester. With one administrator and no OPS, PM or DEV on the project, such a plan cannot be approved: add
-  people to the project first. The request dialog names who is missing.
+  people to the project first. The request dialog and the plan name who is missing.
+- **Only one admin?** From 1.126.0 **System settings → ความปลอดภัย** has *One admin approves server plans alone*, off by default.
+  While it is on, an admin may approve a server plan they asked for: they open it with its dry-run log, tick what it touches,
+  tick each command, SSH, firewall and code step as read, write a reason and have signed in within the last 10 minutes.
+  Nobody else checks then, the same admin can also start it outside the maintenance window, and one stolen admin account is enough
+  to change the servers. Leave it off when two people can approve, and turn on two-step sign-in for the admin. Two people still
+  approve for servers with patient data (or with a marked asset on them), formatting a disk, archive storage on production or
+  shared servers, and production changes as code. The plan, the run and the audit log say *approved alone*, and every admin is told
+  each time and when the setting changes. Turning it off ends such approvals for good
+  ([details](../operations.md#production-shared-servers-and-the-phase-3-steps-11070)).
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
   data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):
@@ -1157,6 +1166,9 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
   card. Reviews still due are reminded daily to PMs and owners, and to every admin after three days.
 - **Asset owners and the patient-data flag**: only an asset's owner or an admin changes its owners or turns the flag
   off; each change is in the asset's audit.
+  From 1.126.0 turning the flag off needs a reason and a sign-in within the last 10 minutes, every admin is told, and for 7 days
+  nobody can approve a plan on that server alone. An import keeps the flag. A server whose link to a flagged asset is removed waits
+  the same 7 days, and every admin is told.
 
 ## Fun touches (the "Jedi" switch)
 

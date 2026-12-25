@@ -22,6 +22,7 @@ import { deployEnvironments, infraAssetProjects, infraAssets, infraLinks, infraS
 import { notify } from '../notifications/service.js'
 import type { RunnerCtx } from '../runners/claims.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
+import { isUnderLink, keepPatientMarkDate } from './patient-mark.js'
 import { scrubAttributes, scrubText } from './secrets.js'
 import { diffAttributes, writeAudit } from './service.js'
 
@@ -357,8 +358,13 @@ export async function applySnapshot(ctx: WorkCtx, source: SourceRow, input: Pick
   }
   if (input.complete) {
     const mine = await ctx.tx.select().from(infraLinks).where(eq(infraLinks.sourceId, source.id))
-    const stale = mine.filter((l) => !wanted.has(`${l.fromId}|${l.toId}|${l.kind}`)).map((l) => l.id)
-    if (stale.length) await ctx.tx.delete(infraLinks).where(inArray(infraLinks.id, stale))
+    const stale = mine.filter((l) => !wanted.has(`${l.fromId}|${l.toId}|${l.kind}`))
+    // A marked asset the collector lost sight of: its data may still be on the server, which keeps the 7 days (R1 of #294).
+    // No notice: nobody acted, and machines that move or come and go would send one each time.
+    const cut = new Map<string, string[]>()
+    for (const l of stale) if (isUnderLink(l.kind)) cut.set(l.fromId, [...(cut.get(l.fromId) ?? []), l.toId])
+    for (const [from, toIds] of cut) await keepPatientMarkDate(ctx, from, { how: 'unlinked', toIds })
+    if (stale.length) await ctx.tx.delete(infraLinks).where(inArray(infraLinks.id, stale.map((l) => l.id)))
 
     // Unseen: this source's assets, and assets it observed before.
     const keys = [...byKey.keys()]

@@ -4,6 +4,32 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.126.0 — 2026-12-25
+
+**An install with one admin can run high-risk server plans, when that admin turns it on.** One migration
+(`0143_one_admin_approval`, two columns and a small table; quick). Off by default: nothing changes until an admin turns it on.
+
+- **The setting** is under System settings, **ความปลอดภัย** (Security): *One admin approves server plans alone*. It says what is
+  lost: nobody else checks the plan, and one stolen admin account is enough to change the servers. Only an admin turns it on (with a
+  sign-in from the last 10 minutes) or off. Each change is in the settings audit log and is sent to every admin.
+- **While it is on,** an admin may approve a server plan they asked for, alone, on the plan page, whether it needs one other
+  approver or two. The dry-run log of exactly this plan has loaded, they tick what the plan touches, tick each free command, SSH
+  change, firewall change and file that loads code as read, word for word, write a reason, and signed in within the last 10
+  minutes. The plan, the run and the audit log say **approved alone**, with the reason, and every admin is told each time.
+- **Two people as before, whatever the setting says:** servers that hold patient data, or that carry an asset marked so
+  (*runs on*, *part of*; the page names the asset and the links); formatting a disk; adding archive storage on a
+  production or shared server. A production change as code (a merge request) keeps its two approvers too.
+- **Taking the patient-data mark off an asset** now needs a reason and a sign-in from the last 10 minutes, and every admin is told.
+  For 7 days nobody approves a plan on that server alone, also when it is deleted and added again. The same
+  holds for a server that loses its link to a marked asset. An import no
+  longer takes the mark off. This holds for every install, with the setting on or off.
+- **Only a signed-in person on the page.** Not the assistant, an API token, LINE, Telegram or a runner.
+- **Turning it off counts at once and for good:** a plan approved alone that has not finished does not start or continue, also when the
+  setting is turned on again. A batch already running finishes; press Stop on the run to stop it.
+- **A plan shows when another person turned down** a plan on the same servers in the 7 days before it.
+- **Too few approvers is said on the plan:** who could approve, who cannot yet (a sign-in an administrator set in the last 7 days),
+  and, to admins only, that this setting exists. The request dialog of 1.125.0 says the same.
+
 ## 1.125.1 — 2026-12-25
 
 **The SRS and the design document no longer keep old mockups without saying so.** No migration.

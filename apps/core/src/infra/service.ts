@@ -1,4 +1,5 @@
 import {
+  PATIENT_MARK_WAIT_DAYS,
   SOURCE_EDITABLE_FIELDS,
   type AssetLinkKind,
   type AssetState,
@@ -20,6 +21,7 @@ import { HttpError, forbidden, invalidState, notFound } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
 import { infraAssetProjects, infraAssets, infraAudit, infraLinks, people, projectMembers, projects } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
+import { isUnderLink, keepPatientMarkDate, tellAdmins, tellUnlinked } from './patient-mark.js'
 import { assertNoSecrets } from './secrets.js'
 import { endSetupLink } from './ssh/setup-link.js'
 
@@ -371,7 +373,12 @@ export async function createAsset(ctx: WorkCtx, me: Me, input: InfraAssetCreate)
 /** Field names a patch changes, for the history line (never values: notes and attributes may be long). */
 const changedFields = (patch: Record<string, unknown>) => Object.keys(patch).sort().join(', ')
 
-export async function updateAsset(ctx: WorkCtx, me: Me, id: string, patch: InfraAssetPatch): Promise<void> {
+/**
+ * A person's change. Taking the patient-data mark off (security review of #294, M1) needs a reason and a sign-in just now,
+ * is told to every admin, and holds back approving alone for some days: `recentSignIn` is the page's word for it.
+ */
+export async function updateAsset(ctx: WorkCtx, me: Me, id: string, input: InfraAssetPatch, page: { recentSignIn: boolean } = { recentSignIn: false }): Promise<void> {
+  const { patientDataReason, ...patch } = input
   const row = await assetRow(ctx.tx, me, id, true)
   await assertCanEdit(ctx.tx, me, row)
   if (row.state !== 'active') throw invalidState('retired')
@@ -384,6 +391,14 @@ export async function updateAsset(ctx: WorkCtx, me: Me, id: string, patch: Infra
   if (patch.owners) await assertOwners(ctx.tx, patch.owners)
   const guarded = protectedChanges(me, row, patch)
   if (patch.holdsPatientData === true && !row.holdsPatientData) guarded.push('holdsPatientData: no → yes')
+  const unmark = patch.holdsPatientData === false && row.holdsPatientData
+  if (unmark) {
+    if (!patientDataReason) throw new HttpError(422, { error: 'bad_request', reason: 'patient_data_reason_required' })
+    if (!page.recentSignIn) throw new HttpError(401, { error: 'reauth_required' })
+    assertNoSecrets({ notes: patientDataReason })
+    await keepPatientMarkDate(ctx, id, { how: 'cleared', reason: patientDataReason })
+    guarded.push(`reason: ${patientDataReason}`)
+  }
   if (patch.name && patch.name.toLowerCase() !== row.name.toLowerCase()) await assertNameFree(ctx.tx, row.kind, patch.name, id)
   const { projects: links, ...fields } = patch
   const set: Partial<typeof infraAssets.$inferInsert> = { ...fields, updatedAt: new Date() }
@@ -401,6 +416,13 @@ export async function updateAsset(ctx: WorkCtx, me: Me, id: string, patch: Infra
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'updated', summary: `changed ${changedFields(patch)}` })
   if (guarded.length) {
     await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'protection_changed', summary: guarded.join('; ').slice(0, 500), payload: { changes: guarded } })
+  }
+  if (unmark) {
+    await tellAdmins(ctx, {
+      title: 'เอาเครื่องหมายข้อมูลผู้ป่วยออกแล้ว',
+      body: `${me.displayName} เอาเครื่องหมายออกจาก ${patch.name ?? row.name} เหตุผล: ${patientDataReason!.slice(0, 300)} จะอนุมัติแผนบนเครื่องนี้คนเดียวไม่ได้ ${PATIENT_MARK_WAIT_DAYS} วัน หากไม่ถูกต้อง ให้ใส่เครื่องหมายกลับทันที`,
+      link: `/infra/assets/${id}`,
+    })
   }
 }
 
@@ -453,12 +475,22 @@ export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<vo
 
 /**
  * Delete a retired asset for good (1.120.0), with the rights retiring needs. Its links, projects and access settings
- * go with it; its history stays (the audit rows keep the id, and this last one keeps the name).
+ * go with it; its history stays (the audit rows keep the id, and this last one keeps the name). A patient-data mark that
+ * goes with it leaves its date behind, and the admins are told. When the caller puts the mark on the next record
+ * (`markCarried`), only the servers under this one need the date: their links go.
  */
-export async function deleteAssetForever(ctx: WorkCtx, me: Me, id: string): Promise<void> {
+export async function deleteAssetForever(ctx: WorkCtx, me: Me, id: string, opts: { markCarried?: boolean } = {}): Promise<void> {
   const row = await assetRow(ctx.tx, me, id, true)
   await assertCanEdit(ctx.tx, me, row)
   if (row.state !== 'retired') throw invalidState('not_retired')
+  const gone = await keepPatientMarkDate(ctx, id, { how: opts.markCarried ? 'replaced' : 'deleted' })
+  if (gone && row.holdsPatientData && !opts.markCarried) {
+    await tellAdmins(ctx, {
+      title: 'ลบรายการที่มีเครื่องหมายข้อมูลผู้ป่วย',
+      body: `${me.displayName} ลบ ${row.name} ถาวร${gone.servers.length ? ` (เคยเชื่อมโยงกับ ${gone.servers.join(', ').slice(0, 200)})` : ''} จะอนุมัติแผนบนเครื่องที่เกี่ยวข้อง หรือบนเครื่องเดิมที่เพิ่มกลับมา คนเดียวไม่ได้ ${PATIENT_MARK_WAIT_DAYS} วัน`,
+      link: '/infra',
+    })
+  } else if (gone?.servers.length) await tellUnlinked(ctx, me.displayName, gone, '/infra')
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'deleted', summary: `deleted ${row.kind} ${row.name}`, payload: { kind: row.kind, name: row.name } })
   await ctx.tx.delete(infraAssets).where(eq(infraAssets.id, id))
 }
@@ -499,8 +531,11 @@ export async function removeLink(ctx: WorkCtx, me: Me, linkId: string): Promise<
   }
   // A collector's link comes back on its next run: only people's links are removed here.
   if (link.sourceKind !== 'manual') throw new HttpError(422, { error: 'source_field', key: 'link' })
+  // Servers under a marked asset stay held back for some days: a wrong link is corrected at once, approving alone waits.
+  const gone = isUnderLink(link.kind) ? await keepPatientMarkDate(ctx, link.fromId, { how: 'unlinked', toIds: [link.toId] }) : null
   await ctx.tx.delete(infraLinks).where(eq(infraLinks.id, linkId))
   await writeAudit(ctx.tx, { assetId: link.fromId, ...actorOf(ctx), action: 'unlinked', summary: `${link.kind} → ${to.kind} ${to.name}` })
+  if (gone) await tellUnlinked(ctx, me.displayName, gone, `/infra/assets/${link.fromId}`)
 }
 
 /** Keys present on both sides whose values differ (what was recorded vs what a collector saw). */
@@ -557,14 +592,19 @@ export async function importAssets(ctx: WorkCtx, me: Me, input: InfraImport): Pr
         continue
       }
       const { relation, ...fields } = a
+      // A list never takes the patient-data mark off (a file without the column would, unseen): the asset's page does.
+      const marked = hit.holdsPatientData && !fields.holdsPatientData
+      if (marked) {
+        fields.holdsPatientData = true
+        skipped.push(`${a.kind} ${a.name}: the patient-data mark is kept (take it off on the asset's page)`)
+      }
       // D14: an import by someone who is neither an owner nor an admin keeps the owners and the patient-data flag.
       try {
         const guarded = protectedChanges(me, hit, fields)
         if (guarded.length) await writeAudit(ctx.tx, { assetId: hit.id, ...actorOf(ctx), action: 'protection_changed', summary: guarded.join('; ').slice(0, 500), payload: { changes: guarded } })
       } catch {
         fields.owners = hit.owners
-        fields.holdsPatientData = hit.holdsPatientData || fields.holdsPatientData
-        skipped.push(`${a.kind} ${a.name}: owners and patient-data flag kept (only an owner or an admin changes them)`)
+        skipped.push(`${a.kind} ${a.name}: owners kept (only an owner or an admin changes them)`)
       }
       await ctx.tx.update(infraAssets).set({ ...fields, checkedAt: new Date(), updatedAt: new Date() }).where(eq(infraAssets.id, hit.id))
       await ctx.tx

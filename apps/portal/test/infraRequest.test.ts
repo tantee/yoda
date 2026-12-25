@@ -32,7 +32,7 @@ const PROD: InfraAsset = { ...base, id: 'srv', name: 'pacs-prod', kind: 'vm', en
 const DB: InfraAsset = { ...PROD, id: 'db', name: 'pacs-db', kind: 'database', environment: 'test' }
 const people = { names: ['Ann', 'Bee'], cooling: [], missing: [] }
 const win = { needed: true, set: true, open: false, nextOpen: '2026-12-28T11:00:00.000Z', late: false }
-const SERVER: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production'], approvers: people, window: win, canSetWindow: false, notes: [] }
+const SERVER: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production'], approvers: people, window: win, canSetWindow: false, alone: false, aloneOff: false, notes: [] }
 const NO_CODE = { ok: false, reason: 'no_repo', repoIds: [], approvers: null, window: null }
 const CODE = { ok: true, reason: null, repoIds: ['r1'], approvers: people, window: win }
 
