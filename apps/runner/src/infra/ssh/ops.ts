@@ -25,11 +25,13 @@ import {
   type OpsStep,
   type OpsStepResult,
   type OpsStepStatus,
+  type StepSpace,
   type ReportSshJobInput,
   type ResolvedPlan,
 } from '@yoda/shared'
 import { shQuote, type RunResult } from './exec.js'
 import { connectHost, inBatches, reason, seenFingerprint, type Connected, type SshJobDeps } from './jobs.js'
+import { runRemove } from './ops-remove.js'
 import { runCheck3, runStep3, testConfigCopy } from './ops3.js'
 import { opsLogWriter } from './ops-log.js'
 
@@ -178,6 +180,8 @@ export type StepOutcome = {
   diff: string | null
   note: string | null
   expect?: string | null
+  /** 1.128.0: what a step that removes things gave back (run), or which items could not go and why (check). */
+  space?: StepSpace | null
   /** Phase 3: an automatic rollback this step ran (compose images, a mount, a guarded change), logged as its own row. */
   rollback?: StepOutcome
   /** Phase 3: the lock-out guard could not get back in (the host outcome becomes `locked_out`). */
@@ -341,6 +345,14 @@ async function runStep(x: HostCtx, s: OpsStep, mode: 'check' | 'run', ctx: StepC
     case 'firewall.ufw':
     case 'app.dcm4chee.storage':
       return runStep3(x, s, mode, { ...ctx, backupDir })
+    case 'remove.files':
+    case 'remove.folder':
+    case 'remove.images':
+    case 'remove.packages':
+    case 'journal.trim':
+    case 'program':
+    case 'aside.finish':
+      return runRemove(x, s, mode, ctx)
     case 'apt.update': {
       const cmd = `apt-get ${APT_OPTS} update`
       if (mode === 'check') {
@@ -678,6 +690,7 @@ export async function runOpsJob(deps: OpsDeps, job: OpsJob): Promise<Extract<Rep
       diff: o.diff === null ? null : mask(o.diff),
       note: o.note ? mask(o.note).slice(0, 500) : null,
       expect: o.expect ?? null,
+      space: o.space ?? null,
       startedAt: started.toISOString(),
       endedAt: new Date().toISOString(),
       }
