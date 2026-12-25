@@ -233,24 +233,37 @@ This is stricter than the review asked (delete after 7 days): no unattended dele
 
 **Packages.** The simulated set to remove must be **exactly the named ones**, in the dry run and again at the run, with the same versions. Refused: essential and protected ones, the running and the newest kernel, and what keeps the server reachable (SSH, sudo, network, firewall, systemd). Debian and Ubuntu only.
 
-**Journal.** The review asked for a fixed tolerance. It is **zero**: the dry run lists the archived journal files, and only those are deleted.
+**Journal.** The review asked for a fixed tolerance. It is **zero**: the dry run lists the archived journal files whose last entry is old enough, and only those are deleted, at most 200 at a time and the oldest first. The file being written now always stays.
 
-**N7.** A plan from a look is valid for **4 hours** after its dry run. On production the window must open in that time, or a project's PM or an admin starts it as urgent. The page says so.
+**N7, how long a plan is valid.** The review suggested 4 hours. The check at the run is the real protection, and 4 hours would press people to start a night window's plan as "urgent". So:
+
+| The plan from a look | Valid |
+|---|---|
+| Items only, and a maintenance window applies | The released rule: until the end of the next window, within 7 days |
+| Items only, no window applies | 4 hours after the dry run |
+| **Has a `program` step** | **4 hours, always.** Its dry run does nothing, so nothing can be compared again before the start. The page says so |
+
+In every case each listed item is measured and compared again right before it goes, and nothing is ever added to the approved list.
 
 ### 5.5 Production, and who must approve (owner, 2026-12-26)
 
 **What counts as production:** environment `prod`; `shared`; or something with environment `prod` that runs on the server, is part of it, or has the same address. The inventory has no "not set": every server has an environment, and Yoda writes `shared` when a collector finds one and nobody
-said what it is. So **`shared` counts as production until someone sets another environment**, and the page says that. A server that was `prod` still counts for 7 days after a change, so nobody can change it and approve alone at once. A plan with several servers follows the strictest one.
+said what it is. So **`shared` counts as production until someone sets another environment**, and the page says that. A server that was `prod` still counts for 7 days after a change, so nobody can change it and approve alone at once; two people can still approve in those days. Going from `shared` to something else counts at once. A server with environment `dev` or `test` that no project owns is **not** production; its high risk and its window stay as released. Maintenance windows follow the environment as before. A plan with several servers follows the strictest one.
 
 | | Production | Other servers |
 |---|---|---|
 | **A command the AI wrote** (`program`, the older `command` step, settings that load code) | Always two approvers other than the requester, also with the one-admin setting on | The normal rules. With the one-admin setting on, an admin may approve alone, with the reason, recent sign-in and one tick per step of 1.126.0 |
 | **Items listed by name** | The normal rules | The normal rules |
+| **Journal entries older than 90 days** | Always two approvers other than the requester | The normal rules, with a warning |
+| **Younger journal entries** | **Refused in code** | A clear warning; the person decides |
 | **Sign-in and audit logs** | **Refused in code**, by core and again by the runner | A clear warning; the person decides |
 | **Other logs younger than 90 days** | A clear warning, never a refusal | The same |
 
 - **"Written by the AI" covers every free command**, also in plans from the chat: their text comes from the AI too.
-- **Sign-in and audit logs:** `auth.log`, `secure`, `wtmp`, `btmp`, `lastlog`, `faillog`, `sudo` logs, `/var/log/audit`, with their rotated copies. **The journal counts too**, because it holds the same records, on Debian 12 only there. So it cannot be trimmed on production.
+- **Sign-in and audit logs:** `auth.log`, `secure`, `wtmp`, `btmp`, `lastlog`, `faillog`, `sudo` logs, `/var/log/audit`, with their rotated copies. On production refused at any age.
+- **The journal holds sign-in records too**, on Debian 12 only there. On production (owner, 2026-12-26) entries **older than 90 days** may go, always with two approvers other than the requester. Whatever could remove younger ones is refused in code: a
+  shorter time, trimming by size or number of files, deleting journal files by name, `journalctl --vacuum…` and `--rotate`, and changes to `journald.conf`. The journal is removed in whole files, so a file counts by its **last** entry, read from the file itself.
+  The plan shows how much comes back and from which date entries remain. Elsewhere: any number of days, with a clear warning.
 - The new steps are always high risk: two approvers, or the one-admin setting. An admin alone ticks each step that removes something.
 - **All of this is checked again** when the run starts and when the runner takes it. A server that became production meanwhile stops the plan.
 - **Unchanged:** servers with patient data, marked, linked, at the same address or in the 7 days after, get no look and so no proposal, and always need two people. A mark set after the proposal stops the plan.
@@ -303,7 +316,7 @@ In core (`infra-look.test.ts`): who may start, terms that changed, a server mark
 ## 9. The owner's answers (2026-12-26)
 
 1. **S5, may one admin alone approve a free command the AI wrote?** Not on production, where two others always approve. On other servers the normal rules hold.
-2. **S8, a fixed floor for logs?** Sign-in and audit logs can never be deleted on production. Elsewhere the AI warns and the person decides. Other logs younger than 90 days: a warning everywhere.
+2. **S8, a fixed floor for logs?** Sign-in and audit logs can never be deleted on production; journal entries older than 90 days may, with two approvers. Elsewhere the AI warns and the person decides. Other logs younger than 90 days: a warning everywhere.
 3. **What is production:** see 5.5.
 
 ## 10. Where the review's points went

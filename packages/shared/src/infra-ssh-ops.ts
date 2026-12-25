@@ -1,5 +1,30 @@
 import { z } from 'zod'
 import { findSecret } from './infra.js'
+import {
+  AsideFinishParams,
+  JournalTrimParams,
+  LOOK_ONLY_KINDS,
+  OPS_REMOVE_RUNNER_VERSION,
+  ProductionWhy,
+  ProgramParams,
+  RemoveFilesParams,
+  RemoveFolderParams,
+  RemoveImagesParams,
+  RemovePackagesParams,
+  StepSpace,
+  asideFits,
+  commandTouchesSignInLogs,
+  hasHidden,
+  journalKeepsEnough,
+  programCallProblem,
+  programText,
+  programTouchesSignInLogs,
+  removeFileProblem,
+  removeFolderProblem,
+  removePackageProblem,
+  signInLog,
+  type ProgramCall,
+} from './ops-remove.js'
 import { blockEdit, configDirectiveProblem, configPathProblem, configStatements, newConfigDirectiveProblem, webFlavor, type WebFlavor } from './web-config.js'
 import {
   ContainerPath,
@@ -116,6 +141,14 @@ export const OpsStepKind = z.enum([
   'ssh.config',
   'firewall.ufw',
   'app.dcm4chee.storage',
+  // 1.128.0, only in a plan made after a look (`aside.finish`: only by code, for a folder that was moved aside).
+  'remove.files',
+  'remove.folder',
+  'remove.images',
+  'remove.packages',
+  'journal.trim',
+  'program',
+  'aside.finish',
 ])
 export type OpsStepKind = z.infer<typeof OpsStepKind>
 
@@ -144,10 +177,17 @@ export const OPS_BASE_RISK: Record<OpsStepKind, OpsRisk> = {
   'ssh.config': 'high',
   'firewall.ufw': 'high',
   'app.dcm4chee.storage': 'high',
+  'remove.files': 'high',
+  'remove.folder': 'high',
+  'remove.images': 'high',
+  'remove.packages': 'high',
+  'journal.trim': 'high',
+  program: 'high',
+  'aside.finish': 'high',
 }
 
 /** Steps a dry run cannot check (§9: "anything a dry run could not check" always goes to a person). */
-export const OPS_NOT_CHECKED: readonly OpsStepKind[] = ['command', 'reboot']
+export const OPS_NOT_CHECKED: readonly OpsStepKind[] = ['command', 'program', 'reboot']
 
 export const PackageName = z
   .string()
@@ -200,6 +240,8 @@ const stepBase = {
   /** The AI may make a step riskier, never safer (§9). */
   raiseRisk: z.enum(['medium', 'high']).optional(),
   raiseReason: z.string().trim().max(500).optional(),
+  /** 1.128.0, plans from a look: what the AI says this step does, and the look's steps it rests on. */
+  claim: z.object({ effect: z.string().trim().min(1).max(600), effectTh: z.string().trim().min(1).max(600), steps: z.array(z.number().int().min(1).max(100)).max(20) }).strict().optional(),
 }
 
 export const OpsStep = z.discriminatedUnion('kind', [
@@ -299,6 +341,14 @@ export const OpsStep = z.discriminatedUnion('kind', [
       })
       .strict(),
   }),
+  // ----- 1.128.0: items by name, and a program without a shell (ops-remove.ts) -----
+  z.object({ ...stepBase, kind: z.literal('remove.files'), params: RemoveFilesParams }),
+  z.object({ ...stepBase, kind: z.literal('remove.folder'), params: RemoveFolderParams }),
+  z.object({ ...stepBase, kind: z.literal('remove.images'), params: RemoveImagesParams }),
+  z.object({ ...stepBase, kind: z.literal('remove.packages'), params: RemovePackagesParams }),
+  z.object({ ...stepBase, kind: z.literal('journal.trim'), params: JournalTrimParams }),
+  z.object({ ...stepBase, kind: z.literal('program'), params: ProgramParams }),
+  z.object({ ...stepBase, kind: z.literal('aside.finish'), params: AsideFinishParams }),
 ])
 export type OpsStep = z.infer<typeof OpsStep>
 export type OpsStepInput = z.input<typeof OpsStep>
@@ -547,6 +597,8 @@ function stepTexts(s: OpsStep): string[] {
   if (s.kind === 'file.write') out.push(s.params.content)
   if (s.kind === 'file.edit') out.push(s.params.block)
   if (s.kind === 'command') out.push(s.params.command)
+  if (s.kind === 'program') out.push(programText(s.params), s.params.back ? programText(s.params.back) : '')
+  if (s.claim) out.push(s.claim.effect, s.claim.effectTh)
   if (s.kind === 'ssh.config') out.push(s.params.block)
   return out
 }
@@ -558,8 +610,10 @@ export type PlanProblem = { reason: string; stepId?: string; detail?: string }
  * Checks a plan against the catalogue's own rules (no database): secrets, refused commands, protected paths, a reload
  * only after a config test, unique step ids, hosts a step names are targets. Core adds the host rules.
  */
-export function planProblems(plan: ServerPlanInput): PlanProblem[] {
+export function planProblems(plan: ServerPlanInput & Pick<Partial<ResolvedPlan>, 'origin' | 'production'>): PlanProblem[] {
   const out: PlanProblem[] = []
+  if (plan.origin && plan.targets.length !== 1) out.push({ reason: 'one_server_only' })
+  const production = !!plan.production?.length
   const ids = new Set<string>()
   const targets = new Set(plan.targets)
   if (targets.size !== plan.targets.length) out.push({ reason: 'duplicate_target' })
@@ -615,7 +669,7 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
     if (s.kind === 'file.edit' && s.params.state === 'present' && !s.params.block.trim()) out.push({ reason: 'empty_block', stepId: s.id })
     if (s.kind === 'file.edit' && /(^|\n)\s*(#|;|\/\/)\s*(BEGIN|END) YODA /.test(s.params.block)) out.push({ reason: 'marker_in_block', stepId: s.id })
     if (s.kind === 'command') {
-      const why = commandProblem(s.params.command)
+      const why = commandProblem(s.params.command) ?? (hasHidden(s.params.command) ? 'hidden or right-to-left characters' : null)
       if (why) out.push({ reason: 'command_refused', stepId: s.id, detail: why })
     }
     if (s.kind === 'config.test') {
@@ -627,8 +681,84 @@ export function planProblems(plan: ServerPlanInput): PlanProblem[] {
       tested = true
     }
     if (s.kind === 'service.reload' && !tested) out.push({ reason: 'reload_without_config_test', stepId: s.id })
+    out.push(...removeStepProblems(s, plan.steps, plan.origin?.kind ?? null, production))
     out.push(...phase3StepProblems(s, plan.steps))
     if (s.kind === 'reboot' && s.hosts && s.hosts.length !== new Set(s.hosts).size) out.push({ reason: 'duplicate_target', stepId: s.id })
+  }
+  return out
+}
+
+/** A program call from the AI: its own rules, then every refusal a free command has, and the unit rules for systemctl. */
+export function programProblem(c: ProgramCall): string | null {
+  const own = programCallProblem(c)
+  if (own) return own
+  if (c.program === 'systemctl') for (const u of c.args.slice(1)) {
+    const why = UnitName.safeParse(u).success ? unitProblem(u) : 'a systemd unit name'
+    if (why) return why
+  }
+  return commandProblem([c.program, ...c.args].join(' '))
+}
+
+/**
+ * Items and programs (1.128.0): only in a plan from a look, which takes no shell line; a folder that was moved aside is
+ * finished by code only. `production`: sign-in and audit logs stay, and of the journal the last 90 days.
+ */
+export function removeStepProblems(s: OpsStep, steps: readonly OpsStep[], origin: 'look' | 'aside' | null, production: boolean): PlanProblem[] {
+  const out: PlanProblem[] = []
+  const bad = (reason: string, detail?: string) => out.push({ reason, stepId: s.id, ...(detail ? { detail: detail.slice(0, 300) } : {}) })
+  if ((LOOK_ONLY_KINDS as readonly string[]).includes(s.kind) && origin !== 'look') bad('only_after_a_look')
+  if (origin === 'look' && s.kind === 'command') bad('no_shell_after_a_look')
+  if (origin === 'aside' ? s.kind !== 'aside.finish' || steps.length !== 1 : s.kind === 'aside.finish') bad('only_by_yoda')
+  switch (s.kind) {
+    case 'remove.files':
+      if (new Set(s.params.paths).size !== s.params.paths.length) bad('item_twice')
+      for (const p of s.params.paths) {
+        const why = removeFileProblem(p)
+        if (why) bad('item_not_allowed', `${p}: ${why}`)
+        else if (production && signInLog(p)) bad('sign_in_log_on_production', p)
+      }
+      break
+    case 'remove.folder': {
+      const why = removeFolderProblem(s.params.path)
+      if (why) bad('item_not_allowed', `${s.params.path}: ${why}`)
+      break
+    }
+    case 'remove.images':
+      if (new Set(s.params.ids).size !== s.params.ids.length) bad('item_twice')
+      break
+    case 'remove.packages':
+      if (new Set(s.params.packages).size !== s.params.packages.length) bad('item_twice')
+      for (const p of s.params.packages) {
+        const why = removePackageProblem(p)
+        if (why) bad('item_not_allowed', `${p}: ${why}`)
+      }
+      break
+    case 'journal.trim':
+      if (!journalKeepsEnough(production, s.params.keepDays)) bad('journal_too_young_on_production')
+      if (steps.some((o) => o !== s && o.kind === 'journal.trim')) bad('item_twice')
+      break
+    case 'program':
+      for (const [c, which] of [[s.params, ''], [s.params.back, 'the way back: ']] as const) {
+        const why = c && programProblem(c)
+        if (why) bad('program_refused', `${which}${c.program}: ${why}`)
+        else if (c && production && programTouchesSignInLogs(c)) bad('sign_in_log_on_production', `${which}${c.program}`)
+      }
+      break
+    case 'aside.finish':
+      if (!asideFits(s.params.from, s.params.at) || removeFolderProblem(s.params.from)) bad('item_not_allowed')
+      break
+    case 'command':
+      if (production && commandTouchesSignInLogs(s.params.command)) bad('sign_in_log_on_production')
+      break
+    default:
+      break
+  }
+  // Two steps must not name the same thing, or one inside the other: the dry run of the second would not hold.
+  const mine = s.kind === 'remove.files' ? s.params.paths : s.kind === 'remove.folder' ? [s.params.path] : []
+  for (const o of steps) {
+    if (o === s) break
+    const theirs = o.kind === 'remove.files' ? o.params.paths : o.kind === 'remove.folder' ? [o.params.path] : []
+    if (mine.some((a) => theirs.some((b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`)))) bad('item_twice')
   }
   return out
 }
@@ -712,6 +842,8 @@ export type OpsHostContext = {
   /** Shared (several projects, or no project: the department's). */
   shared: boolean
   holdsPatientData: boolean
+  /** 1.128.0: counts as production for AI-written commands and logs (its environment, what runs on it, or until lately). */
+  production?: boolean
   /** Yoda never ran a plan on it (a first run is always looked at, §9). */
   firstRun: boolean
   /** Criticality high: a high plan needs one of its owners, or an admin (§9; security review of #210, M6). */
@@ -739,6 +871,8 @@ export function stepRisk(s: OpsStep, hosts: readonly OpsHostContext[], targets: 
   if (mine.some((h) => h.shared || h.environment === 'shared')) raise('high', 'shared_host')
   if (mine.some((h) => h.holdsPatientData)) raise('high', 'patient_data')
   if (mine.some((h) => h.firstRun)) raise('high', 'first_run')
+  // Says who must approve a command the AI wrote; the risk itself stays as it was released.
+  if (mine.some((h) => h.production)) reasons.push('counts_production')
   if (s.rollback === 'manual') raise('high', 'manual_rollback')
   if (s.kind === 'file.write' || s.kind === 'file.edit') {
     const root = writeRoot(s.params.path)
@@ -794,14 +928,20 @@ export function planRisk(plan: Pick<ServerPlanInput, 'steps' | 'targets' | 'unsu
  * hold patient data, formatting a disk, and adding archive storage on production and shared servers (an archive holds
  * patient images). Null: an admin may approve their own plan alone while the setting is on. Core adds what only the
  * inventory knows (`NeverAlone`: marked assets on the server, a mark taken off lately).
+ * 1.128.0 (owner, 2026-12-26), on production: a command the AI wrote (every free command, and settings that load code) and
+ * trimming the journal.
  */
-export const TwoPeopleAlways = z.enum(['patient_data', 'patient_data_linked', 'patient_data_address', 'patient_data_lifted', 'patient_data_unlinked', 'storage_format', 'archive_storage'])
+export const TwoPeopleAlways = z.enum(['patient_data', 'patient_data_linked', 'patient_data_address', 'patient_data_lifted', 'patient_data_unlinked', 'storage_format', 'archive_storage', 'ai_command', 'journal'])
 export type TwoPeopleAlways = z.infer<typeof TwoPeopleAlways>
-export function twoPeopleAlways(plan: { steps: readonly { id: string; kind: string }[]; ownerNeededFor: readonly string[]; stepRisks: readonly { stepId: string; reasons: readonly string[] }[] }): TwoPeopleAlways | null {
+export function twoPeopleAlways(plan: { steps: readonly { id: string; kind: string; params?: unknown }[]; ownerNeededFor: readonly string[]; stepRisks: readonly { stepId: string; reasons: readonly string[] }[] }): TwoPeopleAlways | null {
   if (plan.ownerNeededFor.length) return 'patient_data'
   if (plan.steps.some((s) => s.kind === 'storage.format')) return 'storage_format'
   const onShared = (id: string) => plan.stepRisks.some((r) => r.stepId === id && r.reasons.some((x) => x === 'production' || x === 'shared_host'))
-  return plan.steps.some((s) => s.kind === 'app.dcm4chee.storage' && onShared(s.id)) ? 'archive_storage' : null
+  if (plan.steps.some((s) => s.kind === 'app.dcm4chee.storage' && onShared(s.id))) return 'archive_storage'
+  const onProduction = (id: string) => plan.stepRisks.some((r) => r.stepId === id && r.reasons.some((x) => x === 'production' || x === 'counts_production'))
+  const code = new Set(aloneChecks(plan.steps.filter((s) => s.params) as OpsStep[]).filter((c) => c.kind === 'code').map((c) => c.stepId))
+  if (plan.steps.some((s) => (s.kind === 'command' || s.kind === 'program' || code.has(s.id)) && onProduction(s.id))) return 'ai_command'
+  return plan.steps.some((s) => s.kind === 'journal.trim' && onProduction(s.id)) ? 'journal' : null
 }
 /** The same with what it is about: the asset, the links from it to the server (names), and until when. */
 export const NeverAlone = z.object({
@@ -816,8 +956,8 @@ export type NeverAlone = z.infer<typeof NeverAlone>
  * Steps an admin who approves alone reads and ticks one by one (security review of #294, S3): what a dry run or a list
  * cannot vouch for, word for word. Core refuses the approval when one is not ticked; the plan hash binds the words.
  */
-export type AloneCheck = { stepId: string; kind: 'command' | 'ssh' | 'firewall' | 'archive' | 'code'; /** The lines that load code (kind `code`). */ code: string | null }
-const ALONE_CHECKS: Partial<Record<OpsStep['kind'], AloneCheck['kind']>> = { command: 'command', 'ssh.config': 'ssh', 'firewall.ufw': 'firewall', 'app.dcm4chee.storage': 'archive' }
+export type AloneCheck = { stepId: string; kind: 'command' | 'ssh' | 'firewall' | 'archive' | 'code' | 'remove'; /** The lines that load code (kind `code`). */ code: string | null }
+const ALONE_CHECKS: Partial<Record<OpsStep['kind'], AloneCheck['kind']>> = { command: 'command', 'ssh.config': 'ssh', 'firewall.ufw': 'firewall', 'app.dcm4chee.storage': 'archive', program: 'command', 'remove.files': 'remove', 'remove.folder': 'remove', 'remove.images': 'remove', 'remove.packages': 'remove', 'journal.trim': 'remove', 'aside.finish': 'remove' }
 export function aloneChecks(steps: readonly OpsStep[]): AloneCheck[] {
   return steps.flatMap((s): AloneCheck[] => {
     const kind = ALONE_CHECKS[s.kind]
@@ -902,6 +1042,10 @@ export const ResolvedPlan = z.object({
   batchMinutes: z.number().int().optional(),
   /** `vm.snapshot`: the Proxmox VM of each host, from the inventory when the plan was proposed. */
   vms: z.record(uuid, z.object({ node: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/), vmid: z.number().int().min(100).max(999_999_999), type: z.enum(['qemu', 'lxc']) })).optional(),
+  /** 1.128.0: made after a look (the server that was looked at), or by code for a folder that was moved aside. */
+  origin: z.discriminatedUnion('kind', [z.object({ kind: z.literal('look'), sessionId: uuid }), z.object({ kind: z.literal('aside'), asideId: uuid })]).optional(),
+  /** 1.128.0: the targets that count as production, so the runner refuses their sign-in logs too. */
+  production: z.array(uuid).optional(),
 })
 export type ResolvedPlan = z.infer<typeof ResolvedPlan>
 
@@ -937,6 +1081,8 @@ export const OpsStepResult = z.object({
    * `install:pkg=ver …; remove:pkg …`). Covered by the dry-run hash and sent back with every batch (review of #210, M1).
    */
   expect: z.string().max(64 * 1024).nullable().default(null),
+  /** Run mode, steps that remove something (1.128.0): what it gave back, and what stayed and why. */
+  space: StepSpace.nullable().default(null),
   startedAt: z.string(),
   endedAt: z.string(),
 })
@@ -991,6 +1137,13 @@ export const DryRunHostView = z.object({
   steps: z.array(z.object({ stepId: z.string(), status: OpsStepStatus, note: z.string().nullable(), changed: z.boolean().nullable() })),
 })
 
+/** 1.128.0: a second AI's look at a plan from a look: does each step do what it claims? A help only, never an approval. */
+export const SecondCheck = z.object({
+  state: z.enum(['running', 'done', 'not_run']),
+  steps: z.array(z.object({ stepId: z.string().max(60), says: z.enum(['matches', 'does_not_match', 'cannot_tell']) })).max(OPS_MAX_STEPS),
+})
+export type SecondCheck = z.infer<typeof SecondCheck>
+
 export const ServerPlanView = z.object({
   id: uuid,
   status: ServerPlanStatus,
@@ -1011,6 +1164,11 @@ export const ServerPlanView = z.object({
   tooFew: z.object({ names: z.array(z.string()), cooling: z.array(z.string()) }).nullable().default(null),
   /** 1.126.0, for admins only (null otherwise): the "one admin" setting, and what needs two people whatever it says. */
   oneAdmin: z.object({ on: z.boolean(), never: NeverAlone.nullable() }).nullable().default(null),
+  /** 1.128.0: servers of the plan that count as production, and why. */
+  production: z.array(ProductionWhy).default([]),
+  secondCheck: SecondCheck.nullable().default(null),
+  /** 1.128.0: a plan from a look can no longer start, because proposing was turned off. */
+  proposingOff: z.boolean().default(false),
   /** 1.126.0: approved alone, and that no longer counts (the setting was turned off since, the person is no longer an admin, or the plan now needs two people). */
   aloneVoid: z.boolean().default(false),
   /** 1.126.0: plans on the same servers another person turned down in the last `OPS_REJECTION_SHOWN_DAYS` days. */
@@ -1067,6 +1225,8 @@ export const ServerRunView = z.object({
   can: z.object({ pause: z.boolean(), stop: z.boolean(), resume: z.boolean(), summarise: z.boolean() }),
   /** A run waiting for its window: when it (or its next batch) starts. */
   notBefore: z.string().nullable().default(null),
+  /** 1.128.0: what the dry run promised and what the steps that remove things gave back; null: the plan removes nothing. */
+  space: z.object({ promised: z.number().int(), promisedAtMost: z.boolean(), freed: z.number().int(), before: z.number().int().nullable(), after: z.number().int().nullable(), aside: z.number().int(), skipped: z.number().int() }).nullable().default(null),
   /** Started outside the window (§8.3): by whom and why. */
   urgent: z.object({ byName: z.string().nullable(), reason: z.string() }).nullable().default(null),
   /** 1.126.0: the plan was approved by the admin who asked for it, alone. */
@@ -1096,12 +1256,13 @@ export const ApprovePlanInput = z.object({
 })
 export type ApprovePlanInput = z.infer<typeof ApprovePlanInput>
 
-/** The digest of a dry run's log rows, as the plan page shows them and as core stores them (same rows, any order). */
-export async function dryRunLogDigest(rows: readonly { seq: number; assetId: string; stepId: string; phase: string }[]): Promise<string> {
-  const text = [...rows]
-    .sort((a, b) => a.seq - b.seq)
-    .map((r) => `${r.seq} ${r.assetId} ${r.stepId} ${r.phase}`)
-    .join('\n')
+/**
+ * The digest of a dry run's log rows, as the plan page shows them and as core stores them (same rows, any order). Since
+ * 1.128.0 it covers what each row says, not only that it was there: what was approved is what the page showed.
+ */
+export type DigestRow = Pick<RunLogEntry, 'seq' | 'assetId' | 'stepId' | 'phase' | 'status' | 'command' | 'output' | 'diff' | 'note' | 'expect'>
+export async function dryRunLogDigest(rows: readonly DigestRow[]): Promise<string> {
+  const text = JSON.stringify([...rows].sort((a, b) => a.seq - b.seq).map((r) => [r.seq, r.assetId, r.stepId, r.phase, r.status, r.command, r.output, r.diff, r.note, r.expect]))
   const d = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))
   return [...d].map((b) => b.toString(16).padStart(2, '0')).join('')
 }
@@ -1152,7 +1313,8 @@ const PHASE3_CHECKS: readonly string[] = ['compose.healthy', 'dicom.echo', 'dcm4
  * The oldest runner that may run this plan: phase 3 steps, checks and settings (`stopOn`, `batchMinutes`, `vms`) need a
  * phase 3 runner; an older one would not know them (and its hash of the plan would not match: it refuses the job).
  */
-export function opsRunnerVersionFor(plan: Pick<ResolvedPlan, 'steps' | 'verify' | 'stopOn' | 'batchMinutes' | 'vms'>): string {
+export function opsRunnerVersionFor(plan: Pick<ResolvedPlan, 'steps' | 'verify' | 'stopOn' | 'batchMinutes' | 'vms' | 'origin' | 'production'>): string {
+  if (plan.origin || plan.production) return OPS_REMOVE_RUNNER_VERSION
   const phase3 = plan.steps.some((s) => PHASE3_STEPS.includes(s.kind)) || plan.verify.some((c) => PHASE3_CHECKS.includes(c.kind)) || plan.stopOn !== undefined || plan.batchMinutes !== undefined || plan.vms !== undefined
   return phase3 ? INFRA_SSH_OPS3_RUNNER_VERSION : INFRA_SSH_OPS_RUNNER_VERSION
 }
