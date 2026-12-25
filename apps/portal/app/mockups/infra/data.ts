@@ -106,7 +106,7 @@ const approvers = { names: ['ประยุทธ์ ศรีสุข', 'ก�
 const nextWindow = { needed: true, set: true, open: false, nextOpen: '2026-12-28T11:00:00.000Z', late: true }
 const ways = (): InfraRequestWays => {
   const v = new URLSearchParams(window.location.search).get('ways') ?? 'server'
-  const server: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production', 'first_run'], approvers, window: nextWindow, canSetWindow: true, alone: false, notes: [] }
+  const server: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production', 'first_run'], approvers, window: nextWindow, canSetWindow: true, alone: false, aloneOff: false, notes: [] }
   const off = { ok: false, repoIds: [], approvers: null, window: null }
   const code = { ok: true, reason: null, repoIds: [IDS.repo], approvers, window: nextWindow }
   if (v === 'dev') return { server: { ...server, why: ['first_run'], approvers: { names: [], cooling: ['ประยุทธ์ ศรีสุข'], missing: ['approvers:2', 'ops_or_pm'] }, window: { ...nextWindow, needed: false } }, panel: null, code: { ...off, reason: 'repo_write_not_allowed' } }

@@ -362,11 +362,17 @@ describe('when too few people could approve', () => {
     const web = await host('web-1')
     const pacs = await host('pacs', { holdsPatientData: true })
     const says = async (me: Me, id: string) => (await requestWays(app.deps.db, me, [id], projectId)).server!.alone
+    const off = async (me: Me, id: string) => (await requestWays(app.deps.db, me, [id], projectId)).server!.aloneOff
     expect(await says(boss, web)).toBe(false)
+    // Nobody else could approve: an admin is told the setting exists, except where it would not help.
+    expect([await off(boss, web), await off(boss, pacs)]).toEqual([true, false])
     await turn(true)
     expect([await says(boss, web), await says(boss, pacs)]).toEqual([true, false])
     const ops = await person('ops')
     await app.deps.db.insert(projectMembers).values({ projectId, personId: ops.id, roles: ['OPS'] })
     expect(await says(ops, web)).toBe(false)
+    expect(await off(boss, web)).toBe(false)
+    await turn(false)
+    expect(await off(ops, web)).toBe(false)
   })
 })

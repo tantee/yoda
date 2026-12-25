@@ -167,6 +167,10 @@ describe('too few people', () => {
     w.unmount()
     await open(RequestNeeds, props)
     expect([at('infra-request-alone').exists(), at('infra-request-missing').exists()]).toEqual([false, true])
+    expect(at('infra-request-alone-off').exists()).toBe(false)
+    w.unmount()
+    await open(RequestNeeds, { ...props, aloneOff: true })
+    expect(at('infra-request-alone-off').text()).toContain('infra.ops.tooFew.oneAdminLink')
   })
 })
 

@@ -101,13 +101,16 @@ async function serverWay(db: Db, me: Me, assets: Asset[], now: Date): Promise<In
   const notes: ('host_busy' | 'no_root')[] = []
   if ((await busyHosts(db, ids)).length) notes.push('host_busy')
   if ([...hosts.values()].some((h) => h.ready && !h.canRoot)) notes.push('no_root')
+  const mayBeAlone = me.isAdmin && !risk.ownerNeededFor.length
+  const on = mayBeAlone && (await oneAdminApproval(db))
   return {
     ok: !problems.length,
     problems,
     rule: risk.rule === 'two' ? 'two' : 'risk',
     why,
     approvers,
-    alone: me.isAdmin && !risk.ownerNeededFor.length && (await oneAdminApproval(db)) && !(await credentialCooling(db, me.id)),
+    alone: mayBeAlone && on && !(await credentialCooling(db, me.id)),
+    aloneOff: mayBeAlone && !on && approvers.missing.length > 0,
     window: windowOf({ needed: ws.needed, set: !ws.missing.length, open: ws.open, nextOpen: ws.nextOpen }, now, OPS_PLAN_VALID_HOURS),
     canSetWindow: await canManageCredentials(db, me),
     notes,

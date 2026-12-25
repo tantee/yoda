@@ -41,6 +41,8 @@ export const InfraRequestWays = z.object({
       approvers: RequestApprovers,
       /** 1.126.0: the person asking is an admin who may approve this alone (the "one admin" setting is on). */
       alone: z.boolean().default(false),
+      /** 1.126.0, admins only: too few people could approve, and the "one admin" setting would help but is off. */
+      aloneOff: z.boolean().default(false),
       window: RequestWindow,
       canSetWindow: z.boolean(),
       /** Things a change will meet that reading does not: another open plan, or a login that cannot become root. */
