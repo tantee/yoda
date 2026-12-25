@@ -139,6 +139,31 @@ describe('the brief (§14.5)', () => {
   })
 })
 
+describe('1.123.1: the brief asks only for what is kept', () => {
+  it('a code review: comments and findings, never the ticks, in the guide and the template', async () => {
+    const id = await taskAt('dev', 'review-code', 'review', 'DEV')
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    const { markdown } = await outsideBrief(deps, ba, id, { seed: { view: 'code-review', version: 1, checks: [], comments: [] } })
+    expect(markdown).toContain('`data.comments`')
+    expect(markdown).toContain('do not send them')
+    expect(markdown).not.toContain('data.checks')
+    const template = JSON.parse(/```yoda-result\n([\s\S]*?)\n```/.exec(markdown)![1]!) as Record<string, unknown>
+    expect(template.data).toEqual({ view: 'code-review', version: 1, comments: [] })
+    // The template as given back is a good result: no warning, nothing cleared.
+    const r = await pasteResult(deps, ba, id, { bundle: JSON.stringify({ ...template, text: 'Read it all' }) })
+    expect(r).toMatchObject({ applied: true, needsReason: false, warnings: [] })
+    expect(r.notes.map((n) => n.key)).toEqual(['decide_in_yoda'])
+  })
+
+  it('a plain approval (as a security review or a data impact check a person does): text only, with no form', async () => {
+    const id = await taskAt('qc', 'approve-release', 'approval', 'QC')
+    await markOutside(deps, pm, id, { mode: 'outside' })
+    const { markdown } = await outsideBrief(deps, ba, id, { seed: { view: 'approval', version: 1, reason: null } })
+    expect(markdown).not.toContain('"data"')
+    expect(await pasteResult(deps, ba, id, { bundle: fence(id, { data: { view: 'approval', version: 1, reason: 'risk' }, text: 'x' }) })).toMatchObject({ applied: true, needsReason: false, warnings: [], data: { reason: null } })
+  })
+})
+
 describe('วางผลงาน (§14.3, D17)', () => {
   it('requirements: a result that fits goes into the draft, on the timeline; a thin one needs a reason', async () => {
     const id = await taskAt('ba', 'clarify-requirements', 'human')
@@ -269,8 +294,8 @@ describe('pasted JSON results (1.117.10)', () => {
     const id = await taskAt('sa', 'approve-design', 'approval', 'SA')
     await markOutside(deps, pm, id, { mode: 'outside' })
     const bare = JSON.stringify({ view: 'design', version: 1, sections: [{ key: 'overview', verdict: 'ok', comment: 'fine' }] })
-    const r = await pasteResult(deps, ba, id, { bundle: bare, reason: 'Reviewer confirms in Yoda' })
-    expect(r).toMatchObject({ ok: true, applied: true })
+    const r = await pasteResult(deps, ba, id, { bundle: bare })
+    expect(r).toMatchObject({ ok: true, applied: true, warnings: [] })
     expect((await draftOf(id, ba))?.data).toMatchObject({ view: 'design', sections: [{ key: 'overview', verdict: null, comment: 'fine' }] })
     expect(r.notes.map((n) => n.key)).toEqual(expect.arrayContaining(['attestations_cleared', 'decide_in_yoda']))
     expect((await taskOf(id)).state).toBe('open')

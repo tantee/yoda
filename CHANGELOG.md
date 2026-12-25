@@ -4,6 +4,22 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.123.1 — 2026-12-25
+
+**A review done outside Yoda no longer warns about the checks Yoda itself left unticked.** No migration.
+
+- **The cause:** Yoda never takes a reviewer's ticks from an outside result, but then warned that they were missing. Every code
+  or design review sent back through the temporary link or **วางผลงาน** asked for a reason, whatever it held.
+- **Now** what only the person can confirm (the code review checklist, the verdict on each part of a design, what was
+  delivered) is no warning and needs no reason. You use the result, tick the form yourself and decide; the preview before the decision still
+  names what is unticked. Real gaps in the result still ask for a reason.
+- **The ticks of an acceptance are cleared too.** Until now a result from outside could fill them.
+- **The API and the page agree.** `needsReason` in the answer to a posted result is now true exactly when the page asks for a
+  reason. It was always false.
+- **The brief asks only for what is kept.** For a code review: comments, and what was found on each point, instead of ticks. An
+  older brief still works.
+- **Results already waiting show correctly after the upgrade.** Nothing has to be posted again.
+
 ## 1.123.0 — 2026-12-25
 
 **Add server on a keys-only server is one short line: `curl -fsS https://<yoda>/api/s/<code> | sudo sh`.** Migration

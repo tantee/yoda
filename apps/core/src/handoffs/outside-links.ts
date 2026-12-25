@@ -7,6 +7,7 @@ import {
   OUTSIDE_LINK_MAX_TOTAL_BYTES,
   OUTSIDE_LINK_TOKEN_RE,
   OUTSIDE_LINK_TTL_HOURS,
+  resultNeedsReason,
   UPLOAD_ALLOWED_TYPES,
   type Me,
   type OutsideLinkIssued,
@@ -184,7 +185,7 @@ export function linkInstruction(o: { url: string; token: string; expiresAt: Date
     `2. Post the result as JSON to: POST ${o.url}`,
     '   Body: {"bundle": "<the completed yoda-result JSON, or Markdown with one ```yoda-result fenced JSON block>"}',
     '   "bundle" is a string of at most 200000 characters and must be for this task (taskId inside it).',
-    '   If the answer has "blocking" problems nothing was kept: fix them and post again. "warnings" are shown to the person, who decides; fix them if you can.',
+    '   If the answer has "blocking" problems nothing was kept: fix them and post again. "warnings" are shown to the person, who must give a reason to use the result as it is ("needsReason": true); fix them if you can. "notes" need nothing from you.',
     '   The result waits for the person, who reviews it, chooses to use it, and submits the task in Yoda.',
     `3. GET ${o.url} to check status and expiry; the answer has no task data.`,
     '',
@@ -251,7 +252,7 @@ export async function postOutsideLinkResult(deps: HandoffDeps, token: string, in
       taskId: p.task.id,
       payload: { channel: 'link', linkId: link.id, kind: expected.kind, warnings: warnings.map((w) => w.key), fileCount: files.length },
     })
-    return { ...check, applied: false, needsReason: false, proposed: true }
+    return { ...check, applied: false, needsReason: resultNeedsReason(check), proposed: true }
   })
 }
 

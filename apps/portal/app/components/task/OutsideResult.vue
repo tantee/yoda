@@ -353,7 +353,7 @@ async function copyInstruction() {
         <div v-if="outcome.warnings.length" class="mt-2" data-testid="outside-paste-warnings">
           <div class="text-subtitle-2 text-warning">{{ t('outside.warnings') }}</div>
           <ul class="outside-list text-body-2"><li v-for="(i, n) in outcome.warnings" :key="n">{{ say(i) }}</li></ul>
-          <div v-if="outcome.ok && !outcome.applied" class="d-flex flex-wrap align-center ga-2 mt-1">
+          <div v-if="outcome.needsReason" class="d-flex flex-wrap align-center ga-2 mt-1">
             <v-text-field v-model="reason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="outside-keep-reason" data-testid="outside-paste-reason" />
             <v-btn color="warning" variant="tonal" :disabled="!reason.trim()" :loading="busy === 'keep'" data-testid="outside-paste-keep" @click="check(true)">{{ t('outside.keepAnyway') }}</v-btn>
           </div>
@@ -370,11 +370,11 @@ async function copyInstruction() {
       <div v-if="proposal.warnings.length" class="mb-2" data-testid="outside-proposal-warnings">
         <div class="text-subtitle-2 text-warning">{{ t('outside.warnings') }}</div>
         <ul class="outside-list text-body-2"><li v-for="(i, n) in proposal.warnings" :key="n">{{ say(i) }}</li></ul>
-        <v-text-field v-model="useReason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="mt-1" data-testid="outside-proposal-reason" />
+        <v-text-field v-if="proposal.needsReason" v-model="useReason" :label="t('outside.keepReason')" hide-details maxlength="1000" class="mt-1" data-testid="outside-proposal-reason" />
       </div>
       <ul v-if="proposal.notes.length" class="outside-list text-body-2 text-medium-emphasis mb-2"><li v-for="(i, n) in proposal.notes" :key="n">{{ say(i) }}</li></ul>
       <div class="d-flex flex-wrap ga-2">
-        <v-btn size="small" color="primary" :disabled="!!busy || (proposal.warnings.length > 0 && !useReason.trim())" :loading="busy === 'use'" data-testid="outside-proposal-use" @click="decide('use')">{{ t('outside.proposalUse') }}</v-btn>
+        <v-btn size="small" color="primary" :disabled="!!busy || (proposal.needsReason && !useReason.trim())" :loading="busy === 'use'" data-testid="outside-proposal-use" @click="decide('use')">{{ t('outside.proposalUse') }}</v-btn>
         <v-btn size="small" variant="text" :disabled="!!busy" :loading="busy === 'dismiss'" data-testid="outside-proposal-dismiss" @click="decide('dismiss')">{{ t('outside.proposalDismiss') }}</v-btn>
       </div>
     </div>

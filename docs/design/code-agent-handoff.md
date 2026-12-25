@@ -828,3 +828,24 @@ keeping the person's submit in Yoda (D16) and every existing guard:
   in events/responses, draft privacy, removal and knowledge timing, proposals and stale saves; `outside-results.test.ts`
   keeps covering existing paste; portal tests cover the drop box, named-file matching, link create/copy/regenerate/
   revoke visibility and polling the posted result.
+
+### 15.3 As built in 1.123.1 (D16 and D17 together)
+
+A code review handed back with all four checks was cleared (D16) and then warned that the four were missing (D17), so
+every review from outside needed a reason, whatever it held.
+
+- **A check only the person can meet is not a warning.** `viewChecks` marks it `attested`: the code review checklist, the
+  verdicts on a design, and the items and "tried it" of an acceptance. Their fields, and an approval's reason, are always
+  cleared from an outside result (`withoutAttestations`), with the note `attestations_cleared` when there was something to
+  clear. Before 1.123.1 the ticks of an acceptance were not cleared. The person fills them in the draft, and the preview
+  before the decision names what is still open, as for any task.
+- **Everything else warns as before:** checks on the content of the result, such as acceptance criteria or an intake field left
+  empty, also in a decision task.
+- **One rule for the reason:** `resultNeedsReason`. The link's answer, the paste and the waiting result all carry its
+  `needsReason`, and the page shows the reason box from that value only.
+- **The brief asks only for what is kept.** The template and the field guide leave those fields out and ask for the
+  findings on each point in `text`. The other option, to show the AI's ticks as "suggested, not confirmed", was not taken: a
+  tick says nothing about what was looked at and invites the reviewer to copy it, while a finding can be checked.
+  A result that still has the fields is accepted and they are cleared.
+- **A result already waiting** is read through the same rule (`settleProposal`) each time it is shown or used, so nothing
+  is migrated or posted again.

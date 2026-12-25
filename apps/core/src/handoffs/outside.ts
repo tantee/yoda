@@ -1,6 +1,9 @@
 import {
   checkResult,
   inferTaskView,
+  resultNeedsReason,
+  settleProposal,
+  templateData,
   VIEW_FIELD_GUIDE,
   YODA_RESULT_SCHEMA,
   type ExpectedResult,
@@ -42,9 +45,9 @@ async function placeFor(deps: HandoffDeps, me: Me, taskId: string): Promise<Plac
   return placeOf(deps.db, task, item)
 }
 
-/** The empty `yoda-result` block for the task: its form's starting fields (the page's own start), or text. */
+/** The empty `yoda-result` block for the task: its form's starting fields (the page's own start) that are kept, or text. */
 export function resultTemplate(taskId: string, e: ExpectedResult, view: TaskViewKey | null, seed: TaskViewData | null): string {
-  const data = (e.kind === 'form' || e.kind === 'decision') && view && seed?.view === view ? seed : undefined
+  const data = (e.kind === 'form' || e.kind === 'decision') && view && seed?.view === view ? templateData(seed) : null
   const body = { schema: YODA_RESULT_SCHEMA, taskId, kind: e.kind, ...(data ? { data } : {}), text: '', files: [] as string[] }
   return JSON.stringify(body, null, 2)
 }
@@ -96,7 +99,8 @@ export async function outsideBrief(deps: HandoffDeps, me: Me, taskId: string, in
   const url = deps.config.portalUrl.replace(/\/+$/, '') + `/todo/${id}`
   const kind = expected.kind
   const isTextKind = kind === 'text' || kind === 'files'
-  const formView = kind === 'form' ? view : kind === 'decision' && view && view !== 'text' ? view : null
+  // An approval's only field is the reason of the person deciding: the result is text.
+  const formView = kind === 'form' ? view : kind === 'decision' && view && view !== 'text' && view !== 'approval' ? view : null
   const handBackFormat = isTextKind
     ? 'This task expects a **text** result. Write the result in Markdown and paste it directly, or put it in the `text` field of the `yoda-result` JSON block below (with its ```yoda-result fence or as plain JSON). No form fields (`data`) are required; plain Markdown is a complete result.'
     : kind === 'form'
@@ -181,7 +185,7 @@ export async function pasteResult(deps: HandoffDeps, me: Me, taskId: string, inp
     const expected = await contractOf(ctx.tx, p)
     const check = checkResult(expected, input.bundle, { taskId: p.task.id, view: viewOfPlace(p) })
     const reason = input.reason?.trim() || null
-    const needsReason = check.ok && check.warnings.length > 0 && !reason
+    const needsReason = resultNeedsReason(check, reason)
     if (!check.ok || needsReason) return { ...check, applied: false, needsReason }
     return applyOutsideResult(ctx, p, expected, check, { me, reason, channel: 'paste' })
   })
@@ -205,15 +209,15 @@ export async function decideProposal(deps: HandoffDeps, me: Me, taskId: string, 
       await saveTaskDraft(ctx.tx, me, taskId, { data: draft.previous.data, text: draft.previous.text, checks: draft.previous.checks }, { replace: 'restore' })
       return { applied: true, needsReason: false }
     }
-    const proposal = draft?.proposal
-    if (!proposal || proposal.id !== input.id) throw draftChanged()
+    if (!draft?.proposal || draft.proposal.id !== input.id) throw draftChanged()
     if (input.action === 'dismiss') {
       await ctx.tx.update(taskDrafts).set({ proposal: null }).where(mine)
       return { applied: false, needsReason: false }
     }
+    const { needsReason, linkId, ...result } = settleProposal(draft.proposal)
     const reason = input.reason?.trim() || null
-    if (proposal.warnings.length && !reason) return { applied: false, needsReason: true }
-    await applyOutsideResult(ctx, p, await contractOf(ctx.tx, p), { ...proposal, ok: true, blocking: [] }, { me, reason, channel: 'link', linkId: proposal.linkId })
+    if (needsReason && !reason) return { applied: false, needsReason: true }
+    await applyOutsideResult(ctx, p, await contractOf(ctx.tx, p), { ...result, ok: true, blocking: [] }, { me, reason, channel: 'link', linkId })
     await ctx.tx.update(taskDrafts).set({ proposal: null }).where(mine)
     return { applied: true, needsReason: false }
   })

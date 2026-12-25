@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { ExpectedResult } from './handoffs.js'
+import { suggestedViewData } from './task-ai-draft.js'
 import { TaskViewData, type TaskViewKey, viewChecks } from './task-views.js'
 
 /**
@@ -63,7 +64,7 @@ export type OutsideResultInput = z.infer<typeof OutsideResultInput>
 export type OutsideResultOutcome = ResultCheck & {
   /** Put in the person's draft (the form now shows it). */
   applied: boolean
-  /** Warnings were found and no reason was given. */
+  /** Warnings were found and no reason was given; for a posted result: the person must give one to use it. */
   needsReason: boolean
   /** 1.117.11, a hand-back link only: kept beside the draft; the person decides whether to use it. */
   proposed?: boolean
@@ -74,9 +75,11 @@ export const OutsideLinkResultInput = OutsideResultInput.pick({ bundle: true })
 export type OutsideLinkResultInput = z.infer<typeof OutsideLinkResultInput>
 
 /** 1.117.11: a result posted through a hand-back link, waiting for the task's person. */
-export type OutsideProposal = Pick<ResultCheck, 'data' | 'text' | 'files' | 'warnings' | 'notes'> & { id: string; postedAt: string }
-/** As stored on the draft, with the link it came through. */
-export type StoredProposal = OutsideProposal & { linkId: string }
+type StoredForm = Pick<ResultCheck, 'data' | 'text' | 'files' | 'warnings' | 'notes'> & { id: string; postedAt: string }
+/** `needsReason`: using it takes a reason (`resultNeedsReason`). */
+export type OutsideProposal = StoredForm & { needsReason: boolean }
+/** As stored on the draft, with the link it came through; read it through `settleProposal`. */
+export type StoredProposal = StoredForm & { linkId: string }
 
 /**
  * 1.117.11: POST /tasks/:id/outside/proposal. `use` puts the waiting result `id` in the draft (with a reason when it has
@@ -162,15 +165,70 @@ function candidateText(raw: string, c: ResultJsonCandidate): string {
   return outside ? raw.trim() : c.body
 }
 
+/** The forms that hold a person's own word (a checklist, a verdict, a reason, what was received). */
+const ATTESTED_VIEWS: readonly TaskViewKey[] = ['code-review', 'design', 'approval', 'acceptance']
+
 /**
- * A decision's form without what the reviewer attests (security review L8): a pasted result, often an AI's, never
- * ticks the code review checklist or a design verdict for the person; their comments and notes stay.
+ * A form without what its person attests (security review L8, D16): a result from outside, often an AI's, never ticks
+ * the code review checklist, a design verdict or a delivery for them; comments and notes stay.
  */
 function withoutAttestations(d: TaskViewData): TaskViewData {
-  if (d.view === 'code-review' && d.checks.length) return { ...d, checks: [] }
-  if (d.view === 'design' && d.sections.some((x) => x.verdict !== null)) return { ...d, sections: d.sections.map((x) => ({ ...x, verdict: null })) }
-  if (d.view === 'approval' && d.reason !== null) return { ...d, reason: null }
-  return d
+  return ATTESTED_VIEWS.includes(d.view) ? suggestedViewData(d) : d
+}
+
+const clearedIssue = () =>
+  issue(
+    'attestations_cleared',
+    'ช่องที่คุณต้องยืนยันเอง (เช่น รายการตรวจ) ไม่ได้ติ๊กให้จากผลงานที่ส่งมา ติ๊กเองในแบบฟอร์มหลังใช้ผลงานนี้',
+    'What you confirm yourself (such as the checklist) is not ticked from this result: tick it in the form after you use the result',
+  )
+
+/**
+ * A form as Yoda keeps it from outside, with what it warns about (D17). A check only the person can meet is no warning:
+ * its fields are always cleared, so no result could avoid it (1.123.1).
+ */
+function settleForm(d: TaskViewData): { data: TaskViewData; cleared: boolean; attested: Set<string>; warnings: ResultIssue[] } {
+  const data = withoutAttestations(d)
+  const checks = viewChecks(data)
+  return {
+    data,
+    cleared: JSON.stringify(data) !== JSON.stringify(d),
+    attested: new Set(checks.filter((c) => c.attested).map((c) => `check:${c.key}`)),
+    warnings: checks.filter((c) => !c.done && !c.attested).map((c) => issue(`check:${c.key}`, c.label.th, c.label.en)),
+  }
+}
+
+/** D17, the one rule for the API and the page: a usable result is kept despite its warnings only with a reason. */
+export function resultNeedsReason(check: Pick<ResultCheck, 'ok' | 'warnings'>, reason?: string | null): boolean {
+  return check.ok && check.warnings.length > 0 && !reason?.trim()
+}
+
+/** A waiting result under today's rules, whichever version stored it (before 1.123.1 the cleared ticks were warnings). */
+export function settleProposal<T extends StoredForm>(p: T): T & { needsReason: boolean } {
+  if (!p.data) return { ...p, needsReason: resultNeedsReason({ ok: true, warnings: p.warnings }) }
+  const { data, cleared, attested } = settleForm(p.data)
+  const warnings = p.warnings.filter((w) => !attested.has(w.key))
+  return { ...p, data, warnings, notes: cleared ? [clearedIssue(), ...p.notes] : p.notes, needsReason: resultNeedsReason({ ok: true, warnings }) }
+}
+
+/** The form fields to fill outside, for the brief's template: none that would be cleared. Null when none are left. */
+export function templateData(seed: TaskViewData): Record<string, unknown> | null {
+  switch (seed.view) {
+    case 'code-review': {
+      const { checks: _checks, ...rest } = seed
+      return rest
+    }
+    case 'design':
+      return { ...seed, sections: seed.sections.map(({ verdict: _verdict, ...s }) => s) }
+    case 'acceptance': {
+      const { tried: _tried, ...rest } = seed
+      return { ...rest, items: seed.items.map(({ ok: _ok, ...i }) => i) }
+    }
+    case 'approval':
+      return null
+    default:
+      return seed
+  }
 }
 
 /** The path of a zod issue as people read it (`stories[0].ac[1].text`). */
@@ -396,10 +454,11 @@ export function checkResult(expected: ExpectedResult, raw: string, o: { taskId: 
       } else if (o.view && d.data.view !== o.view) {
         blocking.push(issue('wrong_view', `แบบฟอร์มไม่ตรงกับงานนี้ (ต้องเป็น ${o.view})`, `The form is for another kind of task (expected ${o.view})`, 'data.view'))
       } else {
-        data = expected.kind === 'decision' ? withoutAttestations(d.data) : d.data
-        if (data !== d.data) notes.push(issue('attestations_cleared', 'ช่องที่ผู้ตรวจต้องยืนยันเอง (เช่น รายการตรวจ) ไม่ได้ติ๊กจากผลงานที่วาง', 'What the reviewer attests (the checklist) is left unticked from a pasted result'))
+        const settled = settleForm(d.data)
+        data = settled.data
+        if (settled.cleared) notes.push(clearedIssue())
         // D17: what the form itself checks warns; a person may go on with a reason.
-        for (const c of viewChecks(data)) if (!c.done) warnings.push(issue(`check:${c.key}`, c.label.th, c.label.en))
+        warnings.push(...settled.warnings)
       }
     }
   }
@@ -429,11 +488,11 @@ export const VIEW_FIELD_GUIDE: Record<TaskViewKey, string> = {
   requirements:
     '`data.stories`: user stories `{ id: "US-1", role, want, so, ac: [{ id: "AC-1.1", text }] }`, two or more acceptance criteria each. `data.outOfScope`: what is not included. `data.openQuestions`: questions still open (empty when none).',
   questions: '`data.answers`: one `{ question, answer, teamDecides }` per question, as listed (do not change the questions; `teamDecides: true` leaves it to the team).',
-  design: '`data.sections`: for each part (`overview`, `screens`, `data`, `api`, `risks`) a `verdict` (`ok`, `comments` or `no`) and a `comment` (required unless `ok`). `data.diagram`: optional boxes and arrows.',
+  design: '`data.sections`: for each part (`overview`, `screens`, `data`, `api`, `risks`) a `comment`: what you found, what must change, or that it holds. The verdict on each part is chosen by the reviewer in Yoda: do not send one. `data.diagram`: optional boxes and arrows.',
   'test-cases': '`data.cases`: test cases `{ id: "TC-1", title, steps, expected, priority: "high"|"medium"|"low", ac: ["AC-1.1"], uat }`; every case has a title and an expected result.',
-  'code-review': '`data.checks`: the items checked, from `design`, `tests`, `noPatientData`, `pipeline`. `data.comments`: `{ file, line, text }` per comment.',
+  'code-review': '`data.comments`: `{ file, line, text }` per comment to fix. `text`: what you looked at and found for each point the reviewer ticks in Yoda (matches the design, has tests, no patient data in logs, pipeline passed), and what you could not check. The reviewer ticks them: do not send them.',
   verify: '`data.cases`: one `{ id, title, status: "pass"|"fail"|"not-run", note }` per listed case (keep the ids); a failed case needs a note.',
   approval: 'The decision is made in Yoda. `text`: what you found, for the person deciding.',
   deploy: '`data.steps`: the runbook `{ text, doneAt }` (`doneAt`: an ISO time when done, else null). `data.links`: `{ title, url }` (https). `data.rollback`: null, or `{ reason, at }`.',
-  acceptance: '`data.items`: one `{ text, ok }` per item agreed (keep the texts). `data.tried`: true when the requester tried it.',
+  acceptance: '`data.items`: one `{ text }` per item agreed (keep the texts). `text`: what you checked for each. Whether each item was received and tried is confirmed by the person in Yoda: do not send it.',
 }

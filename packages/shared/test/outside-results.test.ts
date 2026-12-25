@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { expectedResultFor } from '../src/handoffs.js'
-import { checkResult, extractResultJson } from '../src/outside-results.js'
+import { checkResult, extractResultJson, settleProposal, type StoredProposal, templateData, VIEW_FIELD_GUIDE } from '../src/outside-results.js'
+import { TaskViewData } from '../src/task-views.js'
 
 /** 1.86: results made outside Yoda, pasted back (docs/design/code-agent-handoff.md §14.3, D15-D17). */
 
@@ -51,7 +52,7 @@ describe('checkResult per task kind', () => {
     const cases = { view: 'test-cases', version: 1, cases: [{ id: 'TC-1', title: 'Bed list loads', steps: 'Open the ward', expected: 'All beds show' }] }
     expect(checkResult(form('test-cases'), fence(bundle({ data: cases })), { taskId: TASK, view: 'test-cases' })).toMatchObject({ ok: true, warnings: [] })
     const design = { view: 'design', version: 1, sections: [{ key: 'overview', verdict: 'comments', comment: '' }] }
-    expect(checkResult(form('design'), fence(bundle({ data: design })), { taskId: TASK, view: 'design' }).warnings.map((w) => w.key)).toEqual(['check:verdicts', 'check:comments'])
+    expect(checkResult(form('design'), fence(bundle({ data: design })), { taskId: TASK, view: 'design' })).toMatchObject({ ok: true, warnings: [], data: { sections: [{ verdict: null }] } })
     const deploy = { view: 'deploy', version: 1, steps: [{ text: 'Run the migration', doneAt: '2026-12-14T10:00:00+07:00' }], links: [{ title: 'Pipeline', url: 'javascript:alert(1)' }] }
     expect(checkResult(form('deploy'), fence(bundle({ data: deploy })), { taskId: TASK, view: 'deploy' }).blocking[0]).toMatchObject({ key: 'form', path: 'data.links[0].url' })
     const intake = { view: 'intake', version: 1, fields: [{ key: 'what', label: 'What', value: 'A report' }] }
@@ -212,3 +213,53 @@ describe('security review (1.86.0)', () => {
   })
 })
 
+
+describe('1.123.1: what only a person can say never warns and is never filled from outside', () => {
+  const read = (type: 'human' | 'review' | 'approval', data: Record<string, unknown>) => {
+    const view = data.view as TaskViewData['view']
+    return checkResult(expectedResultFor({ type, view }), fence(bundle({ data: { version: 1, ...data } })), { taskId: TASK, view })
+  }
+  const items = [{ text: 'Bed list', ok: true }]
+
+  it.each([
+    ['review', { view: 'code-review', checks: ['design', 'tests', 'noPatientData', 'pipeline'] }, { checks: [] }],
+    ['approval', { view: 'design', sections: [{ key: 'api', verdict: 'no', comment: 'no paging' }] }, { sections: [{ key: 'api', verdict: null, comment: 'no paging' }] }],
+    ['review', { view: 'approval', reason: 'risk' }, { reason: null }],
+    ['approval', { view: 'acceptance', items, tried: true }, { items: [{ text: 'Bed list', ok: false }], tried: false }],
+    ['human', { view: 'acceptance', items, tried: true }, { items: [{ text: 'Bed list', ok: false }], tried: false }],
+  ] as const)('%s %o', (type, data, kept) => {
+    const r = read(type, data)
+    expect(r).toMatchObject({ ok: true, warnings: [], data: kept })
+    expect(r.notes.map((n) => n.key)).toContain('attestations_cleared')
+  })
+
+  it('what the result itself must hold still warns, in a decision too', () => {
+    expect(read('review', { view: 'intake', fields: [{ key: 'who', label: 'Who', value: '' }] }).warnings.map((w) => w.key)).toEqual(['check:fields'])
+    expect(read('human', { view: 'verify', cases: [{ id: 'TC-1', status: 'not-run' }] }).warnings.map((w) => w.key)).toEqual(['check:run'])
+    expect(read('human', { view: 'deploy', steps: [{ text: 'Migrate' }] }).warnings.map((w) => w.key)).toEqual(['check:steps'])
+  })
+
+  it('the template and the guide ask for nothing that is taken out, and the template still fits the form', () => {
+    const at = '2026-12-14T10:00:00+07:00'
+    const of = (d: Record<string, unknown>) => templateData(TaskViewData.parse({ version: 1, ...d }))
+    expect(of({ view: 'code-review' })).toEqual({ view: 'code-review', version: 1, comments: [] })
+    expect(of({ view: 'design', sections: [{ key: 'api' }] })).toEqual({ view: 'design', version: 1, sections: [{ key: 'api', comment: '' }], diagram: null })
+    expect(of({ view: 'acceptance', items })).toEqual({ view: 'acceptance', version: 1, items: [{ text: 'Bed list' }] })
+    expect(of({ view: 'approval' })).toBeNull()
+    expect(of({ view: 'deploy', steps: [{ text: 's', doneAt: at }] })).toMatchObject({ steps: [{ doneAt: at }] })
+    for (const d of [{ view: 'code-review' }, { view: 'design', sections: [{ key: 'api' }] }, { view: 'acceptance', items }]) expect(TaskViewData.safeParse(of(d)).success).toBe(true)
+    expect(VIEW_FIELD_GUIDE['code-review']).not.toContain('data.checks')
+    expect(VIEW_FIELD_GUIDE.design).not.toContain('`verdict`')
+    expect(VIEW_FIELD_GUIDE.acceptance).not.toContain('data.tried')
+  })
+
+  it('a waiting result from an earlier version: its ticks go, with the note that says so', () => {
+    const waiting: StoredProposal = { id: 'x', linkId: 'l', postedAt: '', data: null, text: 'a', files: [], warnings: [], notes: [] }
+    const data = TaskViewData.parse({ view: 'acceptance', version: 1, items, tried: true })
+    const p = settleProposal({ ...waiting, data, warnings: [{ key: 'check:tried', th: '', en: '' }] })
+    expect(p).toMatchObject({ needsReason: false, warnings: [], data: { items: [{ ok: false }], tried: false } })
+    expect(p.notes.map((n) => n.key)).toEqual(['attestations_cleared'])
+    // Text only: nothing to settle.
+    expect(settleProposal(waiting)).toMatchObject({ needsReason: false, notes: [] })
+  })
+})
