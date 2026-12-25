@@ -1084,7 +1084,12 @@ From 1.103.0 the assistant can change servers through a plan people approve, pro
 from 1.107.0 ([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). Update the infra runners
 to 1.107.0 first (1.103.1 still runs plans without the phase 3 steps). In the chat, ask for the change ("update the packages on the dev servers of project X"); the assistant finds
 the servers, reads fresh facts and proposes a plan card with the steps, their risk and a dry run of every server.
+From 1.125.0 **ขอเปลี่ยนแปลง** on a server's page starts the same thing: it sends the request to the person's own chat, and
+says first who can approve and which maintenance window comes next.
 
+- **Have enough approvers.** Production, shared and patient-data servers, and the first run on any server, need two people
+  other than the requester. With one administrator and no OPS, PM or DEV on the project, such a plan cannot be approved: add
+  people to the project first. The request dialog names who is missing.
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
   data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):

@@ -24,6 +24,7 @@ import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { cancelJobsUsing, claimSshJob, reportSshJob, sshJobActive } from '../src/infra/ssh/jobs.js'
 import { aiStepOutput, approvePlan, expireDuePlan, pauseRun, opsProgress, planHashOf, proposePlan, redactStep, rejectPlan, resumeRun, startDueRuns, startRun, stopRun } from '../src/infra/ssh/ops.js'
 import { addWindow, removeWindow } from '../src/infra/ssh/ops-windows.js'
+import { requestServerWork, requestWays } from '../src/infra/request-ways.js'
 import { planView, runLog, runView } from '../src/infra/ssh/ops-views.js'
 import { confirmRunnerKey, createSite, importCredential, registerRunnerKey, revokeCredential, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -878,5 +879,97 @@ describe('phase 3: catalogue rules that need the host (O10, O15, maxFailPercent,
     const { v, logDigest } = await seen(ops2, planId)
     await expect(as(ops2, (ctx) => approvePlan(ctx, ops2, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: true, logDigest, serials: ['drive2'] }))).rejects.toMatchObject({ body: { reason: 'serials_mismatch' } })
     expect(await as(ops2, (ctx) => approvePlan(ctx, ops2, planId, { planHash: v.planHash, dryRunHash: v.dryRunHash!, blastRadiusAck: true, logDigest, serials: ['drive1'] }))).toMatchObject({ status: 'awaiting_approval' })
+  })
+})
+
+describe('what the request dialog may offer (1.125.0)', () => {
+  const MON = new Date('2026-11-30T03:00:00Z') // Monday 10:00 in Asia/Bangkok
+  const conversations = async () => (await deps.db.execute(sql`select text as body from messages`)) as unknown as { body: string }[]
+
+  it('a production server: over SSH, two other people, the next window; the first run on a dev server too', async () => {
+    const prod = await host('pacs-prod', { environment: 'prod' })
+    const w = (await requestWays(deps.db, dev, [prod], projectId, MON)).server!
+    expect(w).toMatchObject({ ok: true, problems: [], rule: 'two', why: ['production', 'first_run'], window: { needed: true, set: false, open: false, nextOpen: null, late: false }, canSetWindow: false, notes: [] })
+    // Never the person asking, and nobody without a right to approve.
+    expect(w.approvers.names).toEqual(expect.arrayContaining(['admin', 'ops', 'ops2', 'pm']))
+    expect(w.approvers.names).not.toContain('dev')
+    expect(w.approvers.names).not.toContain('qc')
+    expect(w.approvers.missing).toEqual([])
+    expect((await requestWays(deps.db, admin, [prod], projectId, MON)).server!.canSetWindow).toBe(true)
+
+    await as(admin, (ctx) => addWindow(ctx, admin, { environment: 'prod', tag: null, days: [1, 2, 3, 4, 5], start: '18:00', end: '22:00', note: '' }))
+    expect((await requestWays(deps.db, dev, [prod], projectId, MON)).server!.window).toEqual({ needed: true, set: true, open: false, nextOpen: '2026-11-30T11:00:00.000Z', late: false })
+    // From Friday night the next window opens after a plan made now has expired.
+    expect((await requestWays(deps.db, dev, [prod], projectId, new Date('2026-12-04T16:00:00Z'))).server!.window).toMatchObject({ open: false, late: true })
+    expect((await requestWays(deps.db, dev, [prod], projectId, new Date('2026-11-30T12:00:00Z'))).server!.window).toMatchObject({ open: true, late: false })
+
+    const test = await host('pacs-test')
+    expect((await requestWays(deps.db, dev, [test], projectId, MON)).server).toMatchObject({ rule: 'two', why: ['first_run'], window: { needed: false } })
+    await ranBefore([test])
+    expect((await requestWays(deps.db, dev, [test], projectId, MON)).server).toMatchObject({ rule: 'risk', why: [] })
+  })
+
+  it('with one administrator only, says what approval still needs, on a dev server\'s first run too', async () => {
+    const a = await host('solo')
+    await deps.db.delete(projectMembers).where(eq(projectMembers.projectId, projectId))
+    await deps.db.update(people).set({ isInfraOperator: false }).where(eq(people.id, operator.id))
+    const w = (await requestWays(deps.db, admin, [a], null, MON)).server!
+    expect(w).toMatchObject({ ok: true, rule: 'two', why: ['first_run'] })
+    expect(w.approvers.names).toEqual([])
+    expect(w.approvers.missing).toContain('approvers:2')
+    // The rules themselves are untouched: the plan waits for the same.
+    const planId = await as(admin, (ctx) => proposePlan(ctx, admin, aptPlan([a])))
+    await dryRun(planId)
+    expect((await planView(deps.db, admin, planId)).waitingFor).toContain('approvers:2')
+  })
+
+  it('someone whose sign-in an administrator has just set does not count yet, and is named so', async () => {
+    const a = await host('cool')
+    await deps.db.insert(accountCredentialSets).values({ keycloakSub: 'sub-ops', username: 'ops', kind: 'created', setBy: admin.id })
+    const w = (await requestWays(deps.db, dev, [a], projectId)).server!
+    expect(w.approvers.cooling).toEqual(['ops'])
+    expect(w.approvers.names).not.toContain('ops')
+  })
+
+  it('names what is unfinished, who may not, and what is no server', async () => {
+    const [bare] = await deps.db.insert(infraAssets).values({ kind: 'vm', name: 'bare', environment: 'prod' }).returning()
+    await deps.db.insert(infraAssetProjects).values({ assetId: bare!.id, projectId, relation: 'owns' })
+    const reasons = async (me: Me, ids: string[]) => (await requestWays(deps.db, me, ids, projectId)).server?.problems.map((p) => `${p.name}:${p.reason}`)
+    expect(await reasons(dev, [bare!.id])).toContain('bare:no_access_settings')
+    const a = await host('ok-1')
+    expect(await reasons(qc, [a])).toEqual(['ok-1:not_allowed'])
+    const [db1] = await deps.db.insert(infraAssets).values({ kind: 'database', name: 'db', environment: 'test' }).returning()
+    await deps.db.insert(infraAssetProjects).values({ assetId: db1!.id, projectId, relation: 'owns' })
+    expect(await reasons(dev, [a, db1!.id])).toEqual(['db:not_server'])
+    expect(await reasons(dev, [db1!.id])).toBeUndefined()
+    const hidden = await host('hidden', { noAi: true })
+    expect(await reasons(dev, [hidden])).toEqual(['hidden:no_ai'])
+    const outsider = await person('outsider')
+    await expect(requestWays(deps.db, outsider, [a], null)).rejects.toMatchObject({ statusCode: 404 })
+  })
+
+  it('sends the words to the person\'s own chat with the servers by id; a patient-data server is not named', async () => {
+    const a = await host('pacs-prod', { environment: 'prod' })
+    const p = await host('ward-db', { holdsPatientData: true })
+    const goal = 'ตรวจสอบข้อมูลว่าทำไมเครื่องใช้พื้นที่เยอะ เพื่อวางแผนในการ cleanup'
+    const { conversationId } = await requestServerWork(deps, dev, { assetIds: [a, p], goal })
+    expect(conversationId).toBeTruthy()
+    const [m] = await conversations()
+    expect(m!.body).toContain(goal)
+    expect(m!.body).toContain(`pacs-prod (assetId: ${a})`)
+    expect(m!.body).toContain(`(assetId: ${p})`)
+    expect(m!.body).not.toContain('ward-db')
+    // Nothing on a server: no plan, no job.
+    expect(await deps.db.select().from(serverPlans)).toHaveLength(0)
+  })
+
+  it('refuses to send what cannot work, or a secret', async () => {
+    const a = await host('ok-1')
+    await expect(requestServerWork(deps, qc, { assetIds: [a], goal: 'update it' })).rejects.toMatchObject({ statusCode: 403 })
+    const [bare] = await deps.db.insert(infraAssets).values({ kind: 'vm', name: 'bare', environment: 'prod' }).returning()
+    await expect(requestServerWork(deps, admin, { assetIds: [bare!.id], goal: 'update it' })).rejects.toMatchObject({ statusCode: 422 })
+    const token = ['gl', 'pat-', 'Zx9'.repeat(8)].join('')
+    await expect(requestServerWork(deps, dev, { assetIds: [a], goal: `use ${token}` })).rejects.toMatchObject({ body: { reason: 'secret_value' } })
+    expect(await conversations()).toEqual([])
   })
 })

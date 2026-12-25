@@ -2,6 +2,7 @@
 import MissingFields from '~/components/MissingFields.vue'
 import { AssetLinkKind, type InfraAsset, type InfraAssetDetail, type Person } from '@yoda/shared'
 import { KIND_ICONS } from '~/utils/infra'
+import { changeBlock } from '~/utils/infraChanges'
 import { removalView, removalWhy, type RemoveView } from '~/utils/infraSsh'
 
 /**
@@ -30,11 +31,25 @@ const tab = ref<'facts' | 'graph' | 'history' | 'changes' | 'server'>(route.quer
 const isServer = computed(() => asset.value?.kind === 'host' || asset.value?.kind === 'vm')
 const router = useRouter()
 const changeOpen = ref(false)
-// ขอเปลี่ยนแปลง (phase C): an active asset of a test-like environment, in a project the person may ask changes for.
+// ขอเปลี่ยนแปลง: every environment (1.125.0); which ways fit, and what each needs, is the dialog's to say.
 const changeProject = computed(() => asset.value?.projects.find((p) => p.relation === 'owns')?.projectId ?? asset.value?.projects[0]?.projectId ?? null)
 /** A check is due, or a found asset waits for an owner: then confirming is the page's main action. */
 const needsCheck = computed(() => !!asset.value && (asset.value.due || asset.value.drift === 'unmanaged'))
-const canRequestChange = computed(() => !!asset.value && asset.value.canEdit && asset.value.state === 'active' && !asset.value.noAi && ['test', 'preview', 'dev'].includes(asset.value.environment) && !!changeProject.value)
+const canRequestChange = computed(() => !!asset.value && !changeBlock(asset.value))
+/** The buttons the state alerts name (confirm, adopt, retire) are there. */
+const canAct = computed(() => !!asset.value?.canEdit && asset.value.state === 'active')
+const serverSub = ref<'overview' | 'runs'>('overview')
+function openServer(sub: 'overview' | 'runs') {
+  serverSub.value = sub
+  tab.value = 'server'
+}
+watch(tab, (now, was) => was === 'server' && (serverSub.value = 'overview'))
+// A link of the request dialog to this same page's server access tab.
+watch(() => route.query.tab, (v) => {
+  if (v !== 'server') return
+  changeOpen.value = false
+  tab.value = 'server'
+})
 useBreadcrumb(() => (asset.value ? [{ label: asset.value.name }] : []))
 
 async function load() {
@@ -303,9 +318,9 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
           <tbody><tr v-for="d in asset.driftDiff" :key="d.key"><td><code>{{ d.key }}</code></td><td>{{ d.recorded ?? '—' }}</td><td>{{ d.observed ?? '—' }}</td></tr></tbody>
         </table>
       </v-alert>
-      <v-alert v-else-if="asset.drift === 'missing'" type="error" variant="tonal" class="mb-4">{{ t('infra.drift.missing') }}</v-alert>
-      <v-alert v-else-if="asset.drift === 'unmanaged'" type="warning" variant="tonal" class="mb-4">{{ t('infra.drift.unmanaged') }}</v-alert>
-      <v-alert v-else-if="asset.due" type="warning" variant="tonal" class="mb-4">{{ t('infra.drift.due') }}</v-alert>
+      <v-alert v-else-if="asset.drift === 'missing'" type="error" variant="tonal" class="mb-4">{{ t(canAct ? 'infra.drift.missing' : 'infra.drift.missingReader') }}</v-alert>
+      <v-alert v-else-if="asset.drift === 'unmanaged'" type="warning" variant="tonal" class="mb-4">{{ t(canAct ? 'infra.drift.unmanaged' : 'infra.drift.unmanagedReader') }}</v-alert>
+      <v-alert v-else-if="asset.due" type="warning" variant="tonal" class="mb-4">{{ t(canAct ? 'infra.drift.due' : 'infra.drift.dueReader') }}</v-alert>
 
       <v-window v-model="tab" :touch="false">
         <v-window-item value="facts">
@@ -377,11 +392,11 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
         </v-window-item>
 
         <v-window-item value="changes">
-          <InfraChangeHistory v-if="tab === 'changes'" :asset-id="asset.id" />
+          <InfraAssetChanges v-if="tab === 'changes'" :asset="asset" :can-request="canRequestChange" @request="changeOpen = true" @server="openServer" />
         </v-window-item>
 
         <v-window-item v-if="isServer" value="server">
-          <InfraServerTab v-if="tab === 'server'" :asset-id="asset.id" :asset-name="asset.name" :can-edit="asset.canEdit" />
+          <InfraServerTab v-if="tab === 'server'" :asset-id="asset.id" :asset-name="asset.name" :can-edit="asset.canEdit" :start="serverSub" />
         </v-window-item>
 
         <v-window-item value="history">
@@ -397,7 +412,7 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
         </v-window-item>
       </v-window>
 
-      <InfraChangeDialog v-if="asset.projects[0]" v-model="changeOpen" :project-id="changeProject!" :asset-ids="[asset.id]" :environment="asset.environment" @created="(v) => router.push(`/infra/changes/${v.id}`)" />
+      <InfraChangeDialog v-if="canRequestChange" v-model="changeOpen" :project-id="changeProject" :asset="asset" @created="(v) => router.push(`/infra/changes/${v.id}`)" @sent="(c) => router.push(`/chat?c=${c}`)" @linked="load" />
       <InfraAssetDialog v-model="editOpen" :project-id="asset.projects[0]?.projectId ?? null" :asset="asset" :people="people" @saved="onSaved" />
       <ConfirmDialog v-model="retireOpen" :title="t('infra.retire.title', { name: asset.name })" :text="t('infra.retire.text')" :confirm-label="t('infra.actions.retire')" destructive :busy="busy" :error="actionError" @confirm="retire">
         <v-checkbox v-if="isServer" v-model="removeOps" density="compact" hide-details :label="t('infra.removeOps.ask')" data-testid="infra-remove-ops" />

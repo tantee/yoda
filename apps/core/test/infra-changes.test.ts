@@ -30,6 +30,7 @@ import {
 } from '../src/infra/changes.js'
 import { aiScope } from '../src/infra/ai.js'
 import { checkProdReadiness, createGateToken, infraGate, listProdReadiness } from '../src/infra/prod-readiness.js'
+import { requestWays } from '../src/infra/request-ways.js'
 import { updateAsset } from '../src/infra/service.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -1105,5 +1106,54 @@ describe('records', () => {
     } finally {
       await app.close()
     }
+  })
+})
+
+describe('what the request dialog may offer (1.125.0)', () => {
+  const MON = new Date('2026-11-30T03:00:00Z')
+  const ways = (me: Me, ids: string[], pid: string | null = projectId, now = MON) => requestWays(deps.db, me, ids, pid, now)
+  const machine = (name: string, over: Partial<typeof infraAssets.$inferInsert> = {}) => asset(name, { kind: 'vm', sourceKind: 'manual', sourceId: null, sourceRef: null, ...over })
+
+  it('a control panel only where one runs the asset, and off for patient data', async () => {
+    expect((await ways(dev, [await asset('appt-test')])).panel).toEqual({ ok: true, reason: null })
+    expect((await ways(dev, [await machine('vm-test')])).panel).toBeNull()
+    expect((await ways(dev, [await asset('ward-test', { holdsPatientData: true })])).panel).toMatchObject({ ok: false, reason: 'patient_data' })
+    expect((await ways(dev, [await asset('appt-prod', { environment: 'prod' })])).panel).toBeNull()
+  })
+
+  it('as code: says what is missing first, and offers only the repositories that take it', async () => {
+    const a = await machine('vm-test')
+    const code = async (me: Me = dev, pid: string | null = projectId) => (await ways(me, [a], pid)).code
+    expect(await code()).toMatchObject({ ok: true, reason: null, repoIds: [repoId], approvers: null, window: null })
+    expect(await code(qc)).toMatchObject({ ok: false, reason: 'not_pm_dev' })
+    expect(await code(dev, null)).toMatchObject({ ok: false, reason: 'no_project' })
+    await setPolicy({ codePaths: [] })
+    expect(await code()).toMatchObject({ ok: false, reason: 'no_code_paths', repoIds: [] })
+    await deps.db.update(projects).set({ agentWriteRepoIds: [] }).where(eq(projects.id, projectId))
+    expect(await code()).toMatchObject({ reason: 'repo_write_not_allowed' })
+    await deps.db.delete(projectRepos).where(eq(projectRepos.projectId, projectId))
+    expect(await code()).toMatchObject({ reason: 'no_repo' })
+  })
+
+  it('production as code: the window, the readiness check, and who approves', async () => {
+    const a = await machine('appt-prod', { environment: 'prod' })
+    const code = async (me: Me = dev, now = MON) => (await ways(me, [a], projectId, now)).code
+    expect(await code()).toMatchObject({ ok: false, reason: 'no_change_window', window: { needed: true, set: false } })
+    const paths = [...basePolicy.codePaths, { repoId, environment: 'prod' as const, paths: ['envs/prod/**'] }]
+    await setPolicy({ codePaths: paths, changeWindows: [{ environment: 'prod', days: [1, 2, 3, 4, 5], start: '07:00', end: '17:00' }] })
+    expect(await code()).toMatchObject({ ok: false, reason: 'prod_not_ready' })
+    await deps.db.insert(infraProdReadiness).values({ repoId, environment: 'production', branch: 'main', ok: true, detail: [] })
+    expect(await code()).toMatchObject({ ok: true, repoIds: [repoId], approvers: { names: ['admin', 'owner', 'pm'], missing: [] }, window: { set: true, open: true, late: false } })
+    // Saturday: the next one opens Monday, after a plan made now has expired.
+    expect((await code(dev, new Date('2026-12-05T03:00:00Z')))!.window).toMatchObject({ open: false, late: true })
+    // The PM asks: no other PM is there to approve.
+    expect((await code(pm))!.approvers!.missing).toContain('prod_pm')
+    // What it offers is accepted when it is sent.
+    await expect(ask(dev, { assetIds: [a], environment: 'prod', level: 'code', repoId, reason: 'ต้องเพิ่มหน่วยความจำก่อนเปิดคลินิก' })).resolves.toBeTruthy()
+    expect(await code()).toMatchObject({ ok: false, reason: 'change_in_flight' })
+  })
+
+  it('a shared asset has no way through a project', async () => {
+    expect(await ways(dev, [await machine('edge', { environment: 'shared' })])).toMatchObject({ panel: null, code: null, server: { ok: false } })
   })
 })

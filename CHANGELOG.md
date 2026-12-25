@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.125.0 — 2026-12-25
+
+**Ask for a change to any server from its own page, production too.** No migration. No approval rule changed.
+
+- **The empty change history tab** of an asset named a button that a production server did not have. The tab now has the
+  button itself, or says why it is missing (retired, not sent to AI, or who may ask).
+- **ขอเปลี่ยนแปลง** (Request a change) is there in every environment for people who may edit the asset. A server Yoda logs in
+  to gets **On the server, through SSH (yoda-ops)** first: the words go to your own chat, which opens, and the assistant answers or
+  proposes the same server plan as when you type there. Nothing changes on a server before approval.
+- **Only ways that can work are offered.** The dialog asks Yoda which ways the chosen assets have (on the server, through a control
+  panel, as code). One that cannot be used yet is off, with the reason and a link to where it is set up. An asset without a
+  project can be linked to one there.
+- **What approval needs is said before you send:** how many people and why (a first run on a server needs two others in every
+  environment), who can approve now, who is still missing, and the next maintenance window or that none is set.
+- **The change history of a server** lists its server plans and runs with the other changes.
+- **Asked what fills a disk,** the assistant reports the use of each file system and says plainly that it cannot see which
+  folders use it yet, instead of proposing a clean-up it has no step for.
+- Hints that named a button the reader does not have were put right on the Infrastructure tab and an asset's state messages.
+
 ## 1.124.1 — 2026-12-25
 
 **Add server: from the "keys only" tick to the command, the next step is now plain.** No migration.

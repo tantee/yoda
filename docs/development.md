@@ -944,14 +944,19 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   `POST /infra-changes/:id/approve|reject|revise|cancel|review`, `GET/PUT /projects/:id/infra-policy`,
   `GET /projects/:id/infra-prod-readiness`, `POST /projects/:id/infra-prod-readiness/:repoId`,
   `POST /projects/:id/infra-gate-token/:repoId`, `GET /infra/gate` (gate token, public), `GET /infra/changes/summary`.
+- **The request dialog's ways** (`src/infra/request-ways.ts`, 1.125.0, routes in `routes/infra-ops.ts`):
+  `GET /infra/request-ways?assetIds=&projectId=` says which of server, panel and code these assets have, why one is off,
+  and what approval and the maintenance window still need. It only reads, asks the functions that enforce each rule, and every
+  rule is enforced again on the request itself. `POST /infra/server-requests` puts the person's words and the server ids in
+  their own conversation; the assistant plans from there with `propose_server_plan`. There is no second engine.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),
   verify (instance, job, the panel's audit) and rollback, over HTTPS with the CI credential pinned to the panel's
   host. Agents get `propose_infra_change` only on an `infra-change` task (`agentInfraChangeTools`).
-- **Portal**: `components/infra/ChangeDialog.vue` (ขอเปลี่ยนแปลง), `ChangeCard.vue` (the plan card),
-  `ChangeHistory.vue`, `PolicyDialog.vue`, `EmergencyDialog.vue`, `/infra/changes/:id`.
+- **Portal**: `components/infra/ChangeDialog.vue` (ขอเปลี่ยนแปลง), `RequestNeeds.vue` (who
+  approves, the window), `ChangeCard.vue` (the plan card), `ChangeHistory.vue`, `AssetChanges.vue` (an asset's tab), `PolicyDialog.vue`, `EmergencyDialog.vue`, `/infra/changes/:id`.
 - **Tests**: `apps/core/test/infra-changes.test.ts`, `apps/runner/test/infraApply.test.ts` (fake panel),
-  `apps/portal/test/infraChanges.test.ts`.
+  `apps/portal/test/infraChanges.test.ts`, `infraRequest.test.ts` (the dialog and the history tab).
 
 ## Yoda Tester by hand (DEV ONLY)
 

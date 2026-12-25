@@ -137,7 +137,7 @@ function onSaved() {
       <ErrorState v-if="!listed && loadError" :error="loadError" @retry="load" />
       <SkeletonList v-else-if="!listed" :rows="4" quiet />
       <EmptyState v-else-if="!assets.length && listed === 'retired'" icon="mdi-archive-outline" :title="t('infra.retired.emptyProject')" :text="t('infra.retired.emptyHint')" data-testid="infra-retired-empty" />
-      <EmptyState v-else-if="!assets.length" icon="mdi-server-network-outline" :title="t('infra.empty')" :text="t('infra.emptyHint')" data-testid="infra-empty">
+      <EmptyState v-else-if="!assets.length" icon="mdi-server-network-outline" :title="t('infra.empty')" :text="t(canEdit ? 'infra.emptyHint' : 'infra.emptyReader')" data-testid="infra-empty">
         <v-btn v-if="canEdit" color="primary" variant="flat" prepend-icon="mdi-plus" @click="addOpen = true">{{ t('infra.add') }}</v-btn>
       </EmptyState>
       <p v-else-if="!groups.length" class="text-medium-emphasis text-body-2">{{ t('infra.noMatch') }}</p>
@@ -179,7 +179,7 @@ function onSaved() {
             <v-btn v-if="canManage" size="small" variant="text" prepend-icon="mdi-shield-cog-outline" data-testid="infra-policy" @click="policyOpen = true">{{ t('infra.changes.policy.title') }}</v-btn>
           </div>
         </div>
-        <div class="card-body"><InfraChangeHistory ref="history" :project-id="projectId" /></div>
+        <div class="card-body"><InfraChangeHistory ref="history" :project-id="projectId" :can-request="canEdit" /></div>
       </v-card>
 
       <v-card v-if="sources.length" class="mb-4" data-testid="infra-sources">
@@ -202,7 +202,7 @@ function onSaved() {
       </v-card>
     </template>
 
-    <InfraChangeDialog v-model="changeOpen" :project-id="projectId" @created="(v) => navigateTo(`/infra/changes/${v.id}`)" />
+    <InfraChangeDialog v-model="changeOpen" :project-id="projectId" @created="(v) => navigateTo(`/infra/changes/${v.id}`)" @sent="(c) => navigateTo(`/chat?c=${c}`)" />
     <InfraEmergencyDialog v-model="emergencyOpen" :project-id="projectId" @recorded="history?.load()" />
     <InfraPolicyDialog v-model="policyOpen" :project-id="projectId" :is-admin="!!me?.isAdmin" />
     <InfraAssetDialog v-model="addOpen" :project-id="projectId" :people="people" @saved="onSaved" />

@@ -1,7 +1,8 @@
-import { ApprovePlanInput, RejectPlanInput, StartPlanInput } from '@yoda/shared'
+import { ApprovePlanInput, InfraRequestWaysQuery, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { forbidden, requireStaff } from '../auth/plugin.js'
+import { requestServerWork, requestWays } from '../infra/request-ways.js'
 import { canManageCredentials, canSeeHostOps } from '../infra/ssh/access.js'
 import { approvePlan, expireDuePlan, pauseRun, proposePlan, recheckPlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
@@ -20,6 +21,19 @@ const LogQuery = z.object({ assetId: z.string().uuid().optional() })
 export function infraOpsRoutes(app: FastifyInstance): void {
   const db = () => app.deps.db
   const asPerson = <T>(id: string, fn: Parameters<typeof runWork<T>>[2]) => runWork(app.deps, { id, kind: 'person' }, fn)
+
+  /** 1.125.0: the ways a change to these assets can be made, who could approve and when it may run (the request dialog). */
+  app.get('/infra/request-ways', async (request) => {
+    requireStaff(request)
+    const q = InfraRequestWaysQuery.parse(request.query)
+    return requestWays(db(), request.me, q.assetIds, q.projectId ?? null)
+  })
+
+  /** 1.125.0: a request about servers from their page, sent to the person's own chat. */
+  app.post('/infra/server-requests', async (request, reply) => {
+    requireStaff(request)
+    return reply.status(201).send(await requestServerWork(app.deps, request.me, ServerRequestInput.parse(request.body)))
+  })
 
   app.post('/infra/ops/plans', async (request, reply) => {
     requireStaff(request)

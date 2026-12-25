@@ -5894,8 +5894,9 @@
     "search": "Search names",
     "empty": "No infrastructure recorded yet",
     "emptyHint": "Record the machines, databases and services this project uses, or import a CSV file.",
+    "emptyReader": "PMs and DEVs of the project record the machines, databases and services it uses.",
     "emptyAll": "Nothing found",
-    "emptyAllHint": "Change the filters, or add assets from a project's Infrastructure tab.",
+    "emptyAllHint": "Change the filters. PMs and DEVs add assets from their project's Infrastructure tab.",
     "noMatch": "Nothing matches the filters",
     "noFacts": "No facts yet",
     "noOwner": "Not set",
@@ -6087,8 +6088,11 @@
       "recorded": "Recorded",
       "observed": "Observed",
       "missing": "The last collection did not find this asset. Retire it if it is gone.",
+      "missingReader": "The last collection did not find this asset.",
       "unmanaged": "Found by a collector and adopted by nobody yet. Check it, then adopt or retire it.",
-      "due": "Nobody has confirmed this within the review period. Check it, then press \"Details still correct\"."
+      "unmanagedReader": "Found by a collector and adopted by nobody yet.",
+      "due": "Nobody has confirmed this within the review period. Check it, then press \"Details still correct\".",
+      "dueReader": "Nobody has confirmed this within the review period."
     },
     "links": {
       "title": "Connections",
@@ -6205,25 +6209,21 @@
     "changes": {
       "dialog": {
         "title": "Request an infrastructure change",
-        "intro": "The AI plans it and runs a dry run first; nothing changes until people approve the plan. Test, preview and dev environments only.",
-        "goal": "What should change",
-        "goalHint": "For example: raise appt-api test memory to 2 GB, or reseed the test data",
-        "goalMissing": "Say what should change",
+        "intro": "The AI plans it and runs a dry run first; nothing changes until people approve the plan.",
+        "goal": "What do you need",
+        "goalHint": "For example: check what uses the disk space, or raise appt-api test memory to 2 GB",
+        "goalMissing": "Say what you need",
         "environment": "Environment",
         "assets": "Assets the plan may touch (scope)",
         "assetsHint": "A plan touching anything else is refused",
         "assetsMissing": "Choose at least one asset",
         "tooMany": "At most {n} assets: split the change",
         "level": "How",
-        "panelHint": "After approval, the infra runner calls infra-control-panel's CI API (synthetic-data hosts only)",
-        "codeHint": "The AI changes files in a repository and opens an MR; after approval and merge, the pipeline applies it",
         "repo": "Repository to change",
         "noRepo": "The project lets AI change no repository yet",
         "repoMissing": "Choose a repository",
         "patient": "An asset holds patient data: its owner must approve, and it cannot be changed directly",
         "submit": "Let the AI plan it",
-        "envHint": "Test-like environments: as code or directly; production: as code only, approved by two people",
-        "prodIntro": "Production: as code only. The project's PM and an owner of each asset (or an admin) approve, neither of them you, inside the change window. The production pipeline keeps its own protected approval in GitLab/GitHub.",
         "reason": "Why it is needed",
         "reasonHint": "The approvers read it; at least 10 characters",
         "reasonMissing": "Write why the production change is needed",
@@ -6233,7 +6233,7 @@
         "urgentReasonMissing": "Say why it cannot wait (at least 10 characters)"
       },
       "level": {
-        "panel": "Directly through the panel (test-like only)",
+        "panel": "Through the control panel",
         "code": "As code (merge request)"
       },
       "reason": {
@@ -6242,7 +6242,7 @@
         "asset_no_ai": "An asset is marked not for AI",
         "asset_environment": "Every asset must be in the chosen environment",
         "patient_data": "Assets holding patient data cannot be changed directly through the panel: use a change as code (MR), approved by the owner",
-        "no_panel_target": "No infra-control-panel instance can be changed directly (it needs a synthetic-data-only host and a CI credential)",
+        "no_panel_target": "No control panel can change this asset (it needs a synthetic-data-only host and a CI credential)",
         "repo_write_not_allowed": "This repository is not one the project lets AI change",
         "change_in_flight": "Wait for the previous change in this environment to finish",
         "no_ai": "This project does not use AI",
@@ -6373,7 +6373,8 @@
       "history": {
         "title": "Change history",
         "empty": "No changes yet",
-        "emptyHint": "Press Request a change to have the AI plan a change to a test environment"
+        "emptyHint": "Press Request a change and say what you need. The AI plans it for people to approve.",
+        "emptyReader": "PMs and DEVs of the project ask for changes; requests and results are listed here."
       },
       "page": {
         "by": "asked by {name}",
@@ -7432,6 +7433,118 @@
       "not_allowed": "The server is retired, but yoda-ops is still on it: only an admin or an infra operator can take it off. Ask {names}.",
       "anyManager": "an admin or an infra operator",
       "tryAgain": "Try the removal again"
+    },
+    "request": {
+      "empty": "No changes yet",
+      "emptyHint": "Say what you need and the AI looks into it and plans it. Nothing changes until people approve.",
+      "why": {
+        "retired": "This asset is retired, so no change can be requested.",
+        "noAi": "This asset is marked \"Do not send to AI\", so the AI cannot plan a change to it.",
+        "shared": "A shared asset that is not a server cannot be changed through Yoda.",
+        "noRight": "PMs and DEVs of {project} and the asset's owners request changes from this page.",
+        "noRightNoProject": "This asset belongs to no project yet, so only its owners and administrators request changes from this page."
+      },
+      "viaChat": "You can ask for work on this server in the chat, for example \"check what uses the disk space on {name}\".",
+      "openChat": "Open the chat",
+      "lastRun": "Yoda's latest job on this server: {kind},",
+      "seeRuns": "See all jobs",
+      "plansFailed": "The server plans could not be loaded, so this list may be incomplete.",
+      "project": "Project",
+      "noAssets": "No asset of this environment can be changed",
+      "pickFirst": "Choose the assets first; Yoda then says which ways they can be changed.",
+      "checking": "Checking which ways fit",
+      "noneFits": "No way can be used yet. Put right what is listed under the way you want, then ask again.",
+      "noneThere": "Yoda has no way to change these assets.",
+      "way": {
+        "server": {
+          "label": "On the server, through SSH (yoda-ops)",
+          "text": "To look into a server or work on it, such as updating packages or restarting a service. The AI proposes steps to approve."
+        },
+        "panel": {
+          "label": "Through the control panel",
+          "text": "For settings of services a control panel runs, such as memory or test data."
+        },
+        "code": {
+          "label": "As code (merge request)",
+          "text": "For what is configured in a repository. The AI edits the files and opens a merge request; once approved and merged, the pipeline applies it."
+        }
+      },
+      "reason": {
+        "not_server": "Not a server: take it out to use this way.",
+        "retired": "Retired.",
+        "no_ai": "The asset or its project is marked not to be sent to AI.",
+        "not_allowed": "You may not run work on this server. DEV, OPS and PM of an owning project and infra operators may.",
+        "several_sites": "The chosen servers are in different sites: choose one site at a time.",
+        "no_project": "The asset must be linked to a project first.",
+        "not_pm_dev": "Only a PM or DEV of the project can ask this way.",
+        "level_not_allowed": "The project's policy turns this way off for this environment.",
+        "patient_data": "An asset holds patient data, so it cannot be changed through the control panel.",
+        "no_repo": "The project has no repository linked.",
+        "repo_write_not_allowed": "The project does not let the AI change any repository yet.",
+        "no_code_paths": "It is not set which files may be changed for this environment (an administrator sets it in Change policy).",
+        "no_change_window": "No change window is set for production (an administrator sets it in Change policy).",
+        "prod_not_ready": "The repository's protection of production is not checked yet (an administrator checks it in Change policy)."
+      },
+      "link": {
+        "access": "Set up server access",
+        "repos": "Link a repository",
+        "ai": "Open the project's AI settings",
+        "changes": "See the open change",
+        "policy": "Open the project's Infrastructure tab"
+      },
+      "needsTitle": "Before anything changes",
+      "rule": {
+        "code": "The project's PM and an owner of each asset (or an administrator) approve: at least two people, neither of them you.",
+        "two": "Two people other than you approve, because {why}.",
+        "risk": "Who approves depends on the plan's risk: you confirm a low-risk plan yourself; a high-risk one needs two other people."
+      },
+      "two": {
+        "production": "it is production",
+        "shared_host": "the server is shared",
+        "patient_data": "it holds patient data",
+        "first_run": "it is Yoda's first change on this server"
+      },
+      "approvers": "Who can approve now: {names}",
+      "noApprovers": "Nobody else can approve now.",
+      "cooling": "Not yet able to approve, because an administrator set their sign-in within the last 7 days: {names}",
+      "missing": "You can ask, but approval cannot be completed yet. Missing: {needs}.",
+      "missingRisk": "If the plan is high-risk, approval cannot be completed yet. Missing: {needs}.",
+      "missingFix": "A PM adds members to the project, or an administrator gives someone the right.",
+      "window": {
+        "none": {
+          "server": "No maintenance window is set for this server: a plan that changes it is refused until one is.",
+          "code": "The project has no change window."
+        },
+        "setServer": "Set a maintenance window",
+        "askServer": "A vault manager sets it on the Server operations page.",
+        "setCode": "Open the project's change policy",
+        "open": "The maintenance window is open now.",
+        "next": "Next maintenance window: {when}",
+        "noneAhead": "No maintenance window comes up in the next 14 days.",
+        "late": {
+          "server": "A plan is valid for 24 hours, so ask for a change within a day of that window. Looking into the server can be asked for now.",
+          "code": "A plan is valid for 24 hours, so ask within a day of that window."
+        }
+      },
+      "reads": "Read without approval: operating system, packages, services, containers and the space used on each file system (not yet which folders use it).",
+      "note": {
+        "host_busy": "Another plan is open on this server: a new plan that changes it waits until that one ends.",
+        "no_root": "yoda-ops cannot become root on this server: it can be read, but most steps that change it cannot run."
+      },
+      "toChat": "The request goes to your own chat, which opens: the AI answers and proposes its plan there.",
+      "send": "Send and open chat",
+      "linkProject": {
+        "text": "This asset belongs to no project, and changes as code or through a control panel are made in one.",
+        "server": "This server belongs to no project. Work on the server is possible if you have the right; changes as code need a project first.",
+        "open": "Link to a project",
+        "hint": "You must be a PM or DEV of it",
+        "relation": "Relation",
+        "owns": "The project owns it",
+        "uses": "The project uses it",
+        "save": "Link",
+        "refused": "Not linked: you must be a PM or DEV of that project."
+      },
+      "usableWay": "a way that can be used"
     }
   },
   "fileTemplates": {

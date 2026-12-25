@@ -4,6 +4,7 @@ import {
   type InfraAssetDetail,
   type InfraChangeView,
   type InfraCredential,
+  type InfraRequestWays,
   type InfraRunnerKey,
   type InfraSite,
   type InfraSource,
@@ -100,6 +101,20 @@ const key = { credentialId: IDS.cred, status: 'active', publicKey: 'ssh-ed25519 
 
 const state = () => new URLSearchParams(window.location.search).get('state')
 let trusted = false
+// The request dialog of an asset: `?ways=` server (default), dev, unready, none, code, both; `&noproject=1`.
+const approvers = { names: ['ประยุทธ์ ศรีสุข', 'กนกวรรณ แสงอรุณรุ่งเรือง'], cooling: [], missing: [] }
+const nextWindow = { needed: true, set: true, open: false, nextOpen: '2026-12-28T11:00:00.000Z', late: true }
+const ways = (): InfraRequestWays => {
+  const v = new URLSearchParams(window.location.search).get('ways') ?? 'server'
+  const server: NonNullable<InfraRequestWays['server']> = { ok: true, problems: [], rule: 'two', why: ['production', 'first_run'], approvers, window: nextWindow, canSetWindow: true, notes: [] }
+  const off = { ok: false, repoIds: [], approvers: null, window: null }
+  const code = { ok: true, reason: null, repoIds: [IDS.repo], approvers, window: nextWindow }
+  if (v === 'dev') return { server: { ...server, why: ['first_run'], approvers: { names: [], cooling: ['ประยุทธ์ ศรีสุข'], missing: ['approvers:2', 'ops_or_pm'] }, window: { ...nextWindow, needed: false } }, panel: null, code: { ...off, reason: 'repo_write_not_allowed' } }
+  if (v === 'unready') return { server: { ...server, ok: false, problems: [{ assetId: IDS.asset, name: 'web-01', reason: 'host_key_unconfirmed' }, { assetId: IDS.asset, name: 'web-01', reason: 'no_login' }] }, panel: null, code: { ...off, reason: 'no_change_window' } }
+  if (v === 'code') return { server: null, panel: { ok: false, reason: 'patient_data' }, code }
+  if (v === 'both') return { server: { ...server, window: { ...nextWindow, set: false, nextOpen: null, late: false }, notes: ['host_busy', 'no_root'] }, panel: { ok: true, reason: null }, code }
+  return { server, panel: null, code: { ...off, reason: new URLSearchParams(window.location.search).has('noproject') ? 'no_project' : 'no_repo' } }
+}
 const list = <T>(rows: T[]): T[] => (state() === 'empty' ? [] : rows)
 type Handler = (method: string, query?: Record<string, string>) => unknown
 const ROUTES: [RegExp, Handler][] = [
@@ -129,12 +144,14 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/infra\/servers$/, () => []],
   [/^\/infra\/changes\/summary$/, () => list([{ projectId: IDS.project, projectName: LONG, prodChanges: 3, urgent: 1, mergedUnapproved: 0, reviewsDue: 1 }])],
   [/^\/infra\/assets$/, (_m, q) => shown(q)],
-  [/^\/infra\/assets\/[^/]+$/, () => detail()],
+  [/^\/infra\/request-ways$/, () => ways()],
+  [/^\/infra\/server-requests$/, () => ({ conversationId: id(90) })],
+  [/^\/infra\/assets\/[^/]+$/, () => ({ ...detail(), ...(new URLSearchParams(window.location.search).has('noproject') ? { projects: [] } : {}) })],
   [/^\/infra\/assets\/[^/]+\/confirm$/, () => ((confirmed = true), detail())],
   [/^\/infra\/assets\/[^/]+\/graph$/, () => ({ rootId: IDS.asset, nodes: [], edges: [], affectedProjects: [], truncated: false })],
   [/^\/infra\/assets\/[^/]+\/profile$/, () => (state() === 'empty' ? { ...profile, access: null } : profile)],
   [/^\/infra\/assets\/[^/]+\/changes$/, () => list([change])],
-  [/^\/infra\/assets\/[^/]+\/plans$/, () => []],
+  [/^\/infra\/assets\/[^/]+\/plans$/, () => list([{ id: IDS.plan, goalTh: plan.plan.goalTh, status: 'awaiting_approval', risk: 'high', runId: null, runStatus: null, createdAt: '2026-12-24T02:00:00.000Z' }])],
   [/^\/infra\/assets\/[^/]+\/ssh$/, () => ({ access: { ...access, hostKey: trusted || state() === 'pinned' ? pinnedKey : state() === 'scanning' ? { ...access.hostKey, scanned: [] } : access.hostKey } })],
   [/^\/infra\/add-server\/start$/, () => ((trusted = false), { assetId: IDS.asset, created: state() !== 'pinned', scanJobId: null, compareRequired: true, stored: { name: 'web-01', environment: 'prod', holdsPatientData: true }, credential: state() === 'pinned' ? { id: id(62), name: 'admin' } : null })],
   [/^\/infra\/add-server\/[^/]+\/trust$/, () => ((trusted = true), {})],

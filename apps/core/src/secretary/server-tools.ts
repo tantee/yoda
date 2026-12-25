@@ -30,7 +30,7 @@ const uuid = z.string().uuid()
 type AiHost = { id: string; label: string; masked: boolean; environment: string; holdsPatientData: boolean }
 
 /** How the AI may see each host (null: not at all). */
-async function aiHosts(db: Db, ids: string[], projectId: string | null): Promise<Map<string, AiHost>> {
+export async function aiHosts(db: Db, ids: string[], projectId: string | null): Promise<Map<string, AiHost>> {
   const out = new Map<string, AiHost>()
   if (!ids.length) return out
   const assets = await db.select().from(infraAssets).where(inArray(infraAssets.id, ids))
@@ -205,7 +205,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
 
     gather_server_facts: tool({
       description:
-        'Ask the infra runner to read fresh facts from servers, read only, from a fixed catalogue: system, packages (pending updates, reboot needed), services, containers (compose stacks, images), storage (disks, mounts), web (nginx/caddy/haproxy settings). No approval is needed when the person may operate every server; it never changes anything. Only servers that are ready (find_servers says so) and that were found with find_servers or read with server_profile earlier in this same reply. The run starts when your reply is sent; a fact card shows progress, and the results are read with server_profile in a later turn.',
+        'Ask the infra runner to read fresh facts from servers, read only, from a fixed catalogue: system, packages (pending updates, reboot needed), services, containers (compose stacks, images), storage (disks, mounts), web (nginx/caddy/haproxy settings). No approval is needed when the person may operate every server; it never changes anything. Only servers that are ready (find_servers says so) and that were found with find_servers or read with server_profile earlier in this same reply. The run starts when your reply is sent; a fact card shows progress, and the results are read with server_profile in a later turn. Of disk use it reads only the size and use of each file system: not what fills it (largest folders, sizes of container images, volumes and build cache, logs, package cache, old kernels). Asked why a disk is full or for a cleanup, report which file systems are full and when that was read, say plainly that Yoda cannot look deeper or list an itemised cleanup yet, and name what the person can check on the server themselves.',
       inputSchema: z.object({ assetIds: z.array(uuid).min(1).max(INFRA_SSH_MAX_HOSTS), sets: z.array(FactSet).min(1).optional() }),
       execute: guarded(async ({ assetIds, sets }: { assetIds: string[]; sets?: FactSet[] }) => {
         if (assetIds.some((id) => !seen.has(id))) throw refuse('Find these servers with find_servers (or read them with server_profile) in this reply first; a fact run only targets servers named in this turn.')
@@ -233,7 +233,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
     propose_server_plan: tool({
       description: [
         'Propose a plan that CHANGES servers, as typed steps from a fixed catalogue. Yoda computes each step\'s risk (you may only raise it with raiseRisk and a reason), the batches (a canary first, then 25% at most 5 at a time, stop on first failure unless stopOn allows a few) and who must approve. Production and shared servers: every step is high risk, two people approve, and the run waits for the servers\' maintenance window (suggest separate plans: non-production now, production in its window). Patient-data servers (dcm4chee): every change high, the owner approves, studies are never moved, deleted or queried. When your reply is sent, the infra runner dry-runs the plan on every target (check mode); people then approve on the plan page and start the run. You never run anything yourself.',
-        'Rules: only servers found with find_servers or read with server_profile in this reply; their facts must be under an hour old (call gather_server_facts in an earlier turn); one site per plan; reboots are their own step (one host at a time) and only when the person asked; config files are backed up before change automatically; prefer catalogue steps over a free command (always high risk). Write goal and notes in English, goalTh and titleTh in Thai.',
+        'Rules: only servers found with find_servers or read with server_profile in this reply; their facts must be under an hour old (call gather_server_facts in an earlier turn); one site per plan; reboots are their own step (one host at a time) and only when the person asked; config files are backed up before change automatically; prefer catalogue steps over a free command (always high risk). There is no cleanup step: never offer a free command to free disk space or to find out what uses it, since it cannot be dry-run or list what goes; say so instead. Write goal and notes in English, goalTh and titleTh in Thai.',
         `Steps: ${OPS_STEP_HELP}`,
       ].join('\n'),
       inputSchema: ServerPlanInput,
