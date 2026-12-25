@@ -364,8 +364,14 @@ export const projects = pgTable(
     knowledgeRefresh: boolean('knowledge_refresh'),
     /** Large projects D3: releases cut `release/<x.y>` at freeze. */
     releaseBranches: boolean('release_branches').notNull().default(false),
-    /** Monthly runner minutes for agent tasks (D10); null = no limit. */
+    /**
+     * Monthly runner minutes for agent tasks (D10): read through `projectMinutesLimit` only. It counts when
+     * `runner_minutes_follow_default` is false: the project's own number, or null for no limit. While the project
+     * follows the department's default it holds 600, which only releases before 1.122.3 read.
+     */
     runnerMinutesBudget: integer('runner_minutes_budget').default(600),
+    /** 1.122.3: the project follows `department_settings.project_runner_minutes`. */
+    runnerMinutesFollowDefault: boolean('runner_minutes_follow_default').notNull().default(true),
     /** May agent tasks run commands on the runner (D5); the ceiling for every preset (D3). */
     agentExec: boolean('agent_exec').notNull().default(true),
     /** 1.82.0: runner agents of this project's code tasks run in Claude Code auto mode where the runner supports it. */
@@ -2105,6 +2111,8 @@ export const departmentSettings = pgTable(
     badges: boolean('badges').notNull().default(false),
     /** Monthly runner minutes for agent tasks across the department (D10, null = no limit). */
     runnerMinutesBudget: integer('runner_minutes_budget'),
+    /** 1.122.3: monthly runner minutes of each project that follows the default. */
+    projectRunnerMinutes: integer('project_runner_minutes').notNull().default(3000),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */

@@ -1,7 +1,9 @@
-import { AgentApplyInput, AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskRevise, AgentTaskShareInput, ArtifactCommentInput, ProjectAgentTaskCreate } from '@yoda/shared'
+import { AgentApplyInput, AgentPresetInput, AgentPresetKey, AgentTaskConfirm, AgentTaskCreate, AgentTaskRevise, AgentTaskShareInput, ArtifactCommentInput, ProjectAgentTaskCreate, type RunnerMinutesUse } from '@yoda/shared'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { requireStaff } from '../auth/plugin.js'
+import { minutesUseView } from '../agent-tasks/budget.js'
+import { notFound, requireStaff } from '../auth/plugin.js'
+import { canSeeProject } from '../work/queries.js'
 import {
   agentTasksByIds,
   cancelAgentTask,
@@ -114,6 +116,14 @@ export function agentTaskRoutes(app: FastifyInstance): void {
     const { id } = IdParams.parse(request.params)
     const { preset } = z.object({ preset: AgentPresetKey.optional() }).parse(request.query)
     return listProjectAgentTasks(app.deps.db, request.me, id, preset)
+  })
+
+  /** 1.122.3: the project's runner minutes this month, its limit and who may change it. */
+  app.get('/projects/:id/runner-minutes', async (request): Promise<RunnerMinutesUse> => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(app.deps.db, request.me, id))) throw notFound()
+    return minutesUseView(app.deps.db, request.me, id)
   })
 
   app.post('/work-items/:id/agent-tasks', async (request, reply) => {

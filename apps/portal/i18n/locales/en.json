@@ -1055,7 +1055,7 @@
       "sensitive_data": "this work holds sensitive data, so it is not sent to AI",
       "no_deep_ai_no_repo": "the project has no deep AI model, and no linked repository for a runner to read",
       "no_deep_ai_no_agent_runner": "the project has no deep AI model, and no runner that takes agent tasks",
-      "no_deep_ai_runner_minutes": "the project has no deep AI model, and this month's runner minutes are used up",
+      "no_deep_ai_runner_minutes": "the project has no deep AI model, and this month's runner minutes are used up (an administrator can raise the limit)",
       "no_deep_ai_unknown_preset": "the project has no deep AI model, and a runner cannot do this check",
       "approval_round_ended": "The AI's round was ended (the command it waited for was refused); the task waits for people",
       "ai_unavailable": "AI is not configured",
@@ -1794,13 +1794,50 @@
     },
     "runnerMinutes": {
       "label": "Runner minutes a month",
-      "hint": "Agent tasks stop at the limit; PMs are told at 80%. Empty = no limit.",
+      "hint": "Agent tasks stop at the limit until next month or until it is raised; PMs are told at 80%. A change applies at once.",
       "unit": "min",
-      "invalid": "Enter whole minutes from 0 to 45000, or leave empty for no limit.",
+      "invalid": "Enter whole minutes from 0 to {max}.",
       "used": "{n} of {budget} min used this month",
       "usedNoLimit": "{n} min used this month (no limit)",
       "deptCard": "Runner minutes",
-      "deptHint": "Monthly runner time for agent tasks across all projects. Each project also has its own limit (600 min to start). Empty = no limit."
+      "deptHint": "All projects together. Empty = no limit.",
+      "invalidTotal": "Enter whole minutes from 0 to {max}, or leave empty for no limit.",
+      "both": "Both limits apply, and the one reached first stops agent tasks: a project stops at its own limit, and every project stops when the department total is used up.",
+      "eachLabel": "Per project per month (default)",
+      "eachHint": "For every project that has no limit of its own. Set one project's own limit in its Settings → AI & budget.",
+      "totalLabel": "Department total per month",
+      "noLimit": "No limit",
+      "save": "Save minutes",
+      "saved": "Saved. It applies now.",
+      "aboveTotal": "The default ({each} min) is above the department total ({total} min), so the total stops a project before it reaches the default.",
+      "totalFirst": "The department total is {total} min a month for all projects together, so it stops this project before its own limit does.",
+      "choice": {
+        "default": "Follow the department default ({n} min)",
+        "own": "This project's own limit",
+        "none": "No limit"
+      },
+      "applies": {
+        "default": "Now: {n} min a month, the department default.",
+        "own": "Now: {n} min a month, set for this project.",
+        "none": "Now: no limit for this project."
+      },
+      "note": {
+        "project": {
+          "near": "This project has used {used} of its {limit} runner minutes this month.",
+          "used_up": "This project's runner minutes are used up: {used} of {limit} min this month."
+        },
+        "department": {
+          "near": "The department has used {used} of its {limit} runner minutes this month.",
+          "used_up": "The department's runner minutes are used up: {used} of {limit} min this month."
+        },
+        "change": {
+          "project": "Change the project's limit",
+          "department": "Change the department total"
+        },
+        "who": "Only an administrator can raise the limit.",
+        "room": "There are minutes again: {used} of {limit} used this month.",
+        "roomNoLimit": "There is no limit now ({used} min used this month)."
+      }
     },
     "infraDetail": {
       "label": "Infrastructure detail sent to AI",
@@ -3546,7 +3583,10 @@
         "directory_enable": "turned the directory on",
         "directory_keep_users": "removed the directory, keeping its users",
         "directory_remove_users": "removed the directory and its users",
-        "directory_employee_id": "Changed the directory employee ID source"
+        "directory_employee_id": "Changed the directory employee ID source",
+        "department_runner_minutes": "changed the department's total runner minutes",
+        "department_project_runner_minutes": "changed the default runner minutes per project",
+        "project_runner_minutes": "changed a project's runner minutes"
       }
     },
     "channels": {
@@ -5439,7 +5479,7 @@
       "repo_not_linked": "A repository is not linked to this project",
       "not_cancellable": "The task has already finished",
       "not_submitted": "There is no result to decide on yet",
-      "budget_exceeded": "This month's runner minutes are used up, so agent tasks stop until next month. To go on sooner, raise the minutes in the project's AI & budget settings (or the department's, in System settings) and start the task again.",
+      "budget_exceeded": "This month's runner minutes were used up, so agent tasks stop. An administrator can raise the limit; then start the task again.",
       "read_only_task": "This task may not write (knowledge or code)",
       "not_in_task": "That entry is not part of this task",
       "not_proposed": "This task is no longer waiting for confirmation.",
@@ -7906,7 +7946,7 @@
       "no_ai": "The project is marked \"do not send to AI\"",
       "work_item_not_active": "The work item is not active",
       "project_archived": "The project is archived",
-      "minutes_budget": "This month's runner-minutes budget is spent (project or department)",
+      "minutes_budget": "This month's runner minutes are used up (project or department). It starts by itself once the limit is raised.",
       "ai_budget": "The project's AI budget for this month is spent",
       "parked": "Waiting for an answer to the runner's question",
       "ai_gave_up": "The AI failed several times; the task waits for people",
@@ -9312,7 +9352,7 @@
         "no_repo": "A runner cannot take this: the project has no linked repository for it to read.",
         "no_runner": "A runner cannot take this: none can work for this project yet. An administrator or a member can add one on the runners page.",
         "runner_offline": "A runner cannot take this now: none of the project's runners is online. Start one and try again.",
-        "runner_minutes": "A runner cannot take this: the project's runner minutes for this month are used up. A PM can raise them on the project page.",
+        "runner_minutes": "A runner cannot take this: this month's runner minutes are used up. An administrator can raise the limit.",
         "design_runner_limit": "No more runner reviews today. Send it again tomorrow; you can still answer questions and write conclusions."
       },
       "beforeApprove": {
@@ -9357,7 +9397,7 @@
           "no_repo": "A runner cannot take this: the project has no linked repository for it to read.",
           "no_runner": "A runner cannot take this: none can work for this project yet. An administrator or a member can add one on the runners page.",
           "runner_offline": "A runner cannot take this now: none of the project's runners is online. Start one and try again.",
-          "runner_minutes": "A runner cannot take this: the project's runner minutes for this month are used up. A PM can raise them on the project page.",
+          "runner_minutes": "A runner cannot take this: this month's runner minutes are used up.",
           "design_runner_limit": "No more runner reviews today. Send it again tomorrow; you can still answer questions and write conclusions."
         }
       }

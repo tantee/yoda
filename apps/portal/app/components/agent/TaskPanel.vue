@@ -141,6 +141,7 @@ watch(() => props.workItemId, load)
         @changed="load"
         :no-runner="!list.runnersOnline"
       />
+      <RunnerMinutesNote v-if="list.minutes" :project-id="list.minutes.projectId" :minutes="list.minutes" class="px-4 pt-3" />
       <p class="text-caption text-medium-emphasis px-4 pb-3 mb-0" data-testid="agent-month">
         {{ t('agentTasks.intro') }} {{ list.monthBudget == null ? t('agentTasks.monthMinutes', { n: list.monthMinutes }) : t('agentTasks.monthMinutesOf', { n: list.monthMinutes, budget: list.monthBudget }) }}
       </p>

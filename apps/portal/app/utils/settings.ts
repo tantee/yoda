@@ -687,13 +687,26 @@ export type AuditLine = {
 const WORKFLOW_ACTIONS = ['created', 'cloned', 'draft_saved', 'draft_discarded', 'deleted', 'published', 'archived', 'restored', 'base_adopted', 'base_dismissed', 'exported', 'imported', 'items_moved', 'policy_set'].map(a => `workflow.${a}`)
 /** The built-in Keycloak's directory (routes/keycloak-directory.ts in core). */
 const DIRECTORY_ACTIONS = ['save', 'sync', 'ca', 'ca_remove', 'restart', 'disable', 'enable', 'keep_users', 'remove_users', 'employee_id'].map(a => `directory.${a}`)
-const ACTIONS = new Set(['set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
+/** Runner minutes a month (1.122.3): the old and the new limit are both in the new value. */
+const MINUTES_ACTIONS = ['department.runner_minutes', 'department.project_runner_minutes', 'project.runner_minutes']
+const ACTIONS = new Set([...MINUTES_ACTIONS, 'set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
+
+/** A limit of runner minutes in the log: the number, `∞` for no limit, and `(default)` when a project follows the department's. */
+function minutesValue(v: unknown): string {
+  const { limit, source } = (v !== null && typeof v === 'object' ? v : { limit: v }) as { limit?: unknown; source?: unknown }
+  const n = typeof limit === 'number' ? String(limit) : '∞'
+  return source === 'default' ? `${n} (default)` : n
+}
 
 /** One audit row as display parts; secrets show fingerprints only. */
 export function auditLine(e: SettingsAuditEntry): AuditLine {
   const secret = !!e.key && isSettingKey(e.key) && SETTINGS[e.key].secret
   const action = ACTIONS.has(e.action) ? e.action.replace('.', '_') : 'other'
   const isTest = e.action === 'test'
+  if (MINUTES_ACTIONS.includes(e.action)) {
+    const v = e.newValue as { from?: unknown; to?: unknown } | null
+    return { actionKey: `settings.audit.action.${action}`, key: e.key, from: minutesValue(v?.from), to: minutesValue(v?.to), result: e.result, secret: false }
+  }
   return {
     actionKey: `settings.audit.action.${action}`,
     key: isTest ? null : e.key,

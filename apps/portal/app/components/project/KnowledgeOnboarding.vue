@@ -124,6 +124,7 @@ onMounted(reload)
     </div>
     <div class="card-body">
       <p class="text-body-2 text-medium-emphasis mb-3">{{ t('knowledge.onboarding.intro') }}</p>
+      <RunnerMinutesNote v-if="list?.minutes" :project-id="list.minutes.projectId" :minutes="list.minutes" class="mb-3" />
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="onboarding-error">{{ error }}</v-alert>
       <v-alert v-if="notice" type="info" variant="tonal" density="compact" class="mb-3" data-testid="onboarding-notice">{{ notice }}</v-alert>
       <v-alert v-if="ready" type="info" variant="tonal" density="compact" class="mb-3" data-testid="onboarding-ready">{{ t('knowledge.onboarding.readyHint') }}</v-alert>

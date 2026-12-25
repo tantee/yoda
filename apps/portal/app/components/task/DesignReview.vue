@@ -9,7 +9,7 @@ import TaskDesignRunner from './DesignRunner.vue'
  * The deep AI review of a design under approval (docs/design/design-review-qa.md): its findings, the questions the team
  * answers until none is open, and the conclusions that go to development. It never decides.
  */
-const props = defineProps<{ help: DesignReviewResponse; busy?: boolean; error?: string }>()
+const props = defineProps<{ help: DesignReviewResponse; busy?: boolean; error?: string; projectId?: string }>()
 const emit = defineEmits<{ redo: []; stop: []; answer: [id: string, text: string]; settle: [id: string, text: string]; runnerSend: [note: string]; runnerStop: []; runnerAdd: [] }>()
 const { t, locale } = useI18n()
 const { relative, dateTime } = useDateFormat()
@@ -94,6 +94,7 @@ const agreements = computed(() => (review.value ? designAgreements({ decisions: 
 
       <TaskDesignRunner
         :look="help.runner"
+        :project-id="projectId"
         :can-send="canSend"
         :can-answer="help.canAnswer"
         :first="!review"

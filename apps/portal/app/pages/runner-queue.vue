@@ -198,6 +198,7 @@ onBeforeUnmount(() => {
                     <ul class="queue-reasons" data-testid="queue-reasons">
                       <li v-for="(r, n) in i.reasons" :key="n" :data-code="r.code">
                         {{ waitReasonLine(r, t) }}
+                        <RunnerMinutesNote v-if="r.code === 'minutes_budget'" :project-id="i.projectId" stopped />
                         <NuxtLink v-if="fixOf(r)" :to="fixOf(r)!.to" class="queue-fix" data-testid="queue-fix-capability">
                           <v-icon icon="mdi-toggle-switch-outline" size="14" aria-hidden="true" />{{ t('runnerQueue.fixCapability', { runner: fixOf(r)!.runner }) }}
                         </NuxtLink>

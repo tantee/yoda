@@ -30,7 +30,7 @@ import { requestItems, sharesOf } from './shares.js'
 import { artifactsOf, dropArtifacts, keepArtifacts, removeObjects, undecidedOfMeeting } from './artifacts.js'
 import { lockProject } from '../projects/access.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
-import { monthMinutes, runMinutes } from './budget.js'
+import { minutesUseView, monthMinutes, runMinutes } from './budget.js'
 import { canSeeProject } from '../work/queries.js'
 import { postMessage } from '../chat/service.js'
 import { keepsItself, workflowAgentDropped, workflowAgentKept } from './workflow.js'
@@ -601,14 +601,13 @@ export async function viewsWithWaits(db: Conn, me: Me, rows: AgentTaskRow[]): Pr
 }
 
 async function listView(db: Conn, me: Me, projectId: string, rows: AgentTaskRow[]): Promise<AgentTaskList> {
-  const [tasksView, minutes, online, [p], grant] = await Promise.all([
+  const [tasksView, minutes, online, grant] = await Promise.all([
     viewsWithWaits(db, me, rows),
-    projectMonthMinutes(db, projectId),
+    minutesUseView(db, me, projectId),
     runnersOnline(db, projectId),
-    db.select({ budget: projects.runnerMinutesBudget }).from(projects).where(eq(projects.id, projectId)),
     canGrantWrite(db, me, projectId),
   ])
-  return { tasks: tasksView, monthMinutes: minutes, monthBudget: p?.budget ?? null, runnersOnline: online, canGrantWrite: grant }
+  return { tasks: tasksView, monthMinutes: minutes.used, monthBudget: minutes.limit, minutes, runnersOnline: online, canGrantWrite: grant }
 }
 
 /** `GET /projects/:id/agent-tasks?preset=refresh`: a project's agent tasks (all, or one preset's), newest first. */

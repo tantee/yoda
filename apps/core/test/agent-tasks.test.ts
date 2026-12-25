@@ -256,7 +256,7 @@ describe('web lookup (D6)', () => {
       await cancelAgentTask(deps, dev, off)
       // The test clock is fixed while cancel ends the run at SQL now(), so the cancelled run counts
       // every minute since START against the runner budget. Lift the budget so the next claim passes.
-      await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
+      await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: null }).where(eq(projects.id, projectId))
 
       const on = await create()
       expect((await getAgentTask(deps.db, dev, on)).web).toBe(true)
@@ -323,7 +323,7 @@ describe('ending runs', () => {
   it('core ends a run its runner never stopped, on heartbeat, and the sweep catches one that stopped beating', async () => {
     const id = await create({ goal: 'Explore the export' })
     // Without a limit on runner minutes: 600 (the default) would stop the run first.
-    await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
+    await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: null }).where(eq(projects.id, projectId))
     const { runId } = await claimAgentTask(deps, rc, id)
     await workedUntil(runId, START, AGENT_RUN_BACKSTOP_MINUTES + TIMEOUT_GRACE_MINUTES - 1)
     await agentHeartbeat(deps, rc, runId)

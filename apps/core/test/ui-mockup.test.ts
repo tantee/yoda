@@ -283,7 +283,7 @@ describe('the render time (M1)', () => {
     const d = { ...deps, now: () => clock }
     const id = await createAgentTask(deps, sa, itemId, { presetKey: 'ui-mockup', goal: 'ออกแบบหน้าขอเตียง' })
     const rc = await runner(pm, 'home')
-    await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
+    await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: null }).where(eq(projects.id, projectId))
     const { runId } = await claimAgentTask(d, rc, id)
     const limit = AGENT_RUN_BACKSTOP_MINUTES + TIMEOUT_GRACE_MINUTES + UI_MOCKUP_RENDER_MINUTES
     const at = async (minutes: number) => {

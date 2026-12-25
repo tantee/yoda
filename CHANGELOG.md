@@ -4,6 +4,25 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.122.3 — 2026-12-25
+
+**Runner minutes: 3,000 per project instead of 600, and an admin changes that number in the settings.** Migration
+`0140_runner_minutes_default` adds a column to `department_settings` and one to `projects`.
+
+- **The default is a setting.** *System settings → AI → Runner minutes* has *Per project per month (default)*, 3,000 to start,
+  next to the department total. It says how the two work together and warns when the default is above the total.
+- **A project follows the default** unless an admin gives it its own number or *No limit*. Its settings show which of the
+  three applies and let an admin go back to the default.
+- **Raising a limit works at once.** Waiting tasks start by themselves and a run that is going is not stopped by the old
+  number. A raised limit warns again at 80%.
+- **Where the minutes are used up or nearly (80%)**, Yoda shows how much of which limit was used, with a link to the
+  setting for an admin, and for everyone else that an administrator can raise it.
+- **Checked and recorded.** Whole minutes from 0 to 45,000, admins only. The change log of the settings has the old and the new value.
+
+**When you upgrade:** a project whose limit is exactly 600 now follows the default. Earlier versions did not record who set
+a limit, so a 600 that somebody typed looks the same as the old default: set it again for a project that must stay at
+600. Any other number, and no limit, stay as they are.
+
 ## 1.122.2 — 2026-12-25
 
 **The AI's draft of a code review reads the merge request.** The runner had only the default branch and could not use git,
