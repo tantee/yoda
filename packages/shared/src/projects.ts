@@ -46,6 +46,33 @@ export const ProjectWorkflowSettings = z.object({
 })
 export type ProjectWorkflowSettings = z.infer<typeof ProjectWorkflowSettings>
 
+/** Runner minutes a month (D10): whole minutes, at most a month's worth of one runner (31 days are 44 640 minutes). */
+export const RUNNER_MINUTES_MAX = 45_000
+export const RunnerMinutesBudget = z.number().int().min(0).max(RUNNER_MINUTES_MAX)
+/** The department's limit for a project that has none of its own, until an admin changes it (1.122.3; 600 before). */
+export const RUNNER_MINUTES_PROJECT_DEFAULT = 3000
+/** `default`: the project follows the department's; `own`: its own number; `none`: an admin set no limit. */
+export const RunnerMinutesSource = z.enum(['default', 'own', 'none'])
+export type RunnerMinutesSource = z.infer<typeof RunnerMinutesSource>
+
+/** Minutes used this month against a limit (null = no limit). `near`: 80% or more; `used_up`: no agent run starts or goes on. */
+export const RunnerMinutesLevel = z.enum(['ok', 'near', 'used_up'])
+export type RunnerMinutesLevel = z.infer<typeof RunnerMinutesLevel>
+
+/** `GET /projects/:id/runner-minutes` (1.122.3): both limits apply; the one reached first stops agent tasks. */
+export const RunnerMinutesUse = z.object({
+  projectId: z.string().uuid(),
+  used: z.number().int(),
+  limit: z.number().int().nullable(),
+  source: RunnerMinutesSource,
+  level: RunnerMinutesLevel,
+  /** The total across all projects: to admins, and to others only when it is near or used up; null otherwise. */
+  department: z.object({ used: z.number().int(), limit: z.number().int().nullable(), level: RunnerMinutesLevel }).nullable(),
+  /** The caller may change the limits (an admin). */
+  canChange: z.boolean(),
+})
+export type RunnerMinutesUse = z.infer<typeof RunnerMinutesUse>
+
 /**
  * `projects.triage`: request triage for the project (docs/design/request-triage.md, 1.90.0; D1: on by default). With
  * it on, every source files a request (คำขอ) and nothing becomes a work item until it is triaged; off keeps the
@@ -122,9 +149,12 @@ export const Project = z.object({
   knowledgeRefresh: z.boolean().nullable().default(null),
   /** Large projects D3 (`release` mode): a release cuts `release/<x.y>` from the default branch when it is frozen. */
   releaseBranches: z.boolean().default(false),
-  /** Monthly runner minutes for agent tasks (D10); null = no limit. */
-
-  runnerMinutesBudget: z.number().int().nullable().default(600),
+  /** Monthly runner minutes for agent tasks (D10), as they apply now; null = no limit. */
+  runnerMinutesBudget: z.number().int().nullable().default(RUNNER_MINUTES_PROJECT_DEFAULT),
+  /** 1.122.3: where that limit comes from: the department's default, the project's own number, or set to no limit. */
+  runnerMinutesSource: RunnerMinutesSource.default('default'),
+  /** The department's default for projects, in minutes a month. */
+  runnerMinutesDefault: z.number().int().default(RUNNER_MINUTES_PROJECT_DEFAULT),
   /** May agent tasks run commands (tests, scripts) on the runner (D5)? On by default; the ceiling for every preset (D3). */
   agentExec: z.boolean().default(true),
   /** 1.82.0: runner agents of code tasks run in Claude Code auto mode where the runner supports it (Yoda's hard rules first). */
@@ -161,8 +191,6 @@ export function knowledgeRefreshOn(p: { autonomy: string; knowledgeRefresh: bool
   return p.knowledgeRefresh ?? p.autonomy === 'auto-assign'
 }
 
-/** Runner minutes a month: whole minutes, at most a month's worth. */
-export const RunnerMinutesBudget = z.number().int().min(0).max(45_000)
 
 /** Whether the AI may complete intake in this project: `auto-assign` only, on unless turned off. */
 export function aiIntakeOn(p: { autonomy: string; aiIntake: boolean | null }): boolean {
@@ -234,7 +262,8 @@ export const ProjectPatch = z
     webAllowedDomains: WebDomainList,
     knowledgeReviewDays: z.number().int().min(7).max(730),
     knowledgeRefresh: z.boolean().nullable(),
-    runnerMinutesBudget: RunnerMinutesBudget.nullable(),
+    /** The project's own limit, null for no limit, or `default` to follow the department's (admins). */
+    runnerMinutesBudget: z.union([RunnerMinutesBudget, z.literal('default')]).nullable(),
     agentExec: z.boolean(),
     runnerAutoMode: z.boolean(),
     agentWriteRepoIds: z.array(z.string().uuid()).max(20),

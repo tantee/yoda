@@ -1,3 +1,4 @@
+import { RunnerMinutesUse } from './projects.js'
 import { z } from 'zod'
 import { machineNotes, stripMachineNotes } from './machine-notes.js'
 import { ResolutionReport } from './conflicts.js'
@@ -192,8 +193,7 @@ export const MEETING_AGENT_PRESETS = ['agenda', 'minutes'] as const satisfies re
 export const FILE_INPUT_AGENT_PRESETS = ['translate', 'review'] as const satisfies readonly AgentPresetKey[]
 /** At most this many entries are given to refresh runs per project per day (D7). */
 export const KNOWLEDGE_REFRESH_DAILY_MAX = 10
-/** A project's monthly runner-minute budget to start with (D10), and the share at which its owners are warned. */
-export const RUNNER_MINUTES_BUDGET_DEFAULT = 600
+/** The share of a runner-minute limit (D10) at which its owners are warned. */
 export const RUNNER_MINUTES_WARN_RATIO = 0.8
 
 /**
@@ -1060,6 +1060,8 @@ export const AgentTaskList = z.object({
   monthMinutes: z.number().int(),
   /** The project's monthly runner-minute budget (D10); null = no limit. */
   monthBudget: z.number().int().nullable().default(null),
+  /** 1.122.3: the same with where the limit comes from, the department's total and who may change it. */
+  minutes: RunnerMinutesUse.optional(),
   /** Runners with the `agent` capability, not paused or revoked, seen in the last 10 minutes. */
   runnersOnline: z.number().int(),
   /** The caller may grant repo write (a DEV or PM of the project, phase 5): start write tasks at once, approve others. */

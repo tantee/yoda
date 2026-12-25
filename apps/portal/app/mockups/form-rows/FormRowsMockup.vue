@@ -11,7 +11,7 @@ import ReviewsPage from '~/pages/staff/reviews.vue'
 import TimesheetPage from '~/pages/timesheet/index.vue'
 import { hrMeFor } from '../staff/data'
 import MockShell from '../task-views/MockShell.vue'
-import { PROJECT, deploy, examGroup, marks, me, mockApi, project, proposal, templateTask } from './data'
+import { PROJECT, deploy, examGroup, marks, me, minutesProject, minutesSettings, minutesTasks, mockApi, project, proposal, templateTask } from './data'
 
 /**
  * The screens with a button beside a field that no other mockup shows, with sample data: /_mockups/form-rows/<view>,
@@ -39,6 +39,14 @@ useHead({ title: `form rows ${view.value} · mockup` })
     <ExamGroupPanel v-else-if="view === 'exam'" :group="examGroup" />
     <SkillEditDialog v-else-if="view === 'skill'" v-model="open" :skill="null" :context="context" :competencies="[]" :tracks="[]" />
     <MeetingsMeetingDialog v-else-if="view === 'meeting'" v-model="open" :project-id="PROJECT" />
+    <!-- Runner minutes a month (1.122.3): the department's card, a project's setting, and work that stops for them. -->
+    <SettingsRunnerMinutesCard v-else-if="view === 'minutes'" :settings="minutesSettings" @saved="v => Object.assign(minutesSettings, v)" />
+    <v-card v-else-if="view === 'minutes-project'"><div class="card-head"><h2>{{ $t('ai.runnerMinutes.label') }}</h2></div><div class="card-body">
+      <ProjectRunnerMinutes :project="minutesProject" can-manage />
+    </div></v-card>
+    <div v-else-if="view === 'minutes-used'" class="d-flex flex-column ga-4">
+      <AgentTaskCard v-for="x in minutesTasks" :key="x.id" :task="x" :can-decide="true" />
+    </div>
     <v-card v-else><div class="card-body">
       <TaskDeployForm v-if="view === 'deploy'" v-model="steps" />
       <TaskOutsideResult v-else-if="view === 'outside'" task-id="sample" :can-brief="false" can-paste />

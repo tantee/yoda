@@ -274,7 +274,7 @@ describe('neither can: a person checks', () => {
   it.each([
     ['no repository', { runner: true }, 'no_deep_ai_no_repo'],
     ['no runner', { repo: true }, 'no_deep_ai_no_agent_runner'],
-    ['no runner minutes left', { repo: true, runner: true, patch: { runnerMinutesBudget: 0 } }, 'no_deep_ai_runner_minutes'],
+    ['no runner minutes left', { repo: true, runner: true, patch: { runnerMinutesFollowDefault: false, runnerMinutesBudget: 0 } }, 'no_deep_ai_runner_minutes'],
   ] as const)('%s: proposed to QC with the reason', async (_n, o, reason) => {
     await boot(false)
     const { itemId } = await setup(o as Parameters<typeof setup>[0])

@@ -1,6 +1,9 @@
+import { reactive } from '#imports'
 import type {
   Agenda,
+  AgentTask,
   ApplicationDetail,
+  DepartmentAiSettings,
   DeployData,
   ExamGroup,
   Me,
@@ -10,6 +13,7 @@ import type {
   PlanningContext,
   ProjectDetail,
   Proposal,
+  RunnerMinutesUse,
   RunnerQueue,
   TemplateTask,
   TestCaseMark,
@@ -55,6 +59,12 @@ const queue = { all: true, items: [], runners: [] } as unknown as RunnerQueue
 
 export const proposal = { id: id(60), kind: 'create_work_item', projectId: null, status: 'pending', payload: { title: 'เพิ่มช่องค้นหา' } } as unknown as Proposal
 export const project = { id: PROJECT, name: 'ระบบนัดหมาย', noAi: false, webEnabled: true, webBlockedDomains: [], webAllowedDomains: [], knowledgeRefresh: true, knowledgeReviewDays: 90, agentWriteRepoIds: [] } as unknown as ProjectDetail
+export const minutesSettings = reactive({ projectRunnerMinutes: 3000, runnerMinutesBudget: 2000, runnerMinutes: 1240 } as unknown as DepartmentAiSettings)
+export const minutesProject = reactive({ id: PROJECT, name: 'ระบบนัดหมาย', runnerMinutesSource: 'default', runnerMinutesBudget: 3000, runnerMinutesDefault: 3000 } as unknown as ProjectDetail)
+const minutesUse: RunnerMinutesUse = { projectId: PROJECT, used: 3012, limit: 3000, source: 'default', level: 'used_up', department: { used: 6410, limit: 8000, level: 'near' }, canChange: true }
+/** A task that stopped for the runner minutes, and one that waits for them (an admin's view; the second as a PM sees it). */
+const minutesTask = (n: number, projectId: string, over: object) => ({ id: id(n), projectId, workItemId: null, taskId: null, presetKey: 'investigate', presetTitle: { th: 'หาสาเหตุ', en: 'Investigate' }, goal: 'หาสาเหตุที่หน้านัดหมายโหลดช้า', origin: 'person', route: 'runner', repos: [], outputs: ['report'], exec: false, web: false, maxCostUsd: 5, knowledgeIds: [], knowledgeLeft: 0, needs: [], attachments: [], artifacts: [], shares: [], write: null, createdAt: AT, createdById: id(1), createdByName: 'วิภา ทองดี', run: null, result: null, reason: null, ...over }) as unknown as AgentTask
+export const minutesTasks = [minutesTask(81, PROJECT, { state: 'failed', reason: 'budget_exceeded' }), minutesTask(82, id(83), { state: 'queued', waitReasons: [{ code: 'minutes_budget' }] })]
 export const deploy: DeployData = { view: 'deploy', version: 1, steps: [{ text: 'สำรองฐานข้อมูล', doneAt: null }], links: [], rollback: null }
 export const marks: TestCaseMark[] = [{ id: 'TC-01', title: 'เลือกวันนัด', status: 'fail', note: 'ปุ่มไม่ตอบสนอง' } as TestCaseMark]
 export const templateTask = { key: 'design', title: { th: 'ออกแบบ', en: 'Design' }, executor: 'person', assignee: 'staff', checklist: [{ th: 'ตรวจกับผู้ใช้แล้ว', en: 'Checked with a user' }, { th: 'แนบภาพหน้าจอ', en: 'Screens attached' }] } as unknown as TemplateTask
@@ -66,8 +76,14 @@ const agenda = {
 } as unknown as Agenda
 
 /** Answers the pages' API calls. An unknown call gets an empty list and is named in the console. */
-export async function mockApi(path: string): Promise<unknown> {
+export async function mockApi(path: string, opts?: { method?: string; body?: Record<string, unknown> }): Promise<unknown> {
   const p = path.split('?')[0]!
+  if (p === '/admin/ai-settings') return { ...minutesSettings, ...opts?.body }
+  if (p.endsWith('/runner-minutes')) return p.includes(PROJECT) ? minutesUse : { ...minutesUse, department: null, canChange: false }
+  if (p === `/projects/${PROJECT}` && opts?.method === 'PATCH') {
+    const v = opts.body?.runnerMinutesBudget
+    return Object.assign(minutesProject, v === 'default' ? { runnerMinutesSource: 'default', runnerMinutesBudget: 3000 } : { runnerMinutesSource: v === null ? 'none' : 'own', runnerMinutesBudget: v })
+  }
   if (p === '/hr/planning') return context
   if (p === '/hr/portfolio/settings') return { evidenceRetentionYears: 3 }
   if (p === '/hr/portfolio/mine') return portfolio

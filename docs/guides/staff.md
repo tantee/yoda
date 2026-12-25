@@ -2852,7 +2852,8 @@ proposed fix), or **Other** and write your own goal. Choose the repositories to 
 whether the agent may run commands such as tests, whether it may search the web and read public pages (on by
 default; public terms only, every lookup logged). There is no time limit to choose: the runner goes on while the AI works,
 and stops it after 60 minutes with no output and no tool call, or after 8 hours in all (a runner older than 1.117.38 stops
-after 60 minutes). It also stops when the project's runner minutes for the month are used up; the card says which. The agent only reads: it never edits files,
+after 60 minutes). It also stops when the project's or the department's runner minutes for the month are used up; the card says which, how much was used
+of the limit, and that an administrator can raise it (which works at once). The agent only reads: it never edits files,
 pushes, or opens a merge request.
 
 The request shows under **Runner agent tasks** while it waits and runs (with the agent's latest progress), then

@@ -622,6 +622,8 @@ export class SettingsStore {
           inArray(settingsAudit.key, keys as SettingKey[]),
           // Tests, the built-in Keycloak's directory (routes/keycloak-directory.ts) and its accounts (routes/accounts.ts)
           // say their category in the row.
+          // Runner minutes a month (1.122.3) are department and project columns, not settings: AI.
+          q.category === 'ai' ? like(settingsAudit.action, '%.%runner_minutes') : undefined,
           and(or(eq(settingsAudit.action, 'test'), like(settingsAudit.action, 'directory.%'), like(settingsAudit.action, 'account.%'))!, sql`${settingsAudit.newValue}->>'category' = ${q.category}`),
         )!,
       )

@@ -144,6 +144,7 @@ async function copyPatch() {
         {{ wait.why }}
         <NuxtLink v-if="wait.more" :to="`/runner-queue?task=${task.id}`" class="text-caption">{{ t('runnerQueue.more', { n: wait.more }) }}</NuxtLink>
       </div>
+      <RunnerMinutesNote v-if="task.waitReasons?.some(r => r.code === 'minutes_budget')" :project-id="task.projectId" stopped class="mt-1" />
       <div v-if="wait.fix" class="text-caption mt-1" data-testid="agent-wait-fix">
         <span class="font-weight-medium">{{ t('agentTasks.wait.whatToDo') }}</span> {{ wait.fix.text }}
         <code v-if="wait.fix.command" class="agent-card__wait-cmd" data-testid="agent-wait-command">{{ wait.fix.command }}</code>
@@ -181,7 +182,10 @@ async function copyPatch() {
       <span v-if="task.run.progress" class="text-medium-emphasis">{{ t('agentTasks.card.progress', { text: task.run.progress }) }}</span>
     </div>
 
-    <v-alert v-if="why && ['failed', 'expired', 'cancelled'].includes(task.state)" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="agent-reason">{{ why }}</v-alert>
+    <v-alert v-if="why && ['failed', 'expired', 'cancelled'].includes(task.state)" type="warning" variant="tonal" density="compact" class="mb-2" data-testid="agent-reason">
+      {{ why }}
+      <RunnerMinutesNote v-if="task.reason === 'budget_exceeded'" :project-id="task.projectId" stopped class="mt-1" />
+    </v-alert>
 
     <template v-if="result">
       <v-alert v-if="result.partial" type="info" variant="tonal" density="compact" class="mb-2">{{ t('agentTasks.card.partial', { reason: partialReason(result.partial) }) }}</v-alert>

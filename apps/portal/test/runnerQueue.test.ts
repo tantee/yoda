@@ -82,7 +82,7 @@ describe('why a queued agent task waits, on its card (1.99.0)', () => {
     expect(waitAdvice([], tEn, task)).toBeNull()
     expect(waitAdvice(undefined, tEn, task)).toBeNull()
     expect(waitAdvice([{ code: 'no_runner_online' }], tEn, task)).toEqual({ why: 'No runner is online', fix: { text: expect.any(String), command: 'yoda-runner service start' }, more: 0 })
-    expect(waitAdvice([{ code: 'minutes_budget' }], tEn, task)).toEqual({ why: expect.stringContaining('runner-minutes'), fix: null, more: 0 })
+    expect(waitAdvice([{ code: 'minutes_budget' }], tEn, task)).toEqual({ why: expect.stringContaining('runner minutes'), fix: null, more: 0 })
   })
 
   it('all runners too old: the version and the upgrade; a custom tag: set it in config.json; on demand: work it by hand', () => {

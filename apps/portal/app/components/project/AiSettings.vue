@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { AI_MODEL_SPEC_RE } from '@yoda/shared'
-import type { AgentTaskList, ChatAgentSettings, ProjectAiUsage, ProjectChatAgent, ProjectDetail, ProjectStepAgent, StepAgentSettings, StepAgentSettingsInput } from '@yoda/shared'
+import type { ChatAgentSettings, ProjectAiUsage, ProjectChatAgent, ProjectDetail, ProjectStepAgent, StepAgentSettings, StepAgentSettingsInput } from '@yoda/shared'
 
 /** `canManage`: admins (budgets, noAi); `canTune`: the PM too (the secretary's limits, 1.41.0). */
 const props = defineProps<{ project: ProjectDetail; canManage: boolean; canTune?: boolean }>()
@@ -12,31 +12,6 @@ const api = useApi()
 const usage = ref<ProjectAiUsage | null>(null)
 const budget = ref('')
 const error = ref('')
-/** Runner minutes this month against the project's budget (D10). */
-const minutes = ref<{ used: number; budget: number | null } | null>(null)
-const minutesBudget = ref('')
-watch(() => props.project.runnerMinutesBudget, (v) => { minutesBudget.value = v == null ? '' : String(v) }, { immediate: true })
-
-async function loadMinutes() {
-  try {
-    const l = await api<AgentTaskList>(`/projects/${props.project.id}/agent-tasks`, { query: { preset: 'refresh' } })
-    minutes.value = { used: l.monthMinutes, budget: l.monthBudget }
-  } catch {
-    minutes.value = null
-  }
-}
-
-async function saveMinutes() {
-  const raw = minutesBudget.value.trim()
-  const n = raw === '' ? null : Number(raw)
-  if (n !== null && (!Number.isInteger(n) || n < 0 || n > 45000)) {
-    error.value = t('ai.runnerMinutes.invalid')
-    return
-  }
-  await patch({ runnerMinutesBudget: n })
-  await loadMinutes()
-}
-
 /** The secretary's limits for the project (1.41.0): within the department's. */
 const deptAgent = ref<ChatAgentSettings | null>(null)
 const agentSaved = ref(false)
@@ -100,7 +75,7 @@ watch(() => props.project.aiBudgetUsd, (v) => {
   budget.value = v == null ? '' : String(v)
 }, { immediate: true })
 
-async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; aiModelDeep?: string | null; runnerMinutesBudget?: number | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent; stepAgent?: ProjectStepAgent }) {
+async function patch(body: { noAi?: boolean; aiBudgetUsd?: number | null; aiModelDeep?: string | null; infraAiDetail?: 'full' | 'summary'; chatAgent?: ProjectChatAgent; stepAgent?: ProjectStepAgent }) {
   error.value = ''
   deepWarning.value = ''
   try {
@@ -127,7 +102,6 @@ const money = (n: number) => `$${n.toFixed(2)}`
 
 onMounted(() => {
   loadUsage()
-  loadMinutes()
   loadDeptAgent()
   loadDeptSteps()
 })
@@ -214,28 +188,7 @@ onMounted(() => {
           <v-alert v-if="deepWarning" type="warning" variant="tonal" density="compact" data-testid="deep-model-warning">{{ deepWarning }}</v-alert>
 
           <div class="text-body-2 font-weight-medium">{{ t('ai.runnerMinutes.label') }}</div>
-          <div data-testid="runner-minutes">
-            <div class="d-flex flex-wrap ga-3 align-start">
-              <v-text-field
-                v-model="minutesBudget"
-                :label="t('ai.runnerMinutes.label')"
-                :hint="t('ai.runnerMinutes.hint')"
-                persistent-hint
-                type="number"
-                min="0"
-                step="1"
-                :suffix="t('ai.runnerMinutes.unit')"
-                :disabled="!canManage"
-                class="ai-budget-field"
-                data-testid="minutes-input"
-                @keyup.enter="saveMinutes"
-              />
-              <v-btn v-if="canManage" color="primary" data-testid="save-minutes" @click="saveMinutes">{{ t('ai.saveBudget') }}</v-btn>
-            </div>
-            <p v-if="minutes" class="text-caption text-medium-emphasis mt-2 mb-0 tabular-nums" data-testid="minutes-used">
-              {{ minutes.budget == null ? t('ai.runnerMinutes.usedNoLimit', { n: minutes.used }) : t('ai.runnerMinutes.used', { n: minutes.used, budget: minutes.budget }) }}
-            </p>
-          </div>
+          <ProjectRunnerMinutes :project="project" :can-manage="canManage" @changed="emit('changed')" />
         </div>
       </div>
     </v-card>

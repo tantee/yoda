@@ -670,7 +670,7 @@ entry out of use) and `design` ([typed design values](design/design-system-struc
 `list_stale_knowledge` pages with `offset` and returns `total`. Tasks without a work item are listed only to runners that send
 `agent: { repos, unanchored: true }` (1.21.0 and later). Workflow runs may pass `sources` (and `supersedes`, an
 entry of the run's project) to `write_knowledge` too. A runner-minutes budget per project and for the department
-(operations guide, section 8) stops claims and running runs once spent (`budget_exceeded`). When the task allows commands (Investigate does by default), the agent may also
+(operations guide, section 8; `projectMinutesLimit` in `agent-tasks/budget.ts` is the one place that says which limit a project has) stops claims and running runs once spent (`budget_exceeded`). When the task allows commands (Investigate does by default), the agent may also
 run the commands in `agentExecTools`, empty unless you set it, e.g.:
 
 ```json

@@ -2,6 +2,7 @@
 import { DESIGN_REVIEW_FEW_LEFT, DESIGN_REVIEW_NOTE_MAX, type DesignRunnerLook } from '@yoda/shared'
 import { computed, ref, useDateFormat, useI18n } from '#imports'
 import { agentReasonText } from '../../utils/agentTasks'
+import RunnerMinutesNote from '../RunnerMinutesNote.vue'
 import { closestReason, waitReasonLine } from '../../utils/runnerQueue'
 
 /**
@@ -9,7 +10,7 @@ import { closestReason, waitReasonLine } from '../../utils/runnerQueue'
  * that sends the design to one, with what the person is not satisfied with. `first`: there is no review yet, so the
  * runner is the way to get one. `summary`: what it found, unless the card already says it.
  */
-const props = defineProps<{ look: DesignRunnerLook; canSend?: boolean; canAnswer?: boolean; first?: boolean; summary?: string; busy?: boolean }>()
+const props = defineProps<{ look: DesignRunnerLook; canSend?: boolean; canAnswer?: boolean; first?: boolean; summary?: string; busy?: boolean; projectId?: string }>()
 const emit = defineEmits<{ send: [note: string]; stop: []; add: [] }>()
 const { t, te } = useI18n()
 const { relative, dateTime } = useDateFormat()
@@ -72,9 +73,12 @@ function send() {
     <p v-if="again && look.note && !(offer && writing)" class="text-body-2 text-medium-emphasis design-runner__text" data-testid="design-runner-note">{{ t('taskView.designReview.runner.noteWas', { note: look.note }) }}</p>
 
     <template v-if="offer">
-      <p v-if="look.blocked" class="design-runner__line text-body-2" data-testid="design-runner-blocked">
-        <v-icon icon="mdi-information-outline" size="18" color="primary" aria-hidden="true" />{{ t(`taskView.designReview.runner.blocked.${look.blocked}`) }}
-      </p>
+      <template v-if="look.blocked">
+        <p class="design-runner__line text-body-2" data-testid="design-runner-blocked">
+          <v-icon icon="mdi-information-outline" size="18" color="primary" aria-hidden="true" />{{ t(`taskView.designReview.runner.blocked.${look.blocked}`) }}
+        </p>
+        <RunnerMinutesNote v-if="look.blocked === 'runner_minutes' && projectId" :project-id="projectId" stopped />
+      </template>
       <template v-else-if="writing">
         <v-textarea v-model="note" :label="t('taskView.designReview.runner.noteLabel')" :maxlength="DESIGN_REVIEW_NOTE_MAX" rows="2" auto-grow autofocus hide-details :disabled="busy" data-testid="design-runner-note-input" />
         <div class="design-runner__actions">

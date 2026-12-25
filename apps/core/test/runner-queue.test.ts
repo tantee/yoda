@@ -132,7 +132,7 @@ describe('runner queue: why an agent task waits (same gates as the claim)', () =
     // Security review of PR #194, L1: the outsider's runner is not named to dev (who is not shown it); an admin sees its name.
     expect(await reasonsOf(id)).toEqual([{ code: 'runner_not_member' }])
     expect(await reasonsOf(id, admin)).toEqual([{ code: 'runner_not_member', runner: 'theirs' }])
-    await deps.db.update(projects).set({ runnerMinutesBudget: 1 }).where(eq(projects.id, projectId))
+    await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: 1 }).where(eq(projects.id, projectId))
     const mine = await runner(dev, 'mine', ['agent'])
     await poll(mine, ['tnh-his/his-service', 'tnh-his/his-ui'])
     // A run of 5 minutes this month spends the budget of 1.

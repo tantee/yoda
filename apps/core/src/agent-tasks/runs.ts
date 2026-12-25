@@ -801,12 +801,15 @@ export async function agentHeartbeat(deps: RunnerDeps, rc: RunnerCtx, runId: str
   const { run, task } = await liveAgentRun(deps, rc, runId)
   // D10: at 100% of the project's or the department's runner minutes the run is stopped (the task fails).
   if (task.state === 'running' && !timedOut(run, task, now) && overBudget(await minutesUse(deps.db, task.projectId))) {
-    await runWork(deps, asOwner(rc), async (ctx) => {
+    const goesOn = await runWork(deps, asOwner(rc), async (ctx) => {
       const live = await lockLiveAgentRun(ctx.tx, rc, runId, now).catch(() => null)
-      if (!live) return
+      if (!live) return false
+      // Read again under the lock: a limit raised in the meantime lets the run go on.
+      if (!overBudget(await minutesUse(ctx.tx, live.task.projectId))) return true
       await endAgentRun(ctx, live.run, live.task, { state: 'released', reason: 'budget_exceeded', error: 'budget_exceeded', failTask: true, now })
+      return false
     })
-    throw invalidState('budget_exceeded')
+    if (!goesOn) throw invalidState('budget_exceeded')
   }
   if (task.state !== 'running' || timedOut(run, task, now)) {
     await runWork(deps, asOwner(rc), async (ctx) => {

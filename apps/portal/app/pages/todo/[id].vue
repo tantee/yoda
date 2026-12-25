@@ -869,6 +869,7 @@ useLiveEvents((e) => {
           <PanelBoundary v-if="designApproval && designReview.data.value" :title="t('taskView.designReview.title')">
             <TaskDesignReview
               :help="designReview.data.value"
+              :project-id="task.projectId"
               :busy="designReview.busy.value"
               :error="designReview.error.value"
               class="mb-4"

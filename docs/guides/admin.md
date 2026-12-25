@@ -187,11 +187,39 @@ searches count toward the AI budget. Details: [operations guide, section 8a](../
 
 ### Runner minutes and knowledge refresh
 
-Since 1.21.0 runner agent tasks have a monthly budget of runner minutes: 600 per project to start (change it, or
-clear it for no limit, in the project's **Settings → AI & budget** tab) and an optional department-wide one in **System settings → AI
-→ Runner minutes**. PMs (and admins, for the department) are told at 80%; at 100% no new agent run starts and a
-running one stops; its card says so. Since 1.117.38 a run may go on for up to 8 hours, so **one such run alone uses 480
-of the 600 minutes**: raise the budget of a project that gives runners long work. Runner agents also refresh knowledge that may be out of date, up to 10 entries per project a
+Runner agent tasks use runner minutes, with two limits a month. Only an admin changes them:
+
+| Limit | Where | To start |
+|---|---|---|
+| Per project | **System settings → AI → Runner minutes → Per project per month (default)** | 3,000 minutes |
+| All projects together | the same card, **Department total per month** | empty: no limit |
+
+![The runner minutes card in the AI settings](../images/runner-minutes-department.webp)
+
+- **A project follows the default** and changes with it. In the project's **Settings → AI & budget** you can give it its own
+  number or **No limit**, and go back to the default later. The card says which of the three applies now.
+- **Both limits apply; the one reached first stops the work.** A project stops at its own limit. When the department total is
+  used up, every project stops, also one with no limit. The settings page warns when the default is above the total.
+- **At 80%** the project's PMs (for the department total, the admins) get one notification a month for each limit. **At 100%**
+  no new agent run starts and a running one stops; its card says how much of which limit was used, with a link to
+  the setting for an admin.
+- **A change works at once**, with no restart: waiting tasks start by themselves, and a run that is going continues under the
+  new limit. A run that has already stopped does not start again by itself: ask for it again.
+- **What to enter:** whole minutes from 0 to 45,000 (one runner, day and night, for a month). 0 means no agent work. Every
+  change is in **System settings → Change log** with the old and the new value.
+- One run may go on for up to 8 hours (since 1.117.38), so it alone can use 480 minutes.
+
+![The runner minutes of a project](../images/runner-minutes-project.webp)
+
+![Tasks that stopped or wait because the minutes are used up](../images/runner-minutes-used-up.webp)
+
+On a phone: [the department's card](../images/runner-minutes-department-mobile.webp), [a project](../images/runner-minutes-project-mobile.webp),
+[used up](../images/runner-minutes-used-up-mobile.webp).
+
+Before 1.122.3 the limit of a project was 600 to start. A project still at 600 now follows the default; if you had chosen 600
+yourself, set it again. The cap of 600 runner minutes **per item** of the coordinator is another setting (below).
+
+Runner agents also refresh knowledge that may be out of date, up to 10 entries per project a
 day, on in auto-assign projects and opt-in in propose projects; people confirm every change. Details:
 [operations guide, section 8](../operations.md#8-runners).
 

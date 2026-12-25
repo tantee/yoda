@@ -19,6 +19,7 @@ import { departmentStepAgent } from '../ai/steps.js'
 import { configProviders, parseModelId, providerProblem } from '../ai/models.js'
 import { isPriced } from '../ai/gateway.js'
 import { canSeeProject, listTemplates } from '../work/queries.js'
+import { projectMinutesDefault, projectMinutesLimit } from '../agent-tasks/budget.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { actorOf, lockProviderOverrides } from './admin-settings.js'
 import { resumeProjectAi, unassignMemberTasks } from '../work/engine.js'
@@ -50,8 +51,9 @@ const seesAiModel = (me: Me, members: { personId: string; roles: readonly string
 /** The settings the providers in effect come from: the list, the key map and the pre-1.8.0 slots. */
 const PROVIDER_SETTING_KEYS: SettingKey[] = ['ai.providers', 'ai.providerKeys', ...LEGACY_PROVIDER_IDS.flatMap((id) => Object.values(LEGACY_KEYS[id]) as SettingKey[])]
 
-const toProject = (row: ProjectRow): Project =>
-  Project.parse({
+const toProject = (row: ProjectRow, minutesDefault: number): Project => {
+  const minutes = projectMinutesLimit(row, minutesDefault)
+  return Project.parse({
     id: row.id,
     name: row.name,
     description: row.description,
@@ -71,7 +73,9 @@ const toProject = (row: ProjectRow): Project =>
     knowledgeReviewDays: row.knowledgeReviewDays,
     knowledgeRefresh: row.knowledgeRefresh,
     releaseBranches: row.releaseBranches,
-    runnerMinutesBudget: row.runnerMinutesBudget,
+    runnerMinutesBudget: minutes.limit,
+    runnerMinutesSource: minutes.source,
+    runnerMinutesDefault: minutesDefault,
     agentExec: row.agentExec,
     runnerAutoMode: row.runnerAutoMode,
     agentWriteRepoIds: row.agentWriteRepoIds,
@@ -84,6 +88,7 @@ const toProject = (row: ProjectRow): Project =>
     ownerUnitId: row.ownerUnitId,
     createdAt: row.createdAt.toISOString(),
   })
+}
 
 async function loadDetail(db: Db | Tx, id: string): Promise<ProjectDetail | null> {
   const [row] = await db.select().from(projects).where(eq(projects.id, id))
@@ -99,7 +104,7 @@ async function loadDetail(db: Db | Tx, id: string): Promise<ProjectDetail | null
     .where(eq(projectMembers.projectId, id))
     .orderBy(asc(people.displayName), asc(people.id))
   const ownerUnit = (await unitRefs(db, [row.ownerUnitId])).get(row.ownerUnitId ?? '') ?? null
-  return ProjectDetail.parse({ ...toProject(row), members, ownerUnit })
+  return ProjectDetail.parse({ ...toProject(row, await projectMinutesDefault(db)), members, ownerUnit })
 }
 
 /**
@@ -131,7 +136,8 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
   const ids = rows.map((r) => r.id)
   if (!ids.length) return []
   const inIds = sql.join(ids.map((id) => sql`${id}::uuid`), sql`, `)
-  const [members, last, units] = await Promise.all([
+  const [minutesDefault, members, last, units] = await Promise.all([
+    projectMinutesDefault(db),
     db
       .select({ projectId: projectMembers.projectId, personId: projectMembers.personId, name: people.displayName, roles: projectMembers.roles })
       .from(projectMembers)
@@ -155,7 +161,7 @@ async function listExtras(db: Db, me: Me, rows: ProjectRow[]): Promise<ProjectLi
   const lastAt = new Map(last.map((r) => [r.project_id, r.at === null ? null : new Date(r.at).toISOString()]))
   return rows.map((row) =>
     ProjectListItem.parse({
-      ...toProject(row),
+      ...toProject(row, minutesDefault),
       ...(me.isAdmin || byProject.get(row.id)?.myPm ? {} : { aiModelDeep: null }),
       pmNames: byProject.get(row.id)?.pms ?? [],
       memberCount: byProject.get(row.id)?.count ?? 0,
@@ -239,7 +245,7 @@ export function projectRoutes(app: FastifyInstance): void {
       return r
     })
     if (!row) throw new Error('insert returned no row')
-    return reply.status(201).send(toProject(row))
+    return reply.status(201).send(toProject(row, await projectMinutesDefault(db())))
   })
 
   app.get('/projects/:id', async (request) => {
@@ -412,14 +418,14 @@ export function projectRoutes(app: FastifyInstance): void {
     const warnings = patch.aiModelDeep ? checkProjectModel(app, patch.aiModelDeep) : []
     // The change is audited: no audit store, no change (L3 of the 1.91.0 review).
     const settings = app.deps.settings
-    if (patch.aiModelDeep !== undefined && !settings) throw new HttpError(503, { error: 'settings_unavailable' })
+    if ((patch.aiModelDeep !== undefined || patch.runnerMinutesBudget !== undefined) && !settings) throw new HttpError(503, { error: 'settings_unavailable' })
     await requireManage(request, id)
     // runWork so jobs queued when AI is switched back on are sent after commit.
     return runWork(app.deps, { id: request.me.id, kind: 'person' }, async (ctx) => {
       const { tx } = ctx
       await lockProject(tx, id)
       if (!(await canManageProject(tx, request.me, id))) throw forbidden()
-      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, triage: projects.triage, ownerUnitId: projects.ownerUnitId, status: projects.status }).from(projects).where(eq(projects.id, id))
+      const [before] = await tx.select({ noAi: projects.noAi, aiModelDeep: projects.aiModelDeep, runnerMinutesBudget: projects.runnerMinutesBudget, runnerMinutesFollowDefault: projects.runnerMinutesFollowDefault, triage: projects.triage, ownerUnitId: projects.ownerUnitId, status: projects.status }).from(projects).where(eq(projects.id, id))
       if (before?.status === 'archived') throw invalidState('project_archived')
       const set: Partial<typeof projects.$inferInsert> = {}
       if (patch.autonomy !== undefined) set.autonomy = patch.autonomy
@@ -451,7 +457,18 @@ export function projectRoutes(app: FastifyInstance): void {
       if (patch.knowledgeRefresh !== undefined) set.knowledgeRefresh = patch.knowledgeRefresh
       // Large projects D3: release branches at freeze (opt-in): the PM or an admin.
       if (patch.releaseBranches !== undefined) set.releaseBranches = patch.releaseBranches
-      if (patch.runnerMinutesBudget !== undefined) set.runnerMinutesBudget = patch.runnerMinutesBudget
+      if (patch.runnerMinutesBudget !== undefined && before) {
+        const follow = patch.runnerMinutesBudget === 'default'
+        // 600 while it follows the default: what a release before 1.122.3 would apply after a rollback (null is "no limit").
+        const next = { runnerMinutesFollowDefault: follow, runnerMinutesBudget: patch.runnerMinutesBudget === 'default' ? 600 : patch.runnerMinutesBudget }
+        const minutesDefault = await projectMinutesDefault(tx)
+        const from = projectMinutesLimit(before, minutesDefault)
+        const to = projectMinutesLimit(next, minutesDefault)
+        if (from.source !== to.source || from.limit !== to.limit) {
+          Object.assign(set, next)
+          await settings!.audit({ action: 'project.runner_minutes', actor: actorOf(request), key: `project:${id}`, newValue: { from, to }, result: 'ok' }, tx)
+        }
+      }
       // Agent tasks may run commands (D5): the PM or an admin; the ceiling for every preset (D3).
       if (patch.agentExec !== undefined) set.agentExec = patch.agentExec
       // 1.82.0: Claude Code auto mode for the runner agents of code tasks: the PM or an admin.

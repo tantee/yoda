@@ -56,6 +56,7 @@ onMounted(load)
       </span>
     </div>
     <p class="card-body text-body-2 text-medium-emphasis mb-0 pb-0">{{ t('knowledge.refresh.intro') }}</p>
+    <RunnerMinutesNote v-if="list.minutes" :project-id="list.minutes.projectId" :minutes="list.minutes" class="px-4 pt-3" />
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="ma-3" data-testid="refresh-error">{{ error }}</v-alert>
     <AgentTaskCard
       v-for="x in shown"

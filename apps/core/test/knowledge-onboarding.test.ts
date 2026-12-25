@@ -256,7 +256,7 @@ describe('automatic and manual onboarding tasks', () => {
       endedAt: new Date(),
       leaseExpiresAt: new Date(),
     })
-    await db.update(projects).set({ runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
+    await db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
     await db.update(agentTasks).set({ state: 'cancelled' }).where(eq(agentTasks.id, id))
     expect(await auto()).toBeNull()
     await expect(manual()).rejects.toMatchObject({ statusCode: 409, body: { reason: 'budget_exceeded' } })

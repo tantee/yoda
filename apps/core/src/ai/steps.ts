@@ -28,7 +28,7 @@ import { ONLINE_MS } from '../runners/queue.js'
 import { chatAgentLimits, planTool, PLAN_MAX_ITEMS, REASONING_TRACE_CHARS, STEPS_KEPT, stepLabel } from '../secretary/agentic.js'
 import { runWork } from '../work/context.js'
 import { builtIn } from '../agent-tasks/presets.js'
-import { minutesUse, overBudget } from '../agent-tasks/budget.js'
+import { minutesUse, overBudget, spentLimit } from '../agent-tasks/budget.js'
 import { cancelAgentTaskBySystem, insertAgentTask, taskRepos } from '../agent-tasks/service.js'
 import { WEB_RULES } from '../web/tools.js'
 import { AiFailed, AiRefused, errorSummary, trimToolResults, type BillingTarget, type ChatEvent, type ChatLimitReason, type ChatResult } from './gateway.js'
@@ -633,7 +633,8 @@ function runnerTool<T>(deps: StepDeps, p: StepProfile<T>, state: LoopState<T>, r
     const made = await runWork(deps, { id: null, kind: 'ai' }, async (ctx) => {
       await lockProject(ctx.tx, projectId)
       // Runner minutes spent this month: no runner would start, so the step goes on without one (review #10).
-      if (overBudget(await minutesUse(ctx.tx, projectId))) return { minutes: true as const }
+      const minutes = await minutesUse(ctx.tx, projectId)
+      if (overBudget(minutes)) return { minutes: spentLimit(minutes) }
       const [project] = await ctx.tx.select({ noAi: projects.noAi, agentExec: projects.agentExec, status: projects.status }).from(projects).where(eq(projects.id, projectId))
       if (!project || project.noAi) return { refused: 'This project does not send data to the AI.' }
       if (project.status !== 'active') return { refused: 'This project is archived.' }
@@ -654,8 +655,8 @@ function runnerTool<T>(deps: StepDeps, p: StepProfile<T>, state: LoopState<T>, r
       await ctx.tx.update(agentTasks).set({ stepRunId: runId }).where(eq(agentTasks.id, id))
       return { id }
     })
-    if ('minutes' in made) {
-      state.unfinished.push(`ไม่ได้ขอ runner (${goal.slice(0, 80)}): นาทีของ runner เดือนนี้หมดแล้ว`)
+    if (made.minutes) {
+      state.unfinished.push(`ไม่ได้ขอ runner (${goal.slice(0, 80)}): นาทีของ runner เดือนนี้หมดแล้ว (ใช้ไป ${made.minutes.used} จาก ${made.minutes.budget} นาที ผู้ดูแลระบบเพิ่มขีดจำกัดได้)`)
       return { refused: "This month's runner minutes are used up. Go on without a runner and say in the draft what is missing." }
     }
     if ('none' in made) {

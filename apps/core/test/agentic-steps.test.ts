@@ -869,7 +869,7 @@ describe('agentic steps: review fixes', () => {
     const p = await project()
     await seedRepo(p)
     await seedRunner(sa.id)
-    await db.update(projects).set({ runnerMinutesBudget: 0 } as never).where(eq(projects.id, p))
+    await db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: 0 } as never).where(eq(projects.id, p))
     const wi = await createItem(p)
     await toDesign(wi.id)
     m.state.turns = [ASK, { text: GOOD }]

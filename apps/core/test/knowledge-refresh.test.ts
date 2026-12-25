@@ -194,7 +194,7 @@ describe('knowledge refresh', () => {
 
     const view = await listProjectAgentTasks(deps.db, dev, projectId, 'refresh')
     expect(view.tasks).toMatchObject([{ presetKey: 'refresh', createdById: null, createdByName: '', workItemId: null }])
-    expect(view.monthBudget).toBe(600)
+    expect(view.monthBudget).toBe(3000)
   })
 
   it('follows the project mode: off in propose unless turned on; never for no-AI or with refresh off', async () => {
@@ -357,7 +357,7 @@ describe('runner minutes budget', () => {
   }
 
   it('stops at 100% of the project budget: hidden from runners, claims refused, a running run stopped', async () => {
-    await deps.db.update(projects).set({ runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
+    await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
     const id = await queued()
     const { runId } = await claimAgentTask(deps, rc, id)
     await spend(30)
@@ -368,14 +368,37 @@ describe('runner minutes budget', () => {
     await refused(claimAgentTask(deps, rc, next), 'budget_exceeded')
     // The PM hears about it once.
     const notes = await deps.db.select().from(notifications).where(eq(notifications.personId, pm.id))
-    expect(notes.map((n) => n.dedupeKey)).toEqual([expect.stringMatching(new RegExp(`^runner-minutes:${projectId}:\\d{4}-\\d{2}:exceeded$`))])
+    expect(notes.map((n) => n.dedupeKey)).toEqual([expect.stringMatching(new RegExp(`^runner-minutes:${projectId}:\\d{4}-\\d{2}:exceeded:30$`))])
     // No limit: runs again; the scheduled refresh also waits for the budget.
-    await deps.db.update(projects).set({ runnerMinutesBudget: null }).where(eq(projects.id, projectId))
+    await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: null }).where(eq(projects.id, projectId))
     await expect(claimAgentTask(deps, rc, next)).resolves.toMatchObject({ runId: expect.any(String) })
   })
 
+  it('a raised limit works at once: the running run goes on, waiting work is offered again, and the new limit warns again', async () => {
+    const setDefault = (n: number) => deps.db.insert(departmentSettings).values({ id: 1, projectRunnerMinutes: n }).onConflictDoUpdate({ target: departmentSettings.id, set: { projectRunnerMinutes: n } })
+    const warn = () => runWork(deps, { id: null, kind: 'system' }, async (ctx) => (await import('../src/agent-tasks/budget.js')).warnMinutes(ctx, projectId))
+    const notes = async () => (await deps.db.select().from(notifications).where(eq(notifications.personId, pm.id))).map((n) => [n.dedupeKey!.split(':').slice(-2).join(':'), n.body, n.link])
+    await setDefault(30)
+    const running = await claimAgentTask(deps, rc, await queued())
+    const waiting = await queued()
+    await spend(31)
+    await warn()
+    await refused(claimAgentTask(deps, rc, waiting), 'budget_exceeded')
+    expect(await listAvailableTasks(deps, rc, { agent: { repos: KEYS } })).toEqual([])
+    await setDefault(35)
+    await expect(agentHeartbeat(deps, rc, running.runId)).resolves.toMatchObject({ leaseExpiresAt: expect.any(String) })
+    expect((await listAvailableTasks(deps, rc, { agent: { repos: KEYS } })).map((t) => t.taskId)).toContain(waiting)
+    await expect(claimAgentTask(deps, rc, waiting)).resolves.toMatchObject({ runId: expect.any(String) })
+    await warn()
+    await warn()
+    expect(await notes()).toEqual([
+      ['exceeded:30', expect.stringMatching(/ใช้ไป 31 จาก 30 นาที .*ผู้ดูแลระบบเป็นผู้เพิ่มได้/), `/projects/${projectId}?tab=ai`],
+      ['warning:35', expect.stringContaining('จาก 35 นาที'), `/projects/${projectId}?tab=ai`],
+    ])
+  })
+
   it("counts a running run's own minutes: one long run is stopped when it uses up the budget by itself", async () => {
-    await deps.db.update(projects).set({ runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
+    await deps.db.update(projects).set({ runnerMinutesFollowDefault: false, runnerMinutesBudget: 30 }).where(eq(projects.id, projectId))
     const { runId } = await claimAgentTask(deps, rc, await queued())
     const started = async (minutesAgo: number) =>
       deps.db.update(agentRuns).set({ startedAt: new Date(Date.now() - minutesAgo * 60_000), heartbeatAt: new Date() }).where(eq(agentRuns.id, runId))
@@ -405,7 +428,7 @@ describe('runner minutes budget', () => {
       await warnMinutes(ctx, projectId)
     })
     const warned = await deps.db.select().from(notifications).where(eq(notifications.personId, admin.id))
-    expect(warned.map((n) => n.dedupeKey)).toEqual([expect.stringMatching(/^dept-runner-minutes:\d{4}-\d{2}:warning$/)])
+    expect(warned.map((n) => n.dedupeKey)).toEqual([expect.stringMatching(/^dept-runner-minutes:\d{4}-\d{2}:warning:50$/)])
     await spend(10)
     await refused(agentHeartbeat(deps, rc, runId), 'budget_exceeded')
     await entry('Old', 200)

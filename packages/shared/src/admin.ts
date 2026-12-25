@@ -2,7 +2,7 @@ import { CHAT_AGENT_DEFAULTS, ChatAgentSettings } from './chat-agent.js'
 import { STEP_AGENT_DEFAULTS, StepAgentSettings, StepAgentSettingsInput } from './step-agent.js'
 import { z } from 'zod'
 import { AiUsage } from './knowledge.js'
-import { AiBudgetUsd, RunnerMinutesBudget } from './projects.js'
+import { AiBudgetUsd, RUNNER_MINUTES_PROJECT_DEFAULT, RunnerMinutesBudget } from './projects.js'
 
 /**
  * Department-wide settings on the admin AI page: the AI budget (project-less AI calls are billed to it, null = no
@@ -17,6 +17,8 @@ export const DepartmentAiSettings = z.object({
   /** Runner minutes a month for agent tasks across the department (D10, null = no limit), and this month's use. */
   runnerMinutesBudget: z.number().int().nullable().default(null),
   runnerMinutes: z.number().int().default(0),
+  /** 1.122.3: runner minutes a month for each project that has no limit of its own. */
+  projectRunnerMinutes: z.number().int().default(RUNNER_MINUTES_PROJECT_DEFAULT),
   /** The secretary's agentic limits per reply (1.41.0). */
   chatAgent: ChatAgentSettings.default(CHAT_AGENT_DEFAULTS),
   /** Agentic steps (1.63.0): per step kind on / off and limits, runner delegation, work log retention. */
@@ -31,10 +33,11 @@ export const DepartmentAiSettingsPatch = z
     funMode: z.boolean().optional(),
     badges: z.boolean().optional(),
     runnerMinutesBudget: RunnerMinutesBudget.nullable().optional(),
+    projectRunnerMinutes: RunnerMinutesBudget.optional(),
     chatAgent: ChatAgentSettings.optional(),
     stepAgent: StepAgentSettingsInput.optional(),
   })
-  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.badges !== undefined || p.runnerMinutesBudget !== undefined || p.chatAgent !== undefined || p.stepAgent !== undefined, {
+  .refine((p) => p.aiBudgetUsd !== undefined || p.funMode !== undefined || p.badges !== undefined || p.runnerMinutesBudget !== undefined || p.projectRunnerMinutes !== undefined || p.chatAgent !== undefined || p.stepAgent !== undefined, {
     message: 'empty_patch',
   })
 export type DepartmentAiSettingsPatch = z.infer<typeof DepartmentAiSettingsPatch>
