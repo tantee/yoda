@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AssetCriticality, AssetEnvironment } from './infra.js'
-import { AuthMethod, HostAddress, LoginUser, SealInput, WizardSudoMode } from './infra-ssh.js'
+import { AuthMethod, FromAddress, HostAddress, LoginUser, SealInput, WizardSudoMode, parsePublicKeyLine } from './infra-ssh.js'
 
 /**
  * Servers → Add server (1.115.0, docs/design/2026-12-21-infra-easy-setup.md §4.4, E6–E9): admins and infra operators
@@ -200,6 +200,23 @@ export type AddServerRetarget = z.infer<typeof AddServerRetarget>
 export const AddServerKeyWait = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false), loginUser: LoginUser.optional() })
 export type AddServerKeyWait = z.infer<typeof AddServerKeyWait>
 
+/**
+ * What the key-only wait gives the page. The short address is in this answer only (Yoda keeps the hash of its token):
+ * a page opened again asks for a new command, and the one before stops working.
+ */
+export const AddServerKeyWaitStarted = z.object({
+  /** `pending` while a runner makes the site key: ask again. */
+  status: z.enum(['pending', 'active']),
+  until: z.string(),
+  onServer: z.string().nullable(),
+  fromComputer: z.string().nullable(),
+  /** The complete script, the same text in every form. */
+  script: z.string().nullable(),
+  /** The short address (1.123.0); null when Yoda's public URL is not https. */
+  link: z.object({ id: uuid, url: z.string() }).nullable(),
+})
+export type AddServerKeyWaitStarted = z.infer<typeof AddServerKeyWaitStarted>
+
 /** Step 3b: the site key for a sudo mode (made on first use) and the snippet to run on the server as root. */
 export const AddServerKeyInput = z.object({ sudoMode: WizardSudoMode, replace: z.boolean().default(false) })
 export const AddServerKey = z.object({
@@ -290,7 +307,17 @@ export const AddServerState = z.object({
   /** The runner keys the password was sealed to (to check afterwards). */
   sealedTo: z.array(z.object({ runnerName: z.string().nullable(), fingerprint: z.string() })),
   /** `nextAt`: when Yoda tries the login next (or a "check now" may run): at most `KEY_WAIT_TRIES_PER_10_MIN` in 10 minutes. */
-  keyWait: z.object({ until: z.string(), tries: z.number().int(), last: z.string().nullable(), sudoMode: WizardSudoMode, nextAt: z.string().nullable() }).nullable(),
+  keyWait: z
+    .object({
+      until: z.string(),
+      tries: z.number().int(),
+      last: z.string().nullable(),
+      sudoMode: WizardSudoMode,
+      nextAt: z.string().nullable(),
+      /** 1.123.0: the short address that works now (by id, never the address), and when and from where it was fetched. */
+      link: z.object({ id: uuid, fetches: z.number().int(), lastFetchedAt: z.string().nullable(), lastFetchedFrom: z.string().nullable() }).nullable(),
+    })
+    .nullable(),
   checks: z.array(AddServerCheck),
   /** `stage: failed`: the reason code, the step, and the question keyboard-interactive asked. */
   failure: z.object({ reason: z.string(), step: z.string().nullable(), prompt: z.string().nullable() }).nullable(),
@@ -624,31 +651,101 @@ export const posixQuote = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
  * "I'll add it myself": the same script, for the person to paste into a root shell on the server (no client address:
  * `from=` is the site's runner addresses).
  */
+/** What the key-only script is filled with: the rights, the runner addresses and the site's public key. No secret. */
+export type OpsScriptInput = { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string }
+
+/** The key-only script's arguments: each checked against its whole shape, then quoted. Throws on anything else. */
+function opsScriptArgs(p: OpsScriptInput): string {
+  const mode = WizardSudoMode.parse(p.mode)
+  const from = p.fromAddresses.map((a) => FromAddress.parse(a))
+  if (!from.length) throw new Error('ops script: no runner address')
+  const key = parsePublicKeyLine(p.publicKey)
+  if (key?.type !== 'ssh-ed25519') throw new Error('ops script: not an ed25519 public key')
+  // The key's own comment names the site: a fixed one instead, since the script can be read by anyone with the address.
+  return [mode, from.join(','), `ssh-ed25519 ${key.base64} ${OPS_USER}`].map(posixQuote).join(' ')
+}
+
 /**
- * 1.120.0, servers that take keys only: the same script, as ONE command in two forms. Holds no secret (the public key
- * only), safe to run twice (an account the script made is used again), readable before it runs.
+ * The key-only script, complete (1.123.0): `BOOTSTRAP_SCRIPT` with its values filled in. The one source of every way to
+ * run it: the short address serves this text, and both long commands carry it.
+ *
+ * All of it is one function, and the last line calls it inside braces, so a download or a paste cut off at any byte is a
+ * syntax error or does nothing: a shell runs a function or a brace group only once it has read its end.
+ */
+export function opsScript(p: OpsScriptInput): string {
+  return [
+    `# Yoda: creates the login ${OPS_USER} for server operations over SSH, with this site's public key, usable only from`,
+    "# this site's runner addresses. There is no secret here. It is safe to run twice. Run it as root.",
+    'yoda_ops_setup() {',
+    '# The rights (full: sudo, none: no sudo), the runner addresses, the public key.',
+    `set -- ${opsScriptArgs(p)}`,
+    BOOTSTRAP_SCRIPT.trimEnd(),
+    '}',
+    '{ yoda_ops_setup; }',
+    '',
+  ].join('\n')
+}
+
+/**
+ * Servers that take keys only (1.120.0): the script as ONE command in two long forms, for a server that cannot reach
+ * Yoda. Holds no secret (the public key only), safe to run twice (an account the script made is used again), readable
+ * before it runs.
  *
  * - `onServer`: pasted into a session the person already has on the server; sudo asks for their password as usual.
  * - `fromComputer`: pasted on their own computer; it copies the script with their own SSH key, then runs it with
  *   `ssh -t` so sudo can ask for a password on the terminal.
  */
-export function opsCommands(p: { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string; address: string; port: number; user: string | null }): { onServer: string; fromComputer: string } {
-  const args = `${posixQuote(p.mode)} ${posixQuote(p.fromAddresses.join(','))} ${posixQuote(p.publicKey.trim())}`
-  const script = BOOTSTRAP_SCRIPT.trimEnd()
-  const head = '# Yoda: create yoda-ops for server operations over SSH (no secret here; safe to run twice).'
-  const onServer = [head, `sudo sh -s -- ${args} <<'YODA_OPS'`, script, 'YODA_OPS', ''].join('\n')
+export function opsCommands(p: OpsScriptInput & { address: string; port: number; user: string | null }): { onServer: string; fromComputer: string } {
+  const script = opsScript(p).trimEnd()
+  const onServer = [`sudo sh <<'YODA_OPS'`, script, 'YODA_OPS', ''].join('\n')
   const target = `${p.user ?? 'YOUR_ACCOUNT'}@${p.address}`
   const ssh = `ssh -p ${p.port}`
   const file = '.yoda-ops-setup.sh'
   const fromComputer = [
-    head,
     `${ssh} ${posixQuote(target)} 'umask 077; cat > ${file}' <<'YODA_OPS'`,
     script,
     'YODA_OPS',
-    `${ssh} -t ${posixQuote(target)} ${posixQuote(`sudo sh ${file} ${args}; rm -f ${file}`)}`,
+    `${ssh} -t ${posixQuote(target)} ${posixQuote(`sudo sh ${file}; rm -f ${file}`)}`,
     '',
   ].join('\n')
   return { onServer, fromComputer }
+}
+
+/** The short address's token: 24 random bytes (192 bits), base64url. */
+export const SETUP_TOKEN_RE = /^[A-Za-z0-9_-]{32}$/
+
+/**
+ * The short address of the key-only script (1.123.0), under Yoda's configured public URL. Under `/api/`, which the
+ * portal already passes to core, so no proxy needs a new rule. Null unless the public URL is https with a plain host:
+ * what it serves runs as root, so it is never offered over http.
+ */
+export function setupScriptUrl(publicUrl: string, token: string): string | null {
+  if (!SETUP_TOKEN_RE.test(token)) return null
+  let u: URL
+  try {
+    u = new URL(publicUrl)
+  } catch {
+    return null
+  }
+  // The address is pasted into a root shell unquoted: only characters no shell reads as anything else.
+  if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash || !/^[a-z0-9.-]+(:[0-9]+)?$/.test(u.host) || !/^[A-Za-z0-9._/-]*$/.test(u.pathname)) return null
+  return `https://${u.host}${u.pathname.replace(/\/+$/, '')}/api/s/${token}`
+}
+
+/**
+ * The one short line, for curl and for wget, and the same address read first. No `-L`: the address answers by itself,
+ * and following a redirect could only fetch something else.
+ */
+export function setupScriptCommands(url: string, asRoot = false): { curl: string; wget: string; read: string; run: string } {
+  const sh = asRoot ? 'sh' : 'sudo sh'
+  const file = 'yoda-setup.sh'
+  return {
+    curl: `curl -fsS ${url} | ${sh}`,
+    wget: `wget -qO- ${url} | ${sh}`,
+    // Apart: pasted together, leaving `less` would run a script the reader has just turned down.
+    read: `curl -fsS ${url} -o ${file} && less ${file}`,
+    run: `${sh} ${file}`,
+  }
 }
 
 export function bootstrapSnippet(p: { mode: WizardSudoMode; fromAddresses: readonly string[]; publicKey: string }): string {

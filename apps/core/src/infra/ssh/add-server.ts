@@ -39,6 +39,7 @@ import { canSeeAsset, createAsset, deleteAssetForever, restoreAsset } from '../s
 import { canManageCredentials, opsAudit } from './access.js'
 import { hostRefused, markHostKeyChanged, pin, requestScan, setSshHost, bootstrapLive } from './hosts.js'
 import { queueJob } from './jobs.js'
+import { endSetupLink } from './setup-link.js'
 import { checkSeals, generateCredential, sealKeys } from './vault.js'
 
 /**
@@ -142,6 +143,7 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   }
   const [k] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (k?.status === 'changed') throw refused('host_key_changed')
+  await endSetupLink(ctx.tx, assetId)
   // 1.120.0: always read the key and the login methods (a pinned key that differs stops the server).
   const scanJobId = await requestScan(ctx, me, [assetId], input.loginUser)
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.started', siteId: site.id, assetId, summary: `เพิ่มเครื่อง ${input.address}:${input.port}${created ? ' (เครื่องใหม่)' : ''}${restored ? ' (นำกลับมาใช้)' : ''}`, payload: { created, restored, address: input.address, port: input.port, loginUser: input.loginUser ?? null } })
@@ -323,6 +325,8 @@ export async function requestBootstrap(ctx: WorkCtx, me: Me, assetId: string, in
   if (c.status !== 'active' || !c.publicKey) throw refused('key_pending')
   const other = await otherLogin(ctx.tx, assetId, c.id)
   if (other && !input.replace) throw refused('credential_in_use')
+  // The password way instead: the key-only command is no longer the one in use.
+  await endSetupLink(ctx.tx, assetId)
   const expiresAt = new Date(Date.now() + BOOTSTRAP_TTL_MINUTES * 60_000).toISOString()
   const jobId = await queueJob(ctx, {
     kind: 'bootstrap',
@@ -369,6 +373,7 @@ async function attachAndCheck(ctx: WorkCtx, assetId: string, credentialId: strin
 
 /** The first fact run after Add server, with Yoda's own check of `yoda-ops` (1.120.0, `selfCheck`). */
 export async function queueFirstFacts(ctx: WorkCtx, assetId: string, requestedBy: string | null, siteId: string, wizard: boolean): Promise<string> {
+  await endSetupLink(ctx.tx, assetId)
   return queueJob(ctx, { kind: 'facts', siteId, requestedBy, assetIds: [assetId], sets: ['system', 'packages', 'services', 'containers', 'storage'], payload: wizard ? { wizard: true, selfCheck: true } : { addServer: true, selfCheck: true } })
 }
 

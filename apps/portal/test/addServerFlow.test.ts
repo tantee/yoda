@@ -187,8 +187,60 @@ describe('Add server: failure and retry on the same page', () => {
     expect(posts('/key-wait')).toHaveLength(1)
     expect(posts('/bootstrap')).toHaveLength(0)
     expect(w.find('[data-testid="add-server-keys-server"]').exists()).toBe(true)
-    expect(w.find('[data-testid="add-server-command"]').text()).toContain("<<'YODA_OPS'")
+    // 1.123.0: the short line first, then the long command that needs no way to Yoda.
+    const command = () => w.find('[data-testid="add-server-command"]').text()
+    expect(command()).toBe('curl -fsS https://yoda.example.org/api/s/sample-token-not-a-real-one-0000 | sudo sh')
+    await w.find('[data-testid="add-server-cmd-server"]').trigger('click')
+    expect(command()).toContain("<<'YODA_OPS'")
+    await w.find('[data-testid="add-server-cmd-computer"]').trigger('click')
+    expect(command()).toContain("ssh -p 2233 'somchai@10.20.1.9'")
     expect(w.find('[data-testid="add-server-password"]').exists()).toBe(false)
+  })
+
+  const keyView = async (view: Parameters<typeof mockApiFor>[0]) => {
+    state = stateFor(view)
+    const own = mockApiFor(view)
+    answer = (c) => (c.url.endsWith('/key-wait') ? own(c.url, { method: 'POST' }) : undefined)
+    route.query = { asset: ASSET }
+    await open()
+  }
+
+  it('1.123.0: the short line for root, for wget, and to read first; the script on the page is what the long command runs', async () => {
+    await keyView('keyonly')
+    tick('add-server-no-sudo')!.vm.$emit('update:modelValue', true)
+    await settle()
+    expect(w.find('[data-testid="add-server-command"]').text()).toMatch(/ \| sh$/)
+    for (const id of ['add-server-wget', 'add-server-read']) await w.find(`[data-testid="${id}"] button`).trigger('click')
+    await settle()
+    expect(w.find('[data-testid="add-server-command-wget"]').text()).toBe('wget -qO- https://yoda.example.org/api/s/sample-token-not-a-real-one-0000 | sh')
+    expect(w.find('[data-testid="add-server-command-read"]').text()).toMatch(/-o yoda-setup\.sh && less yoda-setup\.sh$/)
+    expect(w.find('[data-testid="add-server-command-run"]').text()).toBe('sh yoda-setup.sh')
+    const script = w.find('[data-testid="add-server-script-full"]').text()
+    expect(script).toContain('yoda_ops_setup() {')
+    await w.find('[data-testid="add-server-cmd-server"]').trigger('click')
+    expect(w.find('[data-testid="add-server-command"]').text()).toContain(script)
+    expect(w.find('[data-testid="add-server-fetched"]').exists()).toBe(false)
+  })
+
+  it('1.123.0: says when and from where the script was downloaded', async () => {
+    await keyView('keyfetched')
+    expect(w.find('[data-testid="add-server-fetched"]').text()).toMatch(/^infra\.addServer\.short\.fetched\(at=\d\d:\d\d,from=10\.20\.1\.9,n=1\)$/)
+  })
+
+  it('1.123.0: a short line another command replaced is not offered; a new one can be made', async () => {
+    await keyView('keyended')
+    expect(w.find('[data-testid="add-server-command"]').exists()).toBe(false)
+    const before = posts('/key-wait').length
+    await w.find('[data-testid="add-server-short-ended"] button').trigger('click')
+    await settle()
+    expect(posts('/key-wait')).toHaveLength(before + 1)
+  })
+
+  it('1.123.0: without an https public address only the long commands are shown, and the page says why', async () => {
+    await keyView('keynohttps')
+    expect(w.find('[data-testid="add-server-cmd-short"]').exists()).toBe(false)
+    expect(w.find('[data-testid="add-server-no-short"]').exists()).toBe(true)
+    expect(w.find('[data-testid="add-server-command"]').text()).toContain("<<'YODA_OPS'")
   })
 })
 

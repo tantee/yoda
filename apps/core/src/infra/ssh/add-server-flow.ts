@@ -7,9 +7,11 @@ import {
   REMOVE_OPS_TTL_MINUTES,
   olderVersion,
   opsCommands,
+  opsScript,
   refusedServerAddress,
   type AddServerCheck,
   type AddServerKeyWait,
+  type AddServerKeyWaitStarted,
   type AddServerRetarget,
   type AddServerState,
   type AssetEnvironment,
@@ -29,6 +31,7 @@ import { canManageCredentials, cannotOperate, opsAudit } from './access.js'
 import { actor, addServerProgress, bootstrapLive, compareRequired, comparedNow, hostOf, otherLogin, ownWizardRun, queueFirstFacts, refused, requireManager, sealedToNames, siteKey, wrongPasswords } from './add-server.js'
 import { requestScan, setSshHost } from './hosts.js'
 import { queueJob } from './jobs.js'
+import { endSetupLink, newSetupLink, setupLinkState } from './setup-link.js'
 
 /**
  * Add server on one page (1.120.0): the state the page shows (also when it is opened again), a retry with another
@@ -78,6 +81,7 @@ export async function retargetAddServer(ctx: WorkCtx, me: Me, assetId: string, i
     // A name that was the old address follows the new one.
     if (a.name === h.address) await ctx.tx.update(infraAssets).set({ name: input.address, updatedAt: new Date() }).where(eq(infraAssets.id, assetId))
   }
+  await endSetupLink(ctx.tx, assetId)
   const scanJobId = await requestScan(ctx, me, [assetId], loginUser)
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.started', siteId: h.siteId, assetId, summary: `ลองอีกครั้ง ${input.address}:${input.port}`, payload: { created: false, retry: true, address: input.address, port: input.port, loginUser: loginUser ?? null } })
   return scanJobId
@@ -96,8 +100,16 @@ const FIRST_MS = 60_000
 const GAP_MS = 150_000
 const WINDOW_MS = 10 * 60_000
 
-/** The site key, its command in two forms, and the key-only wait (Yoda tries the login itself). */
-export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input: AddServerKeyWait): Promise<{ until: string; onServer: string | null; fromComputer: string | null; status: 'pending' | 'active' }> {
+/**
+ * After the script was fetched (1.123.0) the login is tried this soon: time to type the sudo password and for the script
+ * to run. Not within `FETCH_GAP_MS` of the last check, and never the last one of the budget, which stays for the regular
+ * checks and "check now": whoever else fetches the address (a link preview) cannot use them all up.
+ */
+const FETCH_CHECK_MS = 20_000
+const FETCH_GAP_MS = 30_000
+
+/** The site key, its command (one short line, and two long forms), and the key-only wait (Yoda tries the login itself). */
+export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input: AddServerKeyWait, publicUrl: string): Promise<AddServerKeyWaitStarted> {
   await requireManager(ctx.tx, me)
   const { a, h, k } = await hostOf(ctx.tx, assetId)
   if (a.state !== 'active') throw refused('retired')
@@ -110,7 +122,7 @@ export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input:
   const [site] = await ctx.tx.select().from(infraSites).where(eq(infraSites.id, h.siteId))
   if (!site?.fromAddresses.length) throw refused('no_from_addresses')
   const c = await siteKey(ctx, me, h.siteId, input.sudoMode)
-  if (c.status !== 'active' || !c.publicKey) return { until: '', onServer: null, fromComputer: null, status: 'pending' }
+  if (c.status !== 'active' || !c.publicKey) return { status: 'pending', until: '', onServer: null, fromComputer: null, script: null, link: null }
   const other = await otherLogin(ctx.tx, assetId, c.id)
   if (other && !input.replace) throw refused('credential_in_use')
   if (h.credentialId !== c.id) {
@@ -125,10 +137,13 @@ export async function startKeyWait(ctx: WorkCtx, me: Me, assetId: string, input:
       payload: { credential: c.id, via: 'add_server_key', replaced: other?.id ?? null },
     })
   }
-  const until = new Date(Date.now() + KEY_WAIT_MINUTES * 60_000).toISOString()
+  const expiresAt = new Date(Date.now() + KEY_WAIT_MINUTES * 60_000)
+  const until = expiresAt.toISOString()
   await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.add_server.key_wait', siteId: h.siteId, assetId, credentialId: c.id, summary: `${a.name}: รอให้เข้าเครื่องด้วยกุญแจได้ (สูงสุด ${KEY_WAIT_MINUTES} นาที)`, payload: { until, sudoMode: input.sudoMode } })
-  const cmds = opsCommands({ mode: input.sudoMode, fromAddresses: site.fromAddresses, publicKey: c.publicKey, address: h.address, port: h.port, user: input.loginUser ?? null })
-  return { until, ...cmds, status: 'active' }
+  const values = { mode: input.sudoMode, fromAddresses: site.fromAddresses, publicKey: c.publicKey }
+  const script = opsScript(values)
+  const link = await newSetupLink(ctx.tx, publicUrl, { assetId, siteId: h.siteId, credentialId: c.id, script, mode: input.sudoMode, expiresAt })
+  return { status: 'active', until, ...opsCommands({ ...values, address: h.address, port: h.port, user: input.loginUser ?? null }), script, link }
 }
 
 /**
@@ -158,12 +173,19 @@ type CheckRow = { status: string; createdAt: Date; finishedAt: Date | null; resu
 /** The login check got in (a check that ran but was refused is `done` too). */
 const gotIn = (j: CheckRow) => j.status === 'done' && (j.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome === 'ok'
 
-/** When the next login check may run: a minute after the wait began, `GAP_MS` after the last, within the 10-minute budget. */
-function nextCheckAt(w: KeyWait, budget: CheckRow[], now = Date.now()): number {
+/**
+ * When the next login check may run: a minute after the wait began, `GAP_MS` after the last, sooner after the script was
+ * fetched (`FETCH_CHECK_MS`), within the 10-minute budget.
+ */
+function nextCheckAt(w: KeyWait, budget: CheckRow[], fetchedAt: string | null, now = Date.now()): number {
   let at = w.at.getTime() + FIRST_MS
   const last = budget[0]
   if (last) at = Math.max(at, last.createdAt.getTime() + GAP_MS)
   const recent = budget.filter((j) => now - j.createdAt.getTime() < WINDOW_MS)
+  const fetched = fetchedAt ? Date.parse(fetchedAt) : 0
+  if (fetched >= w.at.getTime() && (!last || last.createdAt.getTime() < fetched) && recent.length < KEY_WAIT_TRIES_PER_10_MIN - 1) {
+    at = Math.min(at, Math.max(fetched + FETCH_CHECK_MS, last ? last.createdAt.getTime() + FETCH_GAP_MS : 0))
+  }
   // The oldest of the last `KEY_WAIT_TRIES_PER_10_MIN` checks must leave the window first.
   if (recent.length >= KEY_WAIT_TRIES_PER_10_MIN) at = Math.max(at, recent[KEY_WAIT_TRIES_PER_10_MIN - 1]!.createdAt.getTime() + WINDOW_MS)
   return at
@@ -208,11 +230,12 @@ export async function keyWaitTick(ctx: WorkCtx, me: Me, assetId: string, now = f
   const checks = await waitChecks(ctx.tx, assetId, w)
   if (checks.some(gotIn)) return { nextAt: null }
   const budget = await budgetChecks(ctx.tx, assetId)
-  if (checks.some((j) => j.status === 'queued' || j.status === 'running')) return { nextAt: new Date(nextCheckAt(w, budget)).toISOString() }
-  const due = now ? budget.length < KEY_WAIT_TRIES_PER_10_MIN : nextCheckAt(w, budget) <= Date.now()
-  if (!due) return { nextAt: new Date(nextCheckAt(w, budget)).toISOString() }
+  const fetchedAt = (await setupLinkState(ctx.tx, assetId))?.lastFetchedAt ?? null
+  if (checks.some((j) => j.status === 'queued' || j.status === 'running')) return { nextAt: new Date(nextCheckAt(w, budget, fetchedAt)).toISOString() }
+  const due = now ? budget.length < KEY_WAIT_TRIES_PER_10_MIN : nextCheckAt(w, budget, fetchedAt) <= Date.now()
+  if (!due) return { nextAt: new Date(nextCheckAt(w, budget, fetchedAt)).toISOString() }
   await queueLoginCheck(ctx, assetId, h.siteId, me.id)
-  return { nextAt: new Date(nextCheckAt(w, await budgetChecks(ctx.tx, assetId))).toISOString() }
+  return { nextAt: new Date(nextCheckAt(w, await budgetChecks(ctx.tx, assetId), fetchedAt)).toISOString() }
 }
 
 /** A key-only login check came back (from jobs.ts): when it got in, the checks and the first fact run follow. */
@@ -283,8 +306,9 @@ export async function addServerState(db: Conn, me: Me, assetId: string): Promise
   const lastCheck = myChecks[0]
   const lastOutcome = lastCheck ? ((lastCheck.result?.hosts as { outcome: string }[] | undefined)?.[0]?.outcome ?? (lastCheck.status === 'queued' || lastCheck.status === 'running' ? null : (lastCheck.error ?? 'failed'))) : null
   const keyIn = myChecks.some(gotIn)
-  const nextAt = w && !keyIn && w.until.getTime() > Date.now() ? Math.min(nextCheckAt(w, await budgetChecks(db, assetId)), w.until.getTime()) : null
-  const keyWait = w ? { until: w.until.toISOString(), tries: myChecks.length, last: lastOutcome, sudoMode: w.sudoMode, nextAt: nextAt ? new Date(nextAt).toISOString() : null } : null
+  const link = w ? await setupLinkState(db, assetId) : null
+  const nextAt = w && !keyIn && w.until.getTime() > Date.now() ? Math.min(nextCheckAt(w, await budgetChecks(db, assetId), link?.lastFetchedAt ?? null), w.until.getTime()) : null
+  const keyWait = w ? { until: w.until.toISOString(), tries: myChecks.length, last: lastOutcome, sudoMode: w.sudoMode, nextAt: nextAt ? new Date(nextAt).toISOString() : null, link } : null
 
   // What Yoda checked.
   const br = (boot?.result ?? {}) as BootstrapResult

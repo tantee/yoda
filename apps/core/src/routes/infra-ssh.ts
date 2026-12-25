@@ -347,12 +347,14 @@ export function infraSshRoutes(app: FastifyInstance): void {
     return { scanJobId: await asPerson(me.id, (ctx) => retargetAddServer(ctx, me, id, body, body.loginUser)) }
   })
 
-  app.post('/infra/add-server/:id/key-wait', async (request) => {
+  app.post('/infra/add-server/:id/key-wait', async (request, reply) => {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     const body = AddServerKeyWait.parse(request.body)
     const me = request.me
-    return asPerson(me.id, (ctx) => startKeyWait(ctx, me, id, body))
+    // The answer holds the short address, the only time it is readable.
+    reply.header('cache-control', 'no-store')
+    return asPerson(me.id, (ctx) => startKeyWait(ctx, me, id, body, app.deps.config.portalUrl))
   })
 
   app.post('/infra/add-server/:id/key-wait/tick', async (request) => {

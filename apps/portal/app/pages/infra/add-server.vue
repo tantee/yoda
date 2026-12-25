@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AddServerKeyCommand from '~/components/infra/AddServerKeyCommand.vue'
 import CopyBox from '~/components/infra/CopyBox.vue'
 import MissingFields from '~/components/MissingFields.vue'
 import {
@@ -9,6 +10,7 @@ import {
   KEY_WAIT_MINUTES,
   OPS_USER,
   type AddServerKey,
+  type AddServerKeyWaitStarted,
   type AddServerStarted,
   type AddServerState,
   type InfraSite,
@@ -136,8 +138,7 @@ const armed = ref(false)
 watch([() => form.address, () => form.port, () => form.loginUser, password, sudoPassword], () => (armed.value = false))
 const keyMismatch = ref<string | null>(null)
 const siteKey = ref<AddServerKey | null>(null)
-const commands = ref<{ onServer: string | null; fromComputer: string | null; until: string } | null>(null)
-const commandTab = ref<'server' | 'computer'>('server')
+const commands = ref<AddServerKeyWaitStarted | null>(null)
 
 const stage = computed(() => state.value?.stage ?? null)
 const editing = computed(() => !assetId.value || stage.value === 'failed' || stage.value === 'login')
@@ -317,7 +318,7 @@ async function startKeyWait() {
   const s = state.value
   if (!s) return
   await run(async () => {
-    const r = await api<{ until: string; onServer: string | null; fromComputer: string | null; status: 'pending' | 'active' }>(`/infra/add-server/${s.assetId}/key-wait`, { method: 'POST', body: { sudoMode: form.sudoMode, replace: form.replace, ...(loginOk.value ? { loginUser: form.loginUser.trim() } : {}) } })
+    const r = await api<AddServerKeyWaitStarted>(`/infra/add-server/${s.assetId}/key-wait`, { method: 'POST', body: { sudoMode: form.sudoMode, replace: form.replace, ...(loginOk.value ? { loginUser: form.loginUser.trim() } : {}) } })
     if (r.status === 'active') commands.value = r
     retry.value = false
     await refresh()
@@ -510,13 +511,7 @@ async function run(fn: () => Promise<unknown>) {
         <div v-if="state.stage === 'key_wait' || (commands && state.stage !== 'done' && state.stage !== 'working')" class="mt-3" data-testid="add-server-key-only">
           <v-alert v-if="keysOnlyServer" type="info" variant="tonal" density="compact" class="mb-2" data-testid="add-server-keys-server">{{ t('infra.addServer.keysServer', { user: state.probeUser ?? form.loginUser }) }}</v-alert>
           <p class="mb-2">{{ t('infra.addServer.keyOnlyIntro') }}</p>
-          <v-btn-toggle v-model="commandTab" mandatory density="comfortable" variant="outlined" divided class="mb-2">
-            <v-btn value="server" data-testid="add-server-cmd-server">{{ t('infra.addServer.onServer') }}</v-btn>
-            <v-btn value="computer" data-testid="add-server-cmd-computer">{{ t('infra.addServer.fromComputer') }}</v-btn>
-          </v-btn-toggle>
-          <p class="text-caption text-medium-emphasis mb-2">{{ t(commandTab === 'server' ? 'infra.addServer.onServerHint' : 'infra.addServer.fromComputerHint') }}</p>
-          <CopyBox v-if="commands" :text="(commandTab === 'server' ? commands.onServer : commands.fromComputer) ?? ''" testid="add-server-command" />
-          <p v-else class="text-medium-emphasis"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
+          <AddServerKeyCommand :commands="commands" :link="state.keyWait?.link ?? null" :waiting="state.stage === 'key_wait'" :busy="busy" @again="startKeyWait" />
           <p v-if="state.stage === 'key_wait'" class="mt-3 mb-0" data-testid="add-server-key-wait">
             <v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyWaiting', { min: KEY_WAIT_MINUTES, left: keyWaitLeft, tries: state.keyWait?.tries ?? 0 }) }}
           </p>

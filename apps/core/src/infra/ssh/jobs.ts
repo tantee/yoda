@@ -31,6 +31,7 @@ import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit }
 import { findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
+import { endSetupLink } from './setup-link.js'
 import { applyBootstrapReport, buildBootstrapJob, discardBootstrapPassword, dropBootstrap, isAddServerKey } from './add-server.js'
 import { applyRemoveOpsReport, buildRemoveOpsJob, expireRemoveOps, removeOpsLost, keyLoginChecked } from './add-server-flow.js'
 import { applyOpsReport, buildOpsJob, isOpsKind, opsJobActive, opsJobDropped, takeDropReason, opsJobEnded } from './ops.js'
@@ -455,6 +456,9 @@ async function applyHostResults(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, result
       await markHostKeyChanged(ctx, r.assetId, r.seenFingerprint ?? null, job.id, rc.runner.id)
     }
     const connected = r.outcome === 'ok' || r.outcome === 'partial'
+    // 1.123.0: the login works, so the short address of the setup script has done its work. A run asked for before the
+    // command was made says nothing about it (it used the login the server had then).
+    if (connected) await endSetupLink(ctx.tx, r.assetId, job.createdAt)
     if (connected && h?.credentialId) {
       await ctx.tx.update(infraCredentials).set({ lastUsedAt: new Date(), lastUsedAsset: r.assetId }).where(eq(infraCredentials.id, h.credentialId))
       if (!h.firstRunAt) await ctx.tx.update(infraSshHosts).set({ firstRunAt: new Date() }).where(eq(infraSshHosts.assetId, r.assetId))

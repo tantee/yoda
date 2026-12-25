@@ -52,6 +52,17 @@
 	# none: both get the server address's certificate.
 	default_sni {$YODA_PROXY_ADDRESS}
 	fallback_sni {$YODA_PROXY_ADDRESS}
+	# There is no access log. An error (the portal is restarting) is logged with its request, though: the token of the
+	# short address of the Add server script, of a calendar feed and of a hand-back link is taken out of it.
+	log {
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp `(?i)/(s|%73|cal|outside/handback)/[^/?#]+` `/$1/[redacted]`
+				request>headers>Referer delete
+			}
+		}
+	}
 	servers {
 		# Only TCP is published: no HTTP/3 (UDP) advertised.
 		protocols h1 h2
