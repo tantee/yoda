@@ -3,6 +3,7 @@ import {
   FACT_SETS_BECOME,
   OPS_USER,
   b64Decode,
+  diskSystemOnly,
   ed25519OpenSshPrivateKey,
   ed25519PublicLine,
   openSeal,
@@ -25,6 +26,7 @@ import {
 } from '@yoda/shared'
 import { AgentError } from './agent.js'
 import { classifyFailure, openHost, probeAuthMethods, scanHostKeys, shQuote, type HostSession, type SshTools } from './exec.js'
+import { DISK_EXEC_TIMEOUT_MS, diskScript, parseDisk } from './disk.js'
 import { PARSERS, SCRIPTS } from './facts.js'
 import type { GenerationStore } from './generations.js'
 import { loadOrCreateRunnerKey, type RunnerKey } from './keys.js'
@@ -58,6 +60,8 @@ export type SshJobDeps = {
   generations?: GenerationStore
   /** Phase 3: where each ops job's full masked log is kept for 30 days (0700 folder, 0600 files). */
   opsLogDir?: string
+  /** 1.127.0: this runner's own switch for looking sessions (`infra.look`); absent is off. */
+  look?: { mode: 'off' | 'readers' | 'commands'; servers: readonly string[] }
   /** Phase 3: Proxmox for `vm.snapshot` (`infra.proxmoxSnapshot`, the runner's own token; core never has it). */
   proxmox?: ProxmoxClient
   /** 1.124.0: an update waits for this runner to be free: no further job is taken. */
@@ -133,7 +137,7 @@ export async function inBatches<T, R>(items: T[], size: number, fn: (t: T) => Pr
 
 /** The command for a fact set: as the login, or under sudo for the sets that read as root. */
 export function factCommand(set: FactSet, sudoMode: BundleHost['sudoMode'], hasSudoPassword: boolean): { command: string; withPassword: boolean } | null {
-  const script = `LC_ALL=C; export LC_ALL; ${SCRIPTS[set]}`
+  const script = `LC_ALL=C; export LC_ALL; ${set === 'disk' ? diskScript() : SCRIPTS[set]}`
   const plain = `/bin/sh -c ${shQuote(script)}`
   if (!FACT_SETS_BECOME.includes(set) || sudoMode === 'root') return { command: plain, withPassword: false }
   if (sudoMode === 'nopasswd') return { command: `sudo -n /bin/sh -c ${shQuote(script)}`, withPassword: false }
@@ -256,7 +260,7 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null, 
     const results: FactSetResult[] = []
     for (const set of sets) {
       const cmd = factCommand(set, h.sudoMode, !!sudoPassword)!
-      const r = await session.exec(cmd.command, { stdin: cmd.withPassword && sudoPassword ? `${sudoPassword}\n` : undefined })
+      const r = await session.exec(cmd.command, { stdin: cmd.withPassword && sudoPassword ? `${sudoPassword}\n` : undefined, ...(set === 'disk' ? { timeoutMs: DISK_EXEC_TIMEOUT_MS } : {}) })
       if (r.code === 255 && classifyFailure(r) !== 'failed') {
         results.push({ set, ok: false, error: classifyFailure(r) })
         continue
@@ -266,7 +270,7 @@ async function hostRun(deps: SshJobDeps, h: BundleHost, sets: FactSet[] | null, 
         continue
       }
       try {
-        const { clean } = scrubFacts(PARSERS[set](r.stdout), secrets)
+        const { clean } = scrubFacts(set === 'disk' ? diskSystemOnly(parseDisk(r.stdout)) : PARSERS[set](r.stdout), secrets)
         results.push({ set, ok: true, facts: clean })
       } catch {
         results.push({ set, ok: false, error: 'could not read the output' })

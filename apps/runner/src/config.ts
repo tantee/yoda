@@ -84,6 +84,9 @@ export const INFRA_RUNNER_TOOLS = [
   'infra_ssh_job_active',
   'infra_ssh_ops_progress',
   'report_infra_ssh_job',
+  'infra_look_claim',
+  'infra_look_next',
+  'infra_look_report',
 ] as const
 
 /**
@@ -315,6 +318,15 @@ export const InfraConfig = z
       .object({ url: z.string().url().startsWith('https://'), credential: z.string().regex(/^[A-Za-z0-9._-]{1,80}$/), verifyTls: z.boolean().default(true) })
       .strict()
       .optional(),
+    /**
+     * The AI looking at a server (core 1.127+), this runner's own switch, off by default; core has one too and the lower of
+     * the two counts. `readers`: Yoda's fixed readers. `commands`: also commands the AI writes, in a sandbox that is checked before
+     * each one. `servers`: only these addresses (as Yoda has them); empty is every server of the site.
+     */
+    look: z
+      .object({ mode: z.enum(['off', 'readers', 'commands']).default('off'), servers: z.array(z.string().trim().min(1).max(253)).max(1000).default([]) })
+      .strict()
+      .default({}),
     /** The runner-side log of server operations (30 days, 0600). Default: next to the SSH key, per instance. */
     opsLogDir: localPath.optional(),
   })

@@ -739,6 +739,9 @@ async function renderReply(deps: ChannelChatDeps, me: Me, channel: ChatChannel, 
     } else if (c.type === 'server_plan') {
       // Server operations phase 2 (1.103.0): plans are approved and started on the web only, never from LINE/Telegram.
       line = { th: 'แผนงานบนเครื่องพร้อมให้ตรวจ อนุมัติได้บนเว็บเท่านั้น', en: 'Server plan ready for review (approve on the web)', url: `${portal}/infra/ops/plans/${c.planId}` }
+    } else if (c.type === 'server_look') {
+      // 1.127.0: a look is started on the web only, and what it read is never sent to a channel.
+      line = { th: 'ให้ AI ดูเครื่องได้ กดเริ่มบนเว็บเท่านั้น', en: 'The AI can look at the server (start it on the web)', url: `${portal}/infra/assets/${c.assetId}` }
     } else if (c.type === 'server_run') {
       line = { th: 'งานบนเครื่องจบแล้ว ดูสรุปและบันทึกได้บนเว็บ', en: 'Server run finished', url: `${portal}/infra/ops/runs/${c.runId}` }
     } else if (c.type === 'timesheet_logged') {

@@ -221,6 +221,15 @@ const stateLabel = computed(() => {
     <template v-else-if="card.type === 'server_plan'">
       <InfraServerPlanCard v-if="staff" :plan-id="card.planId" />
     </template>
+    <template v-else-if="card.type === 'server_look'">
+      <div v-if="staff" class="action-card__row align-start">
+        <span class="action-card__icon action-card__icon--info"><v-icon icon="mdi-magnify-scan" size="18" aria-hidden="true" /></span>
+        <div class="action-card__main">
+          <div class="action-card__title mb-1">{{ t('infra.look.title') }}</div>
+          <InfraServerLookStart :asset-id="card.assetId" :offer-id="card.offerId" :question="card.question" show-name />
+        </div>
+      </div>
+    </template>
     <template v-else-if="card.type === 'server_run'">
       <div v-if="staff" class="action-card__row align-start">
         <InfraServerRunCard :run-id="card.runId" class="flex-grow-1" />

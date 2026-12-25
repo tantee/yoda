@@ -1,4 +1,4 @@
-import { GenerateCredentialInput, b64uEncode, type SealTarget, ed25519PublicLine, openSeal, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
+import { GenerateCredentialInput, b64uEncode, type DiskFacts, type SealTarget, ed25519PublicLine, openSeal, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
 import { eq, inArray, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
@@ -6,6 +6,8 @@ import { infraAssetProjects, infraAssets, infraCredentialSeals, infraCredentials
 import { prunePreviousFacts, serverProfile } from '../src/infra/ssh/facts.js'
 import { confirmHostKey, confirmScanned, findServers, importKnownHosts, removeSshHost, requestScan, setSshHost, sshHostView } from '../src/infra/ssh/hosts.js'
 import { claimSshJob, getJob, reportSshJob, requestFacts, sshJobActive } from '../src/infra/ssh/jobs.js'
+import { hostInfo } from '../src/infra/ssh/ops.js'
+import { serverTools } from '../src/secretary/server-tools.js'
 import { credentialReminders } from '../src/infra/ssh/reminders.js'
 import {
   confirmRunnerKey,
@@ -291,6 +293,80 @@ describe('host keys and fact runs (§4.6, §6)', () => {
     expect(audit).toEqual(expect.arrayContaining(['infra.hostkey.pinned', 'infra.credential.used', 'infra.facts.run', 'infra.secret_rejected']))
     const [cred] = await deps.db.select().from(infraCredentials)
     expect(cred!.lastUsedAsset).toBe(h)
+  })
+
+  describe('what fills a disk (1.127.0)', () => {
+    const disk = (names: 'list' | 'system' = 'list'): DiskFacts => ({
+      asRoot: true, seconds: 4, networkMounts: 0,
+      filesystems: [
+        { target: '/', fstype: 'ext4', sizeMb: 50000, usedMb: 30000, usePercent: 60, state: 'ok', measuredMb: 30000 },
+        { target: '/srv/pacs-hosp', fstype: 'xfs', sizeMb: 9000, usedMb: 8000, usePercent: 89, state: 'ok', measuredMb: 8000 },
+      ],
+      folders: [{ path: '/', mb: 30000 }, { path: '/srv', mb: 9000 }, { path: '/srv/somchai', mb: 8000 }, { path: '/srv/pacs-hosp', mb: 8000 }],
+      docker: { state: 'ok', root: '/var/lib/docker', images: null, containers: null, volumes: { count: 1, mb: 7, unusedMb: 0 }, buildCache: null, imageList: [{ id: 'sha256:1', name: 'hosp/app:1', mb: 1, containers: 0 }] },
+      logs: { state: 'ok', journalMb: 1, files: { count: 1, mb: 20 }, containers: { count: 0, mb: 0 } },
+      apt: { state: 'ok', cacheMb: 5 },
+      kernels: { state: 'none', running: 'x', list: [] },
+    })
+    async function pinned() {
+      const x = await readyHost()
+      await as(operator, (ctx) => confirmHostKey(ctx, operator, x.h, { knownHostsLine: `10.20.1.7 ssh-ed25519 ${HOST_KEY}` }))
+      await authorize(x.siteId, x.credId, { kind: 'password', password: 'Sup3r-Secret-pw' }, [TARGET])
+      const setVersion = async (version: string) => {
+        await deps.db.update(runners).set({ version }).where(eq(runners.id, x.r.runner.id))
+        x.r.runner.version = version
+      }
+      const read = async () => {
+        const [jobId] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [x.h], sets: ['disk'] }))
+        const job = (await claimSshJob(deps, x.r)) as Extract<SshJob, { kind: 'facts' }>
+        expect(job.id).toBe(jobId)
+        // A runner that sent every name: core still keeps only what the server may show.
+        await reportSshJob(deps, x.r, { jobId: job.id, kind: 'facts', ok: true, hosts: [{ assetId: x.h, outcome: 'ok', sets: [{ set: 'disk', ok: true, facts: disk() }] }] })
+        return job
+      }
+      return { ...x, setVersion, read }
+    }
+    const shown = async (h: string) => JSON.stringify((await serverProfile(deps.db, dev, h)).facts)
+    const aiSees = async (h: string) => {
+      const tools = serverTools(deps.db, dev, [], { projectId: null }, (fn) => fn, (m) => new Error(m))
+      return JSON.stringify(await tools.server_profile!.execute!({ assetId: h }, { toolCallId: 't', messages: [], context: {} } as never))
+    }
+
+    it('an older runner: refused with a reason to update, and never handed a job it cannot read', async () => {
+      const { h, r, setVersion, read } = await pinned()
+      await setVersion('1.126.0')
+      await expect(as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['storage', 'disk'] }))).rejects.toMatchObject({ statusCode: 422, body: { reason: 'runner_too_old_for_disk' } })
+      await setVersion('1.127.0')
+      const [jobId] = await as(dev, (ctx) => requestFacts(ctx, dev, { assetIds: [h], sets: ['disk'] }))
+      await setVersion('1.126.0')
+      expect(await claimSshJob(deps, r)).toBeNull()
+      expect((await getJob(deps.db, dev, jobId!)).status).toBe('queued')
+      await setVersion('1.127.0')
+      expect((await claimSshJob(deps, r))!.id).toBe(jobId)
+      await expect(as(qc, (ctx) => requestFacts(ctx, qc, { assetIds: [h], sets: ['disk'] }))).rejects.toMatchObject({ statusCode: 403 })
+      void read
+    })
+
+    it('names only the system folders, whatever a runner sends, and gives the AI lines that never overlap', async () => {
+      const { h, setVersion, read } = await pinned()
+      await setVersion('1.127.0')
+      await read()
+      expect(await shown(h)).not.toMatch(/somchai/)
+      const [row] = await deps.db.select().from(infraHostFacts).where(eq(infraHostFacts.set, 'disk'))
+      expect(JSON.stringify(row!.facts)).not.toContain('somchai')
+      const ai = await aiSees(h)
+      expect(ai).toContain('takesTheSpace')
+      expect(ai).not.toContain('"folders"')
+      await deps.db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, h))
+      expect(await aiSees(h)).not.toMatch(/somchai|hosp/)
+    })
+
+    it('does not make older facts fresh enough for a plan', async () => {
+      const { h, setVersion, read } = await pinned()
+      await setVersion('1.127.0')
+      await read()
+      expect((await hostInfo(deps.db, dev, [h])).get(h)!.factsAt).toBeNull()
+    })
   })
 
   it('stops a host whose key changed, alerts its owners and admins, and never re-pins on its own', async () => {

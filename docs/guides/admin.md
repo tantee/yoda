@@ -1099,6 +1099,17 @@ says first who can approve and which maintenance window comes next.
   shared servers, and production changes as code. The plan, the run and the audit log say *approved alone*, and every admin is told
   each time and when the setting changes. Turning it off ends such approvals for good
   ([details](../operations.md#production-shared-servers-and-the-phase-3-steps-11070)).
+- **Letting the AI look at servers** (since 1.127.0): **System settings → ความปลอดภัย** has *The AI looks at servers*, off by default. A person
+  then asks about one server, and the AI reads it step by step and explains; it changes nothing. Before you turn it on:
+  1. **Ask your data protection officer** whether server logs may go to your AI provider, and write the answer down. Logs hold staff names, logins and addresses.
+  2. Choose how far it goes: *Yoda's readers only*, or *Readers and commands the AI writes* (in a closed box on the server that is checked before each command). Start with the readers, and read [which servers should stay on them](../operations.md#the-ai-looks-at-servers-11270).
+  3. Enter how a patient number looks here, for example `HN######`. An output with one is not sent, and the look ends. A form with digits only (`#######`) also matches other numbers of that length in logs and command output, so some looks stop by mistake; the page says so. If you have no such number, tick that; only Thai ID numbers then end a look, and your answer is in the log.
+  4. Update the infra runner to 1.127.0, and have the person who runs it set `infra.look.mode` in its config file: it is off there too, and the lower of the two counts
+     ([how](../operations.md#the-ai-looks-at-servers-11270)).
+
+  More than before needs a sign-in within the last 10 minutes, and every admin is told. Turning it off ends running looks at once. Servers with patient data are never looked at;
+  for each other server a person first says that it holds none. If a secret did reach the provider, follow
+  [these steps](../operations.md#the-ai-looks-at-servers-11270): change the secret first.
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
   data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):

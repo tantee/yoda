@@ -7,6 +7,7 @@ import { plain, PLAIN_LINE } from '../plain.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import type { Slots } from '../loop.js'
 import { CollectError, httpGetJson, short } from './http.js'
+import { lookLoop } from './ssh/look.js'
 import { sshOnce, type SshJobDeps } from './ssh/jobs.js'
 import { peerList, peerOnce } from './ssh/peers.js'
 
@@ -218,16 +219,26 @@ export async function infraLoop(deps: {
     }
     return false
   }
-  while (!deps.signal?.aborted) {
-    if (!deps.slots || deps.slots.enter()) {
-      try {
-        if (await round()) return 1
-        await deps.afterRound?.()
-      } finally {
-        deps.slots?.leave()
+  // Looking sessions run beside the rounds: one lasts up to 20 minutes, and nothing else may wait for it. The claim is made with
+  // the switch off too, so Yoda's page can say what this runner allows.
+  const done = new AbortController()
+  const lookSignal = deps.signal ? AbortSignal.any([deps.signal, done.signal]) : done.signal
+  const looks = ssh && deps.ssh!.look ? lookLoop(deps.core, { ...deps.ssh!, log: deps.log, look: deps.ssh!.look }, { sleep: deps.sleep, signal: lookSignal, slots: deps.slots }) : Promise.resolve()
+  try {
+    while (!deps.signal?.aborted) {
+      if (!deps.slots || deps.slots.enter()) {
+        try {
+          if (await round()) return 1
+          await deps.afterRound?.()
+        } finally {
+          deps.slots?.leave()
+        }
       }
+      await deps.sleep(tick, deps.signal)
     }
-    await deps.sleep(tick, deps.signal)
+  } finally {
+    done.abort()
+    await looks.catch(() => undefined)
   }
   return 0
 }

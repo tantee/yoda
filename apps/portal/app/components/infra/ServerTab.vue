@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import MissingFields from '~/components/MissingFields.vue'
 import { missingText } from '~/utils/missingFields'
-import type { InfraCredential, InfraSite, InfraSshMe, ServerProfile, SshJobView } from '@yoda/shared'
+import type { DiskFacts, InfraCredential, InfraSite, InfraSshMe, ServerProfile, SshJobView } from '@yoda/shared'
 import { jobDone, outcomeColor, shortFingerprint } from '~/utils/infraSsh'
 import type { HostPlan } from '~/utils/infraOps'
 
@@ -21,7 +21,7 @@ const profile = ref<ServerProfile | null>(null)
 const loadError = ref<unknown>(null)
 const busy = ref(false)
 const error = ref('')
-const sub = ref<'overview' | 'software' | 'services' | 'storage' | 'web' | 'notes' | 'runs'>(props.start ?? 'overview')
+const sub = ref<'overview' | 'look' | 'software' | 'services' | 'storage' | 'web' | 'notes' | 'runs'>(props.start ?? 'overview')
 
 async function load() {
   try {
@@ -50,6 +50,7 @@ const svc = computed(() => factsOf<Svc>('services'))
 const ctr = computed(() => factsOf<Ctr>('containers'))
 const sto = computed(() => factsOf<Sto>('storage'))
 const web = computed(() => factsOf<Web>('web'))
+const disk = computed(() => factsOf<DiskFacts>('disk'))
 const days = (s: number | null) => (s == null ? '—' : t('infra.ssh.facts.days', { n: Math.floor(s / 86400) }))
 
 // --- access settings -------------------------------------------------------------------------------------------------
@@ -142,6 +143,20 @@ async function factRun() {
     const { jobIds } = await api<{ jobIds: string[] }>('/infra/fact-runs', { method: 'POST', body: { assetIds: [props.assetId], sets: ['system', 'packages', 'services', 'containers', 'storage', 'web'] } })
     watching.value = jobIds
   })
+}
+/** What fills the disks (1.127.0): its own button, because it can take minutes. */
+const diskJobs = ref<string[]>([])
+/** A refusal of that button is said next to it: the page's own alert is off the screen on a phone. */
+const diskError = ref('')
+async function diskRun() {
+  diskError.value = ''
+  await run(async () => {
+    const { jobIds } = await api<{ jobIds: string[] }>('/infra/fact-runs', { method: 'POST', body: { assetIds: [props.assetId], sets: ['storage', 'disk'] } })
+    diskJobs.value = jobIds
+    watching.value = jobIds
+  })
+  diskError.value = error.value
+  error.value = ''
 }
 async function loginTest() {
   await run(async () => {
@@ -272,6 +287,7 @@ async function run(fn: () => Promise<unknown>) {
       <v-card class="mt-4">
         <v-tabs v-model="sub" density="compact" color="primary" show-arrows>
           <v-tab value="overview">{{ t('infra.ssh.tabs.overview') }}</v-tab>
+          <v-tab value="look" data-testid="infra-look-tab">{{ t('infra.look.tab') }}</v-tab>
           <v-tab value="software">{{ t('infra.ssh.tabs.software') }}</v-tab>
           <v-tab value="services">{{ t('infra.ssh.tabs.services') }}</v-tab>
           <v-tab value="storage">{{ t('infra.ssh.tabs.storage') }}</v-tab>
@@ -295,6 +311,8 @@ async function run(fn: () => Promise<unknown>) {
             </dl>
             <p v-if="profile.summary.observedAt" class="text-caption text-medium-emphasis mt-2 mb-0" :title="dateTime(profile.summary.observedAt)">{{ t('infra.ssh.facts.observed', { when: relative(profile.summary.observedAt) }) }}</p>
           </template>
+
+          <InfraServerLookPanel v-else-if="sub === 'look'" :asset-id="assetId" />
 
           <template v-else-if="sub === 'software'">
             <p v-if="!pkg" class="text-medium-emphasis mb-0">{{ noFacts }}</p>
@@ -336,6 +354,8 @@ async function run(fn: () => Promise<unknown>) {
                 <tr v-for="f in sto.filesystems" :key="f.target"><td>{{ f.target }}</td><td>{{ f.fstype }}</td><td>{{ Math.round(f.sizeMb / 1024) }} GB</td><td :class="{ 'text-error': f.usePercent >= 90 }">{{ f.usePercent }}%</td></tr>
               </tbody>
             </v-table>
+            <p v-if="observedAt('storage')" class="text-caption text-medium-emphasis mt-2 mb-4">{{ t('infra.ssh.facts.observed', { when: relative(observedAt('storage')!) }) }}</p>
+            <InfraServerDiskUse :facts="disk" :observed-at="observedAt('disk')" :can-run="!!access?.ready && !!access.canOperate" :busy="busy" :job-ids="diskJobs" :refused="diskError" @run="diskRun" />
           </template>
 
           <template v-else-if="sub === 'web'">
@@ -384,7 +404,7 @@ async function run(fn: () => Promise<unknown>) {
               </li>
             </ul>
           </template>
-          <p v-if="['software', 'services', 'storage', 'web'].includes(sub)" class="text-caption text-medium-emphasis mt-2 mb-0">
+          <p v-if="['software', 'services', 'web'].includes(sub)" class="text-caption text-medium-emphasis mt-2 mb-0">
             <template v-if="observedAt(sub === 'software' ? 'packages' : sub === 'services' ? 'services' : sub)">{{ t('infra.ssh.facts.observed', { when: relative(observedAt(sub === 'software' ? 'packages' : sub === 'services' ? 'services' : sub)!) }) }}</template>
           </p>
         </div>

@@ -262,6 +262,11 @@ import {
   CredentialOrigin,
   CredentialStatus,
   FactSet,
+  LookItemStatus,
+  LookMode,
+  type LookFinding,
+  type LookSandbox,
+  type LookScope,
   SshJobKind,
   ServerPlanStatus,
   ServerRunStatus,
@@ -2119,6 +2124,13 @@ export const departmentSettings = pgTable(
      * approval given alone before this moment no longer counts, so turning the setting off ends them for good.
      */
     oneAdminSince: timestamp('one_admin_since', { withTimezone: true }),
+    /**
+     * 1.127.0 (admins): may the AI look at servers: `off`, `readers` (Yoda's own fixed readers) or `commands` (also ones it
+     * writes, in a sandbox). The infra runner has its own switch; the lower of the two counts.
+     */
+    serverLook: text('server_look').notNull().default('off'),
+    /** How a patient number looks here (`#` is a digit): an output with one ends the session and is not sent. */
+    serverLookPatientNumber: text('server_look_patient_number').notNull().default(''),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
@@ -2167,6 +2179,7 @@ export const departmentSettings = pgTable(
   },
   (t) => [
     check('department_settings_single_row', sql`${t.id} = 1`),
+    check('department_settings_server_look_check', sql`${t.serverLook} in (${list(LookMode.options)})`),
     check('department_settings_hr_ai_model_check', sql`${t.hrAiModel} in (${list(HrAiModel.options)})`),
   ],
 )
@@ -4751,6 +4764,13 @@ export const infraAssets = pgTable(
     environment: text('environment').notNull(),
     criticality: text('criticality').notNull().default('normal'),
     holdsPatientData: boolean('holds_patient_data').notNull().default(false),
+    /**
+     * 1.127.0: a person said this server holds no patient data, and when. Without it, `holdsPatientData: false` means nobody
+     * answered. `signs`: what spoke against it that this person saw. Cleared by a trigger when the mark is turned on.
+     */
+    patientDataNoneAt: timestamp('patient_data_none_at', { withTimezone: true }),
+    patientDataNoneBy: uuid('patient_data_none_by').references(() => people.id, { onDelete: 'set null' }),
+    patientDataNoneSigns: jsonb('patient_data_none_signs').$type<string[]>(),
     noAi: boolean('no_ai').notNull().default(false),
     owners: jsonb('owners').$type<AssetOwner[]>().notNull().default(sql`'[]'::jsonb`),
     repos: jsonb('repos').$type<AssetRepoLink[]>().notNull().default(sql`'[]'::jsonb`),
@@ -6756,6 +6776,8 @@ export const infraRunnerKeys = pgTable(
      */
     peers: text('peers').array(),
     peersReportedAt: timestamp('peers_reported_at', { withTimezone: true }),
+    /** 1.127.0: what this runner's own config allows the AI to do on servers, as it last said (null: never said). */
+    lookMode: text('look_mode'),
   },
   (t) => [
     check('infra_runner_keys_status_check', sql`${t.status} in ('pending', 'confirmed')`),
@@ -6989,6 +7011,89 @@ export const infraHostFacts = pgTable(
     previousAt: timestamp('previous_at', { withTimezone: true }),
   },
   (t) => [primaryKey({ columns: [t.assetId, t.set] }), check('infra_host_facts_set_check', sql`${t.set} in (${list(FactSet.options)})`)],
+)
+
+/**
+ * A looking session (1.127.0, docs/design/2026-12-25-ai-server-investigation.md): one person's question about one server, one
+ * AI run of its own, one runner. What ran stays; outputs and the finding are deleted after 30 days, or by a person.
+ */
+export const infraLookSessions = pgTable(
+  'infra_look_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'restrict' }),
+    startedBy: uuid('started_by').references(() => people.id, { onDelete: 'set null' }),
+    /** The card or page it was started from: works once. */
+    offerId: uuid('offer_id').notNull().unique(),
+    question: text('question').notNull(),
+    scope: jsonb('scope').$type<LookScope>().notNull(),
+    /** AI-written commands allowed by core and by the runner that took it. */
+    commands: boolean('commands').notNull(),
+    status: text('status').notNull().default('waiting'),
+    endReason: text('end_reason'),
+    endDetail: text('end_detail'),
+    runnerId: uuid('runner_id').references(() => runners.id, { onDelete: 'set null' }),
+    /** The login, address and host key it was started with: a change of any of them ends it. */
+    loginRef: text('login_ref'),
+    sandbox: jsonb('sandbox').$type<LookSandbox>(),
+    finding: jsonb('finding').$type<LookFinding>(),
+    model: text('model'),
+    /** Characters of server output sent to the AI provider. */
+    sentChars: integer('sent_chars').notNull().default(0),
+    startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
+    heartbeatAt: timestamp('heartbeat_at', { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    endedAt: timestamp('ended_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('infra_look_sessions_status_check', sql`${t.status} in ('waiting', 'active', 'ended')`),
+    check('infra_look_sessions_ended_check', sql`(${t.status} = 'ended') = (${t.endReason} is not null and ${t.endedAt} is not null)`),
+    uniqueIndex('infra_look_sessions_live_asset_idx').on(t.assetId).where(sql`${t.status} <> 'ended'`),
+    uniqueIndex('infra_look_sessions_live_person_idx').on(t.startedBy).where(sql`${t.status} <> 'ended'`),
+    index('infra_look_sessions_asset_idx').on(t.assetId, t.startedAt),
+  ],
+)
+
+/** One step of a looking session: a reader or a command, and what came back (masked by the runner and again by core). */
+export const infraLookItems = pgTable(
+  'infra_look_items',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => infraLookSessions.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    kind: text('kind').notNull(),
+    /** What the runner gets; emptied when it has it (`text` is the masked form people read). */
+    args: jsonb('args').$type<Record<string, unknown>>(),
+    text: text('text').notNull(),
+    why: text('why').notNull().default(''),
+    status: text('status').notNull().default('queued'),
+    exitCode: integer('exit_code'),
+    output: text('output'),
+    cut: boolean('cut').notNull().default(false),
+    hiddenLines: integer('hidden_lines').notNull().default(0),
+    /** SHA-256 of the exact text that ran, as the runner says. */
+    sha256: text('sha256'),
+    /** The unit is gone from the server (null: not reported). */
+    stopped: boolean('stopped'),
+    outputGone: text('output_gone'),
+    outputGoneBy: uuid('output_gone_by').references(() => people.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex('infra_look_items_seq_idx').on(t.sessionId, t.seq),
+    check('infra_look_items_kind_check', sql`${t.kind} in ('reader', 'command')`),
+    check('infra_look_items_status_check', sql`${t.status} in (${list(LookItemStatus.options)})`),
+    check('infra_look_items_gone_check', sql`${t.outputGone} is null or (${t.outputGone} in ('expired', 'deleted') and ${t.output} is null)`),
+  ],
 )
 
 /** What Yoda learned about a host (§10): short notes with a source; the AI's are drafts until a person keeps them. */

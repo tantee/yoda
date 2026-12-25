@@ -2677,6 +2677,23 @@ nobody adopted it), **อาจล้าสมัย** (hand-entered and not con
   setup: remove or rename it first (one Yoda created before is used again). The account you enter cannot be `yoda-ops`
   itself. A server that already has a login switches to `yoda-ops` only when you tick **Replace**. A `yoda-ops` Yoda
   created is used again only while it still has no password (since 1.116.0).
+- **Why a server's disk is full** (since 1.127.0): on the server's page open **Server access** (การเข้าถึงเซิร์ฟเวอร์) → **Disks**
+  (ดิสก์) and press **Look now** (ตรวจดูตอนนี้). Yoda lists what takes the space, largest first and nothing counted twice: folders, Docker images,
+  volumes and build cache, logs, downloaded packages and old kernels. It only reads, needs no approval, and can take up
+  to 3 minutes; when a slow disk uses that up, the page says the list is not complete. Sizes of Docker volumes are shown
+  because they hold data, not because they can be removed. A server that holds patient data shows only standard system folders
+  and totals. You can also ask the assistant "why is this server's disk full?". When the page asks you to update the
+  infra runner, an admin does that first.
+- **Ask the AI about a server** (since 1.127.0, when an admin turned it on): **Server access** → **Ask the AI** (ถาม AI). Write
+  what you want to know, such as "why is this disk full?", and press **Start looking** (เริ่มดู). The AI reads the server step by step, changes
+  nothing, and explains the cause. Each point links to the step that showed it; open the step and check before you act.
+  - **What it reads goes to the AI provider** named on the card. Without a tick it sees the logs of a few system services only, and no names of apps, homes and data disks. Tick the logs of containers and apps, or those names, only when the question needs them.
+  - The first time, someone who manages the server answers whether it holds patient data. A server that does, or that runs something marked so, is never looked at. If you are not sure, answer **Yes, or it might**. Do not write a patient's number in the question: Yoda refuses it.
+  - **Stop** (หยุด) ends it at once, on the server too. It ends by itself after 30 steps or 20 minutes.
+  - You need DEV, OPS or PM on a project that owns the server; on production and shared servers OPS, an infra operator or an admin.
+    On those servers only they, and the person who asked, can read what a look found.
+  - Did a password or a person's data show up in an output? Change the password first, then press **Delete what was read** (ลบสิ่งที่อ่านมา) and tell an admin.
+  - Do not rely on it for a server that may have been broken into: such a server can show anything.
 - **A second SSH runner in a site** (since 1.116.0, for whoever installs runners): pair it with a code an admin made
   for that site, and when its installer asks "Does this site already have SSH runners?", paste the invite printed by
   `sudo yoda-runner-infra ssh invite` on a runner already there (one use, 30 minutes). The runners then trust each

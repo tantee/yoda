@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.126.0` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.127.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.126.0 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.127.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.126.0` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.127.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.126.0/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.126.0/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.126.0/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.127.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.127.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.127.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.126.0' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.127.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.126.0 --dir /srv/yoda
+     sh install.sh --version 1.127.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.126.0`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.127.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.126.0 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.127.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.126.0`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.127.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.126.0`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.127.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.126.0` pins the release; without it, the latest):
+   (`--version 1.127.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -3213,12 +3213,20 @@ pinned key with no other ssh config. When a host presents another key, the host 
 security alert, and nothing is re-pinned until a vault manager reads and confirms the key again.
 
 **Fact runs.** Read-only and without approval: **สำรวจใหม่** on the host, or the assistant (`gather_server_facts`).
-The sets are fixed: system, packages, services, containers, storage and web. Services, containers, storage and web read
+The sets are fixed: system, packages, services, containers, storage, web and disk. All but system and packages read
 as root through the credential's sudo mode. Output is parsed on the runner, masked (the values themselves and secret
 patterns), and checked again by core; anything secret-looking is dropped and logged as `infra.secret_rejected`. Mount
 options naming an account or a credentials file (`user=`, `username=`, `credentials=`) are hidden too. The previous
 copy of each set (for "what changed") is kept 90 days. The assistant gets facts marked as untrusted data from the
 server, and may start a fact run only for servers it found or read in the same reply.
+
+**What fills a disk (1.127.0).** The `disk` set is asked for by name: **Disks → Look now** on the server's page, or the
+assistant. It reads the largest folders (4 levels, each file system on its own), Docker's sizes, the journal and large
+logs, the apt cache and the installed kernels, with a limit of 170 seconds per server, at most 10 servers per run, at
+the lowest CPU and disk priority. Docker counts its own sizes inside its service at normal priority. The infra runner needs 1.127.0: when every
+runner of the site is older, the request is refused with that reason. While it reads one server, the runner takes no
+other SSH job. On a server that holds patient data the script itself keeps every name below the standard system folders
+on the server. Design: [server disk use](design/2026-12-25-server-disk-use.md).
 
 **Who may do what.** Admins and **infra operators** (Admin → People) manage the vault. OPS members of a project see the
 credentials that cover their hosts and confirm host keys (not a changed one). DEV, OPS and PM of a host's owning project
@@ -3383,6 +3391,57 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
 **Phase 2 left to phase 3** (below): production and shared servers, compose, database, snapshot and storage steps,
 a runner-side log, and an urgent path. The Ansible engine of the design is not used: steps stay rendered to fixed shell
 commands on the runner (see "Not done" below).
+
+### The AI looks at servers (1.127.0)
+
+A person asks about one server; the AI reads it step by step and explains the cause. It changes nothing that lasts. Design and limits:
+[docs/design/2026-12-25-ai-server-investigation.md](design/2026-12-25-ai-server-investigation.md).
+
+**Turn it on: two switches, both off by default. The lower one counts.**
+
+1. **ตั้งค่าระบบ → ความปลอดภัย → ให้ AI ดูเครื่องเซิร์ฟเวอร์** (`department_settings.server_look`): `off`, `readers` or `commands`.
+2. On the infra runner's machine, in its config file, then restart its service:
+
+   ```json
+   "infra": { "look": { "mode": "readers", "servers": [] } }
+   ```
+
+   `mode` is `off`, `readers` or `commands`. `servers` lists the addresses it may look at, as entered in Yoda; empty means all its servers.
+   Core cannot change this file, so a stolen admin account alone cannot start looks.
+
+**Which servers should stay on `readers`.** Commands the AI writes can read the program folders `/usr/bin`, `/usr/sbin`, `/usr/lib`, `/usr/libexec` and `/usr/share`. Yoda closes the web and script folders it
+knows there (nginx, Apache, Tomcat, `cgi-bin`, Nagios, Zabbix and a few more), but cannot tell other home-made files from programs. Do not use `commands` for a server where people put their own scripts, settings or web
+pages in those folders. On Debian and Ubuntu this lists the files there that no package brought:
+
+```sh
+find /usr/bin /usr/sbin /usr/lib /usr/libexec /usr/share -xdev -type f ! -name '*.pyc' ! -name '*.cache' 2>/dev/null | sort >/tmp/have
+cat /var/lib/dpkg/info/*.list | sed -E 's#^/(bin|sbin|lib|lib64)/#/usr/\1/#' | sort -u | comm -23 /tmp/have -; rm /tmp/have
+```
+
+A few generated files are normal. A script with a password in it is not: move it to `/usr/local`, which is never in the box. The mode is one for the whole runner: while such a server is in its site, leave that runner on `readers`,
+or list the other servers in `servers` (a server that is not listed gets no looks at all).
+
+When one of the closed folders is a link to another folder under `/usr` (for example `/usr/lib/cgi-bin`), the check says `failed mounts` and that server gets the readers only.
+
+**What it needs on a server:** systemd, and a login that is root or has sudo without a password. For commands the AI writes also systemd 247, `/bin` as a link to `/usr/bin`, Perl, and x86-64 or
+arm64. Tested: Debian 12 and 13, Ubuntu 22.04 and 24.04. Ubuntu 20.04 and RHEL 8 get the readers. Nothing is installed.
+
+**What you see on the server:** units named `yoda-look-<session>-<n>` in the journal ("Yoda look: reader" or "command", without the AI's text), and a folder in memory under
+`/run/yoda-look` while a session runs. Tell your monitoring about them. To end one by hand: `sudo systemctl stop 'yoda-look-*'`.
+
+**Logs.** Core keeps every step (`infra_look_items`) and deletes outputs and the AI's answers after 30 days. The runner writes `look-<session>.jsonl` beside its other
+server logs (`infra.opsLogDir`), masked, readable by its user only, for 30 days. A step that cannot be logged does not run.
+
+**"The closed box did not pass its check".** The runner's log names what was not as expected, for example `sandbox failed (processes)`. Only the readers work on that server until it passes. The check cannot be skipped.
+Usual causes: an old systemd, a container (LXC) that forbids namespaces, or a kernel without `hidepid` per mount.
+
+**A secret or personal data reached the AI provider:**
+
+1. Change the secret now. Deleting does not take back what was sent.
+2. On the session's page press **ลบสิ่งที่อ่านมา** (Delete what was read). The list of steps stays, with how much was sent and to which model.
+3. Tell the admins and the owner of the system the secret opens. For personal data also tell the data protection officer.
+4. Delete `look-<session>.jsonl` on the runner if your policy asks for it.
+5. Turn commands off until you know how the file or line got through, and report it.
 
 ### Production, shared servers and the phase 3 steps (1.107.0)
 

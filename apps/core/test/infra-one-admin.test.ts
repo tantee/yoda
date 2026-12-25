@@ -201,7 +201,7 @@ describe('approving alone', () => {
     await turn(true)
     const prod = await host('prod-1', { environment: 'prod' })
     // A window that is closed now: tomorrow's day of the week only.
-    const tomorrow = new Date(Date.now() + 86_400_000 + 7 * 3_600_000).getUTCDay()
+    const tomorrow = new Date(Date.now() + 86_400_000 + 7 * 3_600_000).getUTCDay() || 7 // Sunday is 7
     await as(boss, (ctx) => addWindow(ctx, boss, { environment: 'prod', days: [tomorrow], start: '00:00', end: '23:59' }))
     const id = await plan('boss', [prod])
     expect(await alone('boss', id)).toMatchObject({ status: 200, body: { status: 'approved' } })
@@ -363,7 +363,7 @@ describe('approving alone', () => {
 
     await turn(true)
     const prod = await host('prod-1', { environment: 'prod' })
-    const tomorrow = new Date(Date.now() + 86_400_000 + 7 * 3_600_000).getUTCDay()
+    const tomorrow = new Date(Date.now() + 86_400_000 + 7 * 3_600_000).getUTCDay() || 7 // Sunday is 7
     await as(boss, (ctx) => addWindow(ctx, boss, { environment: 'prod', days: [tomorrow], start: '00:00', end: '23:59' }))
     const later = await plan('boss', [prod])
     expect((await alone('boss', later)).status).toBe(200)

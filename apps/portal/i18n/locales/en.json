@@ -3615,7 +3615,8 @@
         "department_runner_minutes": "changed the department's total runner minutes",
         "department_project_runner_minutes": "changed the default runner minutes per project",
         "project_runner_minutes": "changed a project's runner minutes",
-        "infra_one_admin_approval": "changed whether one admin may approve server plans alone"
+        "infra_one_admin_approval": "changed whether one admin may approve server plans alone",
+        "infra_server_look": "changed whether the AI may look at servers"
       }
     },
     "channels": {
@@ -4561,6 +4562,28 @@
       "confirmTitle": "Let one admin approve server plans alone?",
       "confirmText": "Nobody else will check these plans, and one stolen admin account will be enough to change your servers. Every admin is told now and at every approval alone. Turning this off later ends such approvals for good, but a batch that is already running finishes: press Stop on the run to stop it. If two people can approve, keep this off.",
       "reauth": "Turning this on needs a sign-in within the last 10 minutes. You will sign in and come back to this page."
+    },
+    "serverLook": {
+      "title": "The AI looks at servers",
+      "what": "A person asks about one server and presses start. The AI then reads that server step by step and explains the cause. It changes nothing.",
+      "goesOut": "What it reads goes to your AI provider: logs can hold staff names, logins and addresses. Ask your data protection officer before you turn this on, and write the answer down. Servers with patient data are never looked at.",
+      "state": {
+        "off": "Off",
+        "readers": "Yoda's readers only",
+        "commands": "Readers and commands the AI writes"
+      },
+      "about": {
+        "off": "Nobody can start a look, and running ones end at once.",
+        "readers": "The AI chooses among Yoda's fixed readers: sizes, services, logs, containers.",
+        "commands": "The AI also writes its own read-only commands. They run in a closed box on the server that is checked before each one."
+      },
+      "patientNumber": "How a patient number looks here",
+      "patientNumberHint": "# is one digit, for example HN######. If a server prints one, nothing of that step goes to the AI and the look ends.",
+      "patientNumberBad": "Use at least four # with letters, digits and - / : . _ only.",
+      "digitsOnly": "This form has digits only, so other numbers of the same length look like it: a process number in a log, or a size that a command prints. The look then stops by mistake. Yoda leaves out the number columns of its own size and process readers. If your number also has letters in front, such as HN, write them.",
+      "noPatientNumber": "We have no patient number with a fixed form. Then only a Thai ID number ends a look.",
+      "runner": "The infra runner has its own switch, off by default: infra.look.mode in its config file. The lower of the two counts, so this page alone cannot turn it on.",
+      "saved": "Saved"
     }
   },
   "boot": {
@@ -6550,7 +6573,9 @@
         "not_a_host": "Only hosts and VMs have server access",
         "one_site": "The chosen hosts must be in one site",
         "retired": "This host is retired",
-        "move_needs_manager": "A vault manager confirmed this host's key, so only a vault manager (admin or infra operator) can change its address, port or site"
+        "move_needs_manager": "A vault manager confirmed this host's key, so only a vault manager (admin or infra operator) can change its address, port or site",
+        "disk_too_many_hosts": "Choose at most 10 servers when looking at what takes the space",
+        "runner_too_old_for_disk": "The infra runner of this site is too old for this. Update it to 1.127.0 or newer (Runners page), then try again."
       },
       "hostKey": {
         "title": "Host key",
@@ -7621,6 +7646,213 @@
       },
       "usableWay": "a way that can be used",
       "alone": "You are an admin and may approve this plan alone (System settings, Security)."
+    },
+    "disk": {
+      "title": "What takes the space",
+      "look": "Look now",
+      "again": "Look again",
+      "intro": "See how much the standard system folders, Docker, logs and old kernels take on this server's disks. It only reads, and can take up to 3 minutes.",
+      "waiting": "Waiting for the infra runner",
+      "running": "Reading the server; this can take up to 3 minutes",
+      "partial": "The list is not complete: the time limit came before every folder was read. The sizes shown are correct, but something large may be missing.",
+      "noRoot": "Read without admin rights on the server, so folders this login may not open are missing.",
+      "systemOnly": "Only standard system folders are named. Volumes, logs and other folders show totals.",
+      "usedOf": "{used} of {size} used ({percent}%)",
+      "skipped": "Not looked into: this disk is outside the standard system folders.",
+      "unreadable": "The folders could not be read on this system. Yoda reads them on Debian and Ubuntu, and on other systems that have the GNU tools.",
+      "logsFailed": "Large log files could not be read on this system.",
+      "logsCut": "There are many large logs; only the largest are counted.",
+      "more": "Show {n} more",
+      "less": "Show fewer",
+      "item": {
+        "docker": "Docker (images, containers, volumes)",
+        "system": "Installed programs (/usr)",
+        "journal": "System journal",
+        "logs": "Other logs (/var/log)",
+        "apt": "Downloaded packages (apt)",
+        "rest": "The rest of {path}",
+        "restRoot": "Everything else",
+        "unread": "Not found in any folder"
+      },
+      "unreadHint": "Usually deleted files that a program still keeps open, or folders that were not read in time.",
+      "network": "{n} network storage mounts were not read.",
+      "nothing": "None",
+      "notSupported": "Read on Debian and Ubuntu only",
+      "docker": {
+        "none": "Docker is not installed on this server.",
+        "timedOut": "Docker did not finish counting in time, so some sizes are missing.",
+        "failed": "Docker is installed but did not answer, so its sizes are missing.",
+        "images": "Images ({n})",
+        "volumes": "Volumes ({n})",
+        "buildCache": "Build cache",
+        "containers": "Containers ({n})",
+        "unused": "{size} in images no container uses",
+        "volumesKept": "holds data; Yoda never deletes volumes",
+        "unusedList": "Images no container uses ({n})",
+        "noName": "Image without a name"
+      },
+      "system": "Logs, packages and kernels",
+      "logFiles": "Large log files",
+      "files": "{n} files",
+      "containerLogs": "Logs written by containers",
+      "logsPartial": "Not every log was read in time.",
+      "kernels": "Old kernels",
+      "oldKernels": "{n} old, {size}",
+      "noOldKernels": "No old ones",
+      "kernelList": "Installed kernels",
+      "kernelRunning": "running now",
+      "kernelNewest": "newest",
+      "readOnly": "This only reads. Nothing on the server was changed or deleted.",
+      "failed": {
+        "time": "The server did not finish in time. Try again when it is less busy.",
+        "sudo": "The server refused admin rights to this login. Check the sudo setting of its credential.",
+        "reach": "Could not read the server: {why}",
+        "other": "Could not read what takes the space. Try again, and check the infra runner's log if it happens again."
+      }
+    },
+    "look": {
+      "tab": "Ask the AI",
+      "title": "The AI looks at a server",
+      "intro": "Ask in your own words. The AI reads this server step by step, changes nothing, and explains the cause with what it saw.",
+      "question": "What do you want to know?",
+      "start": "Start looking",
+      "stop": "Stop",
+      "appLogs": "It may read the logs of containers, apps and other services. Without this it sees only those of a few system services, such as ssh",
+      "names": "It may see folder and file names of apps, home folders and data disks. Without this it sees only their sizes",
+      "goesTo": "What it reads goes to the AI provider ({provider}).",
+      "readsTitle": "What it reads, and what it does not",
+      "reads": {
+        "readers": "Sizes of folders and files, containers, services with their last system log lines, and running programs.",
+        "commands": "It may also run commands it writes itself, in a closed box on the server: no rights, no network, no app or home folders. The box is checked before every command.",
+        "noCommands": "Only with Yoda's own fixed readers. It runs no command of its own.",
+        "hidden": "Password files, keys and settings files with a secret in them are left out. A line that still looks like a secret is hidden before it is sent. This lowers the risk; it does not remove it.",
+        "limits": "At most {steps} steps and {minutes} minutes. What it read is deleted after {days} days; what it ran stays in the log.",
+        "patient": "{name} said on {date} that this server holds no patient data."
+      },
+      "patient": {
+        "ask": "Does {name} hold patient data?",
+        "why": "Nobody has answered this yet. Logs and file names can hold names and patient numbers, and what the AI reads goes to its provider.",
+        "again": "Something new on this server looks like a patient-data system. Please check the earlier answer.",
+        "signs": "Found on this server:",
+        "noFacts": "Yoda has not read both the services and the containers of this server yet, so it may be missing signs of patient data. Read its facts first, or check on the server yourself.",
+        "no": "No, I checked and it holds none",
+        "yes": "Yes, or it might",
+        "save": "Save the answer",
+        "others": "An admin, an infra operator or an OPS member of its project answers this."
+      },
+      "problem": {
+        "off": "Letting the AI look at servers is turned off. An admin turns it on under Admin, System settings, Security.",
+        "not_allowed": "You need to be DEV, OPS or PM on a project that owns this server.",
+        "needs_ops": "On a production or shared server only its OPS members, infra operators and admins start this.",
+        "no_ai": "This server or its project is marked \"no AI\".",
+        "patient_data": "This server holds patient data, so the AI never looks inside it.",
+        "patient_data_linked": "Something that runs on this server, or another record of its address, holds patient data. So the AI never looks inside it.",
+        "patient_not_answered": "Say first whether this server holds patient data.",
+        "patient_signs": "Check the answer about patient data first.",
+        "names_hidden": "Its project hides server names from the AI. Those cannot be kept out of what a server prints.",
+        "not_ready": "Yoda cannot log in to this server yet. Set up the login and confirm its host key first.",
+        "no_root": "Its login needs a password for sudo, or has no sudo. This needs sudo without a password.",
+        "no_runner": "No infra runner serves this site.",
+        "runner_too_old": "The infra runner of this site is too old. Update it to 1.127.0 or newer on the Runners page.",
+        "runner_off": "The infra runner of this site does not allow it. Whoever runs that machine sets infra.look.mode in its config file.",
+        "busy_server": "The AI is looking at this server now.",
+        "busy_person": "You already have one of these running. Wait for it to end or stop it.",
+        "no_model": "No AI model is set up for this.",
+        "terms_changed": "Something here changed since you opened it. Read it again, then start.",
+        "already_started": "This card was used already. Start a new one on the server's page.",
+        "signs_changed": "Something new was found on this server. Read the list again.",
+        "marked": "This server is marked as holding patient data. An owner or an admin changes that on its edit form.",
+        "page_only": "Do this from the page, signed in.",
+        "personal_in_question": "The question has something like a patient number or a Thai ID number in it. Write it without the number."
+      },
+      "status": {
+        "waiting": "Waiting for the infra runner",
+        "active": "Looking now",
+        "ended": "Ended"
+      },
+      "preparing": "Connecting to the server and checking the closed box",
+      "reading": "Reading, step {n}",
+      "thinking": "The AI is deciding what to look at next",
+      "openRunning": "Watch it",
+      "openEnded": "Read the answer",
+      "before": "Asked before",
+      "found": "What the AI found",
+      "evidence": "What it rests on",
+      "step": "step {n}",
+      "noEvidence": "The AI named no steps for this answer. Check it against the steps below.",
+      "notSeen": "What it could not see",
+      "next": "What to do next",
+      "byAi": "Written by the AI after reading this server. Anyone who can write a log line there can try to mislead it, so check the steps before you act. Do not rely on it for a server that may have been broken into.",
+      "steps": "Steps ({n} of at most {max})",
+      "noStepsYet": "Each step shows here as it runs.",
+      "noSteps": "It ended before the first step.",
+      "kind": {
+        "reader": "Yoda's reader",
+        "command": "Command written by the AI"
+      },
+      "itemStatus": {
+        "queued": "Waiting",
+        "running": "Running",
+        "done": "Done",
+        "failed": "Ended with an error",
+        "timed_out": "Ran out of time; this is what came before",
+        "refused": "Not run",
+        "busy": "Not run: the server is too busy now",
+        "withheld": "Held back: it looked like personal data of a patient or a Thai ID number",
+        "cancelled": "Cancelled"
+      },
+      "outputOf": "Output of step {n}",
+      "more": "Show {n} more lines",
+      "less": "Show less",
+      "empty": "It printed nothing.",
+      "gone": {
+        "expired": "Its output was deleted after 30 days.",
+        "deleted": "Its output was deleted."
+      },
+      "hidden": "1 line hidden. | {n} lines hidden.",
+      "cut": "Cut at the size limit.",
+      "notStopped": "Yoda could not confirm that this ended on the server. It ends there by itself within about a minute.",
+      "sent": "{n} characters from this server were sent to the AI ({model}).",
+      "delete": "Delete what was read",
+      "deleteTitle": "Delete what was read from this server?",
+      "deleteText": "The outputs and the AI's answer are deleted here for good. The list of steps stays. The infra runner's own log keeps its copy for 30 days, and the AI provider has what was sent.",
+      "withLogs": "app logs allowed",
+      "withoutLogs": "no app logs",
+      "withNames": "names allowed",
+      "withoutNames": "no names of apps, homes and data disks",
+      "sandbox": {
+        "failed": "The closed box did not pass its check on this server, so the AI uses only Yoda's readers.",
+        "old_systemd": "This server's systemd ({version}) is too old for the closed box, so the AI uses only Yoda's readers."
+      },
+      "changed": {
+        "patient_data": "It was marked as holding patient data.",
+        "patient_data_linked": "Something linked to it was marked as holding patient data.",
+        "no_ai": "It was marked \"no AI\".",
+        "login_changed": "Its login, address or host key changed.",
+        "no_login": "Its login was revoked.",
+        "host_key_changed": "Its host key changed.",
+        "not_allowed": "The person who started it may no longer do so.",
+        "other": "Something it needs changed."
+      },
+      "end": {
+        "done": "Answered",
+        "stopped": "Stopped by a person",
+        "time_limit": "The time was up",
+        "no_runner": "No infra runner took it. Check that the runner is on.",
+        "runner_lost": "The infra runner went silent",
+        "runner_stopped": "The infra runner was stopped",
+        "runner_refused": "The infra runner's own config does not allow this server",
+        "host_failed": "The infra runner could not log in to the server",
+        "host_key_changed": "The server's host key is not the one that was confirmed",
+        "no_root": "The login could not become root without a password",
+        "no_systemd": "This server has no systemd, which this needs",
+        "check_failed": "The closed box was not as expected, so the command was not run",
+        "log_failed": "The infra runner could not write its log, so it stopped",
+        "personal_data": "What came back looked like personal data. It was not sent to the AI and not kept.",
+        "access_changed": "The conditions changed while it ran",
+        "turned_off": "An admin turned this off",
+        "ai_failed": "The AI could not finish. Start another one if you still need the answer."
+      }
     }
   },
   "fileTemplates": {

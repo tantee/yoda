@@ -32,7 +32,7 @@ import { endSetupLink } from './setup-link.js'
 
 type Conn = Db | Tx
 const iso = (d: Date | null | undefined) => (d ? d.toISOString() : null)
-const HOST_KINDS = ['host', 'vm'] as const
+export const HOST_KINDS = ['host', 'vm'] as const
 
 export const hostRefused = (reason: string) => new HttpError(422, { error: 'host_refused', reason })
 

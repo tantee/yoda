@@ -301,6 +301,7 @@ export async function secretaryChat(deps: SecretaryDeps, run: JobRun, hooks: { o
             foreignContent: () => web?.taint(),
             touchProjects,
             conversationId: conversation!.id,
+            messageId: trigger.id,
           })
       if (turn) {
         // Phase B: the duplicate search embeds and checks through the gateway (budget, noAi).

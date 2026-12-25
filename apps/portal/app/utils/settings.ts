@@ -691,7 +691,13 @@ const DIRECTORY_ACTIONS = ['save', 'sync', 'ca', 'ca_remove', 'restart', 'disabl
 const MINUTES_ACTIONS = ['department.runner_minutes', 'department.project_runner_minutes', 'project.runner_minutes']
 /** The "one admin" setting (1.126.0): a department column with the old and the new value, as the minutes are. */
 const ONE_ADMIN_ACTION = 'infra.one_admin_approval'
-const ACTIONS = new Set([...MINUTES_ACTIONS, ONE_ADMIN_ACTION, 'set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
+/** The AI looking at servers (1.127.0): the same, with a mode and the form of a patient number. */
+const SERVER_LOOK_ACTION = 'infra.server_look'
+const lookValue = (v: unknown): string => {
+  const { mode, patientNumber } = (v ?? {}) as { mode?: string; patientNumber?: string }
+  return [mode ?? '—', patientNumber].filter(Boolean).join(', ')
+}
+const ACTIONS = new Set([...MINUTES_ACTIONS, ONE_ADMIN_ACTION, SERVER_LOOK_ACTION, 'set', 'clear', 'import', 'derived', 'test', 'setup.completed', 'channel_chat.rate_limited', 'channel_chat.push_quota', ...WORKFLOW_ACTIONS, ...DIRECTORY_ACTIONS])
 
 /** A limit of runner minutes in the log: the number, `∞` for no limit, and `(default)` when a project follows the department's. */
 function minutesValue(v: unknown): string {
@@ -712,6 +718,10 @@ export function auditLine(e: SettingsAuditEntry): AuditLine {
   if (e.action === ONE_ADMIN_ACTION) {
     const v = e.newValue as { from?: unknown; to?: unknown } | null
     return { actionKey: `settings.audit.action.${action}`, key: null, from: showValue(v?.from), to: showValue(v?.to), result: e.result, secret: false }
+  }
+  if (e.action === SERVER_LOOK_ACTION) {
+    const v = e.newValue as { from?: unknown; to?: unknown } | null
+    return { actionKey: `settings.audit.action.${action}`, key: null, from: lookValue(v?.from), to: lookValue(v?.to), result: e.result, secret: false }
   }
   return {
     actionKey: `settings.audit.action.${action}`,

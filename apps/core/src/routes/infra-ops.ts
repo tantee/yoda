@@ -1,10 +1,11 @@
-import { ApprovePlanInput, InfraRequestWaysQuery, OneAdminApproval, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
-import type { FastifyInstance } from 'fastify'
+import { ApprovePlanInput, InfraRequestWaysQuery, type LookSettings, LookSettingsInput, LookStartInput, OneAdminApproval, PatientAnswerInput, RejectPlanInput, ServerRequestInput, StartPlanInput } from '@yoda/shared'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { forbidden, HttpError, requireAdmin, requireStaff } from '../auth/plugin.js'
 import { requestServerWork, requestWays } from '../infra/request-ways.js'
 import { canManageCredentials, canSeeHostOps } from '../infra/ssh/access.js'
 import { approvePlan, expireDuePlan, pauseRun, proposePlan, recheckPlan, redactStep, rejectPlan, resumeRun, startRun, stopRun } from '../infra/ssh/ops.js'
+import { answerPatientData, deleteLookOutputs, lookOffer, lookRows, lookSettings, lookView, setLookSettings, startLook, stopLook } from '../infra/ssh/look.js'
 import { oneAdminApproval, setOneAdminApproval } from '../infra/ssh/one-admin.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { hostPlans, planView, recentPlans, runLog, runRow, runView } from '../infra/ssh/ops-views.js'
@@ -160,6 +161,73 @@ export function infraOpsRoutes(app: FastifyInstance): void {
     if (!store) throw new HttpError(503, { error: 'settings_unavailable' })
     if (on && !recentlyAuthenticated(request)) throw new HttpError(401, { error: 'reauth_required' })
     return asPerson(me.id, (ctx) => setOneAdminApproval(ctx, me, on, store, actorOf(request)))
+  })
+
+  /**
+   * Looking sessions (1.127.0): the AI looks at one server for a person's question. Only a person signed in on the page starts
+   * one, answers for patient data or deletes what was read: a token without a sign-in time is not a page's. Stopping is open to
+   * any of the person's tokens.
+   */
+  const onPage = (request: FastifyRequest) => {
+    if (request.authTime === null) throw new HttpError(403, { error: 'forbidden', reason: 'page_only' })
+  }
+  app.get('/infra/looks/settings', async (request): Promise<LookSettings> => {
+    requireAdmin(request)
+    return lookSettings(db())
+  })
+  app.put('/infra/looks/settings', async (request): Promise<LookSettings> => {
+    requireAdmin(request)
+    const body = LookSettingsInput.parse(request.body)
+    const me = request.me
+    const store = app.deps.settings
+    if (!store) throw new HttpError(503, { error: 'settings_unavailable' })
+    return asPerson(me.id, (ctx) => setLookSettings(ctx, me, body, store, actorOf(request), recentlyAuthenticated(request)))
+  })
+  app.get('/infra/assets/:id/look-offer', async (request) => {
+    requireStaff(request)
+    return lookOffer(db(), app.deps.ai, request.me, IdParams.parse(request.params).id)
+  })
+  app.post('/infra/assets/:id/patient-data', async (request) => {
+    requireStaff(request)
+    onPage(request)
+    const { id } = IdParams.parse(request.params)
+    const body = PatientAnswerInput.parse(request.body)
+    const me = request.me
+    await asPerson(me.id, (ctx) => answerPatientData(ctx, me, id, body))
+    return lookOffer(db(), app.deps.ai, me, id)
+  })
+  app.post('/infra/looks', async (request, reply) => {
+    requireStaff(request)
+    onPage(request)
+    const body = LookStartInput.parse(request.body)
+    const me = request.me
+    const id = await asPerson(me.id, (ctx) => startLook(ctx, app.deps.ai, me, body))
+    await app.deps.jobs.send('infra-look', { id })
+    return reply.status(201).send({ id })
+  })
+  app.get('/infra/looks', async (request) => {
+    requireStaff(request)
+    const q = z.object({ assetId: z.string().uuid(), offerId: z.string().uuid().optional() }).parse(request.query)
+    return lookRows(db(), request.me, q.assetId, q.offerId)
+  })
+  app.get('/infra/looks/:id', async (request) => {
+    requireStaff(request)
+    return lookView(db(), request.me, IdParams.parse(request.params).id)
+  })
+  app.post('/infra/looks/:id/stop', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => stopLook(ctx, me, id))
+    return lookView(db(), me, id)
+  })
+  app.delete('/infra/looks/:id/outputs', async (request) => {
+    requireStaff(request)
+    onPage(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    await asPerson(me.id, (ctx) => deleteLookOutputs(ctx, me, id))
+    return lookView(db(), me, id)
   })
 
   /** Maintenance windows (phase 3, §8.3): every staff member may read them; admins and infra operators set them. */

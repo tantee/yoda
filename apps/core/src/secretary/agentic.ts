@@ -159,6 +159,7 @@ const KINDS: Record<string, { kind: string; generic: string }> = {
   server_profile: { kind: 'infra', generic: 'อ่านข้อมูลเครื่อง' },
   gather_server_facts: { kind: 'infra', generic: 'สำรวจเครื่อง (อ่านอย่างเดียว)' },
   // Server operations phase 2 (1.103.0).
+  offer_server_look: { kind: 'infra', generic: 'เตรียมให้ AI ดูเครื่อง' },
   propose_server_plan: { kind: 'propose', generic: 'เตรียมแผนงานบนเครื่อง' },
   get_run_log: { kind: 'infra', generic: 'อ่านบันทึกการรัน' },
   server_history: { kind: 'infra', generic: 'ดูประวัติการรันของเครื่อง' },

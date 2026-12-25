@@ -303,6 +303,8 @@ describe('agent tool lists', () => {
       sshSeconds: 15,
       sshParallel: 4,
       sshPeers: [],
+      // 1.127.0: the runner's own switch for the AI looking at servers is off unless its machine's owner sets it.
+      look: { mode: 'off', servers: [] },
     })
     // Every credential lists where it may be sent.
     expect(RunnerConfig.safeParse({ ...base, infra: { credentials: { 'pve-ro': { env: 'PVE_TOKEN' } } } }).success).toBe(false)
