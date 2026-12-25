@@ -57,7 +57,7 @@ const keptFrom = computed(() => (seen.value?.what === 'journal' ? seen.value.kep
     <div v-else-if="s.kind === 'aside.finish'">{{ t(`infra.ops.remove.aside.${s.params.action}`) }} <code>{{ s.params.from }}</code> · {{ t('infra.ops.remove.aside.now') }} <code>{{ s.params.at }}</code></div>
 
     <ul v-if="lines.length" class="items" tabindex="0" :aria-label="t('infra.ops.remove.list')" data-testid="server-remove-items">
-      <li v-for="l in lines" :key="l.key"><span class="items__name"><code>{{ l.name }}</code> <span class="text-medium-emphasis">{{ l.more }}</span></span><span class="tabular-nums">{{ l.size }}</span></li>
+      <li v-for="l in lines" :key="l.key"><span class="items__name"><code>{{ l.name }}</code> <span class="text-medium-emphasis">{{ l.more }}</span></span><span class="tabular-nums items__size">{{ l.size }}</span></li>
     </ul>
     <div v-if="absent.length" data-testid="server-remove-absent">
       <div class="text-medium-emphasis">{{ t(row ? 'infra.ops.remove.absent' : 'infra.ops.remove.notReadYet') }}</div>
@@ -76,5 +76,6 @@ const keptFrom = computed(() => (seen.value?.what === 'journal' ? seen.value.kep
 <style scoped>
 .items { list-style: none; margin: 4px 0; padding: 0; max-height: 320px; overflow: auto; }
 .items li { display: flex; justify-content: space-between; gap: 16px; padding: 3px 0; }
+.items__size { white-space: nowrap; }
 .items__name { min-width: 0; overflow-wrap: anywhere; }
 </style>

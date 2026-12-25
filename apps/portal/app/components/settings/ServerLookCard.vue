@@ -84,7 +84,7 @@ async function save() {
         </v-radio>
       </v-radio-group>
       <v-checkbox v-model="propose" density="compact" hide-details :label="t('settings.serverLook.propose')" data-testid="server-look-propose" />
-      <p class="text-medium-emphasis propose-about mb-3">{{ t('settings.serverLook.proposeAbout') }}<template v-if="mode === 'off'"> {{ t('settings.serverLook.proposeOff') }}</template></p>
+      <p class="text-medium-emphasis propose-about mb-3">{{ t('settings.serverLook.proposeAbout') }}<span v-if="mode === 'off'"><br>{{ t('settings.serverLook.proposeOff') }}</span></p>
       <v-text-field v-model="patientNumber" :label="t('settings.serverLook.patientNumber')" :hint="t('settings.serverLook.patientNumberHint')" persistent-hint :error-messages="badNumber ? [t('settings.serverLook.patientNumberBad')] : []" maxlength="40" spellcheck="false" autocapitalize="off" class="mb-3 number" data-testid="server-look-patient-number" />
       <v-alert v-if="!badNumber && digitsOnlyForm(patientNumber)" type="info" variant="tonal" density="compact" class="mb-3" data-testid="server-look-digits-only">{{ t('settings.serverLook.digitsOnly') }}</v-alert>
       <v-checkbox v-if="asksNumber" v-model="noNumber" density="compact" hide-details :label="t('settings.serverLook.noPatientNumber')" class="mb-3" data-testid="server-look-no-number" />

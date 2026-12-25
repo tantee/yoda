@@ -272,7 +272,8 @@ function recheck() {
           {{ t(`infra.ops.reason.${p.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}
         </div>
         <div v-if="p.expiresAt && (p.status === 'awaiting_approval' || p.status === 'approved')" class="text-caption text-medium-emphasis">
-          {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}<template v-if="goes?.programs.length"> {{ t('infra.ops.remove.programValid') }}</template><template v-else-if="goes"> {{ t('infra.ops.remove.checkedAgain') }}</template>
+          {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}<div v-if="goes">{{ t(goes.programs.length ? 'infra.ops.remove.programValid' : 'infra.ops.remove.checkedAgain') }}</div>
+          <div v-if="goes?.programs.length && goes.items">{{ t('infra.ops.remove.checkedAgain') }}</div>
         </div>
 
         <div v-if="full && canDecide && !logDigest" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
