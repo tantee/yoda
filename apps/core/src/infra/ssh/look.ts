@@ -15,7 +15,9 @@ import {
   lowerLookMode,
   maskLook,
   olderVersion,
+  hidePersonal,
   personalData,
+  personalInOutput,
   type LookEndReason,
   type LookNext,
   type LookOffer,
@@ -417,7 +419,8 @@ export async function reportLook(deps: WorkDeps, rc: RunnerCtx, r: LookReport): 
       await opsAudit(ctx.tx, { actorId: null, actorKind: 'runner', runnerId: rc.runner.id, siteId: s.siteId, assetId: s.assetId, action: 'infra.look.ready', summary: `ผลทดสอบแซนด์บ็อกซ์: ${r.sandbox.state}`, payload: { sessionId: s.id, sandbox: r.sandbox } })
       return { active: true }
     }
-    const personal = r.status === 'withheld' || personalData(r.output, c.patientNumber) !== null
+    const [item] = await ctx.tx.select({ kind: infraLookItems.kind, text: infraLookItems.text }).from(infraLookItems).where(and(eq(infraLookItems.id, r.itemId), eq(infraLookItems.sessionId, s.id)))
+    const personal = r.status === 'withheld' || personalInOutput(r.output, c.patientNumber, item?.kind === 'reader' ? item.text : null) !== null
     // The runner masked it already; core does not take its word for it.
     const m = personal ? { text: '', hidden: 0 } : maskLook(r.output)
     await ctx.tx
@@ -450,7 +453,7 @@ export async function addLookItem(deps: WorkDeps, sessionId: string, step: { rea
     if (personalData(text, patientNumber)) return { refused: 'the step holds a number that looks like a patient number or a Thai ID; ask without it' }
     const [row] = await ctx.tx
       .insert(infraLookItems)
-      .values({ sessionId, seq: n!.n + 1, kind: command ? 'command' : 'reader', args: args as Record<string, unknown>, text: maskLook(text).text, why: personalData(why, patientNumber) ? '[hidden]' : maskLook(why).text.slice(0, 500) })
+      .values({ sessionId, seq: n!.n + 1, kind: command ? 'command' : 'reader', args: args as Record<string, unknown>, text: maskLook(text).text, why: maskLook(hidePersonal(why, patientNumber)).text.slice(0, 500) })
       .returning({ id: infraLookItems.id, seq: infraLookItems.seq })
     return row!
   })
@@ -460,7 +463,7 @@ export async function addLookItem(deps: WorkDeps, sessionId: string, step: { rea
 export async function finishLook(deps: WorkDeps, sessionId: string, finding: LookFinding): Promise<void> {
   await runWork(deps, { id: null, kind: 'ai' }, async (ctx) => {
     const { patientNumber } = await lookSettings(ctx.tx)
-    const clean = (t: string) => (personalData(t, patientNumber) ? '[hidden]' : maskLook(t).text)
+    const clean = (t: string) => maskLook(hidePersonal(t, patientNumber)).text
     const safe: LookFinding = { cause: clean(finding.cause), evidence: finding.evidence.map((e) => ({ step: e.step, shows: clean(e.shows) })), notSeen: clean(finding.notSeen), next: clean(finding.next) }
     const [s] = await ctx.tx.update(infraLookSessions).set({ finding: safe }).where(and(eq(infraLookSessions.id, sessionId), eq(infraLookSessions.status, 'active'))).returning({ id: infraLookSessions.id })
     if (s) await endLook(ctx, sessionId, 'done')

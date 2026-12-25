@@ -4580,6 +4580,7 @@
       "patientNumber": "How a patient number looks here",
       "patientNumberHint": "# is one digit, for example HN######. If a server prints one, nothing of that step goes to the AI and the look ends.",
       "patientNumberBad": "Use at least four # with letters, digits and - / : . _ only.",
+      "digitsOnly": "This form has digits only, so other numbers of the same length look like it: a process number in a log, or a size that a command prints. The look then stops by mistake. Yoda leaves out the number columns of its own size and process readers. If your number also has letters in front, such as HN, write them.",
       "noPatientNumber": "We have no patient number with a fixed form. Then only a Thai ID number ends a look.",
       "runner": "The infra runner has its own switch, off by default: infra.look.mode in its config file. The lower of the two counts, so this page alone cannot turn it on.",
       "saved": "Saved"

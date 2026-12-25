@@ -119,14 +119,53 @@ export const PatientNumberForm = z
   .max(40)
   .refine((v) => v === '' || ((v.match(/#/g)?.length ?? 0) >= 4 && /^[#A-Za-z0-9ก-๙ /:._-]+$/.test(v)), 'at least four # (digits), with letters, digits and - / : . _ only')
 
+/** A form without a letter (`#######`): any number of that length on a server looks like it. */
+export const digitsOnlyForm = (form: string): boolean => form.includes('#') && !/[A-Za-zก-ฮ]/.test(form)
+
+const formPattern = (form: string, flags: string) => new RegExp(`(?<![A-Za-z0-9])${form.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&').replace(/#/g, '\\d')}(?!\\d)`, flags)
+/** 13 digits in a row, or as printed on the card (1-2345-67890-12-3, one kind of separator): not columns that stand side by side. */
+const THAI_ID = /(?<!\d)(?:\d{13}|\d([ -])\d{4}\1\d{5}\1\d{2}\1\d)(?!\d)/g
+
 /** Whether a text holds a Thai ID number or a patient number: then none of it goes to the AI, and the session ends. */
 export function personalData(text: string, form = '', now = Date.now()): 'thai_id' | 'patient_number' | null {
-  for (const m of text.matchAll(/(?<!\d)\d(?:[ -]?\d){12}(?!\d)/g)) if (thaiId(m[0].replace(/\D/g, ''), now)) return 'thai_id'
-  if (form) {
-    const re = form.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&').replace(/#/g, '\\d')
-    if (new RegExp(`(?<![A-Za-z0-9])${re}(?!\\d)`, 'i').test(text)) return 'patient_number'
-  }
-  return null
+  for (const m of text.matchAll(THAI_ID)) if (thaiId(m[0].replace(/\D/g, ''), now)) return 'thai_id'
+  return form && formPattern(form, 'i').test(text) ? 'patient_number' : null
+}
+
+/** `[pattern of a whole line, what of it is not a number of Yoda's own]`, by the reader's text (`lookText`). */
+const NUMBER_COLUMNS: [RegExp, [RegExp, string][]][] = [
+  [/^disks$/, [[/^Filesystem\s+Type\s+\d+-blocks\s.*$/, ''], [/^(\S.*?)\s+(?:\d+|-)\s+(?:\d+|-)\s+(?:-?\d+|-)\s+(?:\d+%|-)\s+(\/.*)$/, '$1\t$2']]],
+  [/^folders /, [[/^\d+\t(?=[/[])/, ''], [/^\(\d+ (?:smaller ones not listed|folders of apps, homes and data disks counted in their parents, names not shown)\)$/, '']]],
+  [/^files /, [[/^\d+\t\d{4}-\d\d-\d\d\t/, ''], [/^\(\d+ (?:more not listed|files, \d+ MB of apps, homes and data disks, names not shown)\)$/, '']]],
+  [/^docker sizes$/, [[/^(Images|Containers|Local Volumes|Build Cache)(?:\s+\d+){2}(?:\s+[\d.]+[kMGTP]?B){2}(?:\s+\(\d+%\))?\s*$/, '$1']]],
+  [/^processes /, [[/^\s*\d+\s+(\S+)\s+[\d.]+\s+[\d.]+\s+\d+\s+[\d:-]+\s+(.*)$/, '$1\t$2']]],
+]
+/** Docker's own IDs, which are also folder names: 64 digits and letters a to f. */
+const DOCKER_ID = /(?<![A-Za-z0-9])[0-9a-f]{64}(?![A-Za-z0-9])/g
+
+/**
+ * The same for one step's output. `reader`: what `lookText` says of a reader, null for a command the AI wrote. A digits-only form is not
+ * held against the number columns of Yoda's own readers (sizes, inodes, process ids), or every look would end there. It is against
+ * everything else: names, paths, logs, a line that is not as the reader prints it. The Thai ID is looked for in the whole text always.
+ */
+export function personalInOutput(output: string, form: string, reader: string | null, now = Date.now()): 'thai_id' | 'patient_number' | null {
+  const columns = reader !== null && digitsOnlyForm(form) ? NUMBER_COLUMNS.find(([r]) => r.test(reader))?.[1] : undefined
+  if (!columns) return personalData(output, form, now)
+  const rest = output.split('\n').map((line) => {
+    const c = columns.find(([re]) => re.test(line))
+    return (c ? line.replace(c[0], c[1]) : line).replace(DOCKER_ID, 'id')
+  })
+  return personalData(output, '', now) ?? personalData(rest.join('\n'), form, now)
+}
+
+/**
+ * What the AI wrote, before it is kept. With a digits-only form only the number itself goes: an answer that quotes an inode count
+ * would be lost as a whole otherwise. In every other case the whole text does.
+ */
+export function hidePersonal(text: string, form: string): string {
+  const found = personalData(text, form)
+  if (!found) return text
+  return found === 'patient_number' && digitsOnlyForm(form) ? text.replace(formPattern(form, 'gi'), '[hidden]') : '[hidden]'
 }
 
 // --- what the runner and core say to each other ----------------------------------------------------------------------

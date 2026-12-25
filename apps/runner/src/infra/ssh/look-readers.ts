@@ -26,7 +26,8 @@ const shown = (p: string) => `(${p} ~ "${OPEN}" && ${p} !~ "${CLOSED}")`
 
 /**
  * The few units of the system itself whose log is shown without the tick, when their file is the distribution's. Never one
- * that carries other programs' lines (docker, containerd, user@, systemd-nspawn@) nor an app that was packaged. What people run
+ * that carries other programs' lines (docker, containerd, user@, systemd-nspawn@) nor an app that was packaged, nor one that logs pieces of
+ * command lines (dbus, polkit, qemu-guest-agent). What people run
  * through cron and ssh can land under those two: of them only their own lines are shown.
  */
 const ONLY_OWN_LINES = {
@@ -35,8 +36,8 @@ const ONLY_OWN_LINES = {
 }
 export const SYSTEM_UNITS = [
   'systemd-journald', 'systemd-logind', 'systemd-networkd', 'systemd-networkd-wait-online', 'systemd-resolved', 'systemd-timesyncd', 'systemd-udevd', 'systemd-oomd', 'systemd-modules-load', 'systemd-sysctl', 'systemd-remount-fs', 'systemd-fsck-root',
-  'apt-daily', 'apt-daily-upgrade', 'unattended-upgrades', 'dnf-makecache', 'networking', 'NetworkManager', 'dhcpcd', 'chrony', 'chronyd', 'ntp', 'ntpd', 'ntpsec', 'dbus', 'polkit', 'fstrim', 'e2scrub_all', 'irqbalance',
-  'smartd', 'smartmontools', 'mdmonitor', 'lvm2-monitor', 'multipathd', 'ufw', 'firewalld', 'qemu-guest-agent', 'open-vm-tools', 'vmtoolsd',
+  'apt-daily', 'apt-daily-upgrade', 'unattended-upgrades', 'dnf-makecache', 'networking', 'NetworkManager', 'dhcpcd', 'chrony', 'chronyd', 'ntp', 'ntpd', 'ntpsec', 'fstrim', 'e2scrub_all', 'irqbalance',
+  'smartd', 'smartmontools', 'mdmonitor', 'lvm2-monitor', 'multipathd', 'ufw', 'firewalld', 'open-vm-tools', 'vmtoolsd',
 ].map((u) => `${u}.service`)
 
 const say = (text: string) => `printf '%s\\n' ${shQuote(text)}`

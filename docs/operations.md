@@ -3421,6 +3421,8 @@ cat /var/lib/dpkg/info/*.list | sed -E 's#^/(bin|sbin|lib|lib64)/#/usr/\1/#' | s
 A few generated files are normal. A script with a password in it is not: move it to `/usr/local`, which is never in the box. The mode is one for the whole runner: while such a server is in its site, leave that runner on `readers`,
 or list the other servers in `servers` (a server that is not listed gets no looks at all).
 
+When one of the closed folders is a link to another folder under `/usr` (for example `/usr/lib/cgi-bin`), the check says `failed mounts` and that server gets the readers only.
+
 **What it needs on a server:** systemd, and a login that is root or has sudo without a password. For commands the AI writes also systemd 247, `/bin` as a link to `/usr/bin`, Perl, and x86-64 or
 arm64. Tested: Debian 12 and 13, Ubuntu 22.04 and 24.04. Ubuntu 20.04 and RHEL 8 get the readers. Nothing is installed.
 

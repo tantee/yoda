@@ -117,8 +117,9 @@ above four per processor or less than 100 MB of memory is free. 64 KB of each ou
 1. **Not in the sandbox:** everything section 2.1 does not name.
 2. **Masked in the output,** on the runner before anything leaves it: today's secret rules, whole key blocks, the line after a bare secret name, the login's own secrets, command lines that `sudo` and `cron` log. Characters that hide text are removed first. When an output is cut, its partial last line is dropped. The AI's command and its reasons are masked too, before they are kept or shown.
    For a steered AI, masking is no protection: it can print a secret in another form. That is why rule M3 comes first.
-3. **Personal data (M8):** when an output holds a Thai ID number with a valid check digit, or a patient number in the form an admin set, nothing of that step is sent or kept, and the session ends.
+3. **Personal data (M8):** when an output holds a Thai ID number with a valid check digit (13 digits in a row, or written 1-2345-67890-12-3 with dashes or spaces), or a patient number in the form an admin set, nothing of that step is sent or kept, and the session ends.
    The admin gives the form when turning this on, or says outright that there is none (kept in the log); then only Thai ID numbers end a session. A question with such a number is refused, a step whose command or path has one does not run, and in the AI's reasons it is hidden: these texts stay after 30 days.
+   **A form with digits only** (`#######`) looks like any number of that length. It is not held against the number columns of Yoda's own readers (disks, folders, files, Docker sizes, processes) nor Docker's 64-character IDs in their paths. It is against names, paths, logs and everything a command prints, so a look can still stop by mistake; the settings page says so. In the AI's own words only the number is hidden then, not the whole text. The Thai ID check is on everywhere.
 4. **Servers with patient data: no session.** The mark was "no" by default, so nobody's answer looked like a checked one. Now there are three states: yes, no, **not answered**. A person who may manage the server says "no" once, with name and date, on the start card.
    When the stored facts later show something that looks like a patient system (image names, DICOM or HL7 ports), the answer is asked for again. Marking the server ends a running session.
    A server counts as "yes" also when something that runs on it, or another record of its address, is marked: the same rule as for approving a plan alone (1.126.0). When such a mark or link goes, an earlier "no" never counts again, also after the 7 days that hold back a plan: the data left behind does not go with the mark.
@@ -228,7 +229,7 @@ In core (`infra-look.test.ts`): who may start, terms that changed, a server mark
 
 ## 11. The review of the code
 
-A second review read the code and tried it (2026-12-25). It found nothing to fix while both switches are off. These points were fixed in the same pull request, so that turning a switch on later does not depend on a remembered list:
+A second review read the code and tried it (2026-12-25). It found nothing to fix while both switches are off, and a re-check closed every point and added two (F1, F2: ordinary numbers taken for a Thai ID or a patient number; see 3.3). These points were fixed in the same pull request, so that turning a switch on later does not depend on a remembered list:
 
 | Point | Fixed in | Point | Fixed in |
 |---|---|---|---|
@@ -244,4 +245,7 @@ A second review read the code and tried it (2026-12-25). It found nothing to fix
 - A site with old sessions cannot be deleted while those rows exist.
 - The runner's own log keeps the masked outputs for 30 days, also after **Delete what was read**. The page and the guide say so.
 - Signs of patient data come from stored facts only.
+- After a result is stored, a mark set before the AI's run picks it up (at most about 0.7 seconds) does not hold it back. The session ends at the runner's next question.
+- Names in `/var/log`, `/var/cache` and `/etc` show without the tick. An app that puts patients' names in the names of its log files would show them.
+- A plain 13-digit number that happens to pass the check digit, such as a size of over a terabyte in bytes, is taken for a Thai ID. Yoda's readers print megabytes.
 - Stopping a look needs the person's rights but not the signed-in page: ending one does no harm.

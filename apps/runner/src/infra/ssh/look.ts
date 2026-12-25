@@ -9,7 +9,7 @@ import {
   lookText,
   maskLook,
   maskValues,
-  personalData,
+  personalInOutput,
   secretLine,
   type LookItemJob,
   type LookMode,
@@ -296,7 +296,8 @@ export async function runItem(x: ItemCtx, item: LookItemJob): Promise<void> {
   const cut = cutOf(r)
   const clean = cleanOutput(text, cut, x.secrets)
   // Looked for before masking too: a hidden line must not hide the reason to stop.
-  const personal = personalData(text, job.patientNumber) ?? personalData(clean.text, job.patientNumber)
+  const reader = item.kind === 'reader' ? shown : null
+  const personal = personalInOutput(text, job.patientNumber, reader) ?? personalInOutput(clean.text, job.patientNumber, reader)
   if (personal) return report({ status: 'withheld', exitCode: r.code, output: personal, cut: false, hiddenLines: 0, sha256: sha, stopped })
   // systemd ends a unit over its time with a signal; `timeout` inside a reader says 124.
   const late = r.timedOut || Date.now() - started > (seconds - 1) * 1000

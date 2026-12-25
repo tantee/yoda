@@ -111,6 +111,15 @@ describe('what leaves the runner', () => {
     await s.run({ kind: 'reader', args: { reader: 'services' } })
     expect(last(s.reports)).toMatchObject({ status: 'withheld', output: 'patient_number' })
   })
+  it("a digits-only patient number is not looked for in the numbers of Yoda's own readers, but in a command's", async () => {
+    const df = '/dev/sda1      6553600 1000030 5553570   16% /\n'
+    const s = setup({ answer: (script) => res(/look\/check/.test(script) ? `${nonceOf(script)} ok\n${df}` : df) })
+    ;(s.ctx.job as { patientNumber: string }).patientNumber = '#######'
+    await s.run({ kind: 'reader', args: { reader: 'disks' } })
+    expect(last(s.reports)).toMatchObject({ status: 'done', output: df })
+    await s.run({ args: { command: 'df -i' } })
+    expect(last(s.reports)).toMatchObject({ status: 'withheld', output: 'patient_number' })
+  })
 })
 
 describe('readers', () => {

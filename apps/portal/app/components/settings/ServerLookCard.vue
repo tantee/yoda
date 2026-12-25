@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { LookMode, LookSettings } from '@yoda/shared'
+import { digitsOnlyForm, type LookMode, type LookSettings } from '@yoda/shared'
 import { computed, nextTick, ref, useApi, useI18n, useRoute } from '#imports'
 import { errorKey } from '~/utils/errors'
 import ErrorState from '../ErrorState.vue'
@@ -81,6 +81,7 @@ async function save() {
         </v-radio>
       </v-radio-group>
       <v-text-field v-model="patientNumber" :label="t('settings.serverLook.patientNumber')" :hint="t('settings.serverLook.patientNumberHint')" persistent-hint :error-messages="badNumber ? [t('settings.serverLook.patientNumberBad')] : []" maxlength="40" spellcheck="false" autocapitalize="off" class="mb-3 number" data-testid="server-look-patient-number" />
+      <v-alert v-if="!badNumber && digitsOnlyForm(patientNumber)" type="info" variant="tonal" density="compact" class="mb-3" data-testid="server-look-digits-only">{{ t('settings.serverLook.digitsOnly') }}</v-alert>
       <v-checkbox v-if="asksNumber" v-model="noNumber" density="compact" hide-details :label="t('settings.serverLook.noPatientNumber')" class="mb-3" data-testid="server-look-no-number" />
       <p class="text-medium-emphasis">{{ t('settings.serverLook.runner') }}</p>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">{{ error }}</v-alert>

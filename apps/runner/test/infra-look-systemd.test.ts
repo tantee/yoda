@@ -210,6 +210,16 @@ exec /sbin/init
     expect(r.items[0]).toMatchObject({ status: 'withheld', output: 'patient_number' })
   })
 
+  it("a digits-only patient number does not stop Yoda's own readers on what this server really prints", async () => {
+    const asks = [{ reader: 'disks' }, { reader: 'folders', path: '/usr', depth: 1 }, { reader: 'files', path: '/usr/bin' }, { reader: 'processes', sort: 'memory' }].map((reader) => ({ reader }))
+    // `####-##-##`: the dates of the files reader. `####` and more: sizes, inodes, process memory, the header of df.
+    for (const patientNumber of ['####', '#######', '####-##-##']) {
+      const r = await session(asks, { job: { patientNumber } })
+      expect(r.items.map((i) => `${i.status} ${i.status === 'done' ? '' : i.output}`), patientNumber).toEqual(asks.map(() => 'done '))
+    }
+    expect((await session([{ command: 'echo 4096' }], { job: { patientNumber: '####' } })).items[0]).toMatchObject({ status: 'withheld' })
+  })
+
   it('Stop ends a command that ignores signals, on the server', async () => {
     const r = await session([{ command: `trap '' TERM INT HUP; (trap '' TERM; while :; do :; done) & while :; do sleep 1; done`, stopAfterMs: 1500 }])
     expect(r.items).toEqual([])
@@ -238,10 +248,10 @@ exec /sbin/init
 
   it('without the logs tick only a short list of system services shows its log, by its real name and its own lines', async () => {
     await ok('systemctl daemon-reload; systemctl start docker.service clinic-app.service cron.service; sleep 1; journalctl --sync')
-    const units = ['docker.service', 'clinic-app.service', 'user@0.service', 'cron.service', 'clinic-alias.service', 'systemd-journald.service', 'ssh.service']
+    const units = ['docker.service', 'clinic-app.service', 'dbus.service', 'cron.service', 'clinic-alias.service', 'systemd-journald.service', 'ssh.service', 'user@0.service']
     const asks = units.map((unit) => ({ reader: { reader: 'service', unit, lines: 50 } }))
     const out = (await session(asks)).items.map((i) => i.output)
-    for (const i of [0, 1, 2]) expect(out[i], units[i]).toMatch(/did not allow logs/)
+    for (const i of [0, 1, 2, 7]) expect(out[i], units[i]).toMatch(/did not allow logs/)
     expect(out.join('')).not.toMatch(/container-line|job-line/)
     for (const i of [3, 4]) expect(out[i], units[i]).toMatch(/Last log lines:[\s\S]*cron-own-line/)
     for (const i of [5, 6]) expect(out[i], units[i]).toMatch(/Last log lines:/)

@@ -1103,7 +1103,7 @@ says first who can approve and which maintenance window comes next.
   then asks about one server, and the AI reads it step by step and explains; it changes nothing. Before you turn it on:
   1. **Ask your data protection officer** whether server logs may go to your AI provider, and write the answer down. Logs hold staff names, logins and addresses.
   2. Choose how far it goes: *Yoda's readers only*, or *Readers and commands the AI writes* (in a closed box on the server that is checked before each command). Start with the readers, and read [which servers should stay on them](../operations.md#the-ai-looks-at-servers-11270).
-  3. Enter how a patient number looks here, for example `HN######`. An output with one is not sent, and the look ends. If you have no such number, tick that; only Thai ID numbers then end a look, and your answer is in the log.
+  3. Enter how a patient number looks here, for example `HN######`. An output with one is not sent, and the look ends. A form with digits only (`#######`) also matches other numbers of that length in logs and command output, so some looks stop by mistake; the page says so. If you have no such number, tick that; only Thai ID numbers then end a look, and your answer is in the log.
   4. Update the infra runner to 1.127.0, and have the person who runs it set `infra.look.mode` in its config file: it is off there too, and the lower of the two counts
      ([how](../operations.md#the-ai-looks-at-servers-11270)).
 

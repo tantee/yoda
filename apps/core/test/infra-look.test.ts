@@ -426,6 +426,22 @@ describe('patient data', () => {
     expect(JSON.stringify([await app.deps.db.select().from(infraLookSessions), await app.deps.db.select().from(infraLookItems), await opsRows('infra.look.started')])).not.toContain('HN123456')
   })
 
+  it('a patient number of digits only: number columns go through, the answer keeps its words, a name or a command does not', async () => {
+    const a = await ready()
+    await settings('commands', '#######')
+    const df = '/dev/sda1      6553600 1000030 5553570   16% /'
+    turns = [read({ reader: 'disks' }), run('df -i'), { text: 'never' }]
+    const { body } = await start('boss', a)
+    const r = await investigate(body.id, () => df)
+    expect(r.view).toMatchObject({ endReason: 'personal_data', items: [{ status: 'done', output: df }, { status: 'withheld', output: null }] })
+    turns = [read({ reader: 'disks' }), finish([{ step: 1, shows: '1000030 of the inodes' }], '16% of 6553600 inodes are used.')]
+    const two = (await start('boss', a)).body.id as string
+    expect((await investigate(two, () => df)).view.finding).toMatchObject({ cause: '16% of [hidden] inodes are used.', evidence: [{ shows: '[hidden] of the inodes' }] })
+    turns = [read({ reader: 'folders', path: '/srv' }), { text: 'never' }]
+    const three = (await start('boss', a)).body.id as string
+    expect((await investigate(three, () => '12\t/srv/7654321')).view).toMatchObject({ endReason: 'personal_data', items: [{ status: 'withheld' }] })
+  }, 20_000)
+
   it('an output with a Thai ID or a patient number is dropped and ends the session, also when the runner missed it', async () => {
     const a = await ready()
     await settings('commands', 'HN######')
