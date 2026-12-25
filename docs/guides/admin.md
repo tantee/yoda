@@ -1089,7 +1089,14 @@ says first who can approve and which maintenance window comes next.
 
 - **Have enough approvers.** Production, shared and patient-data servers, and the first run on any server, need two people
   other than the requester. With one administrator and no OPS, PM or DEV on the project, such a plan cannot be approved: add
-  people to the project first. The request dialog names who is missing.
+  people to the project first. The request dialog and the plan name who is missing.
+- **Only one admin?** From 1.126.0 **System settings → ความปลอดภัย** has *One admin approves server plans alone*, off by default.
+  While it is on, an admin may approve a server plan they asked for: they read the dry run, tick what it touches, write a
+  reason and have signed in within the last 10 minutes. Nobody else checks then, and one stolen admin account is enough to change the
+  servers, so leave it off when two people can approve, and turn on two-step sign-in for the admin. Servers with patient data
+  and formatting a disk still need two people, and so do production changes as code. The plan, the run and the audit log
+  say *approved alone*, and every admin is told when the setting changes
+  ([details](../operations.md#production-shared-servers-and-the-phase-3-steps-11070)).
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
   data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):

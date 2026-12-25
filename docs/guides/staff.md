@@ -2697,7 +2697,10 @@ shows only the ways these assets have:
 
 A way that cannot be used yet is off, with the reason and a link to where it is set up. Under the way you choose, the
 dialog says who approves, who can do so now, what is missing, and the next maintenance window. The first change Yoda
-makes on a server needs two other people in every environment. The button is there for people who may edit the asset; if
+makes on a server needs two other people in every environment. If too few people could approve, the plan's page says who
+could. Since 1.126.0 an install with one admin can let that admin approve a server plan they asked for, alone (a setting
+only an admin can turn on, never for servers with patient data or for formatting a disk); such a plan and its run are
+marked **อนุมัติคนเดียว** (approved alone) with the reason. The button is there for people who may edit the asset; if
 it is missing, the change history tab says why.
 
 ### Changing test, preview and dev environments

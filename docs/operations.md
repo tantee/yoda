@@ -195,7 +195,7 @@ Bootstrap only: release and host (compose reads them before any container exists
 | Variable | Purpose | Required | Example |
 | --- | --- | --- | --- |
 | `YODA_IMAGE_PREFIX` | Registry path of the images; compose uses `<prefix>/<name>:<version>`. `install.sh` pins it in `release.env` (from the bundle); `deploy.sh` uses `ghcr.io/tantee/yoda` when it is set nowhere (never Docker Hub) | optional (`ghcr.io/tantee/yoda`) | `registry.example.org/group/yoda` |
-| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.125.1` |
+| `YODA_VERSION` | Release tag to run; `deploy.sh` pins it in `release.env`, never in `.env` (compose refuses to start without it) | yes, in `release.env` | `1.126.0` |
 | `YODA_CORE_DIGEST` | Manifest digest of the core image; compose then runs `<prefix>/core:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_PORTAL_DIGEST` | Manifest digest of the portal image; compose then runs `<prefix>/portal:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
 | `YODA_RUNNER_DIGEST` | Manifest digest of the runner image; compose then runs `<prefix>/runner:<version>@<digest>`. `deploy.sh` pins it in `release.env` from the signed `bundle.env` of the same release (any prefix: a digest names content), else empty (the tag); never set it by hand | no (`deploy.sh`) | `sha256:4f…` |
@@ -425,26 +425,26 @@ in your shell overrides `release.env`, so leave it unset.
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh
-   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.125.1 --dir /srv/yoda
+   curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh | sh -s -- --version 1.126.0 --dir /srv/yoda
    ```
 
    Piping trusts GitHub's TLS for `install.sh` itself; everything it downloads is signature-checked. To verify
    `install.sh` itself first, download it and its checksums for a pinned release (the latest on
-   https://github.com/tantee/yoda/releases; `1.125.1` here is an example) from its GitHub Release, check them, then
+   https://github.com/tantee/yoda/releases; `1.126.0` here is an example) from its GitHub Release, check them, then
    run it:
 
    ```bash
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.125.1/install.sh
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.125.1/SHA256SUMS
-   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.125.1/SHA256SUMS.minisig
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.126.0/install.sh
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.126.0/SHA256SUMS
+   curl -fsSLO https://github.com/tantee/yoda/releases/download/v1.126.0/SHA256SUMS.minisig
    out=$(minisign -Vm SHA256SUMS -P RWSErktAr/A+x5Gvgr0x29wiu41FmYEVlJYoXyB6oJk4kvwQLOZs9O9j) &&
-     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.125.1' &&
+     printf '%s\n' "$out" | grep -Fx 'Trusted comment: yoda release 1.126.0' &&
      sha256sum --check --ignore-missing SHA256SUMS &&
-     sh install.sh --version 1.125.1 --dir /srv/yoda
+     sh install.sh --version 1.126.0 --dir /srv/yoda
    ```
 
    Each command runs only when the one before it passed: the signature, then that the signed trusted comment
-   names this release (`Trusted comment: yoda release 1.125.1`), then the checksum of `install.sh`. Run that way,
+   names this release (`Trusted comment: yoda release 1.126.0`), then the checksum of `install.sh`. Run that way,
    `install.sh` uses the `SHA256SUMS` next to it and checks its own checksum against it. From an
    internal mirror add `--base-url 'https://files.example.org/yoda/releases/{version}/'` and
    `--image-prefix registry.example.org/group/yoda` (`{version}` becomes the version; the mirror's `install.sh`
@@ -489,7 +489,7 @@ in your shell overrides `release.env`, so leave it unset.
    `deploy.sh`. **Without the script:** copy `docker-compose.yml`,
    `docker-compose.prod.yml` and `ops/deploy/deploy.sh` (keep the paths) from the bundle or the release tag
    into the deploy directory, for a mirror put its path in `.env` as `YODA_IMAGE_PREFIX` (without one `deploy.sh` uses
-   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.125.1 sh ops/deploy/deploy.sh`.
+   `ghcr.io/tantee/yoda`), log in to a mirror's registry (section 1), and run `cd /srv/yoda && YODA_VERSION=1.126.0 sh ops/deploy/deploy.sh`.
 2. **Deploy** (what `install.sh` runs; later releases: section 5): it creates an empty
    `.env` when there is none, pulls the images, writes `release.env`, fills the bootstrap volume (`init`),
    runs the migrations, starts everything and waits until `/api/ready` answers. While setup is not finished it
@@ -1206,7 +1206,7 @@ assets, which `install.sh` downloads. How to cut a release, the signing key and 
 
 **Internal mirror (optional, GitLab CI).** For hosts that cannot reach GitHub, `.gitlab-ci.yml` keeps a mirror
 inside the network: it builds the four images for every pipeline on the default branch and on tags, and pushes
-them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.125.1`
+them to `$CI_REGISTRY_IMAGE/<name>` tagged with the commit SHA, plus the version on tags (a mirrored tag `v1.126.0`
 is `1.4.0`) and `latest` on the default branch. On tags the `release-bundle` job also builds and signs the release
 bundle for the internal file server (below), and the manual `deploy` job deploys a tag over SSH. The rest of this
 part covers that pipeline; a host that installs from GitHub needs none of it.
@@ -1273,9 +1273,9 @@ Simpler, when the mirror only needs to copy what GitHub publishes: put the GitHu
    `deploy.sh` rewrites `release.env`, keeping a `YODA_IMAGE_PREFIX` pinned there.
 2. **Take a backup** on the host, every time: `cd /srv/yoda && dc run --rm backup --now`
    (wait for it to finish; it is the restore point if the upgrade or a later rollback goes wrong).
-3. The release is published (a maintainer pushed the tag `v1.125.1`, [releasing](releasing.md#cut-a-release)).
+3. The release is published (a maintainer pushed the tag `v1.126.0`, [releasing](releasing.md#cut-a-release)).
    **From GitHub:** on the host, as the deploy user, run the install one-liner with the install's directory
-   (`--version 1.125.1` pins the release; without it, the latest):
+   (`--version 1.126.0` pins the release; without it, the latest):
 
    ```bash
    curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install.sh |
@@ -3283,6 +3283,8 @@ than one site, 50 hosts or 20 steps. The runner checks the same rules again befo
 | medium | upgrades, holds, reloads, a free command or reboot is at least medium, the AI unsure | one approver: DEV, OPS, PM or OWNER of every target's project, or an admin; on all-dev targets the requester may approve their own |
 | high | `apt.full-upgrade`, restarts, reboots, free commands, patient-data hosts, a host's first plan, a manual rollback, every file write or edit (web server config is loaded by root), a config that loads code (`load_module`, perl, lua, `js_import`), raised by the AI | two people, neither the requester; one of them OPS or PM (or an admin); for each patient-data host an OWNER of its project (an admin does not stand in); for each high-criticality host an OWNER of its project or an admin; each ticks the blast radius |
 
+An install with one admin can let that admin approve their own medium and high plans: see "One admin approves alone" below.
+
 An approval records the plan hash and the dry-run hash the approver saw; if either changed, the approval is refused
 (409) and the person reads the plan again. A plan is valid for 24 hours after its dry run, then expires (**ลองรันใหม่**
 makes a fresh plan and dry run). Only one open plan per host: a host with a plan being checked, waiting for approval,
@@ -3355,7 +3357,8 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
   `/opt`. The assistant never reads a config test's output (it quotes the files it read); people see it in the log.
 - **Free commands are not a boundary.** The list of refused commands (secrets, encodings such as base64 or `xxd`,
   `eval`, inline interpreters, shred, cron, `systemctl stop/disable/mask`, writes under `/etc`) catches mistakes; a
-  free command is always high risk and two people read it before it runs.
+  free command is always high risk and two people read it before it runs. While "one admin approves alone" is on, that
+  can be one person, who also asked for it: read free commands with more care, or keep the setting off.
 - **What approvers see.** The plan page shows each step's exact parameters: the file path and its whole content or
   block, the command as written, packages, unit, config-test file, backup paths, and the hosts a step is narrowed to.
   Titles, reasons and notes are marked as the assistant's words; file content is shown open unless it is over 60
@@ -3409,6 +3412,33 @@ approvals.
 requester, one of them OPS or PM (or an admin), the blast radius ticked. On a shared host (several projects, or none)
 infra operators count as OPS. When a plan is proposed on a shared host, the PMs of every project with an asset on it
 are told (an `infra_alert` notification). The 7-day credential cooling for approvers (#208) applies as before.
+
+**One admin approves alone (1.126.0, owner's decision of 2026-12-25).** With one admin and nobody else who may approve, a
+high plan could never run. **ตั้งค่าระบบ → ความปลอดภัย** has a setting for this, off by default (`department_settings.one_admin_approval`).
+Leave it off when two people can approve: with it on nobody else checks, and one stolen admin account is enough to
+change the servers.
+
+- **Turning it on or off** is for admins, in the page. Turning on needs a sign-in within the last 10 minutes; turning off does not.
+  Both write `infra.one_admin_approval` to the settings audit log and tell every admin (`security_alert`).
+- **What it allows:** the admin who asked for a plan approves it alone, on the plan page, for medium and high plans. They need
+  the plan hash, the dry-run hash and the digest of the log they were shown, the blast radius ticked, a reason (at
+  least 10 characters) and a sign-in within the last 10 minutes. An API token, the assistant, a chat channel and a runner
+  cannot (`page_only`). If somebody else asked, the ordinary rules apply: the lone admin asks for the plan again themself.
+- **What always needs two people:** a plan with a server that holds patient data (as planned, or marked since) and
+  `storage.format` (`two_people_always`). Production changes as code (section 8d) do not read this setting.
+- **What it does not touch:** maintenance windows and the urgent start, the 24 hours, refusals, the lock-out guard, the canary
+  and the batches.
+- **The mark:** the approval row has `alone` and the reason (the database refuses one without a reason), the plan and
+  the run show **อนุมัติคนเดียว**, and `infra.ops.plan.approved` and `infra.ops.run.started` carry `approvedAlone: true`.
+- **Turning it off, or the approver no longer being an admin,** stops a plan approved alone from starting and a run from
+  continuing after the canary, a pause or a batch (`approved_alone_void`). The batch already on the hosts finishes. Turned
+  on again within the plan's 24 hours, the approval counts again; reject the plan if it should not.
+- **The 7 days after an administrator set someone's sign-in** hold for the lone admin too. The first admin of a new install is not
+  caught by it: only a password or account set by *another* admin from **บุคลากร** starts the 7 days.
+- **When too few people could approve,** the plan page names who could, who is within the 7 days, and shows the setting
+  to admins only.
+- **Know this gap:** an admin may clear a server's patient-data mark (audited) and then approve alone. The setting trusts the
+  admin account, so protect it (two-step sign-in in Keycloak).
 
 **maxFailPercent (O8).** A plan may say `stopOn: {maxFailPercent: n}` (at most 10): the run goes on past failed hosts
 while at most n% of all targets failed, and ends **done** with `some_hosts_failed` listing them; beyond it the run stops

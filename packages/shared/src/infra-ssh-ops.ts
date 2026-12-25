@@ -532,7 +532,8 @@ const normalizeCommand = (c: string) => c.replace(/\$\{?IFS\}?/g, ' ').replace(/
 /**
  * Why a free command is refused, or null (plan time and on the runner). Defence in depth only: a shell can always be
  * talked around a list. What makes a free command safe is that it is always high risk and two people other than the
- * requester read it verbatim on the plan page before approving (runbook §8l).
+ * requester read it verbatim on the plan page before approving (runbook §8l). With the "one admin" setting on (1.126.0)
+ * that can be the admin who asked, alone.
  */
 export function commandProblem(command: string): string | null {
   const forms = [command, normalizeCommand(command)]

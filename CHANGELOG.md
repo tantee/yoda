@@ -4,6 +4,24 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.126.0 — 2026-12-25
+
+**An install with one admin can run high-risk server plans, when that admin turns it on.** One migration
+(`0143_one_admin_approval`, two columns; quick). Off by default: nothing changes until an admin turns it on.
+
+- **The setting** is under System settings, **ความปลอดภัย** (Security): *One admin approves server plans alone*. It says what is
+  lost: nobody else checks the plan, and one stolen admin account is enough to change the servers. Only an admin turns it on (with a
+  sign-in from the last 10 minutes) or off. Each change is in the settings audit log and is sent to every admin.
+- **While it is on,** an admin may approve a server plan they asked for, alone, on the plan page: the dry-run result of
+  exactly this plan has loaded, they tick what it touches, write a reason, and signed in within the last 10 minutes. The
+  plan, the run and the audit log say **approved alone**, with the reason.
+- **Two people as before, whatever the setting says:** servers that hold patient data, and formatting a disk. A production change
+  as code (a merge request) keeps its two approvers too.
+- **Only a signed-in person on the page.** Not the assistant, an API token, LINE, Telegram or a runner.
+- **Turning it off counts at once:** a plan approved alone that has not finished does not start or continue.
+- **Too few approvers is said on the plan:** who could approve, who cannot yet (a sign-in an administrator set in the last 7 days),
+  and, to admins only, that this setting exists. The request dialog of 1.125.0 says the same.
+
 ## 1.125.1 — 2026-12-25
 
 **The SRS and the design document no longer keep old mockups without saying so.** No migration.
