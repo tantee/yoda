@@ -164,6 +164,7 @@ describe('approving alone (1.126.0): what is read word for word, and what keeps 
     expect(plan('apt.upgrade', [], ['h'])).toBe('patient_data')
     expect(plan('storage.format', [])).toBe('storage_format')
     expect([plan('app.dcm4chee.storage', ['production']), plan('app.dcm4chee.storage', ['shared_host']), plan('app.dcm4chee.storage', ['first_run'])]).toEqual(['archive_storage', 'archive_storage', null])
-    expect([plan('command', ['production']), plan('ssh.config', ['production']), plan('firewall.ufw', ['shared_host'])]).toEqual([null, null, null])
+    // 1.128.0 (owner, 2026-12-26): a command the AI wrote, on production, always needs two.
+    expect([plan('command', ['production']), plan('command', ['shared_host']), plan('ssh.config', ['production']), plan('firewall.ufw', ['shared_host'])]).toEqual(['ai_command', null, null, null])
   })
 })

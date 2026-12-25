@@ -78,7 +78,7 @@ export async function asideReminders(deps: WorkDeps, now = new Date()): Promise<
           kind: 'infra_alert',
           title: 'มีโฟลเดอร์ที่ย้ายพักไว้รอคนตัดสินใจ',
           body: `${r.fromPath} บนเครื่อง ${name} ยังพักไว้และยังใช้พื้นที่ ${Math.round(r.bytes / 1e6)} MB เลือกย้ายกลับหรือลบได้ที่หน้าเครื่อง`,
-          link: `/infra/assets/${r.assetId}`,
+          link: `/infra/assets/${r.assetId}?tab=server`,
           dedupeKey: `infra-aside:${r.id}`,
         })
       }

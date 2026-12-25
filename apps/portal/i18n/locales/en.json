@@ -4583,7 +4583,10 @@
       "digitsOnly": "This form has digits only, so other numbers of the same length look like it: a process number in a log, or a size that a command prints. The look then stops by mistake. Yoda leaves out the number columns of its own size and process readers. If your number also has letters in front, such as HN, write them.",
       "noPatientNumber": "We have no patient number with a fixed form. Then only a Thai ID number ends a look.",
       "runner": "The infra runner has its own switch, off by default: infra.look.mode in its config file. The lower of the two counts, so this page alone cannot turn it on.",
-      "saved": "Saved"
+      "saved": "Saved",
+      "propose": "After a look, the AI may also write a plan",
+      "proposeAbout": "A person asks for it. The plan can delete files, folders, images and packages by name, or run commands the AI wrote. Yoda checks and tries it first, and nothing runs before people approve. On production two people other than the requester approve such a command. While this is off, plans of this kind cannot start either.",
+      "proposeOff": "This does nothing while looking is off."
     }
   },
   "boot": {
@@ -6734,7 +6737,8 @@
         "config_runs_programs": "the config can run programs",
         "config_loads_code": "the config loads code",
         "high_criticality": "high-criticality server",
-        "config_runs_as_root": "web server config is loaded by root"
+        "config_runs_as_root": "web server config is loaded by root",
+        "counts_production": "counts as a production server"
       },
       "planStatus": {
         "checking": "Dry run…",
@@ -6753,7 +6757,11 @@
         "credential_revoked": "A credential it needs was revoked.",
         "credential_replaced": "A credential it needs was replaced: check again.",
         "plan_context_changed": "A server no longer fits the plan.",
-        "log_redacted": "A dry run log row was hidden: dry run again."
+        "log_redacted": "A dry run log row was hidden: dry run again.",
+        "proposing_off": "Stopped: plans from the AI after a look were turned off.",
+        "patient_data_server": "Stopped: the server holds patient data now.",
+        "production_now": "Stopped: the server counts as production now, and the plan was approved for one that did not.",
+        "plan_expired": "Stopped: the plan was no longer valid when it was its turn."
       },
       "outcome": {
         "ok": "OK",
@@ -6845,7 +6853,11 @@
         "log_redacted": "Stopped: a row of the dry run’s log was hidden.",
         "max_fail_exceeded": "Stopped: more hosts failed than the plan allows",
         "some_hosts_failed": "Done; some hosts failed (within the plan's limit)",
-        "no_window_ahead": "Stopped: no maintenance window ahead"
+        "no_window_ahead": "Stopped: no maintenance window ahead",
+        "proposing_off": "Stopped: plans from the AI after a look were turned off.",
+        "patient_data_server": "Stopped: the server holds patient data now.",
+        "production_now": "Stopped: the server counts as production now, and the plan was approved for one that did not.",
+        "plan_expired": "Stopped: the plan was no longer valid when it was its turn."
       },
       "hostStatus": {
         "waiting": "Waiting",
@@ -6890,7 +6902,7 @@
         "not_an_approver": "You may not approve plans on these servers.",
         "blast_radius_ack_required": "Tick that you checked which servers and services it touches.",
         "already_approved": "You already approved this plan.",
-        "plan_expired": "The plan expired (24 hours after its dry run). Dry run again.",
+        "plan_expired": "The plan is no longer valid. Dry run again.",
         "plan_not_awaiting_approval": "The plan is not waiting for approval.",
         "plan_not_approved": "The plan is not approved yet.",
         "plan_not_open": "The plan is closed.",
@@ -6908,11 +6920,14 @@
         "urgent_pm_only": "Only a PM of the hosts' projects or an admin can start outside the window.",
         "serials_mismatch": "The serials typed do not match the disks in the plan.",
         "max_fail_not_for_high": "A high-risk plan always stops on the first failure.",
-        "two_people_always": "Two people always approve this plan: it touches patient data, formats a disk, or adds archive storage on a production or shared server.",
+        "two_people_always": "Two people always approve this plan. The page says why.",
         "page_only": "Approving alone is possible only on the plan page.",
         "alone_not_needed": "You do not approve this plan alone: use the ordinary approval.",
         "alone_reason_required": "Write why you approve it alone.",
-        "alone_steps_not_read": "Tick every step in the list as read, then approve."
+        "alone_steps_not_read": "Tick every step in the list as read, then approve.",
+        "proposing_off": "An admin turned off plans from the AI after a look, so this plan cannot be approved or started.",
+        "already_finished": "This folder was deleted or put back already.",
+        "host_not_found": "This server is not in the inventory any more."
       },
       "detail": {
         "aiWords": "AI:",
@@ -7004,14 +7019,16 @@
           "ssh": "Step {n} changes how SSH lets people in",
           "firewall": "Step {n} changes the firewall",
           "archive": "Step {n} adds storage to the image archive",
-          "code": "Step {n} writes a file that loads code"
+          "code": "Step {n} writes a file that loads code",
+          "remove": "Step {n} removes or moves this"
         },
         "read": {
           "command": "I read this command word for word and know what it does",
           "ssh": "I read this. A mistake can lock us out of the server",
           "firewall": "I read these rules. A mistake can lock us out or open the server to others",
           "archive": "I read this. New images will be kept there",
-          "code": "I read these lines and know what code they load"
+          "code": "I read these lines and know what code they load",
+          "remove": "I read this list and know what is lost"
         }
       },
       "tooFew": {
@@ -7026,11 +7043,107 @@
           "patient_data_lifted": "The patient-data mark of {name} was taken off lately, so two people approve until {until}.",
           "patient_data_unlinked": "{name}, marked as holding patient data, was linked to a server in this plan until lately, so two people approve until {until}.",
           "storage_format": "This plan formats a disk, so two people always approve.",
-          "archive_storage": "This plan adds archive storage on a production or shared server, so two people always approve."
+          "archive_storage": "This plan adds archive storage on a production or shared server, so two people always approve.",
+          "ai_command": "This plan runs a command or loads code that the AI wrote on a production server, so two people always approve.",
+          "journal": "This plan trims the system journal of a production server, which holds sign-in records, so two people always approve."
         },
         "oneAdmin": "If you are the only admin, a setting lets an admin approve a server plan they asked for themself, alone. It is off now.",
         "oneAdminLink": "Read about it in System settings",
         "openAsset": "Open {name}"
+      },
+      "remove": {
+        "files": "Deletes these {n} files, one by one. Nothing else.",
+        "folderNow": "Deletes this folder and everything in it.",
+        "folderAside": "Moves this folder aside on the same disk. This frees nothing yet. Somebody deletes it, or puts it back, on the server page.",
+        "images": "Deletes these {n} Docker images. One that a container uses by then stays.",
+        "packages": "Uninstalls these {n} packages, and only if no other package goes with them. Their settings files stay.",
+        "journal": "Deletes the archived system journal files whose entries are all older than {n} days.",
+        "keptFrom": "Entries remain from {when} on.",
+        "keptUnknown": "Yoda could not read from what date entries remain.",
+        "program": "Runs once, without a shell. A dry run does not run it, so nobody has seen its result yet.",
+        "aside": {
+          "delete": "Deletes this folder, which was moved aside:",
+          "restore": "Moves this folder back to where it was:",
+          "now": "now in"
+        },
+        "list": "What the dry run found",
+        "changed": "last changed {when}",
+        "entries": "{n} files and folders",
+        "created": "made {when}",
+        "noTag": "image without a name",
+        "absent": "Named in the plan but not found in the dry run, so nothing happens to it:",
+        "notReadYet": "Named in the plan. Sizes and dates show once the dry run log has loaded:",
+        "shared": "Images can share data, so the space that comes back can be less than this.",
+        "warning": {
+          "sign_in_logs": "These are records of who signed in or what was audited. After this nobody can look that up",
+          "journal_sign_in": "The journal also holds who signed in and who used sudo. Those entries go too.",
+          "young_logs": "Logs younger than 90 days go too. Check that nobody still needs them",
+          "backup_like": "This looks like a backup. Check that a newer one exists and works"
+        },
+        "back": {
+          "none": "This cannot be undone. Yoda keeps no copy.",
+          "put_back": "Can be put back from the server page until somebody deletes it. A program that uses the folder misses it at once.",
+          "pull_again": "Comes back only if the same image can still be pulled or built.",
+          "install_again": "Can be installed again, if the package source still has it.",
+          "command": "The AI says this command undoes it. Nobody has tried it, and Yoda does not run it by itself:",
+          "unknown": "The AI names no way back, so count on there being none."
+        },
+        "total": "Goes for good: {n} items. Space that comes back: {size}",
+        "totalAside": "Only moved aside: {n} folder(s), {size}. They free nothing until somebody deletes them.",
+        "forGood": "Cannot be undone: step {steps}",
+        "programs": "Runs a command the AI wrote: step {steps}. Yoda cannot say what it changes or frees.",
+        "fromLook": "The AI wrote this plan after looking at the server.",
+        "openLook": "See what it read",
+        "programValid": "A command cannot be tried first, so nothing can be compared before the start. That is why this plan holds for 4 hours only.",
+        "checkedAgain": "Every item is checked again right before it goes. One that changed, grew, became a link or is in use stays, and the run says so.",
+        "approve": "Approve: {n} items go, {size}",
+        "approveAlone": "Approve alone: {n} items go, {size}",
+        "stayed": "What stayed on the server, and why",
+        "skip": {
+          "gone": "it was already gone",
+          "changed": "it changed after the dry run",
+          "link": "it is a link now",
+          "in_use": "it is in use",
+          "referenced": "something else needs it",
+          "not_allowed": "plans may not remove it",
+          "failed": "it could not be removed"
+        }
+      },
+      "space": {
+        "promised": "Promised before approval",
+        "freed": "Size of what went",
+        "measured": "Free space grew by",
+        "atMost": "at most {size}",
+        "notMeasured": "not measured",
+        "less": "nothing: {size} less is free",
+        "why": "Other programs write and delete at the same time, so the two last numbers can differ.",
+        "aside": "{n} folder(s) were only moved aside and still take their space.",
+        "asideOpen": "Delete or put back",
+        "skipped": "{n} item(s) stayed. The log says why for each."
+      },
+      "production": {
+        "environment": "{host} is a production server.",
+        "shared": "{host} counts as production, because its environment is \"shared\". That is also what a server has until somebody sets it. If this is wrong, set the environment on its edit form.",
+        "carries": "{host} counts as production, because it carries the production environment of {name}.",
+        "address": "{host} counts as production, because {name} has the same address and is production.",
+        "was_production": "{host} was production until lately, so it counts as production until {until}."
+      },
+      "second": {
+        "running": "A second AI is comparing each step with what the first one says about it.",
+        "done": "A second AI found that each step does what is said about it. It can be wrong, so read the steps yourself.",
+        "not_run": "The second AI did not check this plan. Read each step with more care.",
+        "does_not_match": "Step {n}: a second AI says it does not do what the AI claims. Go by the step itself.",
+        "cannot_tell": "Step {n}: a second AI could not tell whether it does what the AI claims."
+      },
+      "setAside": {
+        "title": "Folders moved aside",
+        "what": "A plan moved these instead of deleting them. They still take their space. Nothing deletes them by itself.",
+        "moved": "moved {when}",
+        "restore": "Put back",
+        "delete": "Delete for good",
+        "open": "A plan for this is open",
+        "reading": "Reading the server first, then the plan opens. Stay on this page.",
+        "notRead": "The server could not be read in time. Read its facts, then try again."
       }
     },
     "vault": {
@@ -7852,6 +7965,37 @@
         "access_changed": "The conditions changed while it ran",
         "turned_off": "An admin turned this off",
         "ai_failed": "The AI could not finish. Start another one if you still need the answer."
+      },
+      "propose": {
+        "title": "A plan from this answer",
+        "what": "The AI writes a plan from this answer. Yoda checks it, tries it on the server without changing anything, and lists what goes and how much space comes back. Nothing changes until people approve.",
+        "wish": "What should the plan do or leave alone? (optional)",
+        "wishHint": "For example: keep the last three images of the web app. This text goes to the AI provider.",
+        "go": "Write a plan",
+        "again": "Write another plan",
+        "running": "The AI is writing a plan. This takes a few minutes.",
+        "open": "Open the plan",
+        "none": "The AI proposes nothing. It says:",
+        "failed": "No plan was made.",
+        "why": {
+          "propose_off": "Letting the AI write plans is turned off. An admin turns it on under Admin, System settings, Security.",
+          "not_done": "Only a look that ended with an answer can lead to a plan.",
+          "too_late": "This look is more than 4 hours old, and the server may have changed. Ask again first.",
+          "outputs_gone": "What was read here was deleted, so a plan has nothing to rest on. Ask again first.",
+          "busy_plan": "Another plan for this server is open. Finish or reject it first.",
+          "host_busy": "Another plan for this server is open. Finish or reject it first.",
+          "running": "The AI is writing a plan now.",
+          "runner_too_old_plan": "The infra runner of this site is too old for this. Update it to 1.128.0 or newer on the Runners page.",
+          "no_change_window": "Changes on this server need a maintenance window, and none is set. Set one under Server operations.",
+          "facts_stale": "The facts about this server are too old. Read them again, then ask again.",
+          "facts_not_read": "The server could not be read in time. Read its facts, then ask again.",
+          "patient_data_server": "This server holds patient data, so the AI writes no plan from inside it.",
+          "access_changed": "The conditions changed while it ran.",
+          "refused_too_often": "Yoda’s rules refused every plan the AI wrote. Say in other words what you want, or make the change by hand.",
+          "no_answer": "The AI ended without a plan. Try again.",
+          "ai_failed": "The AI could not finish. Try again.",
+          "other": "Something it needs changed. Open the server page to see what."
+        }
       }
     }
   },

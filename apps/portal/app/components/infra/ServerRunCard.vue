@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ServerRunView } from '@yoda/shared'
+import { byteSize } from '~/utils/infraDisk'
 import { byBatch, opsErrorText, runLive, runProgress, runStatusColor } from '~/utils/infraOps'
 import { outcomeColor } from '~/utils/infraSsh'
 
@@ -105,6 +106,17 @@ const progress = computed(() => (r.value ? runProgress(r.value) : { done: 0, tot
         </ul>
       </div>
 
+      <dl v-if="r.space && !runLive(r.status)" class="space mt-2" data-testid="server-run-space">
+        <dt>{{ t('infra.ops.space.promised') }}</dt><dd>{{ r.space.promisedAtMost ? t('infra.ops.space.atMost', { size: byteSize(r.space.promised) }) : byteSize(r.space.promised) }}</dd>
+        <dt>{{ t('infra.ops.space.freed') }}</dt><dd>{{ byteSize(r.space.freed) }}</dd>
+        <dt>{{ t('infra.ops.space.measured') }}</dt><dd>{{ r.space.measured === null ? t('infra.ops.space.notMeasured') : r.space.measured < 0 ? t('infra.ops.space.less', { size: byteSize(-r.space.measured) }) : byteSize(r.space.measured) }}</dd>
+      </dl>
+      <template v-if="r.space && !runLive(r.status)">
+        <div v-if="r.space.measured !== null" class="text-caption text-medium-emphasis">{{ t('infra.ops.space.why') }}</div>
+        <div v-if="r.space.aside" class="text-caption text-warning">{{ t('infra.ops.space.aside', { n: r.space.aside }) }} <NuxtLink v-if="r.hosts[0]" :to="`/infra/assets/${r.hosts[0].assetId}?tab=server`">{{ t('infra.ops.space.asideOpen') }}</NuxtLink></div>
+        <div v-if="r.space.skipped" class="text-caption text-warning" data-testid="server-run-skipped">{{ t('infra.ops.space.skipped', { n: r.space.skipped }) }}</div>
+      </template>
+
       <div v-if="r.summary" class="summary mt-2" data-testid="server-run-summary">
         <div class="text-caption font-weight-medium"><v-icon icon="mdi-creation-outline" size="14" aria-hidden="true" /> {{ t('infra.ops.run.summary') }}</div>
         <div class="text-body-2 summary-text">{{ r.summary }}</div>
@@ -127,5 +139,8 @@ const progress = computed(() => (r.value ? runProgress(r.value) : { done: 0, tot
 .run-card { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); padding-top: 8px; }
 .host-list { list-style: none; margin: 2px 0 0; padding: 0; font-size: 0.875rem; }
 .host-list li + li { margin-top: 2px; }
+.space { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 16px; margin: 0; font-size: 0.875rem; }
+.space dt { color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.space dd { margin: 0; font-variant-numeric: tabular-nums; }
 .summary-text { white-space: pre-wrap; }
 </style>
