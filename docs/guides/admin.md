@@ -1166,6 +1166,8 @@ From 1.29.0 the AI can plan changes to test, preview and dev environments that p
   card. Reviews still due are reminded daily to PMs and owners, and to every admin after three days.
 - **Asset owners and the patient-data flag**: only an asset's owner or an admin changes its owners or turns the flag
   off; each change is in the asset's audit.
+  From 1.126.0 turning the flag off needs a reason and a sign-in within the last 10 minutes, every admin is told, and for 7 days
+  nobody can approve a plan on that server alone. An import keeps the flag.
 
 ## Fun touches (the "Jedi" switch)
 
@@ -1175,8 +1177,6 @@ notifications or email. They are on by default.
 
 ![The fun-touches switch, turned off](../images/admin-fun-switch.webp)
 
-  From 1.126.0 turning the flag off needs a reason and a sign-in within the last 10 minutes, every admin is told, and for 7 days
-  nobody can approve a plan on that server alone. An import keeps the flag.
 - **Portal:** **System settings → AI**, card **Fun touches**, switch **Playful touches in the portal**. The change
   applies at once for everyone.
 - **Sign-in page:** Keycloak has its own switch: set `YODA_LOGIN_FUN_MODE=false` on the Keycloak server, or use
