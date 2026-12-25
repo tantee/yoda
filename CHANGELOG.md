@@ -4,6 +4,34 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.122.1 — 2026-12-25
+
+**Retired servers and other assets can be found again, and scripts and commands have a copy button.** No migration.
+
+- **Infrastructure → Show: In use / Retired.** The list left retired assets out and nothing linked to them, so *Restore*
+  and *Delete for good* could not be reached. *Retired* lists only the retired ones, each marked and with when it was
+  retired. It works with search, environment, kind and status, and stays in the address (`/infra?state=retired`). A
+  project's **Infrastructure** tab has the same choice. An empty list says so.
+- **A retired asset's page** says when it was retired and links to that list, also right after you retire it. The retire
+  dialog says where to look later.
+- **Add server:** when the address belongs to a retired server, the message also links to that server's page, for those
+  who may open it.
+- **Who sees what is unchanged:** a person lists only the retired assets they could already open; one without a project
+  is for admins. Counts, the AI, reminders, collectors and pickers still leave retired assets out.
+- **Copy buttons** on Add server's script and host key command, the commands and file contents of a server plan, the
+  commands in a run's log, and the readiness gate token. When the browser does not allow copying (no permission, or a
+  plain http page), the text is selected and the page says so. Before, the button did nothing.
+- **Add server, keys only:** the script panel says the script is for reading, and that the ready-to-run command comes
+  after the start button. Its title no longer says the runner runs it.
+- **Confirming an asset answers.** The button *ยืนยันว่าถูกต้อง* saved but said nothing. It is now *ข้อมูลยังถูกต้อง*
+  (*Details still correct*), with what it means on hover, on focus and for screen readers: the recorded details are right,
+  the server is not tested. After a click the page says who confirmed, when, and when to check again; the last check stays
+  in the header. It is the main blue button only when a check is due. *Adopt* answers the same way, and so do collect
+  again, edit, link, unlink, restore and delete for good.
+- **Due for a check** now follows the project's own review period on the page and in the lists; it always used 90 days
+  there, while the *possibly outdated* filter used the right period.
+- Clearing the search box on the infrastructure pages no longer fails.
+
 ## 1.122.0 — 2026-12-25
 
 **AI screens project files and keeps only what matters as knowledge.** Every text file someone uploaded became a knowledge

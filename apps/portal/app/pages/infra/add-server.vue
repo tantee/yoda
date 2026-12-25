@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyBox from '~/components/infra/CopyBox.vue'
 import MissingFields from '~/components/MissingFields.vue'
 import {
   AssetCriticality,
@@ -107,7 +108,7 @@ const assetId = ref<string | null>(null)
 const state = ref<AddServerState | null>(null)
 const started = ref<AddServerStarted | null>(null)
 /** The address belongs to a retired server: restore it or start again. */
-const retiredHit = ref<{ assetId: string; name: string } | null>(null)
+const retiredHit = ref<{ assetId: string; name: string; canOpen: boolean } | null>(null)
 /** The browser does the next step once per stage (trust, seal, key wait). */
 const acting = ref(false)
 
@@ -137,7 +138,6 @@ const keyMismatch = ref<string | null>(null)
 const siteKey = ref<AddServerKey | null>(null)
 const commands = ref<{ onServer: string | null; fromComputer: string | null; until: string } | null>(null)
 const commandTab = ref<'server' | 'computer'>('server')
-const copied = ref(false)
 
 const stage = computed(() => state.value?.stage ?? null)
 const editing = computed(() => !assetId.value || stage.value === 'failed' || stage.value === 'login')
@@ -230,9 +230,9 @@ async function startServer(retired?: 'restore' | 'fresh') {
     })
     assetId.value = started.value.assetId
   } catch (e) {
-    const body = (e as { data?: { reason?: string; assetId?: string; name?: string } }).data
+    const body = (e as { data?: { reason?: string; assetId?: string; name?: string; canOpen?: boolean } }).data
     if (body?.reason === 'retired' && body.assetId) {
-      retiredHit.value = { assetId: body.assetId, name: body.name ?? '' }
+      retiredHit.value = { assetId: body.assetId, name: body.name ?? '', canOpen: !!body.canOpen }
       return
     }
     throw e
@@ -389,14 +389,6 @@ onBeforeUnmount(() => {
   sudoPassword.value = ''
 })
 
-async function copyCommand() {
-  const text = commandTab.value === 'server' ? commands.value?.onServer : commands.value?.fromComputer
-  if (!text) return
-  await navigator.clipboard.writeText(text)
-  copied.value = true
-  setTimeout(() => (copied.value = false), 2000)
-}
-
 // --- what is shown -------------------------------------------------------------------------------------------------
 /** The live progress, in plain words. */
 const progressLines = computed(() => {
@@ -475,6 +467,7 @@ async function run(fn: () => Promise<unknown>) {
         <div class="btn-row">
           <v-btn color="primary" variant="flat" :loading="busy" data-testid="add-server-restore" @click="answerRetired('restore')">{{ t('infra.addServer.restore') }}</v-btn>
           <v-btn variant="tonal" :disabled="busy" data-testid="add-server-fresh" @click="answerRetired('fresh')">{{ t('infra.addServer.fresh') }}</v-btn>
+          <v-btn v-if="retiredHit.canOpen" variant="text" :to="`/infra/assets/${retiredHit.assetId}`" data-testid="add-server-retired-page">{{ t('infra.addServer.retiredPage') }}</v-btn>
         </div>
         <p class="text-caption mt-2 mb-0">{{ t('infra.addServer.freshHint') }}</p>
       </v-alert>
@@ -501,7 +494,7 @@ async function run(fn: () => Promise<unknown>) {
             <v-expansion-panel :title="t('infra.addServer.compareOptional')">
               <v-expansion-panel-text>
                 <p class="text-caption mb-2">{{ t('infra.addServer.compareHow') }}</p>
-                <pre class="cmd">ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub</pre>
+                <CopyBox text="ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub" testid="add-server-keygen" />
               </v-expansion-panel-text>
             </v-expansion-panel>
           </v-expansion-panels>
@@ -522,11 +515,8 @@ async function run(fn: () => Promise<unknown>) {
             <v-btn value="computer" data-testid="add-server-cmd-computer">{{ t('infra.addServer.fromComputer') }}</v-btn>
           </v-btn-toggle>
           <p class="text-caption text-medium-emphasis mb-2">{{ t(commandTab === 'server' ? 'infra.addServer.onServerHint' : 'infra.addServer.fromComputerHint') }}</p>
-          <pre v-if="commands" class="cmd snippet" data-testid="add-server-command">{{ commandTab === 'server' ? commands.onServer : commands.fromComputer }}</pre>
+          <CopyBox v-if="commands" :text="(commandTab === 'server' ? commands.onServer : commands.fromComputer) ?? ''" testid="add-server-command" />
           <p v-else class="text-medium-emphasis"><v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyPending') }}</p>
-          <div class="btn-row mt-2">
-            <v-btn size="small" variant="tonal" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" :disabled="!commands" @click="copyCommand">{{ t('infra.vault.copy') }}</v-btn>
-          </div>
           <p v-if="state.stage === 'key_wait'" class="mt-3 mb-0" data-testid="add-server-key-wait">
             <v-progress-circular indeterminate size="16" width="2" class="mr-2" />{{ t('infra.addServer.keyWaiting', { min: KEY_WAIT_MINUTES, left: keyWaitLeft, tries: state.keyWait?.tries ?? 0 }) }}
           </p>
@@ -631,8 +621,12 @@ async function run(fn: () => Promise<unknown>) {
                   <v-text-field v-if="form.otherSudo" v-model="sudoPassword" type="password" autocomplete="new-password" :label="required(t('infra.vault.import.sudoPassword'))" />
                 </template>
                 <v-expansion-panels variant="accordion" class="mt-3">
-                  <v-expansion-panel :title="t('infra.addServer.showScript')">
-                    <v-expansion-panel-text><pre class="cmd snippet" data-testid="add-server-script">{{ BOOTSTRAP_SCRIPT }}</pre></v-expansion-panel-text>
+                  <v-expansion-panel :title="t(form.keysOnly ? 'infra.addServer.showScriptKeys' : 'infra.addServer.showScript')">
+                    <v-expansion-panel-text>
+                      <!-- The script needs the arguments the command gives it: pasted as it is, it sets up nothing. -->
+                      <p v-if="form.keysOnly" class="text-body-2 mb-2" data-testid="add-server-script-reading">{{ commands ? t('infra.addServer.scriptReadingAbove') : t('infra.addServer.scriptReading', { button: t(assetId ? 'infra.addServer.tryAgain' : 'infra.addServer.add') }) }}</p>
+                      <CopyBox :text="BOOTSTRAP_SCRIPT" testid="add-server-script" />
+                    </v-expansion-panel-text>
                   </v-expansion-panel>
                 </v-expansion-panels>
               </div>
@@ -670,6 +664,4 @@ async function run(fn: () => Promise<unknown>) {
 .c-failed { color: rgb(var(--v-theme-error)); }
 .c-pending { color: rgba(var(--v-theme-on-surface), .7); }
 .fp { word-break: break-all; }
-.cmd { background: rgba(var(--v-theme-on-surface), .05); padding: 8px 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
-.snippet { max-height: 280px; overflow: auto; }
 </style>

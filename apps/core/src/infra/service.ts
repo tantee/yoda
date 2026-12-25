@@ -1,6 +1,7 @@
 import {
   SOURCE_EDITABLE_FIELDS,
   type AssetLinkKind,
+  type AssetState,
   type AttrValue,
   type InfraAsset,
   type InfraAssetCreate,
@@ -42,10 +43,31 @@ export function visibleTo(me: Me): SQL {
  * Assets a source or a collector keeps current are never due.
  */
 export function dueSql(): SQL<boolean> {
+  return sql<boolean>`coalesce(${checkDueSql()} < now(), false)`
+}
+
+/** When such an asset should be checked again; null for one a source or a collector keeps current, or a retired one. */
+function checkDueSql(): SQL<Date | null> {
+  // `${a}.id`, not `${a.id}`: a select from one table drops the table name of a column, and `id` was then the project's, so
+  // the project's review period was ignored (always 90 days) wherever `due` was read.
   const a = infraAssets
-  return sql<boolean>`(${a.sourceKind} = 'manual' and ${a.observedBy} is null and ${a.state} = 'active'
-    and coalesce(${a.checkedAt}, ${a.createdAt}) < now() - make_interval(days => coalesce(
-      (select min(p.knowledge_review_days) from ${infraAssetProjects} ap join ${projects} p on p.id = ap.project_id where ap.asset_id = ${a.id}), 90)))`
+  return sql<Date | null>`(case when ${a.sourceKind} = 'manual' and ${a.observedBy} is null and ${a.state} = 'active'
+    then coalesce(${a.checkedAt}, ${a.createdAt}) + make_interval(days => coalesce(
+      (select min(p.knowledge_review_days) from ${infraAssetProjects} ap join ${projects} p on p.id = ap.project_id where ap.asset_id = ${a}.id), 90)) end)`.mapWith(infraAssets.checkedAt)
+}
+
+/** Who last confirmed the asset, adopted it, or (one entered by hand) recorded or changed it: each sets `checkedAt`. */
+async function checkedBy(db: Conn, row: AssetRow): Promise<string | null> {
+  if (!row.checkedAt) return null
+  const actions = ['confirmed', 'adopted', ...(row.sourceKind === 'manual' ? ['created', 'updated', 'imported'] : [])]
+  const [r] = await db
+    .select({ name: people.displayName })
+    .from(infraAudit)
+    .leftJoin(people, eq(people.id, infraAudit.actorId))
+    .where(and(eq(infraAudit.assetId, row.id), eq(infraAudit.actorKind, 'person'), inArray(infraAudit.action, actions)))
+    .orderBy(desc(infraAudit.at), desc(infraAudit.id))
+    .limit(1)
+  return r?.name ?? null
 }
 
 export async function writeAudit(
@@ -93,6 +115,17 @@ export async function toAssets(db: Conn, me: Me, rows: (AssetRow & { due: boolea
             .where(and(eq(projectMembers.personId, me.id), sql`${projectMembers.roles} && array['PM','DEV']::text[]`))
         ).map((r) => r.projectId),
       )
+  // When each retired asset was retired: its newest `retired` history line (indexed by asset; none are read for a list in use).
+  const retiredIds = rows.filter((r) => r.state === 'retired').map((r) => r.id)
+  const retiredAt = new Map<string, Date>()
+  if (retiredIds.length) {
+    const lines = await db
+      .selectDistinctOn([infraAudit.assetId], { assetId: infraAudit.assetId, at: infraAudit.at })
+      .from(infraAudit)
+      .where(and(inArray(infraAudit.assetId, retiredIds), eq(infraAudit.action, 'retired')))
+      .orderBy(infraAudit.assetId, desc(infraAudit.at))
+    for (const l of lines) if (l.assetId) retiredAt.set(l.assetId, l.at)
+  }
   return rows.map((r) => {
     const own = links.filter((l) => l.assetId === r.id)
     const canEdit = me.isAdmin || r.owners.some((o) => o.personId === me.id) || own.some((l) => editorOf!.has(l.projectId))
@@ -122,6 +155,7 @@ export async function toAssets(db: Conn, me: Me, rows: (AssetRow & { due: boolea
       driftSince: iso(r.driftSince),
       driftDiff: r.driftDiff,
       state: r.state as InfraAsset['state'],
+      retiredAt: iso(retiredAt.get(r.id)),
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
       canEdit,
@@ -136,16 +170,15 @@ export type AssetFilter = {
   drift?: string
   due?: boolean
   q?: string
-  /** Default: active only. */
-  includeRetired?: boolean
+  /** Default `active`; `retired` lists only the retired ones (1.122.1). Who sees an asset is the same for both. */
+  state?: AssetState
   /** Admins: assets no project has adopted yet. */
   unassigned?: boolean
 }
 
 export async function listAssets(db: Conn, me: Me, f: AssetFilter): Promise<InfraAsset[]> {
   const a = infraAssets
-  const where: SQL[] = [visibleTo(me)]
-  if (!f.includeRetired) where.push(eq(a.state, 'active'))
+  const where: SQL[] = [visibleTo(me), eq(a.state, f.state ?? 'active')]
   if (f.projectId) where.push(sql`exists (select 1 from ${infraAssetProjects} ap where ap.asset_id = ${a.id} and ap.project_id = ${f.projectId})`)
   if (f.unassigned) where.push(sql`not exists (select 1 from ${infraAssetProjects} ap where ap.asset_id = ${a.id})`)
   if (f.kind) where.push(eq(a.kind, f.kind))
@@ -228,7 +261,8 @@ export async function historyOf(db: Conn, assetId: string, limit = 100): Promise
 export async function getAsset(db: Conn, me: Me, id: string): Promise<InfraAssetDetail> {
   const row = await assetRow(db, me, id)
   const [asset] = await toAssets(db, me, [row])
-  return { ...asset!, links: await linksOf(db, me, id), history: await historyOf(db, id) }
+  const [check] = await db.select({ dueAt: checkDueSql() }).from(infraAssets).where(eq(infraAssets.id, id))
+  return { ...asset!, checkedByName: await checkedBy(db, row), checkDueAt: iso(check?.dueAt), links: await linksOf(db, me, id), history: await historyOf(db, id) }
 }
 
 /** Project ids `me` holds PM or DEV in (null: an admin, every project). */
@@ -295,6 +329,11 @@ async function setProjects(tx: Tx, assetId: string, links: { projectId: string; 
   await tx.delete(infraAssetProjects).where(eq(infraAssetProjects.assetId, assetId))
   const unique = new Map(links.map((l) => [l.projectId, l.relation]))
   if (unique.size) await tx.insert(infraAssetProjects).values([...unique].map(([projectId, relation]) => ({ assetId, projectId, relation })))
+}
+
+/** May `me` open this asset's page. */
+export async function canSeeAsset(db: Conn, me: Me, id: string): Promise<boolean> {
+  return (await db.select({ id: infraAssets.id }).from(infraAssets).where(and(eq(infraAssets.id, id), visibleTo(me)))).length > 0
 }
 
 /** A hand-entered asset (§3.5: `manual`). Returns its id. */

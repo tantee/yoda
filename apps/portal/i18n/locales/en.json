@@ -5875,6 +5875,8 @@
       "linked": "linked",
       "missing": "missing",
       "retired": "retired",
+      "restored": "restored",
+      "protection_changed": "protection changed",
       "snapshot": "collected",
       "snapshot.failed": "collection failed",
       "source.created": "source added",
@@ -5916,6 +5918,10 @@
       "attention": "Needs attention",
       "due": "Possibly outdated"
     },
+    "state": {
+      "active": "In use",
+      "retired": "Retired"
+    },
     "counts": {
       "drift": "{n} drifted or missing",
       "unmanaged": "{n} unmanaged",
@@ -5936,7 +5942,8 @@
       "projects": "Projects",
       "facts": "Facts",
       "notes": "Notes",
-      "drift": "State"
+      "drift": "State",
+      "state": "Show"
     },
     "dialog": {
       "addTitle": "Add an infrastructure asset",
@@ -5966,7 +5973,7 @@
       "rotated": "rotated {date}"
     },
     "actions": {
-      "confirm": "Still correct",
+      "confirm": "Details still correct",
       "adopt": "Adopt",
       "change": "Request a change",
       "recollect": "Collect again",
@@ -5975,10 +5982,26 @@
       "restore": "Restore",
       "delete": "Delete for good"
     },
+    "check": {
+      "last": "Details last confirmed by {name} on {date}",
+      "lastNoName": "Details last confirmed on {date}",
+      "next": "Check again by {date}.",
+      "confirmed": "Recorded: the details on this page are still correct. Confirmed by {name}, {when}.",
+      "adopted": "Adopted into the project by {name}, {when}.",
+      "confirmHelp": "Press this when you have checked that the details recorded on this page are still right. Yoda records your name and the date and starts the review period again. It does not test the server.",
+      "adoptHelp": "A collector found this and nobody has taken it on. Press to say it belongs to the project and its details are right. Nothing changes on the server."
+    },
+    "done": {
+      "restored": "Restored: it is listed with the assets in use again.",
+      "recollect": "Asked for a new collection. The new facts show on this page when it is done.",
+      "linked": "Linked.",
+      "unlinked": "Link removed.",
+      "saved": "Saved.",
+      "deleted": "{name} was deleted for good."
+    },
     "meta": {
       "source": "Source: {source}",
-      "observed": "collected {when}",
-      "checked": "confirmed {when}"
+      "observed": "collected {when}"
     },
     "tabs": {
       "facts": "Facts",
@@ -5993,7 +6016,7 @@
       "observed": "Observed",
       "missing": "The last collection did not find this asset. Retire it if it is gone.",
       "unmanaged": "Found by a collector and adopted by nobody yet. Check it, then adopt or retire it.",
-      "due": "Nobody has confirmed this within the review period. Check it, then press \"Still correct\"."
+      "due": "Nobody has confirmed this within the review period. Check it, then press \"Details still correct\"."
     },
     "links": {
       "title": "Connections",
@@ -6017,7 +6040,17 @@
     },
     "retire": {
       "title": "Retire {name}?",
-      "text": "It leaves the current lists and the AI's view; its history is kept. Use it when the thing is really gone."
+      "text": "It leaves the lists of what is in use and the AI's view; its history is kept. Use it when the thing is really gone. Find it again under Infrastructure, Show: Retired."
+    },
+    "retired": {
+      "when": "retired {when}",
+      "empty": "No retired assets",
+      "emptyHint": "A server or other asset you retire is listed here. Open it to restore it or delete it for good.",
+      "emptyProject": "This project has no retired assets",
+      "noMatch": "No retired asset matches the filters",
+      "noMatchHint": "Clear the search or change the filters.",
+      "where": "This asset is no longer listed with those in use. Find it again under Infrastructure, Show: Retired.",
+      "open": "See retired assets"
     },
     "import": {
       "button": "Import",
@@ -6883,6 +6916,7 @@
       "authorizedKeys": "authorized_keys line",
       "copy": "Copy",
       "copied": "Copied",
+      "copyFailed": "Could not copy. The text is selected: press Ctrl+C (Mac: ⌘C).",
       "scopeLabel": "Used for",
       "scope": {
         "site": "Every host of the site",
@@ -7149,6 +7183,9 @@
       },
       "noAi": "Keep this server away from the AI (no AI)",
       "showScript": "Show the script the runner runs on the server",
+      "showScriptKeys": "Show the script the command runs on the server",
+      "scriptReading": "This script is for reading; pasted as it is, it does nothing useful. The ready-to-run command, with its own copy button, appears after you press \"{button}\".",
+      "scriptReadingAbove": "This script is for reading; pasted as it is, it does nothing useful. Use the ready-to-run command above, with its own copy button.",
       "existing": "This server is already in Yoda as {name} ({env}{pd}). Its settings stay as they are; change them on the server page.",
       "existingPatientData": ", patient data",
       "pinnedIntro": "This key was trusted before by {who} on {when}. Check that it is still the key on the server.",
@@ -7182,6 +7219,7 @@
       "loginUserKeys": "Your account on the server (optional, for the command)",
       "resume": "This server is half-added. Enter the password again to go on (it was not kept), or choose the key-only way under More options.",
       "retiredHit": "{name} has this address and was retired. Restore it, or delete it for good and add the server again.",
+      "retiredPage": "Open this server's page",
       "restore": "Restore it",
       "fresh": "Delete it and start again",
       "freshHint": "Its history is kept either way.",

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyBox from '~/components/infra/CopyBox.vue'
 import { dryRunLogDigest, type InfraSshMe, type RunLogEntry } from '@yoda/shared'
 import { stepStatusColor } from '~/utils/infraOps'
 
@@ -101,7 +102,7 @@ const hosts = computed(() => {
           </v-expansion-panel-title>
           <v-expansion-panel-text>
             <div class="text-caption text-medium-emphasis">{{ t('infra.ops.log.command') }}<template v-if="e.exitCode !== null"> · {{ t('infra.ops.log.exit', { code: e.exitCode }) }}</template></div>
-            <pre class="log-block">{{ e.command }}</pre>
+            <CopyBox :text="e.command" testid="server-run-log-command" :max-height="420" />
             <template v-if="e.diff">
               <div class="text-caption text-medium-emphasis mt-2">
                 {{ t('infra.ops.log.diff') }}

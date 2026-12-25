@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyBox from '~/components/infra/CopyBox.vue'
 import { ufwCommand, type OpsStep } from '@yoda/shared'
 
 /**
@@ -40,7 +41,7 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
         <v-btn size="x-small" variant="text" class="px-1" :prepend-icon="open ? 'mdi-chevron-up' : 'mdi-chevron-down'" data-testid="server-step-content-toggle" @click="open = !open">
           {{ t(s.kind === 'file.write' ? 'infra.ops.detail.content' : 'infra.ops.detail.block', { n: body.split('\n').length }) }}
         </v-btn>
-        <pre v-if="open" class="detail-block" data-testid="server-step-content">{{ body }}</pre>
+        <CopyBox v-if="open" :text="body" testid="server-step-content" :max-height="360" />
       </template>
     </template>
     <div v-else-if="s.kind === 'config.test'">
@@ -49,7 +50,7 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
     <div v-else-if="s.kind === 'service.reload' || s.kind === 'service.restart'">{{ t('infra.ops.detail.unit') }} <code>{{ s.params.unit }}</code></div>
     <template v-else-if="s.kind === 'command'">
       <div>{{ s.params.asRoot ? t('infra.ops.detail.commandRoot') : t('infra.ops.detail.commandUser') }}</div>
-      <pre class="detail-block" data-testid="server-step-command">{{ s.params.command }}</pre>
+      <CopyBox :text="s.params.command" testid="server-step-command" :max-height="360" />
     </template>
     <!-- Phase 3 (1.107.0) -->
     <template v-else-if="s.kind === 'compose.pull' || s.kind === 'compose.up'">
@@ -73,11 +74,11 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
     </div>
     <template v-else-if="s.kind === 'ssh.config'">
       <div>{{ t('infra.ops.detail.sshConfig', { marker: s.params.marker }) }}</div>
-      <pre class="detail-block" data-testid="server-step-content">{{ s.params.block }}</pre>
+      <CopyBox :text="s.params.block" testid="server-step-content" :max-height="360" />
       <div class="text-medium-emphasis">{{ t('infra.ops.detail.guard') }}</div>
     </template>
     <template v-else-if="s.kind === 'firewall.ufw'">
-      <pre class="detail-block" data-testid="server-step-command">{{ s.params.rules.map(ufwCommand).join('\n') }}{{ s.params.enable ? '\nufw --force enable' : '' }}</pre>
+      <CopyBox :text="[...s.params.rules.map(ufwCommand), ...(s.params.enable ? ['ufw --force enable'] : [])].join('\n')" testid="server-step-command" :max-height="360" />
       <div class="text-medium-emphasis">{{ t('infra.ops.detail.guard') }}</div>
     </template>
     <div v-else-if="s.kind === 'app.dcm4chee.storage'">
@@ -91,5 +92,4 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
 
 <style scoped>
 .step-detail { margin: 2px 0 4px; }
-.detail-block { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem; white-space: pre-wrap; word-break: break-all; background: rgba(var(--v-theme-on-surface), 0.05); padding: 6px 8px; border-radius: 4px; max-height: 360px; overflow: auto; margin: 2px 0; }
 </style>

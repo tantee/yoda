@@ -9,7 +9,8 @@ import { agentTasks, infraAssets, infraAudit, infraSources, notifications, peopl
 import { aiAsset, aiGraph, aiScope, renderOutline } from '../src/infra/ai.js'
 import { infraReminders } from '../src/infra/alerts.js'
 import { applySnapshot, collectorSources, composeToItems, createSource, environmentOf, reportSnapshot, requestCollect } from '../src/infra/collect.js'
-import { addLink, confirmAsset, createAsset, getAsset, graphFor, importAssets, listAssets, retireAsset, updateAsset } from '../src/infra/service.js'
+import { addLink, confirmAsset, createAsset, getAsset, graphFor, importAssets, listAssets, projectCounts, retireAsset, updateAsset } from '../src/infra/service.js'
+import { findServers } from '../src/infra/ssh/hosts.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../src/infra/runs.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import type { RunnerCtx } from '../src/runners/claims.js'
@@ -146,7 +147,7 @@ describe('inventory (phase A)', () => {
     expect(await listAssets(deps.db, dev, { due: true })).toEqual([])
     await as(dev, (ctx) => retireAsset(ctx, dev, id))
     expect(await listAssets(deps.db, dev, {})).toEqual([])
-    expect((await listAssets(deps.db, dev, { includeRetired: true }))[0]).toMatchObject({ state: 'retired' })
+    expect((await listAssets(deps.db, dev, { state: 'retired' }))[0]).toMatchObject({ state: 'retired' })
   })
 
   it('links assets into a graph and finds the projects that depend on a host', async () => {
@@ -519,5 +520,30 @@ describe('reminders', () => {
     const pn = await deps.db.select().from(notifications).where(eq(notifications.personId, pm.id))
     expect(pn.map((n) => n.title)).toEqual(['สำรองข้อมูลเก่าเกินกำหนด'])
     expect((await deps.db.select().from(infraAudit)).length).toBeGreaterThan(0)
+  })
+})
+
+/** 1.122.1: retired assets can be listed again; nothing else picks them up. */
+describe('retired assets stay out of the counts, the AI, the reminders, the collectors and the server picker', () => {
+  it('leaves each out once retired', async () => {
+    const own = { projects: [{ projectId, relation: 'owns' }] }
+    const ids = [
+      await as(dev, (ctx) => make(ctx, dev, vm('gone-vm'))),
+      await as(dev, (ctx) => make(ctx, dev, { kind: 'certificate', name: 'gone-cert', environment: 'test', owners: [{ personId: dev.id, team: null }], attributes: { host: 'gone.example.org', notAfter: '2026-12-08' }, ...own })),
+      await as(dev, (ctx) => make(ctx, dev, { kind: 'dns', name: 'gone.example.org', environment: 'test', ...own })),
+    ]
+    const rc = await runnerFor(admin)
+    await as(admin, (ctx) => createSource(ctx, admin, { kind: 'tls', label: 'TLS', projectId, runnerId: rc.runner.id, settings: { fromInventory: true }, intervalHours: 24, enabled: true }))
+    const seen = async () => ({
+      total: (await projectCounts(deps.db, projectId)).total,
+      ai: /1 virtual machine|1 vm|Infrastructure recorded/i.test((await projectContextBlock(deps.db, projectId, { withPeople: false })) ?? ''),
+      servers: (await findServers(deps.db, dev, {})).map((x) => x.name),
+      collected: (await collectorSources(deps.db, rc, false)).length,
+    })
+    expect(await seen()).toEqual({ total: 3, ai: true, servers: ['gone-vm'], collected: 1 })
+    for (const id of ids) await as(dev, (ctx) => retireAsset(ctx, dev, id))
+    expect(await seen()).toEqual({ total: 0, ai: false, servers: [], collected: 0 })
+    expect(await infraReminders(deps, new Date('2026-12-02T03:00:00Z'))).toBe(0)
+    expect((await listAssets(deps.db, dev, { state: 'retired' })).map((a) => a.name).sort()).toEqual(['gone-cert', 'gone-vm', 'gone.example.org'])
   })
 })

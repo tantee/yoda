@@ -79,6 +79,9 @@ When the server does not take passwords for the account, the page says so and do
 - **From your computer:** it uses your own SSH key to copy the script and then runs it with `sudo`. `sudo` may ask
   for your password in your own terminal.
 
+Each form has a **Copy** button. *More options* also shows the script itself, for reading: pasted without the command around
+it, it does nothing useful. If the browser does not allow copying, the page selects the text for you to copy by hand.
+
 The command holds no secret: it contains only the site's public key and the runner addresses. It is safe to run twice,
 and you can read it first. It creates `yoda-ops` with the same limits as the automatic way. Yoda checks the new login by
 itself for 15 minutes: the first time a minute after the command is shown, then every 2½ minutes, and never more than 4
@@ -116,12 +119,18 @@ for the address and port you typed, not for what core answers. See
 
 ## Retired servers
 
+To find a retired server again (since 1.122.1), open **Infrastructure** and set **Show** to **Retired**. The list has only
+retired servers and other assets, with when each was retired; search, environment and kind narrow it. A project's
+**Infrastructure** tab has the same choice. You see the retired servers of your projects; admins see all of them. After
+you retire a server, its page links to this list.
+
 On a retired server's page:
 
 - **Restore** brings it back as it was, under its name (the name must be free).
 - **Delete for good** needs the server's name typed in, and the same rights as retiring it. The audit history stays.
 
-When you add the address of a retired server, the page offers **Restore** or **Start again**. *Start again* deletes the
+When you add the address of a retired server, the page offers **Restore** or **Start again**, and a link to
+that server's page if you may open it. *Start again* deletes the
 old record for good (its audit history stays) and adds the server fresh.
 
 **Retire** and **Delete for good** can also **remove `yoda-ops` and its key** from the server. Only admins and infra

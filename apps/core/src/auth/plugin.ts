@@ -122,6 +122,8 @@ export class HttpError extends Error {
       /** 1.120.0, Add server: the server an address belongs to (`retired`, `address_in_use`) and its name. */
       assetId?: string
       name?: string
+      /** 1.122.1: may the caller open that retired server's page (an operator outside its projects may not). */
+      canOpen?: boolean
       /** Add server (security review of #280, S4): when another try is allowed. */
       retryAt?: string
     },

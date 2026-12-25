@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyBox from '~/components/infra/CopyBox.vue'
 import MissingFields from '~/components/MissingFields.vue'
 import { missingText } from '~/utils/missingFields'
 import type { CredentialScope, InfraCredential, InfraSite, SudoMode } from '@yoda/shared'
@@ -93,13 +94,6 @@ async function submit() {
     busy.value = false
   }
 }
-const copied = ref(false)
-async function copy() {
-  if (!made.value?.authorizedKeysLine) return
-  await navigator.clipboard.writeText(made.value.authorizedKeysLine)
-  copied.value = true
-  setTimeout(() => (copied.value = false), 2000)
-}
 </script>
 
 <template>
@@ -128,8 +122,7 @@ async function copy() {
       <template v-else>
         <v-alert type="success" variant="tonal" density="compact" class="mb-4">{{ t('infra.vault.generate.done', { fp: made.fingerprint ?? '' }) }}</v-alert>
         <p class="text-body-2">{{ t('infra.vault.generate.install', { user: made.loginUser ?? '' }) }}</p>
-        <pre class="ak-line" data-testid="infra-authorized-keys">{{ made.authorizedKeysLine }}</pre>
-        <v-btn size="small" variant="tonal" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" class="mt-2" @click="copy">{{ copied ? t('infra.vault.copied') : t('infra.vault.copy') }}</v-btn>
+        <CopyBox v-if="made.authorizedKeysLine" :text="made.authorizedKeysLine" testid="infra-authorized-keys" />
         <p class="text-caption text-medium-emphasis mt-3 mb-0">{{ t('infra.vault.generate.next') }}</p>
       </template>
     </template>
@@ -145,6 +138,5 @@ async function copy() {
 </template>
 
 <style scoped>
-.ak-line { white-space: pre-wrap; word-break: break-all; font-size: 12px; padding: 8px; border-radius: 6px; background: rgba(var(--v-theme-on-surface), 0.05); margin: 0; }
 .rotate { max-width: 220px; }
 </style>

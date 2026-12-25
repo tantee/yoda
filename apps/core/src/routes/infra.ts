@@ -1,4 +1,4 @@
-import { AssetEnvironment, AssetRemoveInput, AssetKind, DriftState, InfraAssetCreate, InfraAssetPatch, InfraImport, InfraLinkCreate, InfraSourceCreate, InfraSourcePatch } from '@yoda/shared'
+import { AssetEnvironment, AssetRemoveInput, AssetKind, AssetState, DriftState, InfraAssetCreate, InfraAssetPatch, InfraImport, InfraLinkCreate, InfraSourceCreate, InfraSourcePatch } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -20,7 +20,7 @@ const ListQuery = z.object({
   environment: AssetEnvironment.optional(),
   drift: DriftState.optional(),
   due: flag.optional(),
-  retired: flag.optional(),
+  state: AssetState.optional(),
   unassigned: flag.optional(),
   q: z.string().trim().min(1).max(200).optional(),
 })
@@ -43,7 +43,7 @@ export function infraRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const q = ListQuery.parse(request.query)
     if (q.projectId && !(await canSeeProject(db(), request.me, q.projectId))) throw notFound()
-    return listAssets(db(), request.me, { ...q, includeRetired: q.retired, unassigned: q.unassigned && request.me.isAdmin })
+    return listAssets(db(), request.me, { ...q, unassigned: q.unassigned && request.me.isAdmin })
   })
 
   /** The assets and the links among them, for the project tab's tree (same filters as the list). */
@@ -51,7 +51,7 @@ export function infraRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const q = ListQuery.parse(request.query)
     if (q.projectId && !(await canSeeProject(db(), request.me, q.projectId))) throw notFound()
-    const assets = await listAssets(db(), request.me, { ...q, includeRetired: q.retired, unassigned: q.unassigned && request.me.isAdmin })
+    const assets = await listAssets(db(), request.me, { ...q, unassigned: q.unassigned && request.me.isAdmin })
     return { assets, links: await linksAmong(db(), request.me, assets.map((a) => a.id)) }
   })
 

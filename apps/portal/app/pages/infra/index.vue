@@ -1,14 +1,16 @@
 <script setup lang="ts">
-import { AssetEnvironment, AssetKind, DriftState, type InfraAsset, type InfraChangeSummary, type InfraSshMe } from '@yoda/shared'
+import { AssetEnvironment, AssetKind, AssetState, DriftState, type InfraAsset, type InfraChangeSummary, type InfraSshMe } from '@yoda/shared'
 import { KIND_ICONS, headlineFacts } from '~/utils/infra'
 
 /**
  * Every infrastructure asset the viewer may see, across projects (infra assets §10): filters by environment, kind
- * and state (`?drift=unmanaged` lists what collectors found and nobody adopted). Admins also see unassigned assets,
+ * and state (`?drift=unmanaged` lists what collectors found and nobody adopted; `?state=retired` lists only the retired
+ * ones, the way back to them, 1.122.1). Admins also see unassigned assets,
  * reach the sources page, and see change activity per project over 30 days: production changes, urgent ones (outside
  * the change window), merges without Yoda's approval, and reviews after the fact still due.
  */
 const { t } = useI18n()
+const { dateTime, relative } = useDateFormat()
 const { me } = useMe()
 const api = useApi()
 const route = useRoute()
@@ -19,8 +21,10 @@ const pick = <T extends string>(v: unknown, values: readonly T[]) => (values.inc
 const environment = ref<AssetEnvironment | null>(pick(route.query.environment, AssetEnvironment.options))
 const kind = ref<AssetKind | null>(pick(route.query.kind, AssetKind.options))
 const drift = ref<DriftState | null>(pick(route.query.drift, DriftState.options))
+const state = ref<AssetState>(pick(route.query.state, AssetState.options) ?? 'active')
 const due = ref(route.query.due === '1')
-const q = ref(typeof route.query.q === 'string' ? route.query.q : '')
+// The clear button sets null.
+const q = ref<string | null>(typeof route.query.q === 'string' ? route.query.q : '')
 
 const opts = <T extends string>(values: readonly T[], prefix: string) => values.map((v) => ({ value: v, title: t(`${prefix}.${v}`) }))
 const envItems = computed(() => opts(AssetEnvironment.options, 'infra.env'))
@@ -34,8 +38,10 @@ async function load() {
   if (environment.value) query.environment = environment.value
   if (kind.value) query.kind = kind.value
   if (drift.value) query.drift = drift.value
+  if (state.value !== 'active') query.state = state.value
   if (due.value) query.due = '1'
-  if (q.value.trim()) query.q = q.value.trim()
+  const text = q.value?.trim()
+  if (text) query.q = text
   router.replace({ query })
   try {
     const list = await api<InfraAsset[]>('/infra/assets', { query })
@@ -48,10 +54,25 @@ async function load() {
 }
 let timer: ReturnType<typeof setTimeout> | null = null
 watch([environment, kind, drift, due], load)
+// Rows of the other state never stand under the new choice, also when the load fails. Only an asset in use can be due.
+watch(state, (s) => {
+  assets.value = null
+  if (s === 'retired' && due.value) due.value = false
+  else void load()
+})
+// A link to this page while it is open (the menu, "Retired").
+watch(() => route.query.state, (v) => {
+  if (route.path === '/infra') state.value = pick(v, AssetState.options) ?? 'active'
+})
+const filtered = computed(() => !!(environment.value || kind.value || drift.value || q.value?.trim()))
 watch(q, () => {
   if (timer) clearTimeout(timer)
   timer = setTimeout(load, 300)
 })
+// Said once, after deleting an asset for good on its page.
+const deletedState = useState<string | null>('infraDeletedName', () => null)
+const deletedName = ref(deletedState.value)
+deletedState.value = null
 const summary = ref<InfraChangeSummary>([])
 const sshAccess = ref<InfraSshMe | null>(null)
 onMounted(() => {
@@ -74,6 +95,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
       <template #meta>{{ t('infra.intro') }}</template>
     </PageHeader>
 
+    <v-alert v-if="deletedName" type="success" variant="tonal" class="mb-4" role="status" closable :close-label="t('common.close')" data-testid="infra-deleted" @click:close="deletedName = null">{{ t('infra.done.deleted', { name: deletedName }) }}</v-alert>
     <v-card v-if="summary.length" class="mb-4" data-testid="infra-change-summary">
       <v-card-title class="text-subtitle-1">{{ t('infra.changes.summary.title') }}</v-card-title>
       <v-table density="compact">
@@ -103,11 +125,13 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
       <v-select v-model="environment" :items="envItems" :label="t('infra.field.environment')" hide-details clearable />
       <v-select v-model="kind" :items="kindItems" :label="t('infra.field.kind')" hide-details clearable />
       <v-select v-model="drift" :items="driftItems" :label="t('infra.field.drift')" hide-details clearable data-testid="infra-drift-filter" />
-      <v-checkbox v-model="due" :label="t('infra.filter.due')" density="compact" hide-details />
+      <InfraStateSelect v-model="state" />
+      <v-checkbox v-model="due" :disabled="state === 'retired'" :label="t('infra.filter.due')" density="compact" hide-details />
     </div>
 
     <ErrorState v-if="loadError && !assets" :error="loadError" @retry="load" />
     <SkeletonList v-else-if="!assets" :rows="6" />
+    <EmptyState v-else-if="!assets.length && state === 'retired'" icon="mdi-archive-outline" :title="t(filtered ? 'infra.retired.noMatch' : 'infra.retired.empty')" :text="t(filtered ? 'infra.retired.noMatchHint' : 'infra.retired.emptyHint')" data-testid="infra-retired-empty" />
     <EmptyState v-else-if="!assets.length" icon="mdi-server-network-outline" :title="t('infra.emptyAll')" :text="t('infra.emptyAllHint')" data-testid="infra-list-empty" />
     <v-card v-else>
       <ul class="asset-list" data-testid="infra-list">
@@ -121,6 +145,7 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
                 <template v-if="a.projects.length"> · {{ a.projects.map((p) => p.projectName).join(', ') }}</template>
                 <template v-else> · {{ t('infra.unassigned') }}</template>
                 <template v-if="headlineFacts(a)"> · {{ headlineFacts(a) }}</template>
+                <span v-if="a.retiredAt" :title="dateTime(a.retiredAt)" data-testid="infra-retired-at"> · {{ t('infra.retired.when', { when: relative(a.retiredAt) }) }}</span>
               </div>
             </div>
             <InfraChips :asset="a" />
@@ -132,7 +157,9 @@ onBeforeUnmount(() => timer && clearTimeout(timer))
 </template>
 
 <style scoped>
-.filters { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(3, minmax(140px, 1fr)) auto; gap: 12px; align-items: center; }
+.filters { display: grid; grid-template-columns: minmax(200px, 2fr) repeat(4, minmax(140px, 1fr)) auto; gap: 12px; align-items: center; }
+/* Five controls beside the search cut their values short on a laptop: the search has its own line there. */
+@media (max-width: 1439px) { .filters { grid-template-columns: repeat(4, minmax(0, 1fr)) auto; } .filters > :first-child { grid-column: 1 / -1; } }
 @media (max-width: 959px) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .filters > :first-child { grid-column: 1 / -1; } }
 .asset-list { list-style: none; margin: 0; padding: 0; }
 .asset-list li + li { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }

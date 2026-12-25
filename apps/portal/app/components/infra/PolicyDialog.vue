@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyBox from '~/components/infra/CopyBox.vue'
 import { InfraChangeEnvironment, InfraChangeWindow, RoutineInfraAction, type InfraPolicy, type InfraProdReadiness, type ProjectDetail, type Repo } from '@yoda/shared'
 import { changeErrorText, pathOverlapLines } from '~/utils/infraChanges'
 
@@ -163,7 +164,7 @@ async function save() {
         </v-alert>
         <v-alert v-if="gateToken" type="info" variant="tonal" density="compact" class="mb-2" data-testid="infra-policy-gate-token-shown">
           {{ t('infra.changes.policy.gate.once', { repo: gateToken.repo }) }}
-          <pre class="token">{{ gateToken.token }}</pre>
+          <CopyBox :text="gateToken.token" testid="infra-policy-gate-token-value" />
         </v-alert>
       </template>
       <h3 class="text-subtitle-2 mt-4 mb-1">{{ t('infra.changes.policy.windows') }}</h3>
@@ -186,7 +187,6 @@ async function save() {
 </template>
 
 <style scoped>
-.token { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 0; }
 /* The days (chips on one or two lines) have their own line, so the fields beside each other are one height (1.117.39). */
 .window-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto; grid-template-areas: 'env start end remove' 'days days days days'; gap: var(--field-gap) 8px; align-items: center; margin-bottom: var(--field-gap); }
 .window-row > :nth-child(1) { grid-area: env; }
