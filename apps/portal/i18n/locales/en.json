@@ -4553,7 +4553,7 @@
       "lostCheck": "Nobody else checks the plan before it runs, so a mistake is not caught. The same admin may also start it at once, outside the maintenance window, with a reason.",
       "lostAccount": "One stolen admin account is enough to change your servers.",
       "keepsTitle": "What stays",
-      "keepsTwo": "Two people always approve: servers that hold patient data, or that carry something marked as holding it, for {days} days after such a mark is taken off too; formatting a disk; and adding archive storage on production or shared servers.",
+      "keepsTwo": "Two people always approve: servers that hold patient data or carry something marked as holding it (also for {days} days after a mark is taken off); formatting a disk; and adding archive storage on production or shared servers.",
       "keepsCode": "A production change made as code (a merge request) keeps its two approvers.",
       "keepsMarks": "The admin opens the plan with its dry-run log, ticks each command, SSH, firewall and code-loading step as read, writes a reason and signs in again. The plan, the run and the audit log say \"approved alone\", and every admin is told each time.",
       "turnOn": "Turn on",
