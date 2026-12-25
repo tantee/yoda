@@ -3,8 +3,10 @@ import MissingFields from '~/components/MissingFields.vue'
 import { missingText } from '~/utils/missingFields'
 import CopyBox from '~/components/infra/CopyBox.vue'
 import NeverAlone from '~/components/infra/NeverAlone.vue'
-import { ACCOUNT_SET_COOLING_DAYS, OPS_REASON_MIN, OPS_REJECTION_SHOWN_DAYS, aloneChecks, type ServerPlanView } from '@yoda/shared'
+import { ACCOUNT_SET_COOLING_DAYS, OPS_REASON_MIN, OPS_REJECTION_SHOWN_DAYS, aloneChecks, type RunLogEntry, type ServerPlanView } from '@yoda/shared'
 import { recentSignIn } from '~/utils/accounts'
+import { byteSize } from '~/utils/infraDisk'
+import { checkRow, removal } from '~/utils/infraRemove'
 import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, waitingKey } from '~/utils/infraOps'
 import { outcomeColor } from '~/utils/infraSsh'
 
@@ -18,7 +20,7 @@ import { outcomeColor } from '~/utils/infraSsh'
  * Approving and confirming happen on the full page only, under every step's exact parameters and once the dry run's
  * log has loaded there (`logReady`); the chat's compact card links to it (security review of #210, B1).
  */
-const props = withDefaults(defineProps<{ planId: string; full?: boolean; logDigest?: string | null }>(), { full: false, logDigest: null })
+const props = withDefaults(defineProps<{ planId: string; full?: boolean; logDigest?: string | null; /** The rows `logDigest` covers. */ log?: RunLogEntry[] | null }>(), { full: false, logDigest: null, log: null })
 const emit = defineEmits<{ rechecked: [planId: string]; status: [status: string] }>()
 const { t, te, locale } = useI18n()
 const { dateTime, relative } = useDateFormat()
@@ -53,7 +55,8 @@ async function load() {
   } catch (e) {
     loadError.value = e
   }
-  if (!stopped && (loadError.value || (plan.value && planLive(plan.value.status) && !plan.value.runId))) timer = setTimeout(load, loadError.value ? 10_000 : 3000)
+  // Also while the second AI compares: approving opens with its answer.
+  if (!stopped && (loadError.value || (plan.value && (planLive(plan.value.status) || (plan.value.status === 'awaiting_approval' && comparing.value)) && !plan.value.runId))) timer = setTimeout(load, loadError.value ? 10_000 : 3000)
 }
 watch(() => props.planId, load, { immediate: true })
 onBeforeUnmount(() => {
@@ -80,13 +83,23 @@ const stepRisk = (id: string) => p.value?.plan.stepRisks.find((s) => s.stepId ==
 /** Why core raised a step above its catalogue risk (the base risk itself is not news). */
 const raised = (id: string) => (stepRisk(id)?.reasons ?? []).filter((r) => !r.startsWith('base:'))
 const stepTitle = (s: { title: string; titleTh: string }) => (locale.value === 'th' ? s.titleTh : s.title)
+/** What goes and how much comes back, from the rows the approval's digest covers (1.128.0). */
+const goes = computed(() => (p.value ? removal(p.value.plan.steps, props.log) : null))
+const size = (bytes: number, atMost = false) => (atMost ? t('infra.ops.space.atMost', { size: byteSize(bytes) }) : byteSize(bytes))
+const lookId = computed(() => (p.value?.plan.origin?.kind === 'look' ? p.value.plan.origin.sessionId : null))
+const doubts = computed(() => (p.value?.secondCheck?.steps ?? []).filter((x) => x.says !== 'matches').map((x) => ({ ...x, n: p.value!.plan.steps.findIndex((s) => s.id === x.stepId) + 1 })))
+/** On production with the one-admin setting one person may approve named items; the AI picked them, and the page says so. */
+const aiChose = computed(() => !!lookId.value && !!goes.value && !!p.value?.production.length && !!p.value.oneAdmin?.on && !p.value.oneAdmin.never)
+const approveLabel = computed(() => (goes.value?.items ? t('infra.ops.remove.approve', { n: goes.value.items, size: size(goes.value.bytes, goes.value.atMost) }, goes.value.items) : t('infra.ops.action.approve')))
 const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.name ?? id
 const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
 /** May this person approve or confirm here: the full page, with the dry-run log in front of them. */
 const canDecide = computed(() => !!p.value && (p.value.can.approve || p.value.can.confirm || p.value.can.approveAlone))
 const urgentMissing = computed(() => missingText(t, t('infra.ops.plan.urgentReason'), urgentReason.value, 10))
 const rejectMissing = computed(() => missingText(t, t('infra.ops.plan.rejectReason'), rejectReason.value))
-const decideReady = computed(() => props.full && !!props.logDigest)
+/** Core refuses an approval until the second AI has compared the steps, or its time is up. */
+const comparing = computed(() => p.value?.secondCheck?.state === 'running')
+const decideReady = computed(() => props.full && !!props.logDigest && !comparing.value)
 
 const serials = computed(() => serialText.value.split(/[\s,]+/).filter(Boolean))
 const serialsOk = computed(() => !p.value?.serialsNeeded || serials.value.length >= p.value.serialsNeeded)
@@ -165,11 +178,36 @@ function recheck() {
           · <span :title="dateTime(p.createdAt)">{{ relative(p.createdAt) }}</span>
         </div>
 
+        <v-alert v-if="p.proposingOff" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-proposing-off">{{ t('infra.ops.reason.proposing_off') }}</v-alert>
+        <template v-if="full">
+          <section v-if="goes" class="goes mt-3" data-testid="server-plan-goes">
+            <div v-if="goes.items" class="text-body-1 font-weight-medium">{{ t('infra.ops.remove.total', { n: goes.items, size: size(goes.bytes, goes.atMost) }, goes.items) }}</div>
+            <div v-if="goes.aside">{{ t('infra.ops.remove.totalAside', { n: goes.aside, size: byteSize(goes.asideBytes) }) }}</div>
+            <div v-if="goes.forGood.length" class="text-error font-weight-medium">{{ t('infra.ops.remove.forGood', { steps: goes.forGood.join(', ') }) }}</div>
+            <div v-if="goes.signIn.length" class="text-warning font-weight-medium" data-testid="server-plan-sign-in">{{ t('infra.ops.remove.signIn', { steps: goes.signIn.join(', ') }) }}</div>
+            <div v-if="goes.programs.length">{{ t('infra.ops.remove.programs', { steps: goes.programs.join(', ') }) }}</div>
+            <div v-if="goes.programs.length && p.production.length" class="text-error font-weight-medium" data-testid="server-plan-program-production">{{ t('infra.ops.remove.programsProduction') }}</div>
+          </section>
+          <div v-for="w in p.production" :key="w.assetId" class="text-body-2 mt-2" data-testid="server-plan-production">
+            {{ t(`infra.ops.production.${w.why}`, { host: hostName(w.assetId), name: w.name ?? '', until: w.until ? dateTime(w.until) : '' }) }}
+          </div>
+          <v-alert v-if="aiChose" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-ai-chose">{{ t('infra.ops.remove.aiChose') }}</v-alert>
+          <p v-if="lookId" class="text-body-2 mt-2 mb-0">{{ t('infra.ops.remove.fromLook') }} <NuxtLink :to="`/infra/looks/${lookId}`">{{ t('infra.ops.remove.openLook') }}</NuxtLink></p>
+          <v-alert v-if="p.secondCheck?.state === 'done' && doubts.length" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-doubts">
+            <div v-for="d in doubts" :key="d.stepId">{{ t(`infra.ops.second.${d.says}`, { n: d.n }) }}</div>
+          </v-alert>
+          <div v-else-if="p.secondCheck && p.secondCheck.state !== 'done'" class="text-caption text-medium-emphasis mt-2" data-testid="server-plan-second">{{ t(`infra.ops.second.${p.secondCheck.state}`) }}</div>
+        </template>
+
         <ol class="step-list">
           <li v-for="s in p.plan.steps" :key="s.id">
             <code class="text-caption">{{ s.kind }}</code>
             <v-chip size="x-small" :color="riskColor(stepRisk(s.id)?.risk ?? 'high')" variant="tonal" class="ml-1">{{ t(`infra.ops.risk.${stepRisk(s.id)?.risk ?? 'high'}`) }}</v-chip>
-            <InfraServerStepDetail :step="s" :host-name="hostName" />
+            <InfraServerStepDetail :step="s" :host-name="hostName" :row="checkRow(log, s.id)" />
+            <div v-if="full && s.claim" class="text-caption text-medium-emphasis" data-testid="server-plan-claim">
+              <span class="ai-label">{{ t('infra.ops.detail.aiWords') }}</span> {{ locale === 'th' ? s.claim.effectTh : s.claim.effect }}
+              <template v-if="lookId"><NuxtLink v-for="n in s.claim.steps" :key="n" :to="`/infra/looks/${lookId}#step-${n}`" class="mr-1">{{ t('infra.look.step', { n }) }}</NuxtLink></template>
+            </div>
             <div class="text-caption text-medium-emphasis"><span class="ai-label">{{ t('infra.ops.detail.aiWords') }}</span> {{ stepTitle(s) }}<template v-if="full && s.why"> — {{ s.why }}</template></div>
             <div v-if="full && raised(s.id).length" class="text-caption text-medium-emphasis">
               {{ raised(s.id).map((r) => (te(`infra.ops.riskReason.${r}`) ? t(`infra.ops.riskReason.${r}`) : r)).join(' · ') }}
@@ -242,10 +280,12 @@ function recheck() {
           {{ t(`infra.ops.reason.${p.approveBlocked}`, { days: ACCOUNT_SET_COOLING_DAYS }) }}
         </div>
         <div v-if="p.expiresAt && (p.status === 'awaiting_approval' || p.status === 'approved')" class="text-caption text-medium-emphasis">
-          {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}
+          {{ t('infra.ops.plan.expires', { when: dateTime(p.expiresAt) }) }}<div v-if="goes">{{ t(goes.programs.length ? 'infra.ops.remove.programValid' : 'infra.ops.remove.checkedAgain') }}</div>
+          <div v-if="goes?.programs.length && goes.items">{{ t('infra.ops.remove.checkedAgain') }}</div>
         </div>
 
         <div v-if="full && canDecide && !logDigest" class="text-caption text-medium-emphasis mt-1">{{ t('infra.ops.plan.readLogFirst') }}</div>
+        <div v-if="full && canDecide && comparing" role="status" class="text-body-2 text-warning mt-1" data-testid="server-plan-comparing">{{ t('infra.ops.second.wait') }}</div>
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mt-2">{{ error }}</v-alert>
         <v-checkbox
           v-if="full && p.can.approve && p.plan.blastRadiusAck"
@@ -269,7 +309,7 @@ function recheck() {
         <div class="d-flex flex-wrap ga-2 mt-2">
           <template v-if="full">
             <v-btn v-if="p.can.confirm" size="small" color="primary" :loading="busy" :disabled="!decideReady" data-testid="server-plan-confirm" @click="approve">{{ t('infra.ops.action.confirm') }}</v-btn>
-            <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="!decideReady || (p.plan.blastRadiusAck && !blastAck) || !serialsOk" data-testid="server-plan-approve" @click="approve">{{ t('infra.ops.action.approve') }}</v-btn>
+            <v-btn v-if="p.can.approve" size="small" color="primary" :loading="busy" :disabled="!decideReady || (p.plan.blastRadiusAck && !blastAck) || !serialsOk" data-testid="server-plan-approve" @click="approve">{{ approveLabel }}</v-btn>
             <v-btn v-if="p.can.approveAlone" size="small" color="warning" :loading="busy" :disabled="!decideReady" data-testid="server-plan-approve-alone" @click="askAlone">{{ t('infra.ops.alone.action') }}</v-btn>
           </template>
           <v-btn v-else-if="canDecide" size="small" color="primary" variant="tonal" :to="`/infra/ops/plans/${p.id}`" data-testid="server-plan-review">{{ t('infra.ops.action.review') }}</v-btn>
@@ -301,7 +341,7 @@ function recheck() {
           <code v-if="'path' in c.step.params" class="text-caption">{{ c.step.params.path }}</code>
           <CopyBox :text="c.code" read-only :max-height="240" testid="server-plan-alone-code" />
         </template>
-        <InfraServerStepDetail v-else :step="c.step" :host-name="hostName" />
+        <InfraServerStepDetail v-else :step="c.step" :host-name="hostName" :row="checkRow(log, c.stepId)" />
         <v-checkbox v-model="aloneRead" :value="c.stepId" density="compact" hide-details :label="t(`infra.ops.alone.read.${c.kind}`)" data-testid="server-plan-alone-read" />
       </section>
       <v-checkbox v-if="p?.plan.blastRadiusAck" v-model="blastAck" density="compact" hide-details class="mb-2" :label="t('infra.ops.plan.blastAck', { n: p.hosts.length })" data-testid="server-plan-alone-ack" />
@@ -309,7 +349,7 @@ function recheck() {
       <template #start><MissingFields id="server-plan-alone-missing" :items="aloneMissing" /></template>
       <template #actions>
         <v-btn variant="text" @click="aloneOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="warning" :aria-describedby="aloneMissing.length ? 'server-plan-alone-missing' : undefined" :disabled="!!aloneMissing.length" :loading="busy" data-testid="server-plan-alone-go" @click="approveAlone">{{ t('infra.ops.alone.action') }}</v-btn>
+        <v-btn color="warning" :aria-describedby="aloneMissing.length ? 'server-plan-alone-missing' : undefined" :disabled="!!aloneMissing.length" :loading="busy" data-testid="server-plan-alone-go" @click="approveAlone">{{ goes?.items ? t('infra.ops.remove.approveAlone', { n: goes.items, size: size(goes.bytes, goes.atMost) }, goes.items) : t('infra.ops.alone.action') }}</v-btn>
       </template>
     </AppDialog>
     <SettingsReauthDialog v-model="reauthOpen" :stash="null" :text="t('infra.ops.alone.reauth')" />
@@ -326,6 +366,8 @@ function recheck() {
 </template>
 
 <style scoped>
+
+.goes { padding: 10px 12px; border-radius: 6px; background: rgba(var(--v-theme-on-surface), 0.05); }
 .step-list { margin: 6px 0 0; padding-left: 20px; font-size: 0.875rem; }
 .step-list li + li { margin-top: 2px; }
 .ai-label { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.04em; opacity: 0.7; }

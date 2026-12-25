@@ -76,6 +76,7 @@ const profile: ServerProfile = {
 }
 
 export const plan: ServerPlanView = {
+  production: [], secondCheck: null, proposingOff: false,
   id: IDS.plan, status: 'awaiting_approval', requestedByName: 'ประยุทธ์ ศรีสุข', requestedById: id(20), siteName: site.name, planHash: 'a'.repeat(64), dryRunHash: 'b'.repeat(64),
   plan: {
     planId: IDS.plan, goal: 'Format the new data disk', goalTh: `จัดรูปแบบดิสก์ข้อมูลใหม่ของ ${LONG}`, siteId: IDS.site, targets: [IDS.asset], batches: [[IDS.asset]], pauseBetween: 'none',

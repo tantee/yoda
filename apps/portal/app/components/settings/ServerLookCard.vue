@@ -15,6 +15,8 @@ const api = useApi()
 const route = useRoute()
 const saved = ref<LookSettings | null>(null)
 const mode = ref<LookMode>('off')
+/** 1.128.0: may the AI also write a plan after a look. */
+const propose = ref(false)
 const patientNumber = ref('')
 /** The admin says there is no such number: with an empty form that must be said, not forgotten. */
 const noNumber = ref(false)
@@ -28,6 +30,7 @@ const MODES: LookMode[] = ['off', 'readers', 'commands']
 function take(s: LookSettings) {
   saved.value = s
   mode.value = s.mode
+  propose.value = s.propose
   patientNumber.value = s.patientNumber
   noNumber.value = s.mode !== 'off' && !s.patientNumber
 }
@@ -46,13 +49,13 @@ const badNumber = computed(() => {
   return !!v && ((v.match(/#/g)?.length ?? 0) < 4 || !/^[#A-Za-z0-9ก-๙ /:._-]+$/.test(v))
 })
 const asksNumber = computed(() => mode.value !== 'off' && !patientNumber.value.trim())
-const changed = computed(() => !!saved.value && (saved.value.mode !== mode.value || saved.value.patientNumber !== patientNumber.value.trim()))
+const changed = computed(() => !!saved.value && (saved.value.mode !== mode.value || saved.value.propose !== propose.value || saved.value.patientNumber !== patientNumber.value.trim()))
 async function save() {
   busy.value = true
   error.value = ''
   done.value = false
   try {
-    take(await api<LookSettings>('/infra/looks/settings', { method: 'PUT', body: { mode: mode.value, patientNumber: patientNumber.value.trim(), noPatientNumber: asksNumber.value && noNumber.value } }))
+    take(await api<LookSettings>('/infra/looks/settings', { method: 'PUT', body: { mode: mode.value, propose: propose.value, patientNumber: patientNumber.value.trim(), noPatientNumber: asksNumber.value && noNumber.value } }))
     done.value = true
     emit('saved')
   } catch (e) {
@@ -80,6 +83,8 @@ async function save() {
           <template #label><span><span class="font-weight-medium">{{ t(`settings.serverLook.state.${m}`) }}</span><br><span class="text-medium-emphasis">{{ t(`settings.serverLook.about.${m}`) }}</span></span></template>
         </v-radio>
       </v-radio-group>
+      <v-checkbox v-model="propose" density="compact" hide-details :label="t('settings.serverLook.propose')" data-testid="server-look-propose" />
+      <p class="text-medium-emphasis propose-about mb-3">{{ t('settings.serverLook.proposeAbout') }}<span v-if="mode === 'off'"><br>{{ t('settings.serverLook.proposeOff') }}</span></p>
       <v-text-field v-model="patientNumber" :label="t('settings.serverLook.patientNumber')" :hint="t('settings.serverLook.patientNumberHint')" persistent-hint :error-messages="badNumber ? [t('settings.serverLook.patientNumberBad')] : []" maxlength="40" spellcheck="false" autocapitalize="off" class="mb-3 number" data-testid="server-look-patient-number" />
       <v-alert v-if="!badNumber && digitsOnlyForm(patientNumber)" type="info" variant="tonal" density="compact" class="mb-3" data-testid="server-look-digits-only">{{ t('settings.serverLook.digitsOnly') }}</v-alert>
       <v-checkbox v-if="asksNumber" v-model="noNumber" density="compact" hide-details :label="t('settings.serverLook.noPatientNumber')" class="mb-3" data-testid="server-look-no-number" />
@@ -95,4 +100,5 @@ async function save() {
 
 <style scoped>
 .number { max-width: 420px; }
+.propose-about { padding-inline-start: 40px; }
 </style>

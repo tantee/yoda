@@ -15,6 +15,8 @@ import {
   lowerLookMode,
   maskLook,
   olderVersion,
+  LOOK_PLAN_HOURS,
+  OPS_REMOVE_RUNNER_VERSION,
   hidePersonal,
   personalData,
   personalInOutput,
@@ -22,6 +24,7 @@ import {
   type LookNext,
   type LookOffer,
   type LookProblem,
+  type LookProposeProblem,
   type LookReport,
   type LookSessionJob,
   type LookSessionRow,
@@ -36,7 +39,7 @@ import { createHash } from 'node:crypto'
 import type { AiGateway } from '../../ai/gateway.js'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
-import { departmentSettings, infraAssetProjects, infraAssets, infraCredentials, infraHostFacts, infraLookItems, infraLookSessions, infraRunnerKeys, infraSites, infraSshHosts, people, projects, runners } from '../../db/schema.js'
+import { departmentSettings, infraAssetProjects, infraAssets, infraCredentials, infraHostFacts, infraLookItems, infraLookProposals, infraLookSessions, infraRunnerKeys, infraSites, infraSshHosts, people, projects, runners } from '../../db/schema.js'
 import { notify } from '../../notifications/service.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { SettingActor, SettingsStore } from '../../settings/store.js'
@@ -46,6 +49,8 @@ import { writeAudit } from '../service.js'
 import { canConfirmHostKey, canEditSshHost, canManageCredentials, canOperate, canSeeHostOps, opsAudit, rolesOn } from './access.js'
 import { HOST_KINDS, markHostKeyChanged, sshHostViews } from './hosts.js'
 import { bundleHosts, personMe, sshRunner } from './jobs.js'
+import { busyHosts } from './ops.js'
+import { windowState } from './ops-windows.js'
 
 /**
  * Looking sessions (1.127.0, docs/design/2026-12-25-ai-server-investigation.md): who may start one, what the click covers,
@@ -62,30 +67,44 @@ export const refusedLook = (reason: string) => new HttpError(422, { error: 'look
 // --- the switch -------------------------------------------------------------------------------------------------------
 
 export async function lookSettings(db: Conn): Promise<LookSettings> {
-  const [row] = await db.select({ mode: departmentSettings.serverLook, patientNumber: departmentSettings.serverLookPatientNumber }).from(departmentSettings).where(eq(departmentSettings.id, 1))
-  return { mode: LookMode.catch('off').parse(row?.mode), patientNumber: row?.patientNumber ?? '' }
+  const [row] = await db.select({ mode: departmentSettings.serverLook, patientNumber: departmentSettings.serverLookPatientNumber, propose: departmentSettings.serverPropose }).from(departmentSettings).where(eq(departmentSettings.id, 1))
+  return { mode: LookMode.catch('off').parse(row?.mode), patientNumber: row?.patientNumber ?? '', propose: row?.propose ?? false }
 }
 
 /** Does this change take away protection (then it needs a recent sign-in)? */
-export const loosens = (from: LookSettings, to: LookSettings) => lowerLookMode(from.mode, to.mode) !== to.mode || from.patientNumber !== to.patientNumber
+export const loosens = (from: LookSettings, to: LookSettings) => lowerLookMode(from.mode, to.mode) !== to.mode || from.patientNumber !== to.patientNumber || (to.propose && !from.propose)
 
 /** Sets it, writes it down, tells every admin, and ends the sessions the new setting no longer allows. */
 export async function setLookSettings(ctx: WorkCtx, me: Me, input: LookSettingsInput, store: Pick<SettingsStore, 'audit'>, actor: SettingActor, recentSignIn: boolean): Promise<LookSettings> {
   if (!me.isAdmin) throw forbidden()
-  const next: LookSettings = { mode: input.mode, patientNumber: input.patientNumber }
   await ctx.tx.insert(departmentSettings).values({ id: 1 }).onConflictDoNothing()
   await ctx.tx.select({ id: departmentSettings.id }).from(departmentSettings).where(eq(departmentSettings.id, 1)).for('update')
   const was = await lookSettings(ctx.tx)
+  const next: LookSettings = { mode: input.mode, patientNumber: input.patientNumber, propose: input.propose ?? was.propose }
   if (loosens(was, next) && !recentSignIn) throw new HttpError(401, { error: 'reauth_required' })
   // Without the form only a Thai ID number stops a session, so that is said, not left out by mistake.
   const none = next.mode !== 'off' && !next.patientNumber
   if (none && loosens(was, next) && !input.noPatientNumber) throw refusedLook('patient_number_needed')
-  if (was.mode === next.mode && was.patientNumber === next.patientNumber) return next
-  await ctx.tx.update(departmentSettings).set({ serverLook: next.mode, serverLookPatientNumber: next.patientNumber, updatedBy: me.id, updatedAt: new Date() }).where(eq(departmentSettings.id, 1))
+  if (was.mode === next.mode && was.patientNumber === next.patientNumber && was.propose === next.propose) return next
+  await ctx.tx.update(departmentSettings).set({ serverLook: next.mode, serverLookPatientNumber: next.patientNumber, serverPropose: next.propose, updatedBy: me.id, updatedAt: new Date() }).where(eq(departmentSettings.id, 1))
   await store.audit({ action: 'infra.server_look', actor, key: 'department', newValue: { from: was, to: next, ...(none ? { noPatientNumber: true } : {}) }, result: 'ok' }, ctx.tx)
   if (next.mode !== 'commands') {
     const live = await ctx.tx.select().from(infraLookSessions).where(and(ne(infraLookSessions.status, 'ended'), next.mode === 'off' ? undefined : eq(infraLookSessions.commands, true)))
     for (const s of live) await endLook(ctx, s.id, 'turned_off')
+  }
+  if (was.propose !== next.propose) {
+    for (const { id } of await ctx.tx.select({ id: people.id }).from(people).where(eq(people.isAdmin, true))) {
+      await notify(ctx, {
+        personId: id,
+        kind: 'security_alert',
+        title: next.propose ? 'เปิดให้ AI เสนอแผนหลังดูเครื่องเซิร์ฟเวอร์' : 'ปิดการให้ AI เสนอแผนหลังดูเครื่องเซิร์ฟเวอร์',
+        body: next.propose
+          ? `${me.displayName} เป็นผู้เปิด AI ที่อ่านข้อมูลจากเครื่องแล้วจะเขียนแผนลบหรือรันคำสั่งให้คนอนุมัติได้ หากไม่ได้ตกลงกันไว้ ให้ปิดทันที`
+          : `${me.displayName} เป็นผู้ปิด แผนที่มาจากการดูเครื่องจะเริ่มไม่ได้ แม้อนุมัติแล้ว`,
+        link: '/admin/settings/security',
+        dedupeKey: null,
+      })
+    }
   }
   if (was.mode !== next.mode) {
     const text = { off: 'ปิด', readers: 'เปิด: เฉพาะตัวอ่านของ Yoda', commands: 'เปิด: ตัวอ่านของ Yoda และคำสั่งที่ AI เขียน (ในแซนด์บ็อกซ์)' }[next.mode]
@@ -308,6 +327,7 @@ const mayStop = async (db: Conn, me: Me, s: SessionRow) => s.startedBy === me.id
 export async function sweepLooks(deps: WorkDeps): Promise<number> {
   const silent = new Date(Date.now() - LOOK_SILENT_SECONDS * 1000)
   const due = await deps.db.select().from(infraLookSessions).where(and(ne(infraLookSessions.status, 'ended'), or(lt(infraLookSessions.heartbeatAt, silent), lt(infraLookSessions.expiresAt, new Date()))))
+  await deps.db.update(infraLookProposals).set({ status: 'failed', reason: 'ai_failed', finishedAt: new Date() }).where(and(eq(infraLookProposals.status, 'running'), lt(infraLookProposals.createdAt, new Date(Date.now() - PROPOSAL_MINUTES * 60_000))))
   for (const s of due) await runWork(deps, { id: null, kind: 'system' }, (ctx) => endLook(ctx, s.id, s.expiresAt < new Date() ? 'time_limit' : s.status === 'waiting' ? 'no_runner' : 'runner_lost'))
   return due.length
 }
@@ -479,18 +499,49 @@ async function seesLooks(db: Conn, me: Me, assetId: string): Promise<'all' | 'ow
   return a && (await opsOnly(db, me, a)) && !(await canConfirmHostKey(db, me, assetId)) ? 'own' : 'all'
 }
 
-async function visibleSession(db: Conn, me: Me, id: string): Promise<SessionRow> {
+export async function visibleSession(db: Conn, me: Me, id: string): Promise<SessionRow> {
   const [s] = await db.select().from(infraLookSessions).where(eq(infraLookSessions.id, id))
   const sees = s ? await seesLooks(db, me, s.assetId) : 'none'
   if (!s || sees === 'none' || (sees === 'own' && s.startedBy !== me.id)) throw notFound()
   return s
 }
 
-export async function lookView(db: Db, me: Me, id: string): Promise<LookSessionView> {
+/** Why `me` may not ask for a plan from this look now, or null (1.128.0): who could start a look there now, soon after one that ended with an answer. */
+export async function proposeProblem(db: Conn, ai: LookAi, me: Me, s: SessionRow): Promise<LookProposeProblem | null> {
+  const settings = await lookSettings(db)
+  if (settings.mode === 'off' || !settings.propose) return 'propose_off'
+  if (s.status !== 'ended' || s.endReason !== 'done' || !s.finding) return s.status === 'ended' && s.endReason === 'done' ? 'outputs_gone' : 'not_done'
+  if (Date.now() - s.endedAt!.getTime() > LOOK_PLAN_HOURS * 3_600_000) return 'too_late'
+  const [gone] = await db.select({ id: infraLookItems.id }).from(infraLookItems).where(and(eq(infraLookItems.sessionId, s.id), isNotNull(infraLookItems.outputGone))).limit(1)
+  if (gone) return 'outputs_gone'
+  const [a] = await db.select().from(infraAssets).where(and(eq(infraAssets.id, s.assetId), eq(infraAssets.state, 'active')))
+  if (!a) return 'not_allowed'
+  // Another look on the way does not stand in a plan's way.
+  const problem = (await buildOffer(db, ai, me, a)).problems.find((p) => p !== 'busy_server' && p !== 'busy_person')
+  if (problem) return problem
+  if ((await siteRunners(db, s.siteId)).every((r) => !r.version || olderVersion(r.version, OPS_REMOVE_RUNNER_VERSION))) return 'runner_too_old_plan'
+  const [running] = await db.select({ id: infraLookProposals.id }).from(infraLookProposals).where(and(eq(infraLookProposals.sessionId, s.id), eq(infraLookProposals.status, 'running')))
+  if (running) return 'running'
+  if ((await windowState(db, [s.assetId], new Date())).missing.length) return 'no_change_window'
+  return (await busyHosts(db, [s.assetId])).length ? 'busy_plan' : null
+}
+
+/** Is this person, on this server, now, still one the AI may work for (asked again right before a plan is made)? */
+export async function stillStanding(db: Conn, me: Me, assetId: string): Promise<LookProblem | null> {
+  const [a] = await db.select().from(infraAssets).where(and(eq(infraAssets.id, assetId), eq(infraAssets.state, 'active')))
+  if (!a) return 'not_allowed'
+  return (await standing(db, me, a, (await lookSettings(db)).mode, await patientState(db, a, false)))[0] ?? null
+}
+
+/** A proposal whose AI run ended without a word (the job died) does not run for ever. */
+const PROPOSAL_MINUTES = 12
+
+export async function lookView(db: Db, ai: LookAi, me: Me, id: string): Promise<LookSessionView> {
   const s = await visibleSession(db, me, id)
   const items = await db.select().from(infraLookItems).where(eq(infraLookItems.sessionId, id)).orderBy(asc(infraLookItems.seq))
   const [a] = await db.select({ name: infraAssets.name }).from(infraAssets).where(eq(infraAssets.id, s.assetId))
   const [by] = s.startedBy ? await db.select({ name: people.displayName }).from(people).where(eq(people.id, s.startedBy)) : []
+  const [p] = await db.select({ p: infraLookProposals, by: people.displayName }).from(infraLookProposals).leftJoin(people, eq(people.id, infraLookProposals.askedBy)).where(eq(infraLookProposals.sessionId, id)).orderBy(desc(infraLookProposals.createdAt)).limit(1)
   const [r] = s.runnerId ? await db.select({ name: runners.name }).from(runners).where(eq(runners.id, s.runnerId)) : []
   return {
     id: s.id,
@@ -525,6 +576,8 @@ export async function lookView(db: Db, me: Me, id: string): Promise<LookSessionV
       finishedAt: iso(i.finishedAt),
     })),
     maxItems: LOOK_MAX_ITEMS,
+    proposal: p ? { id: p.p.id, status: p.p.status as 'running', reason: p.p.reason, wish: p.p.wish, askedByName: p.by, planId: p.p.planId, createdAt: p.p.createdAt.toISOString() } : null,
+    proposeProblem: await proposeProblem(db, ai, me, s),
     canStop: s.status !== 'ended' && (await mayStop(db, me, s)),
     canDelete: s.status === 'ended' && (s.finding !== null || items.some((i) => i.output !== null)) && (await canManageCredentials(db, me)),
     startedAt: s.startedAt.toISOString(),

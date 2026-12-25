@@ -10,7 +10,7 @@ import { stepStatusColor } from '~/utils/infraOps'
  */
 const props = withDefaults(defineProps<{ url: string; assetId?: string | null; live?: boolean }>(), { assetId: null, live: false })
 /** `loaded`: the log is in front of the person, with the digest of its rows (the plan page sends it with an approval). */
-const emit = defineEmits<{ loaded: [digest: string] }>()
+const emit = defineEmits<{ loaded: [digest: string, entries: RunLogEntry[]] }>()
 const { t } = useI18n()
 const { dateTime } = useDateFormat()
 const api = useApi()
@@ -25,7 +25,8 @@ async function load() {
   try {
     entries.value = await api<RunLogEntry[]>(props.url, { query: props.assetId ? { assetId: props.assetId } : {} })
     loadError.value = null
-    emit('loaded', await dryRunLogDigest(entries.value))
+    const rows = entries.value
+    emit('loaded', await dryRunLogDigest(rows), rows)
   } catch (e) {
     loadError.value = e
   }
@@ -68,6 +69,9 @@ async function redact() {
 /** Lines of a diff hidden as secrets: the step's content above shows them in full. */
 const hiddenLines = (diff: string) => diff.split('\n').filter((l) => l.includes('[hidden')).length
 
+/** What a run left where it was, and why (1.128.0). */
+const stayed = computed(() => (entries.value ?? []).filter((e) => e.phase === 'run').flatMap((e) => (e.space?.skipped ?? []).map((x) => ({ ...x, key: `${e.seq}:${x.item}` }))))
+
 const hosts = computed(() => {
   const out = new Map<string, { name: string; entries: RunLogEntry[] }>()
   for (const e of entries.value ?? []) {
@@ -83,6 +87,10 @@ const hosts = computed(() => {
     <ErrorState v-if="loadError && !entries" :error="loadError" @retry="load" />
     <SkeletonList v-else-if="!entries" :rows="2" quiet />
     <p v-else-if="!entries.length" class="text-medium-emphasis">{{ t('infra.ops.log.none') }}</p>
+    <v-card v-if="stayed.length" class="mb-3 pa-4" data-testid="server-run-log-stayed">
+      <h3 class="text-subtitle-1 mb-1">{{ t('infra.ops.remove.stayed') }}</h3>
+      <ul class="stayed"><li v-for="x in stayed" :key="x.key"><code>{{ x.item }}</code> · {{ t(`infra.ops.remove.skip.${x.why}`) }}</li></ul>
+    </v-card>
     <v-card v-for="h in hosts" :key="h.assetId" class="mb-3">
       <v-card-title class="text-subtitle-1">
         <NuxtLink :to="`/infra/assets/${h.assetId}?tab=server`">{{ h.name }}</NuxtLink>
@@ -130,6 +138,7 @@ const hosts = computed(() => {
 </template>
 
 <style scoped>
+.stayed { list-style: none; margin: 0; padding: 0; overflow-wrap: anywhere; }
 .log-block { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.8rem; white-space: pre-wrap; word-break: break-all; background: rgba(var(--v-theme-on-surface), 0.04); padding: 8px; border-radius: 4px; max-height: 420px; overflow: auto; margin: 2px 0 0; }
 .add { color: rgb(var(--v-theme-success)); }
 .del { color: rgb(var(--v-theme-error)); }

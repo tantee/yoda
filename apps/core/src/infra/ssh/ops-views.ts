@@ -1,4 +1,4 @@
-import { OPS_REJECTION_SHOWN_DAYS, type Me, type RunLogEntry, type ServerPlanView, type ServerRunView } from '@yoda/shared'
+import { OPS_REJECTION_SHOWN_DAYS, REMOVE_KINDS, parseSeen, seenBytes, type Me, type RunLogEntry, type ServerPlanView, type ServerRunView } from '@yoda/shared'
 import { and, arrayOverlaps, asc, desc, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm'
 import { notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
@@ -7,8 +7,10 @@ import { credentialCooling, credentialSetBy } from '../../auth/credential-coolin
 import { approversOf, candidates, projectsOwning } from '../approvers.js'
 import { canManageCredentials, cannotOperate } from './access.js'
 import { oneAdminApproval } from './one-admin.js'
-import { aloneVoid, approvalsOf, approverRoles, mayStartUrgent, neverAlone, waitingFor } from './ops.js'
+import { aloneVoid, approvalsOf, approverRoles, mayStartUrgent, neverAlone, secondCheckNow, waitingFor } from './ops.js'
 import { windowState } from './ops-windows.js'
+import { productionWhy } from './production.js'
+import { proposingOn } from './propose-switch.js'
 
 /**
  * What people (and the chat's AI, through the same checks) see of plans and runs: the plan card, the run page and
@@ -133,7 +135,8 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const open = ['checking', 'check_failed', 'awaiting_approval', 'approved'].includes(status)
   const ws = await windowState(db, p.plan.targets, now)
   const voided = status === 'approved' && !run && approvals.some((a) => a.alone) && ((await aloneVoid(db, approvals)) || !!(await neverAlone(db, me, p.plan)))
-  const mayStart = status === 'approved' && !run && !voided && (requester || approver || me.isAdmin)
+  const proposingOff = p.plan.origin?.kind === 'look' && !run && open && !(await proposingOn(db))
+  const mayStart = status === 'approved' && !run && !voided && !proposingOff && (requester || approver || me.isAdmin)
   return {
     id: p.id,
     status: status as ServerPlanView['status'],
@@ -160,11 +163,11 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
     }),
     can: {
       confirm: status === 'awaiting_approval' && p.plan.rule === 'confirm' && requester && waiting.length > 0,
-      approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && (!requester || own),
-      approveAlone: mayAlone && !cooling,
+      approve: status === 'awaiting_approval' && p.plan.rule !== 'confirm' && eligible && !mine && !proposingOff && (!requester || own),
+      approveAlone: mayAlone && !cooling && !proposingOff,
       reject: open && (requester || q.medium),
       start: mayStart,
-      recheck: (requester || me.isAdmin) && ['check_failed', 'expired'].includes(status),
+      recheck: (requester || me.isAdmin) && !proposingOff && ['check_failed', 'expired'].includes(status),
       startUrgent: mayStart && ws.needed && !ws.open && (await mayStartUrgent(db, me, p.plan.targets)),
     },
     window: { needed: ws.needed, open: ws.open, nextOpen: iso(ws.nextOpen), closes: iso(ws.closes), missing: ws.missing },
@@ -178,6 +181,10 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
     expiresAt: iso(p.expiresAt),
     createdAt: p.createdAt.toISOString(),
     error: p.error,
+    production: [...(await productionWhy(db, p.plan.targets, now)).values()],
+    // The check runs beside the dry run; one that never came back counts as not run.
+    secondCheck: secondCheckNow(p, now),
+    proposingOff,
   }
 }
 
@@ -239,6 +246,28 @@ export async function runView(db: Conn, me: Me, id: string): Promise<ServerRunVi
     notBefore: run.status === 'queued' ? iso(run.notBefore) : null,
     urgent: run.urgentReason ? { byName: run.urgentBy ? (persons.get(run.urgentBy) ?? null) : null, reason: run.urgentReason } : null,
     approvedAlone: alone ? { byName: persons.get(alone.personId) ?? null, reason: alone.reason ?? '' } : null,
+    space: await runSpace(db, plan, run.id),
+  }
+}
+
+/** Promised by the dry run, taken by what really went, and by how much the free space grew (1.128.0). */
+async function runSpace(db: Conn, plan: PlanRow, runId: string): Promise<ServerRunView['space']> {
+  const steps = plan.plan.steps.filter((s) => REMOVE_KINDS.includes(s.kind) && !(s.kind === 'aside.finish' && s.params.action === 'restore'))
+  if (!steps.length || !plan.dryRunJobId) return null
+  const ids = steps.map((s) => s.id)
+  const checks = await db.select({ stepId: serverRunSteps.stepId, expect: serverRunSteps.expect }).from(serverRunSteps).where(and(eq(serverRunSteps.jobId, plan.dryRunJobId), eq(serverRunSteps.phase, 'check'), inArray(serverRunSteps.stepId, ids)))
+  const ran = (await db.select({ space: serverRunSteps.space }).from(serverRunSteps).where(and(eq(serverRunSteps.runId, runId), eq(serverRunSteps.phase, 'run'), inArray(serverRunSteps.stepId, ids)))).flatMap((r) => (r.space ? [r.space] : []))
+  const only = new Set(steps.filter((s) => s.kind === 'remove.folder' && !s.params.now).map((s) => s.id))
+  const seen = checks.flatMap((c) => (only.has(c.stepId) ? [] : (parseSeen(c.expect) ?? [])))
+  const measured = ran.flatMap((s) => (s.before !== null && s.after !== null && !s.aside ? [s.after - s.before] : []))
+  return {
+    promised: seen.reduce((n, s) => n + seenBytes(s), 0),
+    promisedAtMost: seen.some((s) => s.what === 'images' && s.items.some((i) => i.shared)),
+    freed: ran.reduce((n, s) => n + s.freed, 0),
+    measured: measured.length ? measured.reduce((a, b) => a + b, 0) : null,
+    aside: ran.filter((s) => s.aside).length,
+    skipped: ran.reduce((n, s) => n + s.skipped.filter((k) => k.why !== 'unknown').length, 0),
+    unsure: ran.filter((s) => s.unsure).length,
   }
 }
 
@@ -275,6 +304,7 @@ export async function runLog(db: Conn, me: Me, opts: { runId?: string; planId?: 
     diff: r.diff,
     note: r.note,
     expect: r.expect,
+    space: r.space,
     redacted: r.redactedAt !== null,
     startedAt: r.startedAt.toISOString(),
     endedAt: r.endedAt.toISOString(),

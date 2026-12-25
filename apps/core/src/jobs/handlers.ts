@@ -58,6 +58,8 @@ import { infraReminders } from '../infra/alerts.js'
 import { sweepSshJobs } from '../infra/ssh/jobs.js'
 import { prunePreviousFacts } from '../infra/ssh/facts.js'
 import { credentialReminders } from '../infra/ssh/reminders.js'
+import { runLookPlanAi } from '../infra/ssh/look-plan.js'
+import { asideReminders } from '../infra/ssh/set-aside.js'
 import { purgeLookOutputs, sweepLooks } from '../infra/ssh/look.js'
 import { runLookAi } from '../infra/ssh/look-ai.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
@@ -121,6 +123,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   })
   // 1.127.0: the AI's own run of a looking session (its only tools read the one server).
   await deps.jobs.work('infra-look', (run) => runLookAi(deps, run))
+  await deps.jobs.work('infra-look-plan', (run) => runLookPlanAi(deps, run))
   await deps.jobs.work('chat-agent-result', async (run) => {
     await postAgentResult(deps, run)
   })
@@ -329,6 +332,7 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     const flagged = await infraReminders(deps)
     const rotate = await credentialReminders(deps)
     const pruned = await prunePreviousFacts(deps.db)
+    await asideReminders(deps)
     const outputs = await purgeLookOutputs(deps)
     if (outputs) console.info(`infra-daily: deleted ${outputs} outputs of old looking sessions`)
     if (n || flagged || rotate || pruned) console.info(`infra-daily: queued ${n} imports, ${flagged} reminders, ${rotate} rotation reminders, ${pruned} old fact copies dropped`)

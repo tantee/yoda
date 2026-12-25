@@ -283,6 +283,7 @@ async function run(fn: () => Promise<unknown>) {
       </div>
 
       <v-card v-if="watching.length" class="mt-4 pa-3"><InfraServerFactsCard :key="watching.join()" :job-ids="watching" /></v-card>
+      <InfraServerSetAside :asset-id="assetId" />
 
       <v-card class="mt-4">
         <v-tabs v-model="sub" density="compact" color="primary" show-arrows>

@@ -78,7 +78,7 @@ const UPGRADE = [step('update', 'apt.update'), step('upgrade', 'apt.upgrade')]
 const FORMAT = [step('fmt', 'storage.format', { device: '/dev/disk/by-id/scsi-0QEMU_HARDDISK_drive1', serial: 'drive1', fstype: 'xfs' })]
 
 const result = (assetId: string, s: { id: string; kind: string }, phase: OpsStepResult['phase']): OpsStepResult => ({
-  assetId, stepId: s.id, kind: s.kind as never, phase, status: 'ok', exitCode: 0, changed: false, command: s.kind, output: '', diff: null, note: null, expect: null, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(),
+  assetId, stepId: s.id, kind: s.kind as never, phase, status: 'ok', exitCode: 0, changed: false, command: s.kind, output: '', diff: null, note: null, expect: null, space: null, startedAt: new Date().toISOString(), endedAt: new Date().toISOString(),
 }) as OpsStepResult
 
 /** The runner takes the next job and reports every host ok. */

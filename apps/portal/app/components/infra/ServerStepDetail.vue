@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import CopyBox from '~/components/infra/CopyBox.vue'
-import { ufwCommand, type OpsStep } from '@yoda/shared'
+import ServerRemoveDetail from '~/components/infra/ServerRemoveDetail.vue'
+import { REMOVE_KINDS, ufwCommand, type OpsStep, type RunLogEntry } from '@yoda/shared'
 
 /**
  * Exactly what one plan step does, from its typed parameters (security review of #210, B1): the path and the whole
@@ -8,7 +9,8 @@ import { ufwCommand, type OpsStep } from '@yoda/shared'
  * backup paths, and the hosts a step is narrowed to. This is what an approval approves; the step's title and "why"
  * are the AI's words and are shown apart, labelled as such.
  */
-const props = defineProps<{ step: OpsStep; hostName: (id: string) => string }>()
+/** `row`: the step's row in the dry run's log, for what it found (1.128.0). */
+const props = defineProps<{ step: OpsStep; hostName: (id: string) => string; row?: RunLogEntry | null }>()
 const { t } = useI18n()
 const s = computed(() => props.step)
 const body = computed(() => (s.value.kind === 'file.write' ? s.value.params.content : s.value.kind === 'file.edit' ? s.value.params.block : null))
@@ -22,7 +24,8 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
 <template>
   <div class="step-detail text-caption" data-testid="server-step-detail">
     <div v-if="s.hosts?.length" class="text-warning">{{ t('infra.ops.detail.onlyHosts', { hosts: s.hosts.map(hostName).join(', ') }) }}</div>
-    <template v-if="s.kind === 'apt.upgrade'">
+    <ServerRemoveDetail v-if="REMOVE_KINDS.includes(s.kind) || s.kind === 'program'" :step="s" :row="row" />
+    <template v-else-if="s.kind === 'apt.upgrade'">
       <div>{{ s.params.packages?.length ? t('infra.ops.detail.packages', { list: s.params.packages.join(' ') }) : t('infra.ops.detail.allPackages') }}</div>
     </template>
     <div v-else-if="s.kind === 'apt.full-upgrade'">{{ t('infra.ops.detail.fullUpgrade') }}</div>
@@ -86,7 +89,7 @@ const open = ref((body.value ?? '').split('\n').length <= 60)
       <template v-if="s.params.writeStorage"> · {{ t('infra.ops.detail.writeStorage', { ae: s.params.aeTitle }) }}</template>
       <div class="text-medium-emphasis">{{ t('infra.ops.detail.dcm4cheeSafe') }}</div>
     </div>
-    <div v-if="s.rollback === 'manual'" class="text-warning">{{ t('infra.ops.detail.manualRollback') }}</div>
+    <div v-if="s.rollback === 'manual' && !REMOVE_KINDS.includes(s.kind) && s.kind !== 'program'" class="text-warning">{{ t('infra.ops.detail.manualRollback') }}</div>
   </div>
 </template>
 

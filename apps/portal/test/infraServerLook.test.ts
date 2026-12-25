@@ -160,7 +160,7 @@ describe('the setting', () => {
   it('is off, needs a recent sign-in for more, and checks the form of a patient number', async () => {
     const REAUTH = Object.assign(new Error('401'), { data: { error: 'reauth_required' } })
     let refuse = true
-    answer = (_u, method): LookSettings | Error => (method === 'PUT' ? (refuse ? REAUTH : { mode: 'readers', patientNumber: 'HN######' }) : { mode: 'off', patientNumber: '' }) as never
+    answer = (_u, method): LookSettings | Error => (method === 'PUT' ? (refuse ? REAUTH : { mode: 'readers', patientNumber: 'HN######', propose: true }) : { mode: 'off', patientNumber: '', propose: false }) as never
     await open(ServerLookCard)
     expect(at('server-look-state').text()).toBe('settings.serverLook.state.off')
     expect(at('server-look-save').attributes('disabled')).toBeDefined()
@@ -174,17 +174,19 @@ describe('the setting', () => {
     await at('server-look-patient-number').find('input').setValue('HN######')
     await settle()
     expect(at('server-look-digits-only').exists()).toBe(false)
+    expect((at('server-look-propose').find('input').element as HTMLInputElement).checked).toBe(false)
+    await at('server-look-propose').find('input').setValue(true)
     await press('server-look-save')
     expect(w.emitted('reauth')).toHaveLength(1)
     expect(at('server-look-state').text()).toBe('settings.serverLook.state.off')
     refuse = false
     await press('server-look-save')
-    expect(sent.at(-1)).toEqual({ url: '/infra/looks/settings', method: 'PUT', body: { mode: 'readers', patientNumber: 'HN######', noPatientNumber: false } })
+    expect(sent.at(-1)).toEqual({ url: '/infra/looks/settings', method: 'PUT', body: { mode: 'readers', propose: true, patientNumber: 'HN######', noPatientNumber: false } })
     expect(w.emitted('saved')).toHaveLength(1)
   })
 
   it('without a patient number form, turning it on waits until the admin says there is none', async () => {
-    answer = (_u, method): LookSettings => (method === 'PUT' ? { mode: 'readers', patientNumber: '' } : { mode: 'off', patientNumber: '' })
+    answer = (_u, method): LookSettings => (method === 'PUT' ? { mode: 'readers', patientNumber: '', propose: false } : { mode: 'off', patientNumber: '', propose: false })
     await open(ServerLookCard)
     expect(at('server-look-no-number').exists()).toBe(false)
     await at('server-look-mode-readers').find('input').setValue(true)
@@ -193,7 +195,7 @@ describe('the setting', () => {
     await at('server-look-no-number').find('input').setValue(true)
     await settle()
     await press('server-look-save')
-    expect(sent.at(-1)!.body).toEqual({ mode: 'readers', patientNumber: '', noPatientNumber: true })
+    expect(sent.at(-1)!.body).toEqual({ mode: 'readers', propose: false, patientNumber: '', noPatientNumber: true })
     expect((at('server-look-no-number').find('input').element as HTMLInputElement).checked).toBe(true)
   })
 })

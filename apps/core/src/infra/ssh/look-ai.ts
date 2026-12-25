@@ -37,7 +37,7 @@ You change nothing, and nothing you say makes Yoda change anything. When you are
 - cause: what the answer is and why, in plain words for someone who is not a specialist, in the language of the question. Say how sure you are. Give numbers with their units.
 - evidence: each point with the number of the step that showed it. Only what a step really showed.
 - notSeen: what you could not look at and how that limits the answer.
-- next: what a person could do next, and what to weigh first (does somebody still need these logs or this image to go back to?). Yoda cannot clean up or delete for them in this version. Never call databases, volumes or patient files safe to delete.`
+- next: what a person could do next, and what to weigh first (does somebody still need these logs or this image to go back to?). On the session's page they can ask Yoda for a plan that people then check and approve; you do not write it. Never call databases, volumes or patient files safe to delete.`
 
 type Step = { step: number; status: string; note?: string; exitCode?: number | null; untrustedServerData?: string }
 
@@ -48,7 +48,7 @@ const NOTES: Record<string, string> = {
   failed: 'It ended with an error.',
 }
 
-function shown(text: string): { text: string; left: number } {
+export function shown(text: string): { text: string; left: number } {
   if (text.length <= LOOK_OUTPUT_TO_AI) return { text, left: 0 }
   const half = LOOK_OUTPUT_TO_AI / 2
   return { text: `${text.slice(0, half)}\n[… ${text.length - LOOK_OUTPUT_TO_AI} characters left out here: narrow the question to see them …]\n${text.slice(-half)}`, left: text.length - LOOK_OUTPUT_TO_AI }

@@ -270,6 +270,8 @@ import {
   SshJobKind,
   ServerPlanStatus,
   ServerRunStatus,
+  type SecondCheck,
+  type StepSpace,
   RunHostStatus,
   OpsPhase,
   OpsStepStatus,
@@ -2131,6 +2133,8 @@ export const departmentSettings = pgTable(
     serverLook: text('server_look').notNull().default('off'),
     /** How a patient number looks here (`#` is a digit): an output with one ends the session and is not sent. */
     serverLookPatientNumber: text('server_look_patient_number').notNull().default(''),
+    /** 1.128.0 (admins): may an AI write a plan after a look? A switch of its own: agreeing to reading is not agreeing to this. */
+    serverPropose: boolean('server_propose').notNull().default(false),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
@@ -4873,6 +4877,24 @@ export const infraPatientMarksLifted = pgTable(
   (t) => [check('infra_patient_marks_lifted_how_check', sql`${t.how} in ('cleared', 'deleted', 'moved', 'unlinked')`), index('infra_patient_marks_lifted_at_idx').on(t.at)],
 )
 
+/**
+ * When a server stopped counting as production (1.128.0): its environment was changed, or what made it count went. Written by
+ * triggers (migration 0145), so no way of changing an asset, a link or an address goes past it.
+ */
+export const infraProductionLeft = pgTable(
+  'infra_production_left',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    assetId: uuid('asset_id').notNull(),
+    /** What was production: the server itself, or what ran on it. */
+    name: text('name').notNull(),
+    siteId: uuid('site_id'),
+    address: text('address'),
+  },
+  (t) => [index('infra_production_left_at_idx').on(t.at)],
+)
+
 /** Every change to an asset or a source (§6.9): who, what, when. Never deleted (also not with its asset); never holds a secret. */
 export const infraAudit = pgTable(
   'infra_audit',
@@ -7096,6 +7118,56 @@ export const infraLookItems = pgTable(
   ],
 )
 
+/** A person asked the AI for a plan after a look (1.128.0): the second AI run, and the plan it made or why there is none. */
+export const infraLookProposals = pgTable(
+  'infra_look_proposals',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    sessionId: uuid('session_id')
+      .notNull()
+      .references(() => infraLookSessions.id, { onDelete: 'cascade' }),
+    askedBy: uuid('asked_by').references(() => people.id, { onDelete: 'set null' }),
+    wish: text('wish').notNull().default(''),
+    status: text('status').notNull().default('running'),
+    /** `failed`: a fixed word; `none`: the AI's own words on why it proposes nothing. */
+    reason: text('reason'),
+    planId: uuid('plan_id').references(() => serverPlans.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('infra_look_proposals_status_check', sql`${t.status} in ('running', 'planned', 'none', 'failed')`),
+    check('infra_look_proposals_plan_check', sql`${t.status} <> 'running' or ${t.planId} is null`),
+    uniqueIndex('infra_look_proposals_running_idx').on(t.sessionId).where(sql`${t.status} = 'running'`),
+  ],
+)
+
+/** A folder a plan moved aside instead of deleting it (1.128.0): it waits on the server until a person's plan puts it back or deletes it. */
+export const serverSetAside = pgTable(
+  'server_set_aside',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    assetId: uuid('asset_id')
+      .notNull()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => serverPlans.id, { onDelete: 'restrict' }),
+    fromPath: text('from_path').notNull(),
+    atPath: text('at_path').notNull(),
+    hash: text('hash').notNull(),
+    entries: integer('entries').notNull(),
+    bytes: bigint('bytes', { mode: 'number' }).notNull(),
+    state: text('state').notNull().default('aside'),
+    /** False: a removal broke off, so nobody knows whether it is there and how much of it (security review of #296, S6). */
+    whole: boolean('whole').notNull().default(true),
+    movedAt: timestamp('moved_at', { withTimezone: true }).notNull().defaultNow(),
+    doneAt: timestamp('done_at', { withTimezone: true }),
+    remindedAt: timestamp('reminded_at', { withTimezone: true }),
+  },
+  (t) => [check('server_set_aside_state_check', sql`${t.state} in ('aside', 'deleted', 'restored', 'gone')`), uniqueIndex('server_set_aside_place_idx').on(t.assetId, t.atPath)],
+)
+
 /** What Yoda learned about a host (§10): short notes with a source; the AI's are drafts until a person keeps them. */
 export const infraHostNotes = pgTable(
   'infra_host_notes',
@@ -7169,6 +7241,8 @@ export const serverPlans = pgTable(
     dryRun: jsonb('dry_run').$type<{ assetId: string; outcome: string; error: string | null }[]>(),
     dryRunHash: text('dry_run_hash'),
     dryRunAt: timestamp('dry_run_at', { withTimezone: true }),
+    /** 1.128.0: a second AI's look at a plan from a look (help for the approver, never part of what is approved). */
+    secondCheck: jsonb('second_check').$type<SecondCheck>(),
     expiresAt: timestamp('expires_at', { withTimezone: true }),
     error: text('error'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -7310,6 +7384,8 @@ export const serverRunSteps = pgTable(
     note: text('note'),
     /** Check mode: what the run must find (a file's pre-image, apt's exact plan); covered by the dry-run hash (M1). */
     expect: text('expect'),
+    /** Run mode, steps that remove something (1.128.0): what it gave back, and what stayed and why. */
+    space: jsonb('space').$type<StepSpace>(),
     /** A vault manager or admin hid `output`, `diff` and `note` after the fact (the only update allowed, B3). */
     redactedAt: timestamp('redacted_at', { withTimezone: true }),
     /** No foreign key: a person removed later must not need an update of this append-only row. */

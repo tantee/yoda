@@ -29,9 +29,14 @@ async function load() {
   } catch (e) {
     failure.value = e
   }
-  if (!gone && s.value?.status !== 'ended') timer = setTimeout(load, failure.value ? 8000 : 2000)
+  if (!gone && (s.value?.status !== 'ended' || s.value.proposal?.status === 'running')) timer = setTimeout(load, failure.value ? 8000 : 2000)
 }
-onMounted(load)
+/** A plan links to the steps it rests on. */
+onMounted(async () => {
+  await load()
+  const step = Number(/^#step-(\d+)$/.exec(route.hash)?.[1])
+  if (step) goTo(step)
+})
 onBeforeUnmount(() => {
   gone = true
   if (timer) clearTimeout(timer)
@@ -117,6 +122,8 @@ const detail = computed(() => {
         <template v-if="s.finding.next"><h3 class="text-subtitle-2 mb-1">{{ t('infra.look.next') }}</h3><p class="plain">{{ s.finding.next }}</p></template>
         <p class="text-caption text-medium-emphasis mb-0">{{ t('infra.look.byAi') }}</p>
       </v-card>
+
+      <InfraServerLookPropose v-if="s.finding || s.proposal" :look="s" @changed="(v) => ((s = v), load())" />
 
       <h2 class="text-h6 mb-2">{{ t('infra.look.steps', { n: s.items.length, max: s.maxItems }) }}</h2>
       <p v-if="!s.items.length" class="text-medium-emphasis">{{ t(live ? 'infra.look.noStepsYet' : 'infra.look.noSteps') }}</p>

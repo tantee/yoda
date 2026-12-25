@@ -280,6 +280,25 @@ export const LookItemView = z.object({
   finishedAt: z.string().nullable(),
 })
 export type LookItemView = z.infer<typeof LookItemView>
+/** Why no plan can be asked for from this look now: the reasons of a look, and its own. */
+export const LookProposeProblem = z.enum([...LookProblem.options, 'propose_off', 'not_done', 'too_late', 'outputs_gone', 'busy_plan', 'running', 'runner_too_old_plan', 'no_change_window'])
+export type LookProposeProblem = z.infer<typeof LookProposeProblem>
+export const LookProposeInput = z.object({ wish: z.string().trim().max(1000).default('') }).strict()
+export type LookProposeInput = z.input<typeof LookProposeInput>
+export const LookProposalView = z.object({
+  id: uuid,
+  status: z.enum(['running', 'planned', 'none', 'failed']),
+  /** `none`: the AI's words; `failed`: a fixed word. */
+  reason: z.string().nullable(),
+  wish: z.string(),
+  askedByName: z.string().nullable(),
+  planId: uuid.nullable(),
+  createdAt: z.string(),
+})
+export type LookProposalView = z.infer<typeof LookProposalView>
+/** A folder that was moved aside and waits on the server (the server page). */
+export const SetAsideRow = z.object({ id: uuid, path: z.string(), at: z.string(), entries: z.number().int(), bytes: z.number().int(), movedAt: z.string(), planId: uuid, /** False: a removal broke off, so it may be incomplete, gone, or never moved. */ whole: z.boolean(), /** The open plan that puts it back or deletes it. */ openPlanId: uuid.nullable(), canAct: z.boolean() })
+export type SetAsideRow = z.infer<typeof SetAsideRow>
 export const LookSessionView = z.object({
   id: uuid,
   assetId: uuid,
@@ -300,6 +319,9 @@ export const LookSessionView = z.object({
   maxItems: z.number().int(),
   canStop: z.boolean(),
   canDelete: z.boolean(),
+  /** 1.128.0: the latest time a person asked for a plan, and why nobody may ask now (null: `me` may). */
+  proposal: LookProposalView.nullable(),
+  proposeProblem: LookProposeProblem.nullable(),
   startedAt: z.string(),
   expiresAt: z.string(),
   endedAt: z.string().nullable(),
@@ -307,8 +329,9 @@ export const LookSessionView = z.object({
 export type LookSessionView = z.infer<typeof LookSessionView>
 export const LookSessionRow = z.object({ id: uuid, question: z.string(), status: z.enum(['waiting', 'active', 'ended']), endReason: LookEndReason.nullable(), startedByName: z.string().nullable(), startedAt: z.string() })
 export type LookSessionRow = z.infer<typeof LookSessionRow>
-export const LookSettings = z.object({ mode: LookMode, patientNumber: PatientNumberForm }).strict()
+/** `propose` (1.128.0): the AI may write a plan after a look. Its own switch; it does nothing while looking is off. */
+export const LookSettings = z.object({ mode: LookMode, patientNumber: PatientNumberForm, propose: z.boolean() }).strict()
 export type LookSettings = z.infer<typeof LookSettings>
 /** `noPatientNumber`: with an empty form an admin says outright that there is none, or a look cannot be turned on. */
-export const LookSettingsInput = LookSettings.extend({ noPatientNumber: z.boolean().default(false) }).strict()
+export const LookSettingsInput = LookSettings.extend({ /** Left out (a page from before 1.128.0): as it is. */ propose: z.boolean().optional(), noPatientNumber: z.boolean().default(false) }).strict()
 export type LookSettingsInput = z.input<typeof LookSettingsInput>

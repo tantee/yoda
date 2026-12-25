@@ -165,6 +165,9 @@ const PLAN_REFUSAL_TEXT: Record<string, string> = {
   several_sites: 'all targets of one plan must be on one site: make one plan per site',
   host_busy: 'another plan or run is open on this server; wait for it to finish',
   schema: 'the plan does not match the schema',
+  only_after_a_look: 'this step exists only in a plan made on the page of a look (offer_server_look): the person asks for it there',
+  only_by_yoda: 'only Yoda writes this step',
+  sign_in_log_on_production: 'sign-in and audit logs, the journal among them, are never removed or changed on a production server (one with environment shared counts as production)',
 }
 
 /**
@@ -282,7 +285,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
 
     offer_server_look: tool({
       description:
-        "Offer to look inside ONE server to answer the person's question (why a disk is full, what is slow, why a service fails). Attaches a start card with their question; when they press start there, a separate AI run reads that server step by step (sizes, services, logs, containers; read only) and explains the cause with evidence on its own page. You do not see its output, and nothing runs before the click. Prefer server_profile when stored facts already answer it. Only a server found with find_servers or read with server_profile in this reply. It never changes anything and cannot clean up yet.",
+        "Offer to look inside ONE server to answer the person's question (why a disk is full, what is slow, why a service fails). Attaches a start card with their question; when they press start there, a separate AI run reads that server step by step (sizes, services, logs, containers; read only) and explains the cause with evidence on its own page. You do not see its output, and nothing runs before the click. Prefer server_profile when stored facts already answer it. Only a server found with find_servers or read with server_profile in this reply. The look itself never changes anything. When it has ended, the person can ask on its page for a plan (for example a cleanup that lists exactly what goes and how much space comes back), which people check and approve there; you never write that plan.",
       inputSchema: z.object({ assetId: uuid }),
       execute: guarded(async ({ assetId }: { assetId: string }) => {
         if (!seen.has(assetId)) throw refuse('Find this server with find_servers (or read it with server_profile) in this reply first.')
@@ -300,7 +303,7 @@ export function serverTools(db: Db, me: Me, pending: Pending[], scope: { project
     propose_server_plan: tool({
       description: [
         'Propose a plan that CHANGES servers, as typed steps from a fixed catalogue. Yoda computes each step\'s risk (you may only raise it with raiseRisk and a reason), the batches (a canary first, then 25% at most 5 at a time, stop on first failure unless stopOn allows a few) and who must approve. Production and shared servers: every step is high risk, two people approve, and the run waits for the servers\' maintenance window (suggest separate plans: non-production now, production in its window). Patient-data servers (dcm4chee): every change high, the owner approves, studies are never moved, deleted or queried. When your reply is sent, the infra runner dry-runs the plan on every target (check mode); people then approve on the plan page and start the run. You never run anything yourself.',
-        'Rules: only servers found with find_servers or read with server_profile in this reply; their facts must be under an hour old (call gather_server_facts in an earlier turn); one site per plan; reboots are their own step (one host at a time) and only when the person asked; config files are backed up before change automatically; prefer catalogue steps over a free command (always high risk). There is no cleanup step: never offer a free command to free disk space, since it cannot be dry-run or list what goes; say so instead. To find out what uses it, offer_server_look. Write goal and notes in English, goalTh and titleTh in Thai.',
+        'Rules: only servers found with find_servers or read with server_profile in this reply; their facts must be under an hour old (call gather_server_facts in an earlier turn); one site per plan; reboots are their own step (one host at a time) and only when the person asked; config files are backed up before change automatically; prefer catalogue steps over a free command (always high risk). Never plan a cleanup here, and never offer a free command to free disk space: it cannot be dry-run or list what goes. For that, offer_server_look: after the look the person asks for a cleanup plan on its page. The steps remove.*, journal.trim, program and aside.finish are refused here. Write goal and notes in English, goalTh and titleTh in Thai.',
         `Steps: ${OPS_STEP_HELP}`,
       ].join('\n'),
       inputSchema: ServerPlanInput,

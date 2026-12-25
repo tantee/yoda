@@ -89,7 +89,7 @@ END{if (n>60) print "(" n-60 " more not listed)"; if (h) printf "(%d files, %d M
       case 'docker': {
         const cmd = {
           containers: `docker ps --all --format 'table {{.ID}}\\t{{.Names}}\\t{{.Image}}\\t{{.Status}}'`,
-          images: `docker images --format 'table {{.ID}}\\t{{.Repository}}:{{.Tag}}\\t{{.Size}}\\t{{.CreatedSince}}'`,
+          images: `docker images --no-trunc --format 'table {{.ID}}\\t{{.Repository}}:{{.Tag}}\\t{{.Size}}\\t{{.CreatedSince}}'`,
           sizes: 'docker system df',
         }[r.what]
         return `${DOCKER}\ntimeout -k 2 60 ${cmd}`

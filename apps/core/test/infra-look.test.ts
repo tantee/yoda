@@ -161,7 +161,7 @@ describe('the switch', () => {
   it('is off by default; an admin turns it on with a recent sign-in, every admin is told, and it is in the log', async () => {
     const other = await person('other', { isAdmin: true })
     await person('ops')
-    expect((await call('boss', 'GET', '/infra/looks/settings')).body).toEqual({ mode: 'off', patientNumber: '' })
+    expect((await call('boss', 'GET', '/infra/looks/settings')).body).toEqual({ mode: 'off', patientNumber: '', propose: false })
     expect((await call('ops', 'PUT', '/infra/looks/settings', { mode: 'readers', patientNumber: '' })).status).toBe(403)
     expect(await call({ token: await token('boss', 3600) }, 'PUT', '/infra/looks/settings', { mode: 'readers', patientNumber: '' })).toMatchObject({ status: 401, body: { error: 'reauth_required' } })
     expect((await settings('readers', 'HN######')).status).toBe(200)
@@ -179,7 +179,7 @@ describe('the switch', () => {
     expect((await put({ mode: 'readers', patientNumber: 'HN######' })).status).toBe(200)
     // Taking the form away again is the same question; so is going from readers to commands without one.
     expect((await put({ mode: 'readers', patientNumber: '' })).body.reason).toBe('patient_number_needed')
-    expect((await put({ mode: 'readers', patientNumber: '', noPatientNumber: true })).body).toEqual({ mode: 'readers', patientNumber: '' })
+    expect((await put({ mode: 'readers', patientNumber: '', noPatientNumber: true })).body).toEqual({ mode: 'readers', patientNumber: '', propose: false })
     expect((await put({ mode: 'commands', patientNumber: '' })).body.reason).toBe('patient_number_needed')
     expect((await put({ mode: 'off', patientNumber: '' })).status).toBe(200)
     const logged = (await app.deps.db.select().from(settingsAudit).where(eq(settingsAudit.action, 'infra.server_look'))).map((a) => (a.newValue as { noPatientNumber?: boolean }).noPatientNumber ?? false)

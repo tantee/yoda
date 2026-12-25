@@ -133,7 +133,7 @@ exec /usr/sbin/sshd -D -e
   async function job(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, d: OpsDeps, runN = 1, expect: Record<string, Record<string, string>> = {}): Promise<OpsJob> {
     const hosts = [await host(d)]
     const hash = planHash(p)
-    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [], expect, failBudget: 0 }
+    return kind === 'ops_check' ? { id: ID(60 + runN), kind, plan: p, planHash: hash, hosts, skipped: [], production: [] } : { id: ID(60 + runN), kind, runId: ID(70 + runN), batch: 0, plan: p, planHash: hash, hosts, skipped: [], production: [], expect, failBudget: 0 }
   }
   /** A dry run, then the run with what the dry run saw (as core sends it, review of #210 M1). */
   async function dryThenRun(p: ResolvedPlan, runN: number, between?: () => void, extra: Partial<OpsDeps> = {}) {

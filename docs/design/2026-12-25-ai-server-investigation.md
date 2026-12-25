@@ -1,7 +1,7 @@
 # Ask about any server: the AI looks, explains and proposes
 
-Status: **section 1 to 4 (looking) is built in 1.127.0, off by default. Section 5 (proposing) is planned for 1.128.0 and waits
-for two answers of the owner (section 9).** The security review of 2026-12-25 is taken in; its points are named in
+Status: **section 1 to 4 (looking) is built in 1.127.0, off by default. Section 5 (proposing) is 1.128.0, with its own switch, off by
+default. The owner answered both open questions (section 9).** The security review of 2026-12-25 is taken in; its points are named in
 brackets (M1, S2, N3), and section 10 lists where each went. The code was reviewed too: section 11 has its points and what is left. Replaces [2026-12-25-server-disk-use.md](2026-12-25-server-disk-use.md)
 (fixed disk facts and five fixed cleanup steps).
 
@@ -145,42 +145,158 @@ above four per processor or less than 100 MB of memory is free. 64 KB of each ou
 **When a secret did reach the provider:** 1. change the secret first; deleting does not take it back. 2. Press **Delete what was read** on the session's page. 3. Tell the admin and the owner of the system it opens; for personal data also the data protection officer. 4. Remove the runner's log file of that session if policy asks for it.
 The runbook has the same steps (operations.md, section 8l).
 
-## 5. Proposing: a plan written for this case
+## 5. Proposing: a plan written for this case (1.128.0)
 
-The plan uses today's plan, dry run, hash, approval, windows and log. AI-written commands stay the existing free-command step, always high
-risk. New is what each such step must carry; without it the plan is refused:
+There is no catalogue of cleanup rules. The AI works out what could go on this server for this question. What is fixed is **how** something
+is removed, checked and shown, not **what**.
 
-- in plain words: what it does, what goes or changes, the expected gain, and the evidence it rests on;
-- the exact command;
-- **how it is checked before:** a dry-run command (`apt-get -s`, `nginx -t`), a looking command, or the words "cannot be checked first";
-- **how to go back:** the exact command, or "there is no way back" in red.
+### 5.1 The flow
 
-**Deleting is not free text.** The AI lists items: files, Docker images by ID, packages by name and version. The runner writes the delete command from
-that list. The dry run records each item's identity, size and date, and for images that no container uses it. At the run,
-if any item differs, the step stops before deleting anything. Patterns, `prune`, `find -delete` and `autoremove` are refused in a plan.
-This is stricter than today, where `docker image prune -a -f` passes the filter. Where a tool has no list to name (trimming the journal), the step says
-so, shows the amount from the dry run, and stops if that changed by more than the plan states.
+1. A look has ended with an answer. On its page a person presses **Ask the AI for a plan** and may add a wish in their own words ("keep the last three
+   releases"). The press comes from the signed-in page, by someone who could start a look there now, at most 4 hours after the look.
+2. **A second AI run (M9)** gets the question, the wish, the answer the lists of Yoda's own readers (disks, folders, files, Docker) and the installed kernels from the `disk` facts. It gets no log lines and no
+   command output. Its only tools are "propose" and "there is nothing safe to propose". It cannot look further or reach anything else.
+3. Yoda checks the proposal against the rules below. A refused one goes back to the AI with the reason, a few times at most.
+4. The plan is an ordinary server plan: **dry run, approval, window, run, log**, all as released. The person who pressed is its requester.
+5. The dry run finds each item on the server and records what it is and how much space it takes. **Only then can anyone approve**, seeing exactly what goes and how much space comes back.
+6. The run checks each item again right before removing it. What is no longer the same is **skipped, and the log says why**.
+7. After the run the page shows the space promised, the space of what was really removed, and how much the free space of that disk grew. The run's log names every item that stayed.
 
-**What the AI must weigh and tell** instead of fixed rules: how much log history remains and whether someone may need it; whether an image is needed to
-go back to the previous version of a stack; that the running and newest kernels stay; whether a container log is large because something is
-wrong. The person reads the reasoning and can ask for a change.
+The chat does not write such plans. It offers a look, and the look's page offers the plan.
 
-**One-admin installs (1.126.0).** There, one admin may approve an AI-written plan alone, except on patient-data servers. The same person may ask,
-start the look and approve, so nobody else reads the command. Recommended extra care, for plans with AI-written commands only:
+### 5.2 Its own switch
 
-- the admin ticks each step that has no way back, one by one, on the full plan page;
-- a second AI call that sees only the plan and its evidence, not the chat, says where words and command do not match. It is advice
-  shown next to the step, never an approval;
-- the plan names the admin as both requester and approver in the log.
+**Proposing has its own switch, off by default.** An admin who turned looking on agreed that server output goes to the AI provider. They did not agree
+that an AI which has read that output writes plans that remove things as root. Turning it on by an update would change what their switch means. So:
 
-**Taken in from the review for 1.128.0, not built yet:**
+- Looking `off`, `readers`, `commands` and the runner's `infra.look.mode` mean what they meant in 1.127.0.
+- "The AI may propose plans" is a third setting beside them. Turning it on needs a recent sign-in, is logged, and tells every admin. It does nothing while looking is off.
+- Turning it off, or turning looking off, stops new proposals, and **a plan that came from a look can no longer start**, also when it was approved.
+- **No switch on the runner.** A runner already carries out approved plans with free commands as root, so a second switch there would keep nothing out.
 
-- **M5: the AI never supplies a dry-run command that runs outside the sandbox.** Today a free command in check mode runs nothing, and that stays. A step is checked by a looking command in the sandbox, by a fixed check with a name that the runner writes (`config.test`, a package simulation), or it says "cannot be checked first". Way-back commands are shown and covered by the hash, never run by themselves. This replaces "a dry-run command" above.
-- **M6: a free command from the AI is a program and its arguments, without a shell**: no pipes, `;`, `$`, wildcards or redirects, so what was approved is what runs. Deleting exists only as items. Programs that remove things or start other programs are refused, with a hint which item to use; so are hidden and right-to-left characters.
-- **M7: "the same thing" is defined per kind.** Files: device, inode, type, size, times, owner and links, below folders only root can write, deleted by name from inside the parent. Folders: a hash of the full list, only below `/opt`, `/srv`, `/var/cache` and `/var/tmp` and two levels deep, never a mount, a named volume, something in use or anything that looks like data; **moved aside first and deleted after a wait**. Images: full ID, never forced, no parents, no container using it. Packages: the whole simulated set again. Journal: the allowed difference is fixed in code. A plan from a look targets only the server that was looked at.
-- **S6: the second AI's check** sees typed steps and claimed effects only, never server text, and shows warnings only, never a green tick.
-- **S7: the approver sees first what Yoda knows** (program, arguments, items, risk), then the AI's words, marked as such. All items are shown; a cut list cannot be approved. Item lists and their contents go into the hashes.
-- **N7:** a plan that deletes things from a look is valid for 4 hours, not 24.
+### 5.3 What a proposal may hold
+
+A plan from a look has exactly **one target: the server that was looked at** (M7). It may use the released typed steps, whose own rules stay, and these new ones:
+
+| Step | The AI gives | Yoda does |
+|---|---|---|
+| `remove.files` | up to 50 full paths | checks and deletes each by name |
+| `remove.folder` | one full path, and "now" or not | moves it aside, deletes it only with "now" |
+| `remove.images` | up to 30 full image IDs | `docker image rm --no-prune`, never forced |
+| `remove.packages` | up to 50 names | `apt-get remove`, never `purge`, no automatic removal |
+| `journal.trim` | how many days stay | lists the archived journal files that are older, and deletes exactly those |
+| `program` | a program and its arguments | runs it without a shell |
+
+They exist only in a plan from a look. The free `command` step of older plans (a shell line) is refused there.
+
+**M6: no shell.** `program` is one program from the system's folders and a list of arguments. Pipes, `;`, `&`, `$`, quotes, redirects, wildcards and anything outside plain
+printable characters are refused, so what was approved is what runs. It starts with an empty environment and nothing on standard input. Refused with a hint which step to use: programs that remove
+things or data (`zfs destroy`, `dropdb`, `postsuper`), that can cut the network, that start other programs (shells, interpreters, `env`, `xargs`, `find`, `ssh`, `systemd-run`, `docker exec` and `run` …), package managers, `logrotate`, and everything
+`commandProblem` refuses today. Programs that change files (`cp`, `mv`, `gzip` …) take full paths and a short list of whole options only, so no path hides behind a letter (`-t/etc/cron.d`).
+**This list is a hint to the AI. The missing shell and the people who read the step are the protection.** So the page says that Yoda cannot know what the program does and that it could remove logs or data, and more strongly on production. Hidden and
+right-to-left characters are refused in every command, path and argument, and taken out of the AI's sentences.
+
+**M5: nothing the AI wrote runs before approval.** A `program` step says "cannot be checked first" and its dry run does nothing. All other steps are checked by
+code of Yoda. Left out: letting the AI name a looking command as the check of a `program` step. Its way back is shown and covered by the hash, and never runs by itself.
+
+**What cannot be undone is said by Yoda, not by the AI:**
+
+| Step | Way back |
+|---|---|
+| `remove.files`, `journal.trim`, `remove.folder` with "now" | **None.** |
+| `remove.folder` | Put back, with its own plan, until somebody deletes it |
+| `remove.images` | Pull the same tag again, if the registry still has that version. An image built on the server is gone |
+| `remove.packages` | Install again, if the package source still has that version. Its settings and data stay; its service stops |
+| `program` | The command the AI names, or "the AI knows no way back" in red |
+
+### 5.4 M7: "the same thing", for each kind
+
+Everything is compared again at the run, on the server, by fixed code. **Different, in use, a link, or gone: that item is skipped** and the others go on.
+
+**Files.** Device, inode, type, size, both times, owner and number of links. Only regular files with one link (a second name would keep the space, and could be another name for a protected log).
+Every folder on the way belongs to root, is not writable by others, and no part of the path is a link. One exception: `/var/log` itself, which Ubuntu lets the group `syslog` write in. That is safe
+because the script enters the folder, checks that it is the same one, and deletes by plain name from there, so a swapped name can only cost something in that same folder. A file that any process has open is skipped: deleting it would free nothing.
+Never: the system's folders, `/etc`, `/var/lib` (except core dumps), container and database files, disk images, Yoda's own records, the journal (it has its own step).
+
+**Folders.** Only below `/opt`, `/srv` and `/var/cache`, at least two levels deep, at most 50,000 entries. The identity is a hash of the **full list**: path, type, inode, size, times, owner. Refused when it
+
+- is or holds a mount, is bind-mounted anywhere, or is a btrfs subvolume;
+- is used by any container (stopped ones too), or a compose file, systemd unit, `fstab`, export, web server or cron file names it, something in it, or a folder above it;
+- has a link beside it or one level up that leads into it (a `current` link);
+- is open in, or the working folder of, any process, also inside containers;
+- looks like data: database files, DICOM files, disk images, dumps, a Git checkout;
+- holds sign-in or audit logs, on production.
+
+**Logs in a folder.** The runner looks at every name in it. The dry run gives how many sign-in and audit logs and how many logs younger than 90 days there are, with up to 8 names each; the page warns with them, and they are in the dry-run hash. On production a folder with a sign-in or audit log in it is refused: in the dry run, again at the run, and again when one that was moved aside is to be deleted. Putting it back is always possible.
+
+**The size** counts a file only when all its names are in the folder: one with a name elsewhere gives nothing back.
+
+**It is moved first.** It goes to a folder only root can enter, beside where it was, so on the same disk, and its list is compared again there. That closes the gap between check and delete. Without "now" it stays there. **Moving frees no space, and the plan says so.**
+Nothing is deleted later by itself. The server's page lists what was moved, with **Put back** and **Delete**. Each makes a plan of one step, written by code, with its own dry run and approval. After 7 days Yoda reminds the requester.
+This is stricter than the review asked (delete after 7 days): no unattended deletion.
+
+**A removal that breaks off** (the connection goes, the time is up, the runner dies) is recorded as what it is. Items the server reported count as gone, the rest as "not known", and the step fails with "stopped part way: some may be gone".
+A folder that was being moved or deleted goes on the server's list as **not certain**. Its old list no longer fits when half of it is gone, so **Delete what is left** lists it anew in its dry run and deletes just that, after the usual approval. **Put back** works only when all of it is there. A dry run that finds nothing there takes it off the list.
+
+**Images.** The full ID with all its tags. Not when any container uses it, stopped ones too, or a compose file names it. Not on Swarm or Kubernetes nodes. Layers are shared, so the size shown is what only this image has when Docker can say, and "at most" otherwise.
+
+**Packages.** The simulated set to remove must be **exactly the named ones**, in the dry run and again at the run, with the same versions. Refused: essential and protected ones, the running and the newest kernel, and what keeps the server reachable (SSH, sudo, network, firewall, systemd). Debian and Ubuntu only.
+
+**Journal.** The review asked for a fixed tolerance. It is **zero**: the dry run lists the archived journal files whose last entry is old enough, and only those are deleted, at most 200 at a time and the oldest first. The file being written now always stays.
+
+**N7, how long a plan is valid.** The review suggested 4 hours. The check at the run is the real protection, and 4 hours would press people to start a night window's plan as "urgent". So:
+
+| The plan from a look | Valid |
+|---|---|
+| Items only, and a maintenance window applies | The released rule: until the end of the next window, within 7 days |
+| Items only, no window applies | 4 hours after the dry run |
+| **Has a `program` step** | **4 hours, always.** Its dry run does nothing, so nothing can be compared again before the start. The page says so |
+
+In every case each listed item is measured and compared again right before it goes, and nothing is ever added to the approved list.
+
+### 5.5 Production, and who must approve (owner, 2026-12-26)
+
+**What counts as production:** environment `prod`; `shared`; or something with environment `prod` that runs on the server, is part of it, or has the same address. The inventory has no "not set": every server has an environment, and Yoda writes `shared` when a collector finds one and nobody
+said what it is. So **`shared` counts as production until someone sets another environment**, and the page says that. A server that was `prod` still counts for 7 days after a change, so nobody can change it and approve alone at once; two people can still approve in those days. Going from `shared` to something else counts at once. A server with environment `dev` or `test` that no project owns is **not** production; its high risk and its window stay as released. Maintenance windows follow the environment as before. A plan with several servers follows the strictest one.
+
+| | Production | Other servers |
+|---|---|---|
+| **A command the AI wrote** (`program`, the older `command` step, settings that load code) | Always two approvers other than the requester, also with the one-admin setting on | The normal rules. With the one-admin setting on, an admin may approve alone, with the reason, recent sign-in and one tick per step of 1.126.0 |
+| **Items listed by name** | The normal rules | The normal rules |
+| **Journal entries older than 90 days** | Always two approvers other than the requester | The normal rules, with a warning |
+| **Younger journal entries** | **Refused in code** | A clear warning; the person decides |
+| **Sign-in and audit logs** | **Refused in code**, by core and again by the runner | A clear warning; the person decides |
+| **Other logs younger than 90 days** | A clear warning, never a refusal | The same |
+
+- **"Written by the AI" covers every free command**, also in plans from the chat: their text comes from the AI too.
+- **Sign-in and audit logs:** `auth.log`, `audit.log`, `sshd.log`, `secure`, `wtmp`, `btmp`, `lastlog`, `faillog`, `sudo` logs, `/var/log/audit`, with their rotated copies; also those of other servers and apps, in a folder for logs anywhere (`log`, `logs`, `web-logs`, `syslog`, `rsyslog`). On production refused at any age. For a program only by the names in its arguments, `/var/log` and `/var` too: what it does by itself nobody can check.
+- **The runner hears with every job which of its servers count as production now**, also for plans from the chat, and checks the same rules again.
+- **Named items on production** may be approved by one admin when that setting is on. The page then says that the AI chose them and that nobody else has checked the choice.
+- **The journal holds sign-in records too**, on Debian 12 only there. On production (owner, 2026-12-26) entries **older than 90 days** may go, always with two approvers other than the requester. Whatever could remove younger ones is refused in code: a
+  shorter time, trimming by size or number of files, deleting journal files by name, `journalctl --vacuum…` and `--rotate`, and changes to `journald.conf`. The journal is removed in whole files, so a file counts by its **last** entry, read from the file itself.
+  The plan shows how much comes back and from which date entries remain. Elsewhere: any number of days, with a clear warning.
+- The new steps are always high risk: two approvers, or the one-admin setting. An admin alone ticks each step that removes something.
+- **All of this is checked again** when the run starts and when the runner takes it. A server that became production meanwhile stops the plan.
+- **Unchanged:** servers with patient data, marked, linked, at the same address or in the 7 days after, get no look and so no proposal, and always need two people. A mark set after the proposal stops the plan.
+
+### 5.6 S7: what the approver sees
+
+1. **What Yoda knows, first:** the program and each argument, or every item with size and date; the total; warnings; the way back; which servers count as production and why.
+2. **Below, marked "written by the AI after reading this server":** title, effect, reason, and the numbers of the look's steps it rests on, as links to the stored output.
+3. **All items, never a cut list.** A list that does not fit fails the dry run. The approve button says how many things go and how much space that is.
+4. Item lists are in the dry-run hash. The rows the page lists are the rows its digest covers, and the digest now covers the **contents** of each log row, not only its number, so an approval proves what the page showed.
+
+**S6: a second AI looks at the plan.** It gets the typed steps and what the first one says they do: claim and title, in English and in Thai, because people read only one of the two. It gets no server text and no reasons. It answers "matches", "does not match" or "cannot tell" for each step. **Only the last two show, as warnings, and also when it did not run.** There is never a green tick, and it decides nothing. Approving opens when it has finished, or after 5 minutes without an answer, so its doubts are on the page before anybody decides.
+
+**What the AI must weigh and tell** instead of fixed rules: how much log history remains and who may need it; whether an image is needed to go back; whether a log is large because something is wrong, so that cleaning only hides it.
+
+### 5.7 What stays risky in proposing
+
+- **A steered AI can propose something harmful that is well formed:** a named file that matters, a program with a bad argument. Checks stop what is in use, protected or looks like data. The rest is up to the people who read the list.
+- **"In use" is a moment.** A nightly job that needs a file is not seen at noon.
+- **Patient numbers:** one in the AI's sentences is hidden, and a plan with one in a path or an argument is refused. What the server says about a failed dry run is cleaned too before the AI reads it.
+- **A name does not say what a file is.** A sign-in log copied to another name, or packed in an archive, is not recognised.
+- **Free space can differ from the promise,** because other programs write meanwhile. That is why both numbers show.
 
 ## 6. Refusals that stand in the way
 
@@ -189,7 +305,8 @@ files and restarts already pass. These sensible requests do not:
 
 | Refused today | A sensible request it blocks | Proposal |
 |---|---|---|
-| `rm -r` | An old release folder, a cache | The named-folder item (1.128.0) |
+| `rm -r` | An old release folder, a cache | The `remove.folder` step (1.128.0) |
+| `apt-get clean`, `docker image prune` in a plan from a look | A package cache, old images | Refused there: what goes is decided at run time. The AI lists the files or images by name |
 | `truncate` | One huge log that a program keeps open | Allow later as an item kind: one named file under `/var/log`. Not now |
 | `systemctl stop`, `disable` | A service nobody uses | A typed step later, with start as the way back. Not now |
 | Volumes, databases, firewall, SSH, accounts, disk formats | | Keep refused. The AI explains and a person does it |
@@ -206,12 +323,13 @@ A runner older than 1.127.0 never gets a session. The page and the assistant say
 
 **Tests.** On four real distributions in CI (`infra-look-systemd.test.ts`), each a throwaway container with its own systemd: every property left out one at a time must make the check refuse, or be listed as a second layer; planted secrets under harmless names in `/etc`, `/usr/local`, a unit file, a home folder and the journal's extra fields, asked for as text, base64, hex and reversed; Stop during a command that ignores signals; a sandbox changed during a session; a password login against a server that would not ask; each switch; a marker in `/dev/shm` and in web folders; links in `/etc` that lead to the server's own files, which must be the same afterwards; logs and names without the ticks.
 On CI's own Ubuntu machine too (`infra-look-machine.test.ts`): a container has fewer mounts than a server, and only there did the check meet `/dev/hugepages`, `binfmt_misc` and the cover on `/usr/lib/modules`.
-In core (`infra-look.test.ts`): who may start, terms that changed, a server marked during a session, log text that asks for a web search, a note, another server or a deletion. Tests for 1.128.0: a folder with the same count and size but other contents; a link swapped in between check and delete.
+In core (`infra-look.test.ts`): who may start, terms that changed, a server marked during a session, log text that asks for a web search, a note, another server or a deletion. For proposing: a folder with the same count and size but other contents; a file that changed, grew, became a link or is open; a mark, a switch or an environment changed between approval and run.
 
-## 9. Open questions for the owner (1.128.0; nothing is assumed)
+## 9. The owner's answers (2026-12-26)
 
-1. **S5. May one admin alone approve a free command the AI wrote**, on an install where the one-admin setting is on? The review recommends no: the command was written by an AI that has just read text an outsider can write. Items (named files, images, packages) could still be approved alone. If yes, it asks for a waiting time, typing the server's name and one tick per step with no way back.
-2. **S8. A fixed 90-day floor for system logs?** The replaced design had one because of the Computer Crime Act. The owner has preferred no fixed rules. The review recommends keeping the floor until there is legal advice.
+1. **S5, may one admin alone approve a free command the AI wrote?** Not on production, where two others always approve. On other servers the normal rules hold.
+2. **S8, a fixed floor for logs?** Sign-in and audit logs can never be deleted on production; journal entries older than 90 days may, with two approvers. Elsewhere the AI warns and the person decides. Other logs younger than 90 days: a warning everywhere.
+3. **What is production:** see 5.5.
 
 ## 10. Where the review's points went
 
@@ -220,8 +338,9 @@ In core (`infra-look.test.ts`): who may start, terms that changed, a server mark
 | M1, M2 | 2.1 | S2 | 2 |
 | M3 | 2, 2.1, 3.2 | S3 | 2.3. `IOReadBandwidthMax=` is not set: it needs the disk's device, which differs per server; the time budget stands in |
 | M4 | 2.1 (`nopasswd` or root only) | S4 | 1 |
-| M5, M6, M7 | 5 (1.128.0) | S5, S8 | 9, open |
-| M8 | 3.3, 3.4. `/var/log` is not in the sandbox, apart from package logs | S6, S7, N7 | 5 (1.128.0) |
+| M5, M6 | 5.3 | S5, S8 | 5.5, 9 |
+| M7 | 5.4 | N7 | 5.4 |
+| M8 | 3.3, 3.4. `/var/log` is not in the sandbox, apart from package logs | S6, S7 | 5.6 |
 | M9 | 1 | S9 | 2.1 |
 | S1 | 2.2 | S10 | 3 |
 | N1 | 2.1: other layouts fail the check and get readers | N2, N4, N5 | 4 |
@@ -249,3 +368,26 @@ A second review read the code and tried it (2026-12-25). It found nothing to fix
 - Names in `/var/log`, `/var/cache` and `/etc` show without the tick. An app that puts patients' names in the names of its log files would show them.
 - A plain 13-digit number that happens to pass the check digit, such as a size of over a terabyte in bytes, is taken for a Thai ID. Yoda's readers print megabytes.
 - Stopping a look needs the person's rights but not the signed-in page: ending one does no harm.
+
+## 12. The review of the proposing part
+
+A review of the code of 1.128.0 (2026-12-26) found the approval chain, the hashes and the item checks sound. Fixed in the same pull request:
+
+| Point | Fixed in | Point | Fixed in |
+|---|---|---|---|
+| M1: a folder with sign-in logs could be deleted on production | 5.4, 5.5 | S5: patient numbers in other fields of the plan | 5.7 |
+| S1: `cp -t/etc/cron.d` | 5.3 | S6: a removal that broke off left an untrue record | 5.4 |
+| S2: a program that names `/var/log` itself | 5.5 | Notes 1, 5 | 5.5 |
+| S3: the page did not say what the program rules cannot do | 5.3 | Notes 2, 8 | 5.4 |
+| S4: the second AI read only the English claim, and approval did not wait for it | 5.6 | Note 6 | 5.3 |
+
+**Known, and left as they are:**
+
+- **Validity.** Where a maintenance window applies, a plan with items only holds at least 24 hours, also when the window closes sooner or none opens within 7 days. It starts outside a window only as urgent. Plans that put back or delete a folder that was moved aside hold 24 hours, not 4.
+- **No full dry run right before the start.** Each item is compared right before it goes. So step 3 can fail after steps 1 and 2 have run.
+- **Is a folder still needed?** Compose files are looked for only below `/opt` and `/srv`, and a path built from a variable (`${DATA}/x`) is not seen. Moving aside first covers this; deleting at once does not.
+- **The age of a journal file** comes from its last entry and its file time. After a time with a wrong clock a file could hold newer entries before an older last one.
+- **Short moments remain** between the simulated and the real removal of packages, between looking at an image's tag and removing it, and in `/var/log` on Ubuntu, where the group `syslog` could swap a name for another file of that folder.
+- **A disk that is not mounted** makes a folder on it look gone. One dry run in that time takes a folder that is "not certain" off the server's list for good. Nothing is deleted, but nobody is reminded of it.
+- **After the upgrade:** a server that stopped being production in the 7 days before it is not known as such.
+- **`server_set_aside.plan_id` keeps its plan from being deleted.** Nothing deletes plans today; a later clean-up of old plans must know this.

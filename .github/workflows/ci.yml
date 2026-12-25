@@ -127,6 +127,7 @@ jobs:
 
   # 1.127.0: looking sessions for real: readers and AI-written commands in their sandbox, with planted secrets, on every
   # distribution the guide names. Each is a throwaway container with its own systemd.
+  # 1.128.0: removing listed things for real, in a container with its own Docker.
   infra-look:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -142,6 +143,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: docker pull -q ${{ matrix.image }}
       - run: YODA_SYSTEMD_TEST=1 YODA_LOOK_IMAGE=${{ matrix.image }} pnpm exec vitest run --project runner infra-look-systemd
+      - run: YODA_SYSTEMD_TEST=1 YODA_LOOK_IMAGE=${{ matrix.image }} pnpm exec vitest run --project runner infra-remove-systemd
 
   # The same check on a machine, not in a container: this job's own throwaway Ubuntu, whose mounts and kernel settings
   # are those of a real server.

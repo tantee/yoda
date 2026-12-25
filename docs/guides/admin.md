@@ -1110,6 +1110,14 @@ says first who can approve and which maintenance window comes next.
   More than before needs a sign-in within the last 10 minutes, and every admin is told. Turning it off ends running looks at once. Servers with patient data are never looked at;
   for each other server a person first says that it holds none. If a secret did reach the provider, follow
   [these steps](../operations.md#the-ai-looks-at-servers-11270): change the secret first.
+- **Letting the AI write cleanup plans** (since 1.128.0): the same card has *After a look, the AI may also write a plan*, off by default. Before you turn it on:
+  1. Update the infra runners to 1.128.0.
+  2. Set the environment of your servers. One that still says *shared* counts as production, so its rules are stricter.
+  3. Know who approves. On production a command the AI wrote always needs two people other than the requester, also while *One admin approves server plans alone* is on. With fewer people such a plan cannot run.
+  4. Know what *One admin approves server plans alone* still allows on production: files, folders, images and packages listed by name. The AI chose them, and the page says so to the admin who approves.
+
+  Yoda's own steps never delete sign-in and audit logs on production, also not inside a folder. For a command the AI wrote Yoda cannot promise that, so two people read it. The system journal there loses only entries older than 90 days, with two approvers. Turning this off also stops plans that wait
+  ([details](../operations.md#cleanup-plans-after-a-look-11280)).
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
   data, and an OWNER or an admin for a high-criticality server. Approve on the plan page (the chat card links there):
