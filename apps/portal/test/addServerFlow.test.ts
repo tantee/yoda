@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import type { AddServerState } from '@yoda/shared'
+import { BOOTSTRAP_SCRIPT, type AddServerState } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as vue from 'vue'
 import { createVuetify } from 'vuetify'
@@ -192,12 +192,35 @@ describe('Add server: failure and retry on the same page', () => {
   })
 })
 
+describe('Add server: the script under More options (1.122.1)', () => {
+  const panel = async (title: string) => {
+    const b = w.findAll('button').find((x) => x.text() === title)
+    expect(b, title).toBeTruthy()
+    await b!.trigger('click')
+    await settle()
+  }
+  it('has a copy button; with keys only it says it is for reading and where the command comes', async () => {
+    await open()
+    await panel('infra.addServer.more')
+    await panel('infra.addServer.showScript')
+    expect(w.find('[data-testid="add-server-script-copy"]').exists()).toBe(true)
+    expect(w.find('[data-testid="add-server-script"]').element.textContent).toBe(BOOTSTRAP_SCRIPT)
+    expect(w.find('[data-testid="add-server-script-reading"]').exists()).toBe(false)
+
+    tick('add-server-keys-only')!.vm.$emit('update:modelValue', true)
+    await settle()
+    expect(w.text()).toContain('infra.addServer.showScriptKeys')
+    expect(w.findAll('button').some((x) => x.text() === 'infra.addServer.showScript')).toBe(false)
+    expect(w.find('[data-testid="add-server-script-reading"]').text()).toBe('infra.addServer.scriptReading(button=infra.addServer.add)')
+  })
+})
+
 describe('Add server: a retired server at the address', () => {
   it('offers restore or start again, and restore asks for it by name', async () => {
     let tries = 0
     answer = (c) => {
       if (c.url !== '/infra/add-server/start') return undefined
-      if (tries++ === 0) throw Object.assign(new Error('409'), { data: { reason: 'retired', assetId: ASSET, name: 'lab-report-db' } })
+      if (tries++ === 0) throw Object.assign(new Error('409'), { data: { reason: 'retired', assetId: ASSET, name: 'lab-report-db', canOpen: true } })
       state = { ...stateFor('form'), stage: 'login' }
       return { assetId: ASSET }
     }
@@ -207,6 +230,8 @@ describe('Add server: a retired server at the address', () => {
     await go().trigger('click')
     await settle()
     expect(w.find('[data-testid="add-server-retired"]').text()).toContain('infra.addServer.retiredHit(name=lab-report-db)')
+    // 1.122.1: and its own page, to look before deciding.
+    expect(w.findAllComponents(components.VBtn).find((b) => b.attributes('data-testid') === 'add-server-retired-page')!.props('to')).toBe(`/infra/assets/${ASSET}`)
     await w.find('[data-testid="add-server-restore"]').trigger('click')
     await settle()
     expect(posts('/start')[1]!.body).toMatchObject({ retired: 'restore', address: '10.20.1.9' })

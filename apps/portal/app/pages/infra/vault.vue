@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CopyBox from '~/components/infra/CopyBox.vue'
 import MissingFields from '~/components/MissingFields.vue'
 import { missingText } from '~/utils/missingFields'
 import type { CredentialScope, InfraCredential, InfraOpsAuditEntry, InfraRunnerKey, InfraSite, InfraSshMe, RemoveRunnerKeyResult, SshJobView } from '@yoda/shared'
@@ -93,12 +94,6 @@ const loginTest = (c: InfraCredential) => act(async () => {
   if (!ids.length) throw Object.assign(new Error('none'), { data: { reason: 'no_ready_hosts' } })
   await api('/infra/login-tests', { method: 'POST', body: { assetIds: ids } })
 })
-const copied = ref(false)
-async function copyLine(line: string) {
-  await navigator.clipboard.writeText(line)
-  copied.value = true
-  setTimeout(() => (copied.value = false), 2000)
-}
 const rotateColor = (s: InfraCredential['rotateState']) => (s === 'overdue' ? 'error' : s === 'due' ? 'warning' : 'success')
 
 // --- sites and runner keys (admins) ------------------------------------------------------------------------------------
@@ -241,8 +236,7 @@ async function exportCsv() {
 
                 <template v-if="selected.authorizedKeysLine && selected.status === 'active'">
                   <h3 class="text-subtitle-2 mt-3">{{ t('infra.vault.authorizedKeys') }}</h3>
-                  <pre class="ak-line">{{ selected.authorizedKeysLine }}</pre>
-                  <v-btn size="small" variant="tonal" :prepend-icon="copied ? 'mdi-check' : 'mdi-content-copy'" class="mt-2" @click="copyLine(selected.authorizedKeysLine)">{{ copied ? t('infra.vault.copied') : t('infra.vault.copy') }}</v-btn>
+                  <CopyBox :text="selected.authorizedKeysLine" testid="infra-vault-authorized-keys" />
                 </template>
 
                 <template v-if="selected.canManage && selected.status === 'active'">
@@ -399,7 +393,6 @@ async function exportCsv() {
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .plain-list { list-style: none; margin: 0; padding-left: 16px; }
 .plain-list li + li { margin-top: 8px; }
-.ak-line { white-space: pre-wrap; word-break: break-all; font-size: 12px; padding: 8px; border-radius: 6px; background: rgba(var(--v-theme-on-surface), 0.05); margin: 0; }
 .audit-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .rotate { max-width: 220px; }
 .rotate-list { padding-left: 1.2em; margin: 0; }

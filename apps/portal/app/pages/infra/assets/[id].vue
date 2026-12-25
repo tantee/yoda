@@ -6,11 +6,12 @@ import { removalView, removalWhy, type RemoveView } from '~/utils/infraSsh'
 
 /**
  * One infrastructure asset (infra assets §10): facts, owners, links, secret references, source and times, drift,
- * history, ความเชื่อมโยง and ประวัติการเปลี่ยนแปลง. Buttons: ยืนยันว่าถูกต้อง, ขอเปลี่ยนแปลง (an AI-planned change,
+ * history, ความเชื่อมโยง and ประวัติการเปลี่ยนแปลง. Buttons: ข้อมูลยังถูกต้อง (the recorded details are
+ * still right; nothing on the server is tested), ขอเปลี่ยนแปลง (an AI-planned change,
  * phase C), แก้ไขข้อมูล, สำรวจใหม่, ปลดระวาง.
  */
 const { t } = useI18n()
-const { dateTime, relative } = useDateFormat()
+const { date, dateTime, relative } = useDateFormat()
 const route = useRoute()
 const api = useApi()
 const id = computed(() => route.params.id as string)
@@ -22,6 +23,8 @@ const retireOpen = ref(false)
 const linkOpen = ref(false)
 const busy = ref(false)
 const actionError = ref('')
+/** What the last action did, in words (1.122.1, owner report: confirming seemed to do nothing). */
+const done = ref('')
 const tab = ref<'facts' | 'graph' | 'history' | 'changes' | 'server'>(route.query.tab === 'server' ? 'server' : 'facts')
 // การเข้าถึงเซิร์ฟเวอร์ (1.101.0): hosts and VMs only.
 const isServer = computed(() => asset.value?.kind === 'host' || asset.value?.kind === 'vm')
@@ -29,6 +32,8 @@ const router = useRouter()
 const changeOpen = ref(false)
 // ขอเปลี่ยนแปลง (phase C): an active asset of a test-like environment, in a project the person may ask changes for.
 const changeProject = computed(() => asset.value?.projects.find((p) => p.relation === 'owns')?.projectId ?? asset.value?.projects[0]?.projectId ?? null)
+/** A check is due, or a found asset waits for an owner: then confirming is the page's main action. */
+const needsCheck = computed(() => !!asset.value && (asset.value.due || asset.value.drift === 'unmanaged'))
 const canRequestChange = computed(() => !!asset.value && asset.value.canEdit && asset.value.state === 'active' && !asset.value.noAi && ['test', 'preview', 'dev'].includes(asset.value.environment) && !!changeProject.value)
 useBreadcrumb(() => (asset.value ? [{ label: asset.value.name }] : []))
 
@@ -40,7 +45,10 @@ async function load() {
     loadError.value = e
   }
 }
-watch(id, load, { immediate: true })
+watch(id, () => {
+  done.value = ''
+  void load()
+}, { immediate: true })
 onMounted(async () => {
   try {
     people.value = await api<Person[]>('/people')
@@ -56,6 +64,7 @@ const sourceLabel = computed(() => (asset.value ? t(`infra.source.${asset.value.
 async function act(path: string, after?: () => void) {
   busy.value = true
   actionError.value = ''
+  done.value = ''
   try {
     asset.value = { ...(asset.value as InfraAssetDetail), ...(await api<InfraAsset>(`/infra/assets/${id.value}/${path}`, { method: 'POST' })) }
     after?.()
@@ -66,7 +75,15 @@ async function act(path: string, after?: () => void) {
     busy.value = false
   }
 }
-const confirm = () => act('confirm')
+// The answer holds who and when, so the message says what was stored.
+const confirm = () => {
+  const adopt = asset.value?.drift === 'unmanaged'
+  return act('confirm', () => {
+    const a = asset.value!
+    done.value = t(adopt ? 'infra.check.adopted' : 'infra.check.confirmed', { name: a.checkedByName ?? '-', when: dateTime(a.checkedAt) })
+      + (a.checkDueAt ? ` ${t('infra.check.next', { date: date(a.checkDueAt) })}` : '')
+  })
+}
 
 // Retire, restore and delete for good (1.120.0). A server Yoda logs in to as yoda-ops can have it taken off too.
 const removeOps = ref(true)
@@ -91,6 +108,7 @@ const removalText = computed(() => removalView(removal.value))
 const removalOutcome = removalWhy
 async function retire() {
   busy.value = true
+  done.value = ''
   actionError.value = ''
   try {
     const r = await api<InfraAsset & RemoveAnswer>(`/infra/assets/${id.value}/retire`, { method: 'POST', body: { removeOps: isServer.value && removeOps.value } })
@@ -106,6 +124,7 @@ async function retire() {
 const restore = () => act('restore', () => {
   restoreOpen.value = false
   removal.value = null
+  done.value = t('infra.done.restored')
 })
 /** Try the removal again (the last one ran out of time or could not reach the server). */
 async function retryRemoval() {
@@ -129,7 +148,10 @@ async function deleteForever() {
     if (isServer.value && removeOps.value && (r.removeJobId || (r.removeReason && r.removeReason !== 'no_ops'))) {
       watchRemoval(r.removeJobId, r.removeReason, r.removeBy)
       deleted.value = true
-    } else await router.push('/infra')
+    } else {
+      deletedName.value = asset.value?.name ?? null
+      await router.push('/infra')
+    }
   } catch (e) {
     actionError.value = t(errorKey(e))
   } finally {
@@ -137,15 +159,18 @@ async function deleteForever() {
   }
 }
 const deleted = ref(false)
+/** The list says what was deleted: this page is gone by then. */
+const deletedName = useState<string | null>('infraDeletedName', () => null)
 
 async function recollect() {
   if (!asset.value?.sourceId) return
   busy.value = true
   actionError.value = ''
+  done.value = ''
   try {
     await api(`/infra/sources/${asset.value.sourceId}/collect`, { method: 'POST' })
-    actionError.value = ''
     recollectAsked.value = true
+    done.value = t('infra.done.recollect')
   } catch (e) {
     actionError.value = t(errorKey(e))
   } finally {
@@ -180,6 +205,8 @@ async function addLink() {
     const [fromId, toId] = linkDirection.value === 'out' ? [id.value, linkTarget.value] : [linkTarget.value, id.value]
     await api('/infra/links', { method: 'POST', body: { fromId, toId, kind: linkKind.value } })
     linkOpen.value = false
+    actionError.value = ''
+    done.value = t('infra.done.linked')
     await load()
   } catch (e) {
     linkError.value = t(errorKey(e))
@@ -189,14 +216,22 @@ async function addLink() {
 }
 async function removeLink(linkId: string) {
   busy.value = true
+  actionError.value = ''
+  done.value = ''
   try {
     await api(`/infra/links/${linkId}`, { method: 'DELETE' })
+    done.value = t('infra.done.unlinked')
     await load()
   } catch (e) {
     actionError.value = t(errorKey(e))
   } finally {
     busy.value = false
   }
+}
+function onSaved() {
+  actionError.value = ''
+  done.value = t('infra.done.saved')
+  void load()
 }
 const linkItems = computed(() => AssetLinkKind.options.map((k) => ({ value: k, title: t(`infra.link.${k}`) })))
 const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id, title: a.name, subtitle: `${t(`infra.kind.${a.kind}`)} · ${t(`infra.env.${a.environment}`)}` })))
@@ -214,8 +249,10 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
           <span v-if="asset.title">{{ asset.title }}</span>
         </template>
         <template #actions>
-          <v-btn v-if="asset.canEdit && asset.state === 'active' && (asset.sourceKind === 'manual' || asset.drift === 'unmanaged')" color="primary" variant="flat" prepend-icon="mdi-check" :loading="busy" data-testid="infra-confirm" @click="confirm">
+          <v-btn v-if="asset.canEdit && asset.state === 'active' && (asset.sourceKind === 'manual' || asset.drift === 'unmanaged')" :color="needsCheck ? 'primary' : undefined" :variant="needsCheck ? 'flat' : 'text'" prepend-icon="mdi-check" :loading="busy" aria-describedby="infra-confirm-help" data-testid="infra-confirm" @click="confirm">
             {{ asset.drift === 'unmanaged' ? t('infra.actions.adopt') : t('infra.actions.confirm') }}
+            <!-- Always in the page (eager), so a screen reader has it as the button's description. -->
+            <v-tooltip id="infra-confirm-help" activator="parent" location="top" max-width="320" eager open-on-focus :text="t(asset.drift === 'unmanaged' ? 'infra.check.adoptHelp' : 'infra.check.confirmHelp')" />
           </v-btn>
           <v-btn v-if="canRequestChange" variant="tonal" prepend-icon="mdi-robot-outline" data-testid="infra-request-change" @click="changeOpen = true">{{ t('infra.actions.change') }}</v-btn>
           <v-btn v-if="asset.canEdit && asset.state === 'active'" variant="text" prepend-icon="mdi-pencil-outline" data-testid="infra-edit" @click="editOpen = true">{{ t('infra.actions.edit') }}</v-btn>
@@ -230,7 +267,8 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
           <InfraChips :asset="asset" size="small" />
           <span>{{ t('infra.meta.source', { source: sourceLabel }) }}</span>
           <span v-if="asset.observedAt">{{ t('infra.meta.observed', { when: relative(asset.observedAt) }) }}</span>
-          <span v-if="asset.checkedAt">{{ t('infra.meta.checked', { when: relative(asset.checkedAt) }) }}</span>
+          <span v-if="asset.checkedAt" :title="dateTime(asset.checkedAt)" data-testid="infra-checked">{{ asset.checkedByName ? t('infra.check.last', { name: asset.checkedByName, date: date(asset.checkedAt) }) : t('infra.check.lastNoName', { date: date(asset.checkedAt) }) }}</span>
+          <span v-if="asset.checkDueAt && !asset.due" data-testid="infra-check-due">{{ t('infra.check.next', { date: date(asset.checkDueAt) }) }}</span>
         </template>
         <template #tabs>
           <v-tabs v-model="tab" density="compact" color="primary" show-arrows>
@@ -250,7 +288,13 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
         </div>
       </v-alert>
 
-      <v-alert v-if="actionError" type="error" variant="tonal" class="mb-4">{{ actionError }}</v-alert>
+      <!-- 1.122.1: a retired asset is in no other list, so its page says where to find it again. -->
+      <v-alert v-if="asset.state === 'retired' && !deleted" type="info" icon="mdi-archive-outline" variant="tonal" class="mb-4" data-testid="infra-retired-note">
+        <span v-if="asset.retiredAt" :title="dateTime(asset.retiredAt)">{{ t('infra.retired.when', { when: relative(asset.retiredAt) }) }} · </span>{{ t('infra.retired.where') }}
+        <NuxtLink to="/infra?state=retired" data-testid="infra-retired-link">{{ t('infra.retired.open') }}</NuxtLink>
+      </v-alert>
+      <v-alert v-if="done" type="success" variant="tonal" class="mb-4" role="status" closable :close-label="t('common.close')" data-testid="infra-done" @click:close="done = ''">{{ done }}</v-alert>
+      <v-alert v-if="actionError" type="error" variant="tonal" class="mb-4" data-testid="infra-action-error">{{ actionError }}</v-alert>
       <v-alert v-if="asset.drift === 'drifted'" type="error" variant="tonal" class="mb-4" data-testid="infra-drift">
         <div class="font-weight-medium mb-1">{{ t('infra.drift.title') }}</div>
         <div class="text-body-2 mb-2">{{ t('infra.drift.text') }}</div>
@@ -354,7 +398,7 @@ const candidateItems = computed(() => candidates.value.map((a) => ({ value: a.id
       </v-window>
 
       <InfraChangeDialog v-if="asset.projects[0]" v-model="changeOpen" :project-id="changeProject!" :asset-ids="[asset.id]" :environment="asset.environment" @created="(v) => router.push(`/infra/changes/${v.id}`)" />
-      <InfraAssetDialog v-model="editOpen" :project-id="asset.projects[0]?.projectId ?? null" :asset="asset" :people="people" @saved="load" />
+      <InfraAssetDialog v-model="editOpen" :project-id="asset.projects[0]?.projectId ?? null" :asset="asset" :people="people" @saved="onSaved" />
       <ConfirmDialog v-model="retireOpen" :title="t('infra.retire.title', { name: asset.name })" :text="t('infra.retire.text')" :confirm-label="t('infra.actions.retire')" destructive :busy="busy" :error="actionError" @confirm="retire">
         <v-checkbox v-if="isServer" v-model="removeOps" density="compact" hide-details :label="t('infra.removeOps.ask')" data-testid="infra-remove-ops" />
       </ConfirmDialog>

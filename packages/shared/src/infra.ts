@@ -218,6 +218,8 @@ export const InfraAsset = z.object({
   driftSince: z.string().nullable(),
   driftDiff: z.array(DriftDiff),
   state: AssetState,
+  /** 1.122.1: when it was last retired (from the history); null while in use, or when the history does not say. */
+  retiredAt: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),
   /** May the viewer change it (an admin, or a PM or DEV of an owning project, or an owner). */
@@ -294,6 +296,10 @@ export type InfraAuditEntry = z.infer<typeof InfraAuditEntry>
 
 /** `GET /infra/assets/:id`: the asset, its links both ways and its history. */
 export const InfraAssetDetail = InfraAsset.extend({
+  /** 1.122.1: who last said the recorded details are right (confirmed, adopted, or entered or changed them by hand). */
+  checkedByName: z.string().nullable(),
+  /** 1.122.1: when a hand-entered asset in use should be checked again; null when a source or collector keeps it current. */
+  checkDueAt: z.string().nullable(),
   links: z.array(InfraLink),
   history: z.array(InfraAuditEntry),
 })

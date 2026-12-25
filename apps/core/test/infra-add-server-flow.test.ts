@@ -2,7 +2,7 @@ import { b64uEncode, bootstrapAad, ed25519PublicLine, runnerKeyFingerprint, seal
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
+import { infraAssetProjects, infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
 import { addServerKey, cancelRemoveOps, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
 import { addServerState, keyWaitTick, removeOpsView, requestRemoveOps, retargetAddServer, startKeyWait } from '../src/infra/ssh/add-server-flow.js'
 import { claimSshJob, reportSshJob, sweepSshJobs } from '../src/infra/ssh/jobs.js'
@@ -342,7 +342,11 @@ describe('Add server 1.120.0: retired servers', () => {
     await pairedRunner('infra-a', siteId)
     const { assetId } = await start(operator, siteId, { name: 'pacs-db' })
     await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
-    await expect(start(operator, siteId)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'retired', assetId, name: 'pacs-db' } })
+    await expect(start(operator, siteId)).rejects.toMatchObject({ statusCode: 409, body: { reason: 'retired', assetId, name: 'pacs-db', canOpen: true } })
+    // 1.122.1: an operator outside its projects gets no link to a page they may not open.
+    await deps.db.delete(infraAssetProjects).where(eq(infraAssetProjects.assetId, assetId))
+    await expect(start(operator, siteId)).rejects.toMatchObject({ body: { reason: 'retired', canOpen: false } })
+    await deps.db.insert(infraAssetProjects).values({ assetId, projectId, relation: 'owns' })
     const restored = await start(operator, siteId, { retired: 'restore' })
     expect(restored).toMatchObject({ assetId, created: false })
     expect((await deps.db.select().from(infraAssets).where(eq(infraAssets.id, assetId)))[0]!.state).toBe('active')

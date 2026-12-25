@@ -46,10 +46,22 @@ const job = (j: Partial<SshJobView>): SshJobView => ({ id: IDS.job, kind: 'facts
 
 const asset = (a: Partial<InfraAsset>): InfraAsset => ({
   id: IDS.asset, kind: 'vm', name: 'web-01', title: 'เว็บนัดหมาย', environment: 'test', criticality: 'high', holdsPatientData: true, noAi: false, owners: [], projects: [{ projectId: IDS.project, projectName: LONG, relation: 'owns' }] as InfraAsset['projects'], repos: [],
-  attributes: { ip: '192.0.2.21', os: 'Ubuntu 24.04' }, observed: null, secretRefs: [], notes: 'เครื่องตัวอย่าง', sourceKind: 'manual', sourceId: null, sourceRef: null, observedAt: null, checkedAt: AT, due: false, drift: 'none' as InfraAsset['drift'], driftSince: null, driftDiff: [], state: 'active', createdAt: AT, updatedAt: AT, canEdit: true, ...a,
+  attributes: { ip: '192.0.2.21', os: 'Ubuntu 24.04' }, observed: null, secretRefs: [], notes: 'เครื่องตัวอย่าง', sourceKind: 'manual', sourceId: null, sourceRef: null, observedAt: null, checkedAt: AT, due: false, drift: 'none' as InfraAsset['drift'], driftSince: null, driftDiff: [], state: 'active', retiredAt: null, createdAt: AT, updatedAt: AT, canEdit: true, ...a,
 })
 const assets = [asset({}), asset({ id: id(51), name: 'db-01.internal.example.org', kind: 'host', title: LONG, environment: 'prod' })]
-const detail: InfraAssetDetail = { ...assets[0]!, links: [], history: [] }
+// The retired list (`?state=retired` in the address, or `&none=1` for an empty one).
+const retiredAssets = [
+  asset({ id: id(52), name: 'lab-report-old', title: 'เครื่องเดิมของระบบรายงานผลแล็บ', kind: 'host', environment: 'prod', state: 'retired', retiredAt: '2026-12-24T09:20:00.000Z', holdsPatientData: false }),
+  asset({ id: id(53), name: 'queue-test-02', title: 'เครื่องทดสอบระบบคิว', state: 'retired', retiredAt: '2026-11-03T04:00:00.000Z', holdsPatientData: false }),
+]
+const none = () => new URLSearchParams(window.location.search).has('none')
+const shown = (q: Record<string, string> = {}) => {
+  const rows = q.state === 'retired' ? (none() ? [] : retiredAssets) : list(assets)
+  return rows.filter((a) => (!q.kind || a.kind === q.kind) && (!q.environment || a.environment === q.environment) && (!q.q || `${a.name} ${a.title}`.toLowerCase().includes(q.q.toLowerCase())))
+}
+// `?state=due`: nobody confirmed it within the review period; `?state=unmanaged`: a collector found it.
+const detail = (): InfraAssetDetail => ({ ...assets[0]!, checkedByName: me.displayName, checkDueAt: '2027-03-23T03:15:00.000Z', links: [], history: [], ...(confirmed ? { checkedAt: new Date().toISOString() } : state() === 'due' ? { due: true, checkedAt: '2026-08-01T03:15:00.000Z', checkDueAt: '2026-10-30T03:15:00.000Z' } : state() === 'unmanaged' ? { drift: 'unmanaged' as const, checkedAt: null, checkedByName: null } : {}) })
+let confirmed = false
 
 const access: SshHost = {
   assetId: IDS.asset, siteId: IDS.site, siteName: site.name, address: '192.0.2.21', port: 22, credentialId: null, credentialName: null, credentialStatus: null, inScope: true,
@@ -89,7 +101,7 @@ const key = { credentialId: IDS.cred, status: 'active', publicKey: 'ssh-ed25519 
 const state = () => new URLSearchParams(window.location.search).get('state')
 let trusted = false
 const list = <T>(rows: T[]): T[] => (state() === 'empty' ? [] : rows)
-type Handler = (method: string) => unknown
+type Handler = (method: string, query?: Record<string, string>) => unknown
 const ROUTES: [RegExp, Handler][] = [
   [/^\/me$/, () => me],
   [/^\/infra\/ssh\/me$/, () => ({ isAdmin: true, isInfraOperator: true, canManage: true, canSeeVault: true })],
@@ -113,11 +125,12 @@ const ROUTES: [RegExp, Handler][] = [
   [/^\/infra\/ssh-jobs\/[^/]+$/, () => job({})],
   [/^\/infra\/ops-audit$/, () => list([{ id: 1, at: AT, action: 'credential.generate', actorName: me.displayName, actorKind: 'person', summary: '', credentialName: 'yoda-ops', assetName: null, jobId: null }])],
   [/^\/infra\/sources$/, () => list([source])],
-  [/^\/infra\/map$/, () => ({ assets: list(assets), links: [] })],
+  [/^\/infra\/map$/, (_m, q) => ({ assets: shown(q), links: [] })],
   [/^\/infra\/servers$/, () => []],
   [/^\/infra\/changes\/summary$/, () => list([{ projectId: IDS.project, projectName: LONG, prodChanges: 3, urgent: 1, mergedUnapproved: 0, reviewsDue: 1 }])],
-  [/^\/infra\/assets$/, () => list(assets)],
-  [/^\/infra\/assets\/[^/]+$/, () => detail],
+  [/^\/infra\/assets$/, (_m, q) => shown(q)],
+  [/^\/infra\/assets\/[^/]+$/, () => detail()],
+  [/^\/infra\/assets\/[^/]+\/confirm$/, () => ((confirmed = true), detail())],
   [/^\/infra\/assets\/[^/]+\/graph$/, () => ({ rootId: IDS.asset, nodes: [], edges: [], affectedProjects: [], truncated: false })],
   [/^\/infra\/assets\/[^/]+\/profile$/, () => (state() === 'empty' ? { ...profile, access: null } : profile)],
   [/^\/infra\/assets\/[^/]+\/changes$/, () => list([change])],
@@ -134,14 +147,14 @@ const ROUTES: [RegExp, Handler][] = [
 ]
 
 /** The mock API: answers from the sample data; other writes succeed with nothing. */
-export async function mockApi(path: string, opts: { method?: string } = {}): Promise<unknown> {
+export async function mockApi(path: string, opts: { method?: string; query?: Record<string, string> } = {}): Promise<unknown> {
   const clean = path.split('?')[0]!
   const method = (opts.method ?? 'GET').toUpperCase()
   const signedIn = /^\/(me|infra\/ssh\/me)$/.test(clean)
   if (!signedIn && state() === 'loading' && method === 'GET') return new Promise(() => {})
   if (!signedIn && (state() === 'error' && method !== 'GET')) throw Object.assign(new Error('sample'), { statusCode: 400, data: { error: 'invalid' } })
   const hit = ROUTES.find(([re]) => re.test(clean))
-  if (hit) return structuredClone(hit[1](method))
+  if (hit) return structuredClone(hit[1](method, opts.query))
   if (method !== 'GET') return {}
   console.warn('[mockup] no sample data for', path)
   throw Object.assign(new Error('not found'), { statusCode: 404, data: { error: 'not_found' } })

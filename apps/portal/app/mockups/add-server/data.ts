@@ -100,15 +100,15 @@ export function assetMockApi(state: 'active' | 'retired', removal: (typeof REMOV
     id: ASSET, kind: 'host', name: 'lab-report-db', title: 'ฐานข้อมูลรายงานผลแล็บ', environment: 'prod', criticality: 'high', holdsPatientData: false, noAi: false, owners: [],
     projects: [{ projectId: uuid(10), projectName: 'ระบบรายงานผลแล็บ', relation: 'owns' }] as InfraAsset['projects'], repos: [],
     attributes: { ip: '10.20.1.9', os: 'Debian 12' }, observed: null, secretRefs: [], notes: '', sourceKind: 'manual', sourceId: null, sourceRef: null, observedAt: null, checkedAt: at, due: false,
-    drift: 'none' as InfraAsset['drift'], driftSince: null, driftDiff: [], state, createdAt: at, updatedAt: at, canEdit: true,
+    drift: 'none' as InfraAsset['drift'], driftSince: null, driftDiff: [], state, retiredAt: state === 'retired' ? at : null, createdAt: at, updatedAt: at, canEdit: true,
   }
   let polls = 0
   return async (url: string, opts: { method?: string } = {}) => {
     const path = url.split('?')[0]!
     if (path === '/infra/ssh/me') return { isAdmin: false, isInfraOperator: true, canManage: true, canSeeVault: true }
-    if (path === `/infra/assets/${ASSET}`) return { ...current, links: [], history: [] } satisfies InfraAssetDetail
+    if (path === `/infra/assets/${ASSET}`) return { ...current, checkedByName: me.displayName, checkDueAt: null, links: [], history: [] } satisfies InfraAssetDetail
     if (path === `/infra/assets/${ASSET}/retire`) {
-      current = { ...current, state: 'retired' }
+      current = { ...current, state: 'retired', retiredAt: new Date().toISOString() }
       return removal === 'not_allowed' ? { ...current, removeJobId: null, removeReason: 'not_allowed', removeBy: ['สมชาย ใจดี', 'วิไล ศรีสุข'] } : { ...current, removeJobId: uuid(40), removeReason: null, removeBy: [] }
     }
     if (path === `/infra/assets/${ASSET}/remove-ops`) {
@@ -116,7 +116,7 @@ export function assetMockApi(state: 'active' | 'retired', removal: (typeof REMOV
       removal = 'removed'
       return { removeJobId: uuid(41), removeReason: null, removeBy: [] }
     }
-    if (path === `/infra/assets/${ASSET}/restore`) return (current = { ...current, state: 'active' })
+    if (path === `/infra/assets/${ASSET}/restore`) return (current = { ...current, state: 'active', retiredAt: null })
     if (path === `/infra/assets/${ASSET}/delete`) return { removeJobId: uuid(40), removeReason: null }
     if (path.startsWith('/infra/remove-ops/')) {
       const none = { keyRemoved: false, sudoRemoved: false, accountRemoved: false, accountRemoving: false }

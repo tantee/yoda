@@ -247,6 +247,8 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/pages/agendas/[id]/index.vue agenda-empty': 'none',
       'app/pages/forbidden.vue forbidden': 'none',
       'app/components/infra/Tab.vue infra-empty': 'none',
+      'app/components/infra/Tab.vue infra-retired-empty': 'none',
+      'app/pages/infra/index.vue infra-retired-empty': 'none',
       'app/pages/infra/index.vue infra-list-empty': 'none',
       'app/pages/infra/sources.vue infra-sources-admin-only': 'none',
       'app/pages/infra/sources.vue infra-sources-empty': 'none',
@@ -418,6 +420,7 @@ describe('the gimmick stays on its own surfaces', () => {
       'app/components/triage/TriageSettings.vue SkeletonList': 'quiet',
       'app/components/project/AiSettings.vue SkeletonList': 'quiet',
       'app/components/infra/Tab.vue SkeletonList': 'quiet',
+      'app/components/infra/Tab.vue SkeletonList #2': 'quiet',
       'app/components/infra/ChangeHistory.vue SkeletonList': 'quiet',
       // 1.103.0: the server operations list is a page; the run log is a section of the plan and run pages
       'app/pages/infra/ops/index.vue SkeletonList': 'caption',

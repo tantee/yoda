@@ -35,7 +35,7 @@ import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, inf
 import { ONLINE_MS } from '../../runners/queue.js'
 import type { RunnerCtx } from '../../runners/claims.js'
 import type { WorkCtx } from '../../work/context.js'
-import { createAsset, deleteAssetForever, restoreAsset } from '../service.js'
+import { canSeeAsset, createAsset, deleteAssetForever, restoreAsset } from '../service.js'
 import { canManageCredentials, opsAudit } from './access.js'
 import { hostRefused, markHostKeyChanged, pin, requestScan, setSshHost, bootstrapLive } from './hosts.js'
 import { queueJob } from './jobs.js'
@@ -103,7 +103,7 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
   let carried = { holdsPatientData: input.holdsPatientData, noAi: input.noAi }
   if (found && found.a.state !== 'active') {
     // 1.120.0: an address of a retired server is offered back: restore it, or delete it for good and start again.
-    if (!input.retired) throw new HttpError(409, { error: 'add_server_refused', reason: 'retired', assetId: found.a.id, name: found.a.name })
+    if (!input.retired) throw new HttpError(409, { error: 'add_server_refused', reason: 'retired', assetId: found.a.id, name: found.a.name, canOpen: await canSeeAsset(ctx.tx, me, found.a.id) })
     if (await bootstrapLive(ctx.tx, found.a.id)) throw new HttpError(409, { error: 'bootstrap_running' })
     if (input.retired === 'restore') {
       await restoreAsset(ctx, me, found.a.id)
