@@ -141,7 +141,8 @@ exec /sbin/init
     expect(JSON.parse(await ok(`cat ${OPT}/update.json`))).toMatchObject({ user: 'yoda-infra', home: '/var/lib/yoda-infra', baseUrl: 'http://127.0.0.1:8080/rel/{version}' })
     expect(await ok(`find ${OPT} ! -user 0 -o -perm /022 ! -type l`)).toBe('')
     await until(`runuser -u yoda-infra -- env HOME=/var/lib/yoda-infra ${OPT}/node/bin/node ${OPT}/yoda-runner.mjs infra-contact $(systemctl show yoda-runner-infra -p MainPID --value) 9.0.0`, 60)
-    await ok('grep -q "state .*\\"auto\\":\\"on\\"" /srv/requests.log')
+    // The report follows the round that made the contact.
+    await until('grep -q "state .*\\"auto\\":\\"on\\"" /srv/requests.log', 30)
   })
 
   it('the menu, status and doctor speak of the infra runner only', async () => {
