@@ -286,6 +286,12 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
   `launchctl kickstart -k` from inside the service would kill the installer too. The service then exits with 75, and
   systemd (`Restart=on-failure`) or launchd (`KeepAlive`) starts the new version. It is off, with one log line, unless the
   process is the service itself (its control group, or launchd's `XPC_SERVICE_NAME`) and would be started again.
+- The infra runner (1.124.0): `infra-update.ts` is root's half of its update (systemd timer, `yoda-runner infra-update
+  run`), `infra-drain.ts` the service's half, `infra-tui.ts` and `infra-doctor.ts` its menu and doctor. Root's half must
+  never read anything the infra user can write; the process ending and the exit code of `infra-contact` are all it learns.
+  `YODA_SYSTEMD_TEST=1 pnpm exec vitest run --project runner infra-update-systemd` runs the real installer and timer in a
+  privileged Debian container with its own systemd (about 5 minutes, needs docker). When `NODE_VERSION` in
+  `install-runner.sh` changes, change the two `NODE_SHA256_*` lines with it.
 - Linked repositories (1.117.20, `auto-repos.ts`): `yoda-runner start` asks each instance's `GET /runner/info` at the
   first poll and every 5 minutes, and adds the repositories it does not have as `{ "cloneUrl": … }`, to the running
   config (the next poll advertises them) and to the file (under its lock, read again first). Each one is a log line

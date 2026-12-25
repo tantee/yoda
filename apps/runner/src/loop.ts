@@ -37,6 +37,10 @@ export class Slots {
   get isHeld(): boolean {
     return this.held
   }
+  /** Someone waits for all work to end (`hold`): work of several steps stops after the one it is at. */
+  get isWanted(): boolean {
+    return this.waiting !== null
+  }
   tryTake(): boolean {
     if (this.held || this.used >= this.max) return false
     this.used++

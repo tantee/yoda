@@ -2563,7 +2563,11 @@
       "chip": "Update available",
       "older": "This runner is {version}; Yoda is {core}. On that machine, run:",
       "unknown": "This runner is older than Yoda {core} (it reports no version). On that machine, run:",
-      "hint": "It installs the new version in place (signature checked) and keeps the config; a background service is restarted. Rerunning the install one-liner does the same."
+      "hint": "It installs the new version in place (signature checked) and keeps the config; a background service is restarted. Rerunning the install one-liner does the same.",
+      "olderRelease": "This runner is {version}; the latest release is {latest}. On that machine, run:",
+      "hintInfraOn": "This infra runner updates itself: it installs the release when no job runs, usually within a few hours. The command does it now: signature checked, no running job interrupted, and the old version back if the new one does not work.",
+      "hintInfraOff": "Automatic updates are off on this infra runner. The command checks the signature, waits until no job runs, and puts the old version back if the new one does not work. To turn automatic updates on: sudo yoda-runner-infra auto-update on",
+      "hintInfraNone": "Run it once as your own user (it asks for sudo) when no server operation runs, because the service restarts. It upgrades the infra runner and asks whether it may update itself from then on. A runner set up by hand: yoda-runner upgrade, as its user."
     },
     "pause": "Pause",
     "resume": "Resume",
@@ -2778,6 +2782,25 @@
       "modeHint": {
         "on-demand": "Takes work only when someone starts it on the machine",
         "unattended": "Takes queued work by itself, within its working hours"
+      }
+    },
+    "autoUpdate": {
+      "on": "Auto-update on",
+      "off": "Auto-update off",
+      "none": "Auto-update not set up",
+      "unknown": "Auto-update: not reported",
+      "checked": "checked {when}",
+      "result": {
+        "current": "up to date",
+        "updated": "updated",
+        "waiting": "waiting for running jobs",
+        "busy": "not installed: the runner stayed busy",
+        "stopped": "not installed: the service was stopped",
+        "check_failed": "could not check for a release",
+        "refused": "release refused",
+        "failed": "update failed",
+        "rolled_back": "the new version did not work; the old one is back",
+        "broken": "needs attention on the machine"
       }
     }
   },

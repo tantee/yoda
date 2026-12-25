@@ -60,6 +60,8 @@ export type SshJobDeps = {
   opsLogDir?: string
   /** Phase 3: Proxmox for `vm.snapshot` (`infra.proxmoxSnapshot`, the runner's own token; core never has it). */
   proxmox?: ProxmoxClient
+  /** 1.124.0: an update waits for this runner to be free: no further job is taken. */
+  pause?: () => boolean
 }
 
 /** A Proxmox API call with the runner's own token (`vm.snapshot`). */
@@ -410,7 +412,7 @@ export async function runSshJob(deps: SshJobDeps, job: SshJob): Promise<ReportSs
  */
 export async function sshOnce(core: Pick<CoreClient, 'infraSshClaim' | 'reportInfraSshJob' | 'infraSshJobActive'> & Partial<Pick<CoreClient, 'infraSshOpsProgress'>>, deps: SshJobDeps, max = 5): Promise<number> {
   let done = 0
-  while (done < max) {
+  while (done < max && !deps.pause?.()) {
     const { job } = await core.infraSshClaim()
     if (!job) break
     const hostCount = 'hosts' in job ? job.hosts.length : 'credentials' in job ? job.credentials.length : 1

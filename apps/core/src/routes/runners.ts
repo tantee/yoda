@@ -1,4 +1,4 @@
-import { DEFAULT_AFFINITY_MINUTES, RunnerCreate, RunnerPairingOptions, RunnerPairRequest, RunnerPatch, RunnerSettings, validInfraCapabilities, type RunnerInfo, type RunnerPaired } from '@yoda/shared'
+import { DEFAULT_AFFINITY_MINUTES, RunnerCreate, RunnerPairingOptions, RunnerPairRequest, RunnerPatch, RunnerSettings, RunnerUpdateReport, validInfraCapabilities, type RunnerInfo, type RunnerPaired, type RunnerUpdateTurn } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
@@ -9,6 +9,7 @@ import { releaseHeldRun } from '../runners/claims.js'
 import { diffRunner, listRunnerChanges, recordRunnerChange } from '../runners/changes.js'
 import { createPairing, pairingInfo, redeemPairing, runnerRepos, runnerSelf } from '../runners/pairing.js'
 import { authenticateRunner, getRunner, listRunners, meFromPerson, revokeRunner, RUNNER_VERSION_HEADER, type RunnerRow } from '../runners/records.js'
+import { infraInfo, recordUpdateState, takeUpdateTurn } from '../runners/infra-update.js'
 import { newRunnerToken } from '../runners/tokens.js'
 import { requeueRunnerWork, runnerQueue } from '../runners/queue.js'
 import { RateLimiter } from '../settings/rate-limit.js'
@@ -199,7 +200,25 @@ export function runnerRoutes(app: FastifyInstance, limits = pairingLimits()): vo
       runner: runnerSelf(rc.runner),
       repos: await runnerRepos(db(), rc.owner),
       serverTime: new Date().toISOString(),
+      ...(rc.runner.kind === 'infra' ? { infra: await infraInfo(db(), rc.runner) } : {}),
     } satisfies RunnerInfo
+  })
+
+  /** 1.124.0: an infra runner by its token, for its automatic update; 404 for any other runner. */
+  async function infraRunner(request: FastifyRequest): Promise<RunnerRow> {
+    if (!app.deps.config.mcpEnabled) throw notFound()
+    const rc = await authenticateRunner(db(), request.headers.authorization, request.headers[RUNNER_VERSION_HEADER])
+    if (!rc) throw new HttpError(401, { error: 'unauthorized' })
+    if (rc.runner.kind !== 'infra') throw notFound()
+    return rc.runner
+  }
+  app.post('/runner/update-turn', { config: { public: true } }, async (request) => {
+    return { go: await takeUpdateTurn(db(), await infraRunner(request)) } satisfies RunnerUpdateTurn
+  })
+  app.post('/runner/update-state', { config: { public: true }, bodyLimit: 4096 }, async (request, reply) => {
+    const runner = await infraRunner(request)
+    await recordUpdateState(db(), runner, RunnerUpdateReport.parse(request.body))
+    return reply.code(204).send()
   })
 
   app.patch('/runners/:id', async (request) => {

@@ -115,6 +115,93 @@ describe('yoda-runner upgrade', () => {
     expect(ran).toHaveLength(0)
   })
 
+  describe('1.124.0: every runner of the machine', () => {
+    let infra: { version: string; updater: boolean }
+    let updates: number
+    const both = (over: Partial<UpgradeDeps> = {}) =>
+      deps({
+        infra: () => infra,
+        runInfraUpdate: () => {
+          updates++
+          infra = { ...infra, version: latest }
+          return 0
+        },
+        runInstaller: (script, args) => {
+          ran.push({ script, args, body: '' })
+          if (args.includes('--infra-only')) infra = { version: args[args.indexOf('--version') + 1]!, updater: true }
+          return 0
+        },
+        ...over,
+      })
+    beforeEach(() => {
+      updates = 0
+      latest = '1.124.1'
+      serve(`${BASE}1.124.1/`, release(key, '1.124.1'))
+    })
+
+    it('the task runner is the latest and the infra runner is behind: its own updater runs, and nothing else', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.1' }))).toBe(0)
+      expect(updates).toBe(1)
+      expect(ran).toEqual([])
+      expect(lines.slice(-2)).toEqual(['yoda-runner: task runner:  1.124.1 (already installed)', 'yoda-runner: infra runner: 1.124.0 → 1.124.1'])
+    })
+
+    it('an infra runner from before its updater is upgraded by the verified installer, alone', async () => {
+      infra = { version: '1.122.0', updater: false }
+      expect(await runUpgrade(T, both({ current: '1.124.1' }))).toBe(0)
+      expect(ran.map((r) => r.args)).toEqual([['--upgrade', '--infra-only', '--version', '1.124.1', '--allow-test-hooks']])
+      expect(updates).toBe(0)
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: 1.122.0 → 1.124.1')
+    })
+
+    it('both behind: each is upgraded once, and one line says so for each', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.0' }))).toBe(0)
+      expect(ran.map((r) => r.args)).toEqual([['--upgrade', '--no-infra', '--version', '1.124.1', '--allow-test-hooks']])
+      expect(updates).toBe(1)
+      expect(lines.slice(-2)).toEqual(['yoda-runner: task runner:  1.124.0 → 1.124.1', 'yoda-runner: infra runner: 1.124.0 → 1.124.1'])
+    })
+
+    it('an infra runner left behind is an error, with the exact command', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.1', runInfraUpdate: () => 1 }))).toBe(1)
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.124.0, latest 1.124.1). Run on a terminal: sudo yoda-runner-infra update')
+      infra = { version: '1.122.0', updater: false }
+      expect(await runUpgrade(T, both({ current: '1.124.1', runInstaller: () => 3 }))).not.toBe(0)
+      expect(lines.at(-1)).toBe('yoda-runner: infra runner: NOT upgraded (1.122.0, latest 1.124.1). Run on a terminal: yoda-runner upgrade')
+    })
+
+    it('a failed task runner upgrade does not keep the infra runner back, and still fails', async () => {
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.0', runInstaller: () => 7 }))).toBe(7)
+      expect(updates).toBe(1)
+      expect(lines.at(-2)).toContain('task runner:  NOT upgraded (1.124.0)')
+    })
+
+    it('both the latest: nothing to do; --version goes to both through the installer', async () => {
+      infra = { version: '1.124.1', updater: true }
+      expect(await runUpgrade(T, both({ current: '1.124.1' }))).toBe(0)
+      expect(lines.at(-1)).toContain('(infra runner: 1.124.1)')
+      expect([ran.length, updates]).toEqual([0, 0])
+      serve(`${BASE}1.124.0/`, release(key, '1.124.0'))
+      expect(await runUpgrade({ ...T, version: '1.124.0' }, both({ current: '1.124.1' }))).toBe(0)
+      expect(ran.map((r) => r.args[1])).toEqual(['--no-infra', '--infra-only'])
+      expect(updates).toBe(0)
+    })
+
+    it('a release from before 1.124.0 gets no options it does not know, and the background updater leaves the infra runner to its own', async () => {
+      infra = { version: '1.124.1', updater: false }
+      serve(`${BASE}1.123.0/`, release(key, '1.123.0'))
+      await runUpgrade({ ...T, version: '1.123.0' }, both({ current: '1.124.1' }))
+      expect(ran[0]!.args).toEqual(['--upgrade', '--version', '1.123.0', '--allow-test-hooks'])
+      infra = { version: '1.124.0', updater: true }
+      expect(await runUpgrade({ ...T, unattended: true }, both({ current: '1.124.0' }))).toBe(0)
+      expect(ran.at(-1)!.args).toEqual(['--upgrade', '--unattended', '--version', '1.124.1', '--allow-test-hooks'])
+      expect(updates).toBe(0)
+    })
+  })
+
   it.each([
     ['a signature by another key', () => release(makeKey(), '1.20.1'), /signature check FAILED for SHA256SUMS \(signed with another key\)/],
     ['a signature for another release', () => release(key, '1.20.1', { comment: 'yoda release 1.0.0' }), /not signed for release 1\.20\.1 \(yoda release 1\.0\.0\)/],

@@ -4,6 +4,42 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.124.0 — 2026-12-25
+
+**The infra runner has its own menu and updates itself.** Migration `0142_infra_runner_update` adds two columns to `runners`.
+**Do this once on every machine with an infra runner installed before 1.124.0,** as your own user, when no server operation
+runs (its service restarts):
+
+```sh
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
+```
+
+It upgrades the infra runner, adds the update timer, and asks whether to turn automatic updates on. Until then the runner
+works as before and is not updated.
+
+- **The menu of an infra runner** (`sudo yoda-runner-infra`) shows the version and whether a newer one exists, Yoda and the
+  last contact, the site and its `from=` addresses, the service, the key's fingerprint, the site's other runners, what the
+  runner may do, how many jobs run and wait, and the automatic updates. From it: doctor, recent log lines, collect now,
+  invite or join a second runner. For update, auto-update and restart, which need root, it names the command. Nothing about
+  coding agents is left in its menu, doctor and help. The task runner's menu is the same, with one more line when the
+  machine also has an infra runner.
+- **Automatic updates,** on for new installs, checked about every 6 hours. Root does it, not the infra user: a systemd timer
+  checks the release's signature and checksums, waits until no job runs, replaces the program, and puts the old version back
+  when the new one does not reach Yoda. A server operation, one-time password step or `yoda-ops` removal is never
+  interrupted; after 3 hours of waiting the check gives up until the next one. Two runners of a site do not update at the
+  same moment. An older release, a test setting in the environment, or a file another user could change is refused. On or
+  off: `sudo yoda-runner-infra auto-update on|off`.
+- **`yoda-runner upgrade` upgrades every runner of the machine.** It stopped when the task runner was already the latest, and
+  left the infra runner behind when sudo wanted a password. It now compares both, lets sudo ask on a terminal, ends with one
+  line per runner, and fails when one was left behind. The infra runner alone: `sudo yoda-runner-infra update` (or
+  `upgrade`).
+- **The Runners page** shows an infra runner's automatic updates and last check, and the command that works on its machine
+  when it is behind.
+- **The installer** has `--infra-auto-update on|off`, `--infra-only` and `--no-infra` (with `--upgrade`), and
+  `--remove-infra`, which removes the services, timer, program and command. It checks the infra runner's Node.js against a
+  checksum in the signed installer too, and waits up to an hour for a running SSH operation before it restarts the
+  service. A machine with only an infra runner no longer gets a task runner from an upgrade.
+
 ## 1.123.1 — 2026-12-25
 
 **A review done outside Yoda no longer warns about the checks Yoda itself left unticked.** No migration.

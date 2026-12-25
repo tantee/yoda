@@ -365,8 +365,8 @@ as **its own OS user**: its sealing key opens the site's server credentials. The
   sealing key is made first and confirmed by the code: no fingerprint to type. It joins the code's site, or a new
   site named after its network (rename it under **Infrastructure → คลังกุญแจเซิร์ฟเวอร์**). The installer prints the
   fingerprint; comparing it with the vault page is optional.
-- `sudo systemctl status yoda-runner-infra` and `sudo journalctl -u yoda-runner-infra` show it; running the one-liner
-  again upgrades it (checked again as root). On macOS or WSL the installer refuses the infra part before it creates
+- `sudo systemctl status yoda-runner-infra` and `sudo journalctl -u yoda-runner-infra` show it; `sudo yoda-runner-infra` on a terminal is its menu.
+  It updates itself (since 1.124.0, [Upgrade a runner](#upgrade-a-runner)). On macOS or WSL the installer refuses the infra part before it creates
   the user or the service, and `yoda-runner pair` refuses an infra runner's code there.
 
 ### Tool tags (1.99)
@@ -502,8 +502,35 @@ yoda-runner service logs           # lines with "auto-update:" say what it did, 
 In the config these are `"autoUpdate": false` and `"autoUpdateHours": 12` (1 to 168); `YODA_RUNNER_AUTO_UPDATE=0` in the
 service's environment turns it off too, whatever the config says. It works only in the background service of a runner that
 `install-runner.sh` installed. The runner image is updated with its deploy, a checkout by its owner, and `yoda-runner
-start` in a terminal or under another supervisor by hand. The separate SSH infra runner (`yoda-runner-infra`) is never
-updated automatically: run the install one-liner again.
+start` in a terminal or under another supervisor by hand. The separate SSH infra runner (`yoda-runner-infra`) has
+its own updater, below.
+
+**The infra runner (since 1.124.0).** Its version is its own, so `yoda-runner upgrade` compares both runners of the machine
+with the latest release and upgrades each one that is behind, also when the task runner is already the latest. On a terminal
+sudo asks for its password. It ends with one line per runner (old and new version, or *NOT upgraded* and the command to run)
+and exits with an error when one was left behind. The infra runner alone: `sudo yoda-runner-infra update`.
+
+It also updates itself. New installs from 1.124.0 on have this on. **An infra runner installed before 1.124.0 needs the
+installer once, by hand,** on that machine, as your own user (it asks for sudo), when no server operation runs, because the
+service restarts (it waits up to an hour for a running SSH operation):
+
+```sh
+curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
+```
+
+That run upgrades it, adds the update timer and asks whether to turn it on (`--infra-auto-update on` or `off` answers;
+without a terminal it stays off). `yoda-runner upgrade` of an older version does the same. Afterwards:
+
+```sh
+sudo yoda-runner-infra auto-update        # on or off, and the last check (also in its menu and doctor)
+sudo yoda-runner-infra auto-update off    # update by hand only; on turns it back on
+sudo yoda-runner-infra update             # check and install now
+```
+
+It waits for a running server operation, never interrupts one, and puts the old version back when the new one does not reach
+Yoda ([runbook, section 8l](../operations.md#8l-server-operations-over-ssh-11010)). To remove an infra runner with its
+services, timer and program: `install-runner.sh --remove-infra` (its user and home with the sealing key stay; it prints how
+to remove them), then revoke it on the Runners page.
 
 **Linked repositories (since 1.117.20, on by default).** A repository linked to one of the runner's projects needs no
 setup on the machine: the background service finds it within about 5 minutes, adds it to `repos` in the config and

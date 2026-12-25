@@ -545,6 +545,131 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.out).toContain('the infra runner (yoda-runner-infra) was upgraded and restarted')
       expect(r.out).not.toContain('runner doctor')
     })
+
+    describe('1.124.0: automatic updates', () => {
+      const next = (v: string, ...more: string[]) => ['--allow-test-hooks', '--base-url', base(release(`next-${Math.random()}`, { version: v, body: body(v) })), '--version', v, ...more]
+      const opt = (m: ReturnType<typeof linux>, f: string) => join(m.root, 'opt/yoda-runner', f)
+      const unit = (m: ReturnType<typeof linux>, f: string) => join(m.root, 'etc/systemd/system', f)
+      /** An infra runner as an installer before 1.124.0 left it: no updater. */
+      const old = async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`old-${Math.random()}`), m.env)).code).toBe(0)
+        spawnSync('rm', [opt(m, 'update.json'), unit(m, 'yoda-runner-infra-update.service'), unit(m, 'yoda-runner-infra-update.timer')])
+        return m
+      }
+
+      it('a new install gets root\u2019s timer and service, turned on; the infra user\u2019s unit gets nothing more', async () => {
+        const m = linux(INFRA_CODE)
+        const r = await run(args(`auto-${Math.random()}`), m.env)
+        expect(r.code, r.out).toBe(0)
+        expect(m.logged()).toContain('systemctl enable --now yoda-runner-infra-update.timer')
+        const timer = readFileSync(unit(m, 'yoda-runner-infra-update.timer'), 'utf8')
+        expect(timer).toMatch(/OnUnitInactiveSec=6h\nRandomizedDelaySec=1h/)
+        const service = readFileSync(unit(m, 'yoda-runner-infra-update.service'), 'utf8')
+        expect(service).toContain(`ExecStart="${opt(m, 'node/bin/node')}" "${opt(m, 'yoda-runner.mjs')}" infra-update run`)
+        expect(service).toContain(`ReadWritePaths=${join(m.root, 'opt/yoda-runner')}\n`)
+        expect(service).not.toMatch(/^(User|Environment|EnvironmentFile)=/m)
+        const runner = readFileSync(unit(m, 'yoda-runner-infra.service'), 'utf8')
+        expect(runner).toContain(`ReadWritePaths=${join(m.root, 'var/lib/yoda-infra')}\n`)
+        expect(runner).toContain('User=yoda-infra')
+        const { InfraUpdateConfig } = await import('../src/infra-place.js')
+        expect(InfraUpdateConfig.parse(JSON.parse(readFileSync(opt(m, 'update.json'), 'utf8')))).toMatchObject({ user: 'yoda-infra', home: join(m.root, 'var/lib/yoda-infra'), test: { pubkey } })
+        for (const f of [opt(m, 'update.json'), unit(m, 'yoda-runner-infra-update.service')]) expect(statSync(f).mode & 0o777).toBe(0o644)
+      })
+
+      it('--infra-auto-update off installs the timer turned off; --no-service starts neither', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`off-${Math.random()}`, '--infra-auto-update', 'off'), m.env)).code).toBe(0)
+        expect(m.logged()).toContain('systemctl disable --now yoda-runner-infra-update.timer')
+        expect(m.logged()).not.toContain('enable --now yoda-runner-infra-update.timer')
+        const n = linux(INFRA_CODE)
+        const r = await run(args(`nos-${Math.random()}`, '--no-service'), n.env)
+        expect(n.logged()).not.toMatch(/systemctl .*update\.timer/)
+        expect(r.out).toContain('automatic updates start with: sudo yoda-runner-infra auto-update on')
+        expect((await run(['--infra-auto-update', 'maybe'], n.env)).code).not.toBe(0)
+      })
+
+      it('the command runs root\u2019s part with an empty environment, and everything else as the infra user', async () => {
+        const m = linux(INFRA_CODE)
+        await run(args(`cmd-${Math.random()}`), m.env)
+        const w = readFileSync(join(m.root, 'usr/local/bin/yoda-runner-infra'), 'utf8')
+        expect(w).toContain(`as_updater() { exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin ${opt(m, 'node/bin/node')} ${opt(m, 'yoda-runner.mjs')} infra-update "$@"; }`)
+        expect(w.indexOf('exec sudo')).toBeLessThan(w.indexOf('as_updater'))
+        expect(spawnSync('sh', ['-n', join(m.root, 'usr/local/bin/yoda-runner-infra')]).status).toBe(0)
+        if (has('shellcheck')) expect(spawnSync('shellcheck', ['-s', 'sh', join(m.root, 'usr/local/bin/yoda-runner-infra')], { encoding: 'utf8' }).stdout).toBe('')
+      })
+
+      it('an install from before: the rerun adds the timer; off without an answer, on when a person says yes', async () => {
+        const m = await old()
+        const r = await run(next('9.8.8'), m.env)
+        expect(r.code, r.out).toBe(0)
+        expect(existsSync(opt(m, 'update.json'))).toBe(true)
+        expect(m.logged()).toContain('systemctl disable --now yoda-runner-infra-update.timer')
+        expect(r.out).toContain('Turn it on: sudo yoda-runner-infra auto-update on')
+        expect(r.out).toContain(`infra runner: ${VERSION} → 9.8.8`)
+
+        const y = await old()
+        const tty = join(tmp.dir, `tty-${Math.random()}`)
+        writeFileSync(tty, 'y\n')
+        const s = await run(next('9.8.8', '--upgrade'), { ...y.env, YODA_TTY: tty })
+        expect(s.code, s.out).toBe(0)
+        expect(readFileSync(tty, 'utf8')).toContain('may the infra runner install new Yoda releases by itself')
+        expect(y.logged()).toContain('systemctl enable --now yoda-runner-infra-update.timer')
+      })
+
+      it('a later rerun asks nothing, keeps the setting and the mirror, and clears what a stopped update left', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`keep-${Math.random()}`), m.env)).code).toBe(0)
+        const mirror = (JSON.parse(readFileSync(opt(m, 'update.json'), 'utf8')) as { baseUrl: string }).baseUrl
+        writeFileSync(opt(m, 'update-journal.json'), '{"from":"1","to":"2","node":false}')
+        writeFileSync(opt(m, 'yoda-runner.mjs.previous'), 'old')
+        const before = m.logged().length
+        const args2 = next('9.8.8').filter((a, i, all) => a !== '--base-url' && all[i - 1] !== '--base-url')
+        const r = await run(args2, { ...m.env, YODA_RELEASE_BASE_URL: base(release(`k-${Math.random()}`, { version: '9.8.8', body: body('9.8.8') })) })
+        expect(r.code, r.out).toBe(0)
+        const log = m.logged().slice(before)
+        expect(log).toContain('systemctl stop yoda-runner-infra-update.timer yoda-runner-infra-update.service')
+        expect(log).toContain('systemctl start yoda-runner-infra-update.timer')
+        expect(log).not.toMatch(/(enable|disable) --now yoda-runner-infra-update/)
+        expect(existsSync(opt(m, 'update-journal.json')) || existsSync(opt(m, 'yoda-runner.mjs.previous'))).toBe(false)
+        expect(mirror).toMatch(/^file:/)
+        expect(readFileSync(opt(m, 'update.json'), 'utf8')).toContain('"baseUrl"')
+      })
+
+      it('--infra-only and --no-infra upgrade one runner; an infra runner left behind is exit 3', async () => {
+        const m = await old()
+        const only = await run(next('9.8.8', '--upgrade', '--infra-only'), m.env)
+        expect(only.code, only.out).toBe(0)
+        expect(readFileSync(opt(m, 'yoda-runner.mjs'), 'utf8')).toContain("'9.8.8'")
+        expect(readFileSync(join(m.dir, '.local/lib/yoda-runner/yoda-runner.mjs'), 'utf8')).toContain(`'${VERSION}'`)
+        const none = await run(next('9.8.9', '--upgrade', '--no-infra'), m.env)
+        expect(readFileSync(opt(m, 'yoda-runner.mjs'), 'utf8'), none.out).toContain("'9.8.8'")
+        writeFileSync(join(m.dir, 'bin/sudo'), '#!/bin/sh\nexit 1\n')
+        const left = await run(next('9.8.9', '--upgrade'), m.env)
+        expect(left.code).toBe(3)
+        expect(left.out).toContain('was NOT upgraded (it needs sudo): run yoda-runner upgrade')
+        expect((await run(next('9.8.9', '--infra-only'), m.env)).out).toContain('go with --upgrade')
+      })
+
+      it('--remove-infra takes the services, the timer, the program and the command, and keeps the home', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`rm-${Math.random()}`), m.env)).code).toBe(0)
+        expect((await run(['--remove-infra', '--allow-test-hooks'], m.env)).code).not.toBe(0)
+        expect(existsSync(opt(m, 'yoda-runner.mjs'))).toBe(true)
+        const r = await run(['--remove-infra', '--yes', '--allow-test-hooks'], m.env)
+        expect(r.code, r.out).toBe(0)
+        for (const f of [join(m.root, 'opt/yoda-runner'), unit(m, 'yoda-runner-infra.service'), unit(m, 'yoda-runner-infra-update.service'), unit(m, 'yoda-runner-infra-update.timer'), join(m.root, 'usr/local/bin/yoda-runner-infra')]) expect(existsSync(f), f).toBe(false)
+        expect(m.logged()).toContain('systemctl disable --now yoda-runner-infra-update.timer yoda-runner-infra-update.service')
+        expect(existsSync(join(m.root, 'var/lib/yoda-infra'))).toBe(true)
+        expect(r.out).toContain('sudo userdel -r yoda-infra')
+      })
+
+      it('names a checksum for the Node.js of each processor, as the updater reads it', () => {
+        const text = readFileSync(script, 'utf8')
+        for (const a of ['X64', 'ARM64']) expect(text).toMatch(new RegExp(`^NODE_SHA256_${a}='[0-9a-f]{64}'$`, 'm'))
+        expect(text).toMatch(/^NODE_VERSION='\d+\.\d+\.\d+'$/m)
+      })
+    })
   })
 
   describe('a rerun on a configured runner upgrades in place', () => {

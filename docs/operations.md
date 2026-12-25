@@ -1730,7 +1730,8 @@ Runners work the AI tasks that need a repository; see [docs/development.md, "Run
   restarts the background service; `--setup` or `--pair` to run those on purpose;
   [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner)). Runners report their version (1.21.2+),
   and the Runners page marks one older than core with **Update available**. From 1.117.16 the background service
-  upgrades itself when it is idle, unless its owner turned that off (`yoda-runner auto-update off`). The server runner upgrades with the
+  upgrades itself when it is idle, unless its owner turned that off (`yoda-runner auto-update off`). From 1.124.0
+  `yoda-runner upgrade` covers the infra runner of the machine too, which also updates itself (section 8l). The server runner upgrades with the
   deploy (its image).
 - **Tool tags detected (1.99).** `yoda-runner setup` (and `install-runner.sh`'s setup) and `yoda-runner tools detect`
   test what the machine can do and add the tags to the shared part of the runner config (`agentTools`), remembering
@@ -2804,9 +2805,68 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   for its owner otherwise).
 - **Pair again** cancels the runner's older codes, including the infra half of a code whose task half was used: that
   is how an admin kills a code that was seen.
-- **Upgrades:** run the one-liner again as your user: it upgrades your runner, downloads and checks the copy in
-  `/opt/yoda-runner` again as root (Node.js only when its version changed), and restarts `yoda-runner-infra` (sudo; without a terminal, only when sudo needs no password). `yoda-runner upgrade` of
-  the `yoda-infra` user does not do this. Neither the installer's infra part nor `yoda-runner upgrade` takes
+- **The menu (1.124.0):** `sudo yoda-runner-infra` (on a terminal; without sudo it asks for it). It shows the version and
+  whether a newer one exists, Yoda and the last contact, the site and its `from=` addresses, the service, the sealing key's
+  fingerprint, the site's other runners, what the runner may do, how many jobs run and wait, and the automatic updates. It
+  runs as the infra user, so for what needs root (update, auto-update, restart) it names the command. *Invite a second
+  runner* shows a one-time invite, only when chosen:
+
+  ```text
+  Yoda INFRA runner 1.124.0 (server operations over SSH)
+  This menu is for the infra runner. A runner that works tasks on this machine has its own menu: yoda-runner
+  Version: 1.124.0, the latest release
+  Yoda: https://yoda.example.org/api as "dc-a-ssh"; last contact 4 s ago
+  Site: dc-a
+  Keys are limited to (from=): 192.0.2.10/32
+  Service: running since Fri 2026-12-25 03:48:45 UTC
+  Sealing key: SHA256:… (the full fingerprint)
+  Other runners of the site: dc-a-ssh-2 (online, 1.124.0); this one seals to 1 of them
+  May do: SSH operations, collectors
+  Jobs: 0 running, 0 waiting
+  Auto-update: on, about every 6 h; last check 2026-12-25 03:30 UTC: 1.124.0 is the latest release
+  Doctor: 13 ok, 0 warn, 0 fail
+  ----------------------------------------------------------------
+  > 1. Run doctor
+    2. Recent log lines
+    3. Collect now (every source)
+    4. Invite a second runner to this site
+    5. Join this site’s other runners with an invite
+    6. Update now
+    7. Auto-update: on (turn off)
+    8. Restart the service
+    9. Refresh
+  ----------------------------------------------------------------
+  ↑/↓ move · Enter select · 1-9 choose · q/Esc quit
+  ```
+
+- **Upgrades (1.124.0):** the infra runner updates itself, on by default for new installs. **One installed before 1.124.0
+  needs one run of the installer** on that machine, as your own user, when no server operation runs (the service restarts):
+  `curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh`. It upgrades the runner, adds
+  the timer and asks whether to turn it on. By hand: `sudo yoda-runner-infra update`, or `yoda-runner upgrade` for every
+  runner of the machine. On or off: `sudo yoda-runner-infra auto-update on|off`. The Runners page shows the setting, the last
+  check, and the command when a runner is behind.
+  - *How:* root's timer `yoda-runner-infra-update.timer` starts `yoda-runner-infra-update.service` 10 minutes after boot
+    and then about every 6 hours (up to 1 hour of spread). It runs the program in `/opt/yoda-runner`, which checks the
+    release's signature with the key inside it and the checksums, runs the new program once as `yoda-infra` to see that it
+    starts, then asks the service (SIGUSR2) to end when it is idle. The service finishes its job, takes no other, and asks
+    Yoda for its turn, so two runners of a site do not update at the same moment. Root replaces the program by one rename
+    (and Node.js, against the checksum in the signed installer), starts the service, and waits up to 4 minutes for it to
+    reach Yoda and stay up. If it does not, the old version comes back; the timer then leaves that release alone for a day.
+  - *It waits, and never forces.* A running operation, one-time password step or `yoda-ops` removal is finished first. After
+    3 hours of waiting that check gives up and says so (`busy`); the next check tries again.
+  - *What decides:* only files root owns, in `/opt/yoda-runner`: the program and its key, `update.json` (from the
+    installer) and `update-state.json`. The infra user can write none of them, and root reads nothing of that user's, not
+    even a log: only whether its process ended, and one exit code. A wrong answer there can delay an update or bring the old
+    version back, nothing else. Settings such as `YODA_RELEASE_PUBKEY` in the environment, an older release, a symlink or a
+    file others can write are refused. An automatic update means that a release signed with the project's key runs as root on
+    this machine without a person: turn it off where that is not wanted.
+  - *Look at it:* `sudo journalctl -u yoda-runner-infra-update`, `systemctl list-timers yoda-runner-infra-update.timer`,
+    `sudo yoda-runner-infra doctor`.
+  - *Remove the runner:* `install-runner.sh --remove-infra` takes the services, the timer, the command and
+    `/opt/yoda-runner`; the user and its home with the sealing key stay until you remove them (it prints how). Revoke the
+    runner in Yoda.
+
+  Neither the installer's infra part nor `yoda-runner upgrade` takes
   `YODA_RELEASE_PUBKEY` or `YODA_RELEASE_BASE_URL` from the environment unless `--allow-test-hooks` is given (a test
   machine); `--base-url` on the command line is fine.
 - **A second (or later) SSH runner of a site (1.116.0, the peer invite).** Make its pairing code with that site picked

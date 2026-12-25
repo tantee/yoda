@@ -105,6 +105,7 @@ export async function listRunners(db: Db | Tx, where?: SQL): Promise<Runner[]> {
     revokedAt: iso(r.revokedAt),
     lastSeenAt: iso(r.lastSeenAt),
     version: r.version,
+    updateState: r.updateState ?? null,
     activeRuns: Number(activeRuns),
     createdAt: r.createdAt.toISOString(),
   }))

@@ -103,13 +103,29 @@ export function pairCommands(origin: string, code: string): { install: string; p
 export const RUNNER_UPGRADE_COMMAND = 'yoda-runner upgrade'
 
 /**
+ * The command that upgrades this runner on its machine. An infra runner (1.124.0): its own updater when it reported one,
+ * else the installer, which upgrades it, whichever other runner the machine has, and offers the updater.
+ */
+export function upgradeCommand(r: Pick<Runner, 'kind' | 'updateState'>): string {
+  if (r.kind !== 'infra') return RUNNER_UPGRADE_COMMAND
+  const auto = r.updateState?.auto
+  return auto === 'on' || auto === 'off' ? 'sudo yoda-runner-infra update' : `curl -fsSL ${RUNNER_INSTALL_URL} | sh`
+}
+
+/** The release a runner is compared with: core's, or a newer one an infra runner's own check found (1.124.0). */
+export function newestKnown(r: Pick<Runner, 'kind' | 'updateState'>, coreVersion: string): string {
+  const latest = r.kind === 'infra' ? r.updateState?.latest : null
+  return latest && /^\d+\.\d+\.\d+$/.test(latest) && olderVersion(coreVersion, latest) ? latest : coreVersion
+}
+
+/**
  * Whether the portal suggests upgrading a runner: it reports a release older than core's, or it was seen but reports
  * no version (runners before 1.21.2). Never for a revoked runner, a runner never seen, a dev build, or a dev core.
  */
-export function runnerOutdated(r: Pick<Runner, 'version' | 'lastSeenAt' | 'revokedAt'>, coreVersion: string | null | undefined): boolean {
+export function runnerOutdated(r: Pick<Runner, 'version' | 'lastSeenAt' | 'revokedAt'> & Partial<Pick<Runner, 'kind' | 'updateState'>>, coreVersion: string | null | undefined): boolean {
   if (r.revokedAt || !r.lastSeenAt || !coreVersion || !/^\d+\.\d+\.\d+/.test(coreVersion)) return false
   if (r.version === null) return true
-  return olderVersion(r.version, coreVersion)
+  return olderVersion(r.version, r.kind ? newestKnown({ kind: r.kind, updateState: r.updateState }, coreVersion) : coreVersion)
 }
 
 /** The add-runner default (1.41.1): workflow code changes and read-only agent tasks (chat "ให้ runner ช่วย"). */

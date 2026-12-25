@@ -264,9 +264,9 @@ function report(claim: InfraStepClaim, r: Partial<ReportInfraStepInput> & { ok: 
 }
 
 /** Runs change steps until core has none for this runner (at most `max` in a row). */
-export async function stepOnce(core: CoreClient, deps: StepDeps, log: (l: string) => void, max = 10): Promise<number> {
+export async function stepOnce(core: CoreClient, deps: StepDeps, log: (l: string) => void, max = 10, pause?: () => boolean): Promise<number> {
   let n = 0
-  while (n < max) {
+  while (n < max && !pause?.()) {
     const { step } = await core.infraClaimStep()
     if (!step) break
     await runStep(core, step, deps, log)
