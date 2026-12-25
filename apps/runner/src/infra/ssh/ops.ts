@@ -610,10 +610,13 @@ export async function pruneBackups(x: HostCtx): Promise<void> {
     .catch(() => undefined)
 }
 
+/** The servers of this job that count as production: when the plan was made, or now (core says so with every job since 1.128.0). */
+export const jobProduction = (job: Pick<OpsJob, 'plan' | 'production'>): string[] => [...new Set([...(job.plan.production ?? []), ...(job.production ?? [])])]
+
 /** Why this runner refuses the whole job, or null: the hash, the catalogue's own rules (checked again here). */
 export function opsJobProblem(job: OpsJob): string | null {
   if (planHash(job.plan) !== job.planHash) return 'the plan does not match its hash'
-  const problems = planProblems({ ...job.plan, canary: job.plan.batches[0]?.[0], pauseBetween: job.plan.pauseBetween })
+  const problems = planProblems({ ...job.plan, production: jobProduction(job), canary: job.plan.batches[0]?.[0], pauseBetween: job.plan.pauseBetween })
   if (problems.length) return `the plan breaks the catalogue rules (${problems[0]!.reason})`
   if (job.kind === 'ops_run' && !job.hosts.every((h) => job.plan.batches[job.batch]?.includes(h.assetId))) return 'a host is not in this batch'
   if (!job.hosts.every((h) => job.plan.targets.includes(h.assetId))) return 'a host is not a target of the plan'

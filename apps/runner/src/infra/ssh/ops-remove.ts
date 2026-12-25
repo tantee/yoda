@@ -1,19 +1,24 @@
 import {
+  ANY_LOG,
   FOLDER_ROOTS,
   LOG_KEEP_DAYS,
   REMOVE_MAX_ENTRIES,
   REMOVE_MAX_JOURNAL,
+  SEEN_LOG_NAMES,
+  SIGN_IN_LOG,
   ImageId,
   asideFolder,
   asidePath,
   parseSeen,
+  signInLog,
+  withoutHidden,
   type OpsStep,
   type RemoveSeen,
   type SkipReason,
   type StepSpace,
 } from '@yoda/shared'
 import { shQuote, type RunResult } from './exec.js'
-import { aptPlan, both, type HostCtx, type StepCtx, type StepOutcome } from './ops.js'
+import { aptPlan, both, jobProduction, type HostCtx, type StepCtx, type StepOutcome } from './ops.js'
 
 /**
  * Removing what a plan lists by name (1.128.0, docs/design/2026-12-25-ai-server-investigation.md §5.4). Every script is
@@ -27,9 +32,16 @@ type Skipped = StepSpace['skipped'][number]
 
 const q = shQuote
 const fail = (command: string, note: string, output = '', space: StepSpace | null = null): StepOutcome => ({ status: 'failed', exitCode: null, changed: false, command, output, diff: null, note, space })
-const space = (o: Partial<StepSpace>): StepSpace => ({ removed: 0, freed: 0, atMost: false, aside: false, before: null, after: null, skipped: [], ...o })
-const REASONS: readonly string[] = ['gone', 'changed', 'link', 'in_use', 'referenced', 'not_allowed', 'failed'] satisfies SkipReason[]
+const space = (o: Partial<StepSpace>): StepSpace => ({ removed: 0, freed: 0, atMost: false, aside: false, unsure: false, before: null, after: null, skipped: [], ...o })
+const REASONS: readonly string[] = ['gone', 'changed', 'link', 'in_use', 'referenced', 'not_allowed', 'sign_in_log', 'failed'] satisfies SkipReason[]
 const rows = (r: RunResult, tag: string): string[][] => r.stdout.split('\n').filter((l) => l.startsWith(`@@${tag}\t`)).map((l) => l.split('\t').slice(1))
+/**
+ * Did a removal break off: the connection went, its time was up or it was killed, before its last line (`@@space`)? Then more
+ * may be gone than was heard of. `begun`: it had said something that shows it was at work. 5, 6 and 7 are the scripts' own ways
+ * out, before anything went. (Security review of #296, S6.)
+ */
+const brokeOff = (r: RunResult, begun: boolean): boolean => !rows(r, 'space').length && ![5, 6, 7].includes(r.code) && !/^ssh: (connect to host|Could not resolve)/m.test(r.stderr) && (begun || r.timedOut || r.code > 127 || r.code < 0)
+const BROKE_OFF = 'stopped part way: some may be gone'
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
 /** Shell functions every script here starts with. */
@@ -83,9 +95,11 @@ one() (
   ${remove ? `[ -n "$3" ] || say "$1" changed\n  rm -f -- "./$B"; [ -e "./$B" ] && say "$1" failed` : ''}
   say "$1" ok "$I" $(($5 * $6)) "$7"
 )
-A0=$(avail ${q(dirOf(files[0]!.path))})
+# The free space of every disk these files are on, each counted once (btrfs gives one disk several numbers, tmpfs one name to all).
+room() { for d in ${[...new Set(files.map((f) => dirOf(f.path)))].map(q).join(' ')}; do [ -d "$d" ] || continue; S=$(df --output=source -- "$d" 2>/dev/null | tail -n 1); case "$S" in /*) ;; *) S=$(fsdev "$d");; esac; printf '%s\t%s\n' "$S" "$(avail "$d")"; done | awk -F'\t' '!s[$1]++ { n += $2; k = 1 } END { if (k) printf "%.0f", n }'; }
+A0=$(room)
 ${files.map((f, i) => `one ${i} ${q(f.path)} ${q(f.identity ?? '')}`).join('\n')}
-printf '@@space\\t%s\\t%s\\n' "$A0" "$(avail ${q(dirOf(files[0]!.path))})"`
+printf '@@space\\t%s\\t%s\\n' "$A0" "$(room)"`
 }
 const dirOf = (p: string) => p.slice(0, p.lastIndexOf('/')) || '/'
 
@@ -125,16 +139,24 @@ function found(command: string, seen: RemoveSeen, note: string): StepOutcome {
 
 async function removeFiles(x: HostCtx, items: { path: string; identity: string; bytes: number }[], command: string): Promise<StepOutcome> {
   const r = await x.root(filesScript(items, true), 600_000)
+  if (brokeOff(r, rows(r, 'f').length > 0)) {
+    const heard = new Map(rows(r, 'f').map((c) => [Number(c[0]), c]))
+    return gone(command, r, items.map((i, n) => ({ item: i.path, why: whyOf(heard.get(n)?.[1]), bytes: Number(heard.get(n)?.[3]) || 0 })), { unsure: true })
+  }
   const lines = r.code === 0 ? fileLines(r, items.length) : null
   if (!lines) return fail(command, 'the files could not be looked at again', both(r))
   return gone(command, r, lines.map((l, i) => ({ item: items[i]!.path, why: l.why, bytes: l.bytes })))
 }
 
+/** What a line said of an item; `unknown` when no line came. */
+const whyOf = (said: string | undefined): SkipReason | 'ok' => (said === 'ok' ? 'ok' : said && REASONS.includes(said) ? (said as SkipReason) : 'unknown')
 /** What went and what stayed. Nothing is a failure here but a thing that would not go: a changed item is meant to stay. */
 function gone(command: string, r: RunResult, items: { item: string; why: SkipReason | 'ok'; bytes: number }[], o: Partial<StepSpace> = {}): StepOutcome {
   const removed = items.filter((i) => i.why === 'ok')
   const skipped = items.flatMap((i) => (i.why === 'ok' ? [] : [{ item: i.item, why: i.why }]))
   const s = space({ removed: removed.length, freed: o.aside ? 0 : removed.reduce((n, i) => n + i.bytes, 0), ...spaceOf(r), skipped, ...o })
+  const unknown = skipped.filter((k) => k.why === 'unknown').length
+  if (o.unsure) return { status: 'failed', exitCode: r.timedOut ? null : r.code, changed: removed.length > 0 ? true : null, command, output: r.stderr, diff: null, note: `${BROKE_OFF} (${removed.length} removed, ${unknown} not known)`, space: s }
   const note = `${removed.length} ${o.aside ? 'moved aside' : 'removed'}${skipped.length ? `, ${skipped.length} left as they are` : ''}`
   return { status: skipped.some((k) => k.why === 'failed') ? 'failed' : removed.length ? 'changed' : 'skipped', exitCode: 0, changed: removed.length > 0, command, output: r.stderr, diff: null, note, space: s }
 }
@@ -188,7 +210,19 @@ const LIST = `list() (
   [ "$E" -le ${REMOVE_MAX_ENTRIES} ] || { echo "more than ${REMOVE_MAX_ENTRIES} files and folders" >&2; exit 7; }
   H=$( { stat -c '%d:%i:%f:%u:%g' .; find . -mindepth 1 -printf '%P\\t%y\\t%D:%i\\t%s\\t%T@\\t%C@\\t%m:%U:%G:%n\\t%l\\0' | sort -z; } | sha256sum | cut -d' ' -f1)
   T=$(find . -mindepth 1 -printf '%Ts\\n' | sort -n | tail -n 1)
-  printf '%s\\t%s\\t%s\\t%s\\n' "$H" "$E" "$(( $(du -s -k -x . | cut -f1) * 1024 ))" "\${T:-0}"
+  # What deleting it gives back: a file that has a name outside it too gives nothing.
+  B=$(find . -xdev -printf '%y %D:%i %n %b\\n' | awk '$1 == "d" { n += $4; next } { c[$2]++; l[$2] = $3; b[$2] = $4 } END { for (i in c) if (c[i] >= l[i]) n += b[i]; printf "%.0f", n * 512 }')
+  printf '%s\\t%s\\t%s\\t%s\\n' "$H" "$E" "$B" "\${T:-0}"
+)
+# The logs in folder $1, by the names they have below $2: sign-in and audit logs, and logs younger
+# than the days to keep. Counted, and some named. Anything that goes wrong here stops the step.
+logs() (
+  cd -P -- "$1" || exit 1
+  tell() { LC_ALL=C grep -aiE -- "$2" "$W/names" >"$W/logs"; [ $? -le 1 ] || exit 1; printf '@@logs\\t%s\\t%s\\n' "$1" "$(wc -l <"$W/logs" | tr -dc 0-9)"; head -n ${SEEN_LOG_NAMES} "$W/logs" | sed "s/^/@@log\\t$1\\t/"; }
+  find . -mindepth 1 ! -type d -printf "$2/%P\\0" >"$W/all" && tr '\\n\\t\\000' '??\\n' <"$W/all" >"$W/names" || exit 1
+  tell signin ${q(SIGN_IN_LOG)} || exit 1
+  find . -mindepth 1 -type f -mtime -${LOG_KEEP_DAYS} -printf "$2/%P\\0" >"$W/all" && tr '\\n\\t\\000' '??\\n' <"$W/all" >"$W/names" || exit 1
+  tell young ${q(ANY_LOG)} || exit 1
 )
 # Is anything in it, or the folder itself, open somewhere (in any container too)?
 busy() { find "$1" -printf '%D:%i\\n' | sort -u | { held > "$2/held"; [ -s "$2/held" ] || exit 0; comm -12 - "$2/held" | grep -q .; }; }`
@@ -212,15 +246,30 @@ fi
 Y=$( { find /opt /srv -maxdepth 5 -type f \\( -name '*compose*.yml' -o -name '*compose*.yaml' \\) 2>/dev/null; timeout 30 docker compose ls --all --format json 2>/dev/null | grep -oE '"ConfigFiles":"[^"]*"' | cut -d'"' -f4 | tr ',' '\\n'; } | sort -u | grep -vF -- "$P/")
 { printf '%s\\n' "$Y" | while read -r f; do [ -f "$f" ] || continue; cat -- "$f"; echo; grep -oE '(^|[^A-Za-z0-9._/])\\.{1,2}/[A-Za-z0-9._@+/-]+' -- "$f" | grep -oE '\\.{1,2}/.*' | while read -r p; do realpath -m -- "$(dirname -- "$f")/$p"; done; done
   find /etc/systemd/system /run/systemd/system /usr/lib/systemd/system /lib/systemd/system /etc/fstab /etc/exports /etc/exports.d /etc/samba /etc/nginx /etc/apache2 /etc/httpd /etc/caddy /etc/haproxy /etc/cron* /etc/logrotate.d /var/spool/cron -type f -size -1024k -exec cat -- {} + 2>/dev/null
-} | grep -oE '/(opt|srv|var/cache|var/tmp)(/[A-Za-z0-9._@+-]+)+' | sort -u | near | grep -q . && no referenced 'a compose file, service, mount, web server or cron job names it, or a folder around it'
+} | grep -oE '/(opt|srv|var/cache)(/[A-Za-z0-9._@+-]+)+' | sort -u | near | grep -q . && no referenced 'a compose file, service, mount, web server or cron job names it, or a folder around it'
 find "$D" "$(dirname -- "$D")" -maxdepth 1 -type l -exec readlink -f -- {} + 2>/dev/null | awk -v P="$P" '$0 == P || index($0, P "/") == 1 { f = 1 } END { exit !f }' && no referenced 'a link beside it leads into it'
 find "$P" \\( -type b -o -type c -o -type s -o -type p -o -name .git -o -name PG_VERSION -o -iname 'ibdata*' -o -iname 'ib_logfile*' -o -name 'WiredTiger*' -o -iname DICOMDIR -o -iname '*.ibd' -o -iname '*.frm' -o -iname '*.mdf' -o -iname '*.ldf' -o -iname '*.dcm' -o -iname '*.sqlite' -o -iname '*.sqlite3' -o -iname '*.db' -o -iname '*.rdb' -o -iname '*.aof' -o -iname '*.qcow2' -o -iname '*.vmdk' -o -iname '*.vdi' -o -iname '*.vhd' -o -iname '*.vhdx' -o -iname '*.img' -o -iname 'swap*' -o -iname '*.sql' -o -iname '*.sql.*' -o -iname '*.dump' -o -iname '*.bak' -o -iname '*backup*' \\) -print -quit 2>/dev/null | grep -q . && no not_allowed 'it holds something that looks like data, a backup or a checkout'
 busy "$P" "$W" && no in_use 'a program has something in it open'`
 
-function folderScript(path: string, run: { hash: string; aside: string; at: string; now: boolean } | null): string {
+type Logs = { signIn: { count: number; names: string[] }; young: { count: number; names: string[] } }
+function logsOf(r: RunResult): Logs | null {
+  const one = (which: string) => {
+    const count = rows(r, 'logs').find((c) => c[0] === which)?.[1]
+    return /^\d+$/.test(count ?? '') ? { count: Number(count), names: rows(r, 'log').filter((c) => c[0] === which).slice(0, SEEN_LOG_NAMES).map((c) => withoutHidden(c[1] ?? '').slice(0, 300)) } : null
+  }
+  const [signIn, young] = [one('signin'), one('young')]
+  return signIn && young && { signIn, young }
+}
+const NO_LOGS: Logs = { signIn: { count: 0, names: [] }, young: { count: 0, names: [] } }
+/** On a production server the sign-in and audit logs in a folder keep all of it there (security review of #296, M1). */
+const KEEP_LOGS = `G=$(logs "$P" "$NAME") || exit 7
+printf '%s\\n' "$G"
+[ "$PRODUCTION" = no ] || [ "$(printf '%s\\n' "$G" | awk -F'\\t' '$1 == "@@logs" && $2 == "signin" { print $3 }')" = 0 ] || no sign_in_log 'it holds sign-in or audit logs, which stay on a production server'`
+
+function folderScript(path: string, production: boolean, run: { hash: string; aside: string; at: string; now: boolean } | null): string {
   return `${LIB}
 ${LIST}
-P=${q(path)}; D=$(dirname -- "$P"); N=$(basename -- "$P")
+P=${q(path)}; D=$(dirname -- "$P"); N=$(basename -- "$P"); NAME=$P; PRODUCTION=${production ? 'yes' : 'no'}
 W=$(mktemp -d /run/yoda-rm-XXXXXXXX) || exit 6; trap 'rm -rf -- "$W"' EXIT
 [ -e "$P" ] || [ -L "$P" ] || { printf '@@no\\tgone\\n'; exit 5; }
 enter "$P" || { printf '@@no\\tlink\\n'; exit 5; }
@@ -229,6 +278,7 @@ cd /
 ${USED}
 L=$(list "$P") || exit 7
 printf '@@list\\t%s\\n' "$L"
+${KEEP_LOGS}
 ${
   run
     ? `[ "$(printf '%s' "$L" | cut -f1)" = ${q(run.hash)} ] || no changed 'it is not as in the dry run'
@@ -245,36 +295,46 @@ printf '@@space\\t%s\\t%s\\n' "$A0" "$(avail "$D")"`
 }`
 }
 
-async function folder(x: HostCtx, s: Step<'remove.folder'>, mode: Mode, ctx: StepCtx): Promise<StepOutcome> {
+async function folder(x: HostCtx, s: Step<'remove.folder'>, mode: Mode, ctx: StepCtx, production: boolean): Promise<StepOutcome> {
   const { path, now } = s.params
   const command = now ? `move ${path} aside, look at it again, then delete it` : `move ${path} aside (nothing is deleted)`
+  if (production && signInLog(path)) return fail(command, 'refused on the runner: sign-in and audit logs stay on a production server')
   if (mode === 'check') {
-    const r = await x.root(folderScript(path, null), 600_000)
+    const r = await x.root(folderScript(path, production, null), 600_000)
     const no = rows(r, 'no')[0]?.[0] as SkipReason | undefined
     const l = rows(r, 'list')[0]
-    if (no || r.code !== 0 || !l) return fail(command, r.stderr.trim().split('\n').at(-1)?.slice(0, 200) || 'the folder cannot go', both(r), space({ skipped: [{ item: path, why: no && REASONS.includes(no) ? no : 'failed' }] }))
-    return found(command, { what: 'folder', items: [{ path, hash: l[0]!, entries: Number(l[1]), bytes: Number(l[2]), mtime: Number(l[3]) }] }, `1 folder with ${plural(Number(l[1]), 'entry').replace('entrys', 'entries')}`)
+    const logs = logsOf(r)
+    if (no || r.code !== 0 || !l || !logs) return fail(command, r.stderr.trim().split('\n').at(-1)?.slice(0, 200) || 'the folder cannot go', both(r), space({ skipped: [{ item: path, why: no && REASONS.includes(no) ? no : 'failed' }] }))
+    return found(command, { what: 'folder', items: [{ path, hash: l[0]!, entries: Number(l[1]), bytes: Number(l[2]), mtime: Number(l[3]), ...logs }] }, `1 folder with ${plural(Number(l[1]), 'entry').replace('entrys', 'entries')}`)
   }
   const want = parseSeen(x.expect?.[s.id])
   if (want?.what !== 'folder' || want.items[0]!.path !== path || ctx.job.kind !== 'ops_run') return fail(command, 'base changed: no dry run to compare with')
-  const r = await x.root(folderScript(path, { hash: want.items[0]!.hash, aside: asideFolder(path, ctx.job.runId, s.id), at: asidePath(path, ctx.job.runId, s.id), now }), 1_800_000)
+  const r = await x.root(folderScript(path, production, { hash: want.items[0]!.hash, aside: asideFolder(path, ctx.job.runId, s.id), at: asidePath(path, ctx.job.runId, s.id), now }), 1_800_000)
   const no = rows(r, 'no')[0]?.[0]
   if (no) return gone(command, r, [{ item: path, why: REASONS.includes(no) ? (no as SkipReason) : 'failed', bytes: 0 }])
   const moved = r.stdout.includes('@@moved')
   const deleted = r.stdout.includes('@@deleted')
+  // Where it is, or how much of it, nobody can say: it goes on the server's list as not certain, and a person finishes it.
+  if (brokeOff(r, moved || rows(r, 'list').length > 0)) return { ...gone(command, r, [{ item: path, why: deleted ? 'ok' : 'unknown', bytes: deleted ? want.items[0]!.bytes : 0 }], { unsure: true }), note: deleted ? 'the connection was lost after it was deleted' : BROKE_OFF }
   if (!moved) return fail(command, 'the folder could not be moved', both(r))
   const o = gone(command, r, [{ item: path, why: 'ok', bytes: want.items[0]!.bytes }], { aside: !deleted })
-  return now && !deleted ? { ...o, status: 'failed', note: 'moved aside, but it could not be deleted whole' } : o
+  return now && !deleted ? { ...o, status: 'failed', space: { ...o.space!, unsure: true }, note: 'moved aside, but it could not be deleted whole' } : o
 }
 
-async function asideFinish(x: HostCtx, s: Step<'aside.finish'>, mode: Mode): Promise<StepOutcome> {
-  const { from, at, hash, entries, action } = s.params
+async function asideFinish(x: HostCtx, s: Step<'aside.finish'>, mode: Mode, production: boolean): Promise<StepOutcome> {
+  const { from, at, action } = s.params
   const command = action === 'delete' ? `delete ${at}` : `move ${at} back to ${from}`
   const run = mode === 'run'
+  const del = action === 'delete'
+  if (production && del && signInLog(from)) return fail(command, 'refused on the runner: sign-in and audit logs stay on a production server')
+  // After a removal that broke off nobody knew what is left (`hash: null`): then the run compares with what the dry run listed.
+  const want = parseSeen(x.expect?.[s.id])
+  const hash = s.params.hash ?? (run && want?.what === 'folder' && want.items[0]!.path === at ? want.items[0]!.hash : null)
+  if (run && !hash) return fail(command, 'base changed: no dry run to compare with')
   const r = await x.root(
     `${LIB}
 ${LIST}
-A=${q(dirOf(at))}; N=${q(at.slice(at.lastIndexOf('/') + 1))}; F=${q(from)}; D=$(dirname -- "$F")
+A=${q(dirOf(at))}; N=${q(at.slice(at.lastIndexOf('/') + 1))}; F=${q(from)}; D=$(dirname -- "$F"); P=$A/$N; NAME=$F; PRODUCTION=${production ? 'yes' : 'no'}
 no() { printf '@@no\\t%s\\n' "$1"; echo "$2" >&2; exit 5; }
 W=$(mktemp -d /run/yoda-rm-XXXXXXXX) || exit 6; trap 'rm -rf -- "$W"' EXIT
 [ -e "$A/$N" ] || no gone 'it is not there any more'
@@ -283,22 +343,25 @@ ours "$A" && [ "$(stat -c '%u:%a' .)" = 0:700 ] || no not_allowed 'the folder it
 [ -d "./$N" ] && [ ! -L "./$N" ] || no link 'it is not a folder any more'
 awk -v P="$A" '{ if (index($5, P "/") == 1) f = 1 } END { exit !f }' /proc/self/mountinfo && no not_allowed 'something is mounted there'
 L=$(list "./$N") || exit 7
-[ "$(printf '%s' "$L" | cut -f1)" = ${q(hash)} ] || no changed 'it is not as when it was moved'
+${hash ? `[ "$(printf '%s' "$L" | cut -f1)" = ${q(hash)} ] || no changed 'it is not as when it was moved'` : ''}
+${del ? KEEP_LOGS : ''}
 busy "$A/$N" "$W" && no in_use 'a program has something in it open'
 ${action === 'restore' ? `[ ! -e "$F" ] && [ ! -L "$F" ] || no failed 'something has its old name now'\n[ -d "$D" ] && ours "$D" || no not_allowed 'the folder it was in is gone or not only root'"'"'s'` : ''}
 printf '@@list\\t%s\\n' "$L"; A0=$(avail "$A")
-${run ? (action === 'delete' ? `rm -rf --one-file-system -- "./$N"; [ ! -e "./$N" ] || no failed 'not all of it could be deleted'` : `mv -T -n -- "./$N" "$F"; [ -d "$F" ] && [ ! -e "./$N" ] || no failed 'it could not be moved back'`) + `\ncd /; rmdir -- "$A"; printf '@@space\\t%s\\t%s\\n' "$A0" "$(avail "$D")"` : ''}`,
+${run ? (del ? `rm -rf --one-file-system -- "./$N"; [ ! -e "./$N" ] || no failed 'not all of it could be deleted'` : `mv -T -n -- "./$N" "$F"; [ -d "$F" ] && [ ! -e "./$N" ] || no failed 'it could not be moved back'`) + `\ncd /; rmdir -- "$A"; printf '@@space\\t%s\\t%s\\n' "$A0" "$(avail "$D")"` : ''}`,
     1_800_000,
   )
   const no = rows(r, 'no')[0]?.[0]
   const l = rows(r, 'list')[0]
-  if (no || r.code !== 0 || !l) {
+  const logs = del ? logsOf(r) : NO_LOGS
+  if (run && !no && brokeOff(r, !!l)) return { ...gone(command, r, [{ item: at, why: 'unknown', bytes: 0 }], { unsure: true }), note: BROKE_OFF }
+  if (no || r.code !== 0 || !l || !logs) {
     const why = no && REASONS.includes(no) ? (no as SkipReason) : 'failed'
-    return run && no ? gone(command, r, [{ item: at, why, bytes: 0 }]) : fail(command, r.stderr.trim().split('\n').at(-1)?.slice(0, 200) || 'the folder could not be looked at', both(r), space({ skipped: [{ item: at, why }] }))
+    return run && no ? gone(command, r, [{ item: at, why, bytes: 0 }], { unsure: del && no === 'failed' }) : fail(command, r.stderr.trim().split('\n').at(-1)?.slice(0, 200) || 'the folder could not be looked at', both(r), space({ skipped: [{ item: at, why }] }))
   }
   const bytes = Number(l[2])
-  if (!run) return found(command, { what: 'folder', items: [{ path: at, hash, entries, bytes, mtime: Number(l[3]) }] }, action === 'delete' ? '1 folder' : 'nothing: it goes back')
-  return action === 'delete' ? gone(command, r, [{ item: at, why: 'ok', bytes }]) : { ...gone(command, r, [{ item: at, why: 'ok', bytes }], { freed: 0 }), note: 'back where it was' }
+  if (!run) return found(command, { what: 'folder', items: [{ path: at, hash: l[0]!, entries: Number(l[1]), bytes, mtime: Number(l[3]), ...logs }] }, del ? '1 folder' : 'nothing: it goes back')
+  return del ? gone(command, r, [{ item: at, why: 'ok', bytes }]) : { ...gone(command, r, [{ item: at, why: 'ok', bytes }], { freed: 0 }), note: 'back where it was' }
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -390,7 +453,8 @@ printf '@@space\\t%s\\t%s\\n' "$A0" "$(avail "$R")"`,
     1_200_000,
   )
   const removed = new Set(rows(r, 'gone').map((c) => c[0]))
-  return gone(command, r, want.items.map((i) => ({ item: i.tags[0] ?? i.id, why: why.get(i.id) ?? (removed.has(i.id) ? 'ok' : 'failed'), bytes: i.bytes })), { atMost: want.items.some((i) => i.shared && removed.has(i.id)) })
+  const unsure = go.length > 0 && brokeOff(r, removed.size > 0)
+  return gone(command, r, want.items.map((i) => ({ item: i.tags[0] ?? i.id, why: why.get(i.id) ?? (removed.has(i.id) ? 'ok' : unsure ? 'unknown' : 'failed'), bytes: i.bytes })), { unsure, atMost: want.items.some((i) => i.shared && removed.has(i.id)) })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -469,7 +533,8 @@ printf '@@space\\t%s\\t%s\\n' "$A0" "$(avail /usr)"; exit $rc`,
       )
     : { code: 0, stdout: '', stderr: '', timedOut: false }
   const removed = new Set(rows(r, 'gone').map((c) => c[0]))
-  const o = gone(command, r, want.items.map((i) => ({ item: i.name, why: why.get(i.name) ?? (removed.has(i.name) ? 'ok' : 'failed'), bytes: i.bytes })))
+  const unsure = go.length > 0 && brokeOff(r, removed.size > 0)
+  const o = gone(command, r, want.items.map((i) => ({ item: i.name, why: why.get(i.name) ?? (removed.has(i.name) ? 'ok' : unsure ? 'unknown' : 'failed'), bytes: i.bytes })), { unsure })
   return r.code === 0 ? o : { ...o, status: 'failed', exitCode: r.code }
 }
 
@@ -492,7 +557,7 @@ async function program(x: HostCtx, s: Step<'program'>, mode: Mode): Promise<Step
 export type RemoveStep = Extract<OpsStep, { kind: 'remove.files' | 'remove.folder' | 'remove.images' | 'remove.packages' | 'journal.trim' | 'program' | 'aside.finish' }>
 
 export async function runRemove(x: HostCtx, s: RemoveStep, mode: Mode, ctx: StepCtx): Promise<StepOutcome> {
-  const production = !!ctx.job.plan.production?.includes(x.h.assetId)
+  const production = jobProduction(ctx.job).includes(x.h.assetId)
   switch (s.kind) {
     case 'remove.files': {
       const command = `delete ${plural(s.params.paths.length, 'file')} by name`
@@ -511,9 +576,9 @@ export async function runRemove(x: HostCtx, s: RemoveStep, mode: Mode, ctx: Step
       return removeFiles(x, want.items, command)
     }
     case 'remove.folder':
-      return folder(x, s, mode, ctx)
+      return folder(x, s, mode, ctx, production)
     case 'aside.finish':
-      return asideFinish(x, s, mode)
+      return asideFinish(x, s, mode, production)
     case 'remove.images':
       return images(x, s, mode)
     case 'remove.packages':

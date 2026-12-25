@@ -721,6 +721,8 @@ export function removeStepProblems(s: OpsStep, steps: readonly OpsStep[], origin
     case 'remove.folder': {
       const why = removeFolderProblem(s.params.path)
       if (why) bad('item_not_allowed', `${s.params.path}: ${why}`)
+      // What is in it only the runner sees: it refuses there (security review of #296, M1).
+      else if (production && signInLog(s.params.path)) bad('sign_in_log_on_production', s.params.path)
       break
     }
     case 'remove.images':
@@ -745,7 +747,8 @@ export function removeStepProblems(s: OpsStep, steps: readonly OpsStep[], origin
       }
       break
     case 'aside.finish':
-      if (!asideFits(s.params.from, s.params.at) || removeFolderProblem(s.params.from)) bad('item_not_allowed')
+      if (!asideFits(s.params.from, s.params.at) || removeFolderProblem(s.params.from) || (s.params.hash === null && s.params.action !== 'delete')) bad('item_not_allowed')
+      else if (production && s.params.action === 'delete' && signInLog(s.params.from)) bad('sign_in_log_on_production', s.params.from)
       break
     case 'command':
       if (production && commandTouchesSignInLogs(s.params.command)) bad('sign_in_log_on_production')
@@ -1229,7 +1232,7 @@ export const ServerRunView = z.object({
    * 1.128.0: what the dry run promised, what the removed things took, and by how much the free space of their disks really
    * grew (null: not measured); null: the plan removes nothing.
    */
-  space: z.object({ promised: z.number().int(), promisedAtMost: z.boolean(), freed: z.number().int(), measured: z.number().int().nullable(), aside: z.number().int(), skipped: z.number().int() }).nullable().default(null),
+  space: z.object({ promised: z.number().int(), promisedAtMost: z.boolean(), freed: z.number().int(), measured: z.number().int().nullable(), aside: z.number().int(), skipped: z.number().int(), /** Steps that broke off: more may be gone. */ unsure: z.number().int() }).nullable().default(null),
   /** Started outside the window (§8.3): by whom and why. */
   urgent: z.object({ byName: z.string().nullable(), reason: z.string() }).nullable().default(null),
   /** 1.126.0: the plan was approved by the admin who asked for it, alone. */

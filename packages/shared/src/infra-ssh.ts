@@ -495,6 +495,9 @@ export type SshJobKind = z.infer<typeof SshJobKind>
 export const SshJobStatus = z.enum(['queued', 'running', 'done', 'failed', 'cancelled'])
 export type SshJobStatus = z.infer<typeof SshJobStatus>
 
+/** The job's servers that count as production now, for the runner's own look at their logs. An older runner leaves the field out. */
+const jobProduction = z.array(uuid).default([])
+
 /** A sealed credential as a runner receives it: only the blob sealed to its own key. */
 export const BundleCredential = z.object({
   id: uuid,
@@ -597,7 +600,7 @@ export const SshJob = z.discriminatedUnion('kind', [
    * Phase 2: a plan's dry run (`ops_check`, every step in check mode) or one batch of an approved plan (`ops_run`).
    * The runner recomputes `planHash` from `plan` and refuses a mismatch; it renders every step itself.
    */
-  z.object({ id: uuid, kind: z.literal('ops_check'), plan: ResolvedPlan, planHash: z.string(), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: OpsHostResult.shape.outcome })) }),
+  z.object({ id: uuid, kind: z.literal('ops_check'), plan: ResolvedPlan, planHash: z.string(), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: OpsHostResult.shape.outcome })), production: jobProduction }),
   z.object({
     id: uuid,
     kind: z.literal('ops_run'),
@@ -614,6 +617,7 @@ export const SshJob = z.discriminatedUnion('kind', [
     expect: z.record(uuid, z.record(z.string(), z.string())).default({}),
     /** Phase 3 (`maxFailPercent`): how many hosts may still fail before the others stop (0: stop on the first failure). */
     failBudget: z.number().int().min(0).max(50).default(0),
+    production: jobProduction,
   }),
   /**
    * 1.115.0, Add server: log in once with an existing account's password (sealed in the browser to this runner, bound

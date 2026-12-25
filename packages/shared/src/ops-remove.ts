@@ -53,23 +53,33 @@ export const RemovePackagesParams = z.object({ packages: z.array(PackageOnly).mi
 export const JournalTrimParams = z.object({ keepDays: z.number().int().min(1).max(3650) }).strict()
 /** `back`: how to undo it, shown and hashed, never run by itself. */
 export const ProgramParams = ProgramCall.extend({ asRoot: z.boolean().default(true), back: ProgramCall.nullable() }).strict()
-/** Written by code only, from the server page's list of folders that were moved aside. */
-export const AsideFinishParams = z.object({ from: FullPath, at: FullPath, hash: Sha256, entries: z.number().int().min(0), action: z.enum(['delete', 'restore']) }).strict()
+/**
+ * Written by code only, from the server page's list of folders that were moved aside. `hash: null`: a removal broke off, so
+ * nobody knows what is left; the dry run lists that, and only deleting it is possible.
+ */
+export const AsideFinishParams = z.object({ from: FullPath, at: FullPath, hash: Sha256.nullable(), entries: z.number().int().min(0), action: z.enum(['delete', 'restore']) }).strict()
 
 export const LOOK_ONLY_KINDS = ['remove.files', 'remove.folder', 'remove.images', 'remove.packages', 'journal.trim', 'program'] as const
 export const REMOVE_KINDS: readonly string[] = ['remove.files', 'remove.folder', 'remove.images', 'remove.packages', 'journal.trim', 'aside.finish']
 
 // --- logs ---------------------------------------------------------------------------------------------------------------
 
-const SIGN_IN = /^(auth\.log|wtmp|btmp|utmp|lastlog2?|faillog|tallylog|wtmpdb)([._-].*)?$/i
-const SIGN_IN_IN_LOGS = /^(secure|sudo(-io)?|audit(d|\.log)?)([._-].*)?$/i
-/** A sign-in or audit log by its name and place, its rotated copies too; the journal holds the same records. */
-export function signInLog(path: string): boolean {
-  if (/^\/(var|run)\/log\/(audit|journal|sudo-io)(\/|$)/.test(path)) return true
-  const name = path.slice(path.lastIndexOf('/') + 1)
-  return SIGN_IN.test(name) || (/^\/var\/(log|backups)\/|\/logs?\//.test(path) && SIGN_IN_IN_LOGS.test(name))
-}
-export const isLog = (path: string): boolean => /^\/var\/log\//.test(path) || /\.log([._-][^/]*)?$/.test(path)
+/**
+ * A sign-in or audit log by its name and place, its rotated copies too; the journal holds the same records. Written so that
+ * `grep -iE` reads it like JavaScript does: the runner finds them in a folder with the same words (security review of #296, M1).
+ */
+export const SIGN_IN_LOG = [
+  '/(var|run)/log/(audit|journal|sudo-io)(/|$)',
+  '/(([^/]*[._-])?(auth|audit)\\.log|wtmp|btmp|utmp|lastlog2?|faillog|tallylog|wtmpdb)([._-][^/]*)?$',
+  '/(var/backups|logs?)/(.*/)?(secure|sudo(-io)?|auditd?)([._-][^/]*)?$',
+  '/logs?/(.*/)?(auditd?|sudo-io)/',
+].join('|')
+/** A log: by its name, or because it lies in a folder for logs. */
+export const ANY_LOG = '\\.log([._-][^/]*)?$|/logs?/'
+const SIGN_IN = new RegExp(SIGN_IN_LOG, 'i')
+const LOG = new RegExp(ANY_LOG, 'i')
+export const signInLog = (path: string): boolean => SIGN_IN.test(path)
+export const isLog = (path: string): boolean => LOG.test(path)
 /** On production only entries older than `LOG_KEEP_DAYS` go (owner, 2026-12-26), and never without two approvers (`twoPeopleAlways`). */
 export const journalKeepsEnough = (production: boolean, keepDays: number): boolean => !production || keepDays >= LOG_KEEP_DAYS
 /** A free command on production that names a sign-in log beside something that writes or removes (a second layer; two people read it). */
@@ -95,7 +105,7 @@ export function removeFileProblem(path: string): string | null {
   if (DATA_NAME.test(path)) return 'looks like live data or a disk image'
   return null
 }
-export const FOLDER_ROOTS = ['/opt', '/srv', '/var/cache', '/var/tmp'] as const
+export const FOLDER_ROOTS = ['/opt', '/srv', '/var/cache'] as const
 export function removeFolderProblem(path: string): string | null {
   const root = FOLDER_ROOTS.find((r) => path.startsWith(`${r}/`))
   if (!root) return `only below ${FOLDER_ROOTS.join(', ')}`
@@ -127,7 +137,12 @@ const REMOVES: Record<string, string> = {
   ...Object.fromEntries([...set('truncate dd fallocate tee install rsync cpio patch')].map((p) => [p, 'can overwrite files without saying which'])),
   logrotate: 'decides at run time which logs go: list them in remove.files',
   'systemd-tmpfiles': 'decides at run time what goes: list it in remove.files or remove.folder',
+  ...Object.fromEntries([...set('dropdb dropuser mysqladmin sqlite3 redis-cli mongo mongosh postsuper lvremove vgremove pvremove lvreduce blkdiscard')].map((p) => [p, 'can delete data for good: a person does this by hand'])),
+  ...Object.fromEntries([...set('ip ifconfig ifup ifdown route nmcli networkctl')].map((p) => [p, 'can cut the server off the network'])),
+  gpasswd: 'changes who may do what: a person does this by hand',
 }
+/** Of `zfs` and `zpool`: what takes data away. */
+const ZFS_LOSES = set('destroy rollback labelclear remove detach offline export split receive recv')
 const STARTS = set(
   'sh bash dash zsh ksh mksh ash csh tcsh fish busybox toybox env xargs find fd awk gawk mawk nawk sed ed ex vi vim nvim emacs nano less more man tar zip unzip 7z git make cmake ssh scp sftp telnet ftp curl wget nc ncat socat openssl sudo su doas runuser setpriv capsh chroot unshare nsenter systemd-run systemd-nspawn machinectl setsid nohup timeout time nice ionice chrt taskset stdbuf flock watch parallel at batch crontab cron start-stop-daemon run-parts strace ltrace gdb script screen tmux expect perl ruby node nodejs php lua tclsh java go cargo npm npx yarn pip pip3 gem composer podman nerdctl ctr crictl kubectl helm docker-compose ansible puppet chef-client salt-call ld.so ldconfig nginx apache2 apache2ctl apachectl httpd caddy haproxy php-fpm service init telinit initctl mount umount modprobe insmod rmmod kexec debugfs dpkg-reconfigure update-alternatives update-rc.d update-initramfs update-grub sort split psql mysql mariadb certbot acme.sh rundeck mail sendmail',
 )
@@ -137,6 +152,16 @@ const KILLS = set('kill pkill killall killall5 skill fuser')
 const FILES = set('cp mv ln mkdir touch chmod chown chgrp gzip gunzip bzip2 bunzip2 xz unxz zstd unzstd setfacl chattr')
 const DOCKER = set('start stop restart pause unpause tag pull')
 const SYSTEMCTL = set('start restart reload try-restart reset-failed daemon-reload')
+/**
+ * Their options, whole: anything else is refused, so that no path hides behind a letter (`-t/etc/cron.d`) and nothing goes
+ * recursive or forced (security review of #296, S1). The letters may stand together (`-pv`).
+ */
+const FILE_LETTERS: Record<string, string> = {
+  cp: 'nvpdPLTsl', mv: 'nvT', ln: 'snvPLT', mkdir: 'pv', touch: 'acmh', chmod: 'cv', chown: 'cvh', chgrp: 'cvh', chattr: 'iav',
+  gzip: 'kvdqn1-9', gunzip: 'kvqn', bzip2: 'kvdq1-9', bunzip2: 'kvq', xz: 'kvdq0-9', unxz: 'kvq', zstd: 'kvdq0-9', unzstd: 'kvq',
+}
+const FILE_WORDS = /^--(no-clobber|verbose|parents|symbolic|keep|decompress|quiet|no-dereference|no-target-directory|mode=0?[0-7]{3})$/
+const fileOption = (name: string, o: string) => (FILE_WORDS.test(o) && !(name === 'cp' && o === '--parents')) || new RegExp(`^-[${FILE_LETTERS[name] ?? 'v'}]+$`).test(o)
 /** Plain printable characters without the ones a shell or a program's own pattern would read. */
 const PLAIN = /^[A-Za-z0-9 ._@%+=:,/-]+$/
 
@@ -152,15 +177,18 @@ export function programCallProblem(c: ProgramCall): string | null {
   if (c.args.some((a) => a.split(/[/=]/).includes('..'))) return 'no ".." in a path'
   if (name === 'docker') return DOCKER.has(c.args[0] ?? '') ? null : 'of docker only start, stop, restart, pause, unpause, tag and pull: images go with remove.images'
   if (name === 'journalctl' && c.args.some((a) => /^--(va|ro|se|re|sm|fl|sy)/.test(a))) return 'changes the journal: use journal.trim to trim it'
+  if (/^(zfs|zpool)$/.test(name) && c.args.some((a) => ZFS_LOSES.has(a))) return 'can delete data for good: a person does this by hand'
   if (name === 'systemctl') {
     if (!SYSTEMCTL.has(c.args[0] ?? '')) return 'of systemctl only start, restart, reload, try-restart, reset-failed and daemon-reload'
     if (c.args.slice(1).some((a) => a.startsWith('-'))) return 'systemctl without options'
+    if (c.args.some((a) => /^(logrotate|systemd-tmpfiles)/.test(a))) return 'decides at run time what goes: list it in remove.files or remove.folder'
   }
-  if (name === 'sysctl' && c.args.some((a) => /kernel[./](modprobe|core_pattern|hotplug|poweroff_cmd)|^(-p|--load|--system)/.test(a))) return 'a kernel setting that starts a program'
+  if (name === 'sysctl' && c.args.some((a) => /kernel[./](modprobe|core_pattern|hotplug|poweroff_cmd)|^-[a-zA-Z]*[pf]|^--(load|system)/.test(a))) return 'a kernel setting that starts a program'
   if (FILES.has(name)) {
     const options = c.args.filter((a) => a.startsWith('-'))
-    if (options.some((o) => /^-[a-zA-Z]*[rRfF]|^--(recursive|force|reference|target|suffix|backup|restore|modify-file|set-file)/.test(o))) return 'no recursive or forced change of files'
-    if ((name === 'cp' || name === 'mv') && !options.some((o) => o === '-n' || o === '--no-clobber')) return `${name} needs -n, so it overwrites nothing`
+    const odd = options.find((o) => !fileOption(name, o))
+    if (odd) return `not with ${odd.slice(0, 60)}: nothing recursive or forced, and no path in an option`
+    if ((name === 'cp' || name === 'mv') && !options.some((o) => o === '--no-clobber' || /^-[a-zA-Z]*n/.test(o))) return `${name} needs -n, so it overwrites nothing`
     const plain = c.args.filter((a) => !a.startsWith('-')).slice(/^ch(mod|own|grp)$/.test(name) ? 1 : 0)
     for (const p of plain) {
       if (!FullPath.safeParse(p).success) return 'files by their full path'
@@ -169,16 +197,29 @@ export function programCallProblem(c: ProgramCall): string | null {
   }
   return null
 }
-/** The logs a program names: gzip of a sign-in log replaces it, for instance. */
-export const programTouchesSignInLogs = (c: ProgramCall): boolean => c.args.some((a) => signInLog(a.includes('=/') ? a.slice(a.indexOf('=/') + 1) : a))
+/**
+ * Does a program name a sign-in log, or a folder that holds them all? Gzip of one replaces it, for instance. A path may stand
+ * behind an option (`-f/var/log/…`), after `=`, `,` or `:`, or without its first `/`: a program starts in `/`.
+ */
+export const programTouchesSignInLogs = (c: ProgramCall): boolean =>
+  c.args
+    .flatMap((a) => a.split(/[=,: ]/))
+    .flatMap((a) => [...(a.includes('/') ? [a.slice(a.indexOf('/'))] : []), `/${a}`])
+    .map((p) => `/${p.split('/').filter((x) => x && x !== '.').join('/')}`)
+    .some((p) => signInLog(p) || /^\/(var(\/log)?|run\/log)$/.test(p))
 export const programText = (c: ProgramCall): string => [c.program, ...c.args.map((a) => (/ /.test(a) ? `"${a}"` : a))].join(' ')
+
+/** Of the logs in a folder this many are named; all are counted. */
+export const SEEN_LOG_NAMES = 8
 
 // --- what the dry run found (the step's `expect`) ----------------------------------------------------------------------------
 
 const Bytes = z.number().int().min(0)
 export const SeenFile = z.object({ path: z.string().max(400), identity: z.string().max(200), bytes: Bytes, mtime: z.number().int() }).strict()
 export type SeenFile = z.infer<typeof SeenFile>
-const SeenFolder = z.object({ path: z.string().max(400), hash: Sha256, entries: z.number().int().min(0), bytes: Bytes, mtime: z.number().int() }).strict()
+/** Logs in a folder: how many, and some of their full names (security review of #296, M1). */
+const SeenLogs = z.object({ count: z.number().int().min(0), names: z.array(z.string().max(300)).max(SEEN_LOG_NAMES) }).strict()
+const SeenFolder = z.object({ path: z.string().max(400), hash: Sha256, entries: z.number().int().min(0), bytes: Bytes, mtime: z.number().int(), signIn: SeenLogs, young: SeenLogs }).strict()
 export const RemoveSeen = z.discriminatedUnion('what', [
   z.object({ what: z.literal('files'), items: z.array(SeenFile).min(1).max(REMOVE_MAX_FILES) }).strict(),
   /** `mtime`: the last entry in the file. `keptFrom`: the first entry that remains after it (unix seconds). */
@@ -199,8 +240,8 @@ export function parseSeen(expect: string | null | undefined): RemoveSeen | null 
 }
 export const seenBytes = (s: RemoveSeen): number => (s.items as { bytes: number }[]).reduce((n, i) => n + i.bytes, 0)
 
-/** Why an item stayed (fixed words for the page). */
-export const SkipReason = z.enum(['gone', 'changed', 'link', 'in_use', 'referenced', 'not_allowed', 'failed'])
+/** Why an item stayed (fixed words for the page). `unknown`: the removal broke off, so it may be gone. */
+export const SkipReason = z.enum(['gone', 'changed', 'link', 'in_use', 'referenced', 'not_allowed', 'sign_in_log', 'failed', 'unknown'])
 export type SkipReason = z.infer<typeof SkipReason>
 /** After a step removed things: what it really gave back. `before` and `after`: the free space of that disk. */
 export const StepSpace = z
@@ -210,6 +251,8 @@ export const StepSpace = z
     atMost: z.boolean(),
     /** Only moved: nothing is free yet. */
     aside: z.boolean(),
+    /** It broke off part way: `removed` counts what was heard of, and more may be gone (security review of #296, S6). */
+    unsure: z.boolean(),
     before: Bytes.nullable(),
     after: Bytes.nullable(),
     skipped: z.array(z.object({ item: z.string().max(400), why: SkipReason }).strict()).max(REMOVE_MAX_JOURNAL),
@@ -220,15 +263,19 @@ export type StepSpace = z.infer<typeof StepSpace>
 export const SeenWarning = z.enum(['sign_in_logs', 'journal_sign_in', 'young_logs', 'backup_like'])
 export type SeenWarning = z.infer<typeof SeenWarning>
 /** What people must know of the listed items before they approve; `at`: when they were read. */
-export function seenWarnings(kind: string, keepDays: number | null, seen: RemoveSeen | null, at: Date): { warning: SeenWarning; items: string[] }[] {
-  const out: { warning: SeenWarning; items: string[] }[] = []
+export function seenWarnings(kind: string, keepDays: number | null, seen: RemoveSeen | null, at: Date): { warning: SeenWarning; items: string[]; more: number }[] {
+  const out: { warning: SeenWarning; items: string[]; more: number }[] = []
   if (kind === 'journal.trim') {
-    out.push({ warning: 'journal_sign_in', items: [] })
-    if ((keepDays ?? 0) < LOG_KEEP_DAYS) out.push({ warning: 'young_logs', items: [] })
+    out.push({ warning: 'journal_sign_in', items: [], more: 0 })
+    if ((keepDays ?? 0) < LOG_KEEP_DAYS) out.push({ warning: 'young_logs', items: [], more: 0 })
     return out
   }
+  const add = (warning: SeenWarning, items: string[], count = items.length) => count && out.push({ warning, items, more: count - items.length })
+  if (seen?.what === 'folder') {
+    add('sign_in_logs', seen.items[0]!.signIn.names, seen.items[0]!.signIn.count)
+    add('young_logs', seen.items[0]!.young.names, seen.items[0]!.young.count)
+  }
   if (seen?.what !== 'files') return out
-  const add = (warning: SeenWarning, items: string[]) => items.length && out.push({ warning, items })
   add('sign_in_logs', seen.items.filter((i) => signInLog(i.path)).map((i) => i.path))
   add('young_logs', seen.items.filter((i) => isLog(i.path) && at.getTime() / 1000 - i.mtime < LOG_KEEP_DAYS * 86_400).map((i) => i.path))
   add('backup_like', seen.items.filter((i) => BACKUP_NAME.test(i.path)).map((i) => i.path))

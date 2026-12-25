@@ -39,9 +39,12 @@ const host: BundleHost = {
   assetId: ASSET, name: 'remove-test', address: '127.0.0.1', port: 22, hostKey: { algorithm: 'ssh-ed25519', key: 'AAAA', fingerprint: 'SHA256:x' },
   login: { id: ASSET, kind: 'ssh_key', loginUser: 'root', publicKey: 'ssh-ed25519 AAAA', generation: 1, blob: 'ys1.x' }, sudoMode: 'root', sudo: null,
 }
+/** Changes the scripts of a run on their way to the server: how a connection that breaks off half way is played. */
+let running = false
+let onTheWay: ((command: string) => string) | null = null
 const deps: OpsDeps = {
   key: {} as never, tools: { ssh: 'ssh', keyscan: 'ssh-keyscan', agent: 'ssh-agent' }, parallel: 1, log: () => undefined,
-  connect: async () => ({ ok: true, c: { session: { exec: (command: string, o?: { stdin?: string }) => exec(command, o?.stdin), close: async () => undefined }, secrets: [], sudoPassword: null } as never }),
+  connect: async () => ({ ok: true, c: { session: { exec: (command: string, o?: { stdin?: string }) => exec(running && onTheWay ? onTheWay(command) : command, o?.stdin), close: async () => undefined }, secrets: [], sudoPassword: null } as never }),
 }
 type Raw = { kind: string; params: Record<string, unknown> }
 function plan(steps: Raw[], o: Partial<ResolvedPlan>): ResolvedPlan {
@@ -53,8 +56,9 @@ function plan(steps: Raw[], o: Partial<ResolvedPlan>): ResolvedPlan {
   } as ResolvedPlan
 }
 type Out = { error?: string; host: OpsHostResult | undefined; steps: OpsStepResult[] }
-async function go(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, expected: Record<string, string> = {}): Promise<Out> {
-  const base = { id: '00000000-0000-4000-8000-000000000070', plan: p, planHash: planHash(p), hosts: [host], skipped: [] }
+async function go(kind: 'ops_check' | 'ops_run', p: ResolvedPlan, expected: Record<string, string> = {}, production: string[] = []): Promise<Out> {
+  const base = { id: '00000000-0000-4000-8000-000000000070', plan: p, planHash: planHash(p), hosts: [host], skipped: [], production }
+  running = kind === 'ops_run'
   const r = await runOpsJob(deps, (kind === 'ops_check' ? { ...base, kind } : { ...base, kind, runId: RUN, batch: 0, expect: { [ASSET]: expected }, failBudget: 0 }) as OpsJob)
   return { error: r.error, host: r.hosts[0], steps: r.steps }
 }
@@ -131,6 +135,25 @@ nohup sh -c 'exec sleep 300 <open.log' >/dev/null 2>&1 & sleep 1`),
       expect(c).toMatchObject({ status: 'failed', space: { skipped: [{ why: 'not_allowed' }] } })
     })
 
+    it('says part way what went and what nobody knows, when the connection breaks off', async () => {
+      const F = ['a', 'b', 'c'].map((n) => `/opt/cut/${n}.txt`)
+      await ok('mkdir -p /opt/cut; cd /opt/cut; for n in a b c; do echo x >$n.txt; done')
+      onTheWay = (c) => c.replace('\none 2 ', () => '\nrm -f /opt/cut/c.txt; kill -9 $$\none 2 ')
+      const { run } = await both([{ kind: 'remove.files', params: { paths: F } }], async () => undefined).finally(() => (onTheWay = null))
+      expect(run.host?.outcome).toBe('failed')
+      expect(run.steps[0]).toMatchObject({ status: 'failed', changed: true, note: 'stopped part way: some may be gone (2 removed, 1 not known)', space: { removed: 2, unsure: true, skipped: [{ item: F[2], why: 'unknown' }] } })
+      expect(run.steps[0]!.space!.freed).toBeGreaterThan(0)
+    })
+
+    it('measures the free space of every disk the files are on, each once', async () => {
+      await ok('mkdir -p /srv/d1 /srv/d2; mount -t tmpfs -o size=64m one /srv/d1; mount -t tmpfs -o size=64m one /srv/d2; mkdir /srv/d1/x /srv/d2/x; chmod 755 /srv/d1 /srv/d2; head -c 8000000 /dev/zero >/srv/d1/x/a; head -c 8000000 /dev/zero >/srv/d1/x/b; head -c 8000000 /dev/zero >/srv/d2/x/c')
+      const { run } = await both([{ kind: 'remove.files', params: { paths: ['/srv/d1/x/a', '/srv/d1/x/b', '/srv/d2/x/c'] } }])
+      const s = run.steps[0]!.space!
+      expect(s.removed).toBe(3)
+      expect(s.after! - s.before!).toBe(s.freed)
+      await ok('umount /srv/d1 /srv/d2')
+    })
+
     it('a run without what the dry run saw removes nothing', async () => {
       await ok('mkdir -p /opt/noexp; echo x >/opt/noexp/f')
       const r = await go('ops_run', plan([{ kind: 'remove.files', params: { paths: ['/opt/noexp/f'] } }], {}))
@@ -204,6 +227,99 @@ rm -f $J/*@*; one system@old1 300 200; one system@old2 190 100; one system@strad
       expect(del.run.steps[0]!.space).toMatchObject({ removed: 1, aside: false })
       expect(del.run.steps[0]!.space!.freed).toBeGreaterThan(290_000)
       expect(await ok('ls -A /srv/app')).toBe('')
+    })
+
+    describe('with logs in it', () => {
+      const ASIDE = { origin: { kind: 'aside', asideId: RUN } } as Partial<ResolvedPlan>
+      const PROD = { production: [ASSET] }
+      const withLogs = () => ok(`rm -rf /srv/app; mkdir -p ${P}/logs/web1 ${P}/logs/audit; cd ${P}; echo a >logs/web1/auth.log; echo b >logs/web1/access.log; echo c >logs/audit/2024.txt; echo d >logs/web1/old.log; echo e >readme; touch -d 2024-01-01 logs/web1/auth.log logs/web1/old.log logs/audit/2024.txt`)
+      const finish = (action: string, hash: string | null = 'f'.repeat(64)): Raw => ({ kind: 'aside.finish', params: { from: P, at: `${asideFolder(P, RUN, 's1')}/old`, hash, entries: 1, action } })
+
+      it('names them elsewhere, counts them all, and takes it when approved', async () => {
+        await withLogs()
+        const { check, run } = await both([step(true)])
+        const seen = parseSeen(check.steps[0]!.expect)!
+        expect(seen.what === 'folder' && seen.items[0]).toMatchObject({ signIn: { count: 2 }, young: { count: 1, names: [`${P}/logs/web1/access.log`] } })
+        expect(seen.what === 'folder' && [...seen.items[0]!.signIn.names].sort()).toEqual([`${P}/logs/audit/2024.txt`, `${P}/logs/web1/auth.log`])
+        expect(run.steps[0]!.space).toMatchObject({ removed: 1 })
+      })
+
+      it.each([true, false])('on production refuses it in the dry run and again at the run (now: %s)', async (now) => {
+        await withLogs()
+        const c = await checkOnly(step(now), PROD)
+        expect(c).toMatchObject({ status: 'failed', expect: null, note: expect.stringContaining('stay on a production server'), space: { skipped: [{ item: P, why: 'sign_in_log' }] } })
+        // The dry run was made before the server became production: the run alone must refuse it, however it hears of it.
+        const p = plan([step(now)], {})
+        const check = await go('ops_check', p)
+        const seen = { s1: check.steps[0]!.expect! }
+        const run = await go('ops_run', p, seen, [ASSET])
+        expect(run.steps[0]).toMatchObject({ status: 'skipped', space: { removed: 0, skipped: [{ why: 'sign_in_log' }] } })
+        expect(await ok(`cat ${P}/logs/web1/auth.log; ls -A /srv/app`)).toBe('a\nold')
+      })
+
+      it('moved aside before, on production it can be put back but not deleted', async () => {
+        await withLogs()
+        const { check } = await both([step(false)])
+        const seen = parseSeen(check.steps[0]!.expect)!
+        const hash = seen.what === 'folder' ? seen.items[0]!.hash : ''
+        const c = await checkOnly(finish('delete', hash), { ...ASIDE, ...PROD })
+        expect(c).toMatchObject({ status: 'failed', space: { skipped: [{ why: 'sign_in_log' }] } })
+        const p = plan([finish('delete', hash)], ASIDE)
+        const before = await go('ops_check', p)
+        const found = parseSeen(before.steps[0]!.expect)!
+        expect(found.what === 'folder' && found.items[0]!.signIn.count).toBe(2)
+        expect((await go('ops_run', p, { s1: before.steps[0]!.expect! }, [ASSET])).steps[0]).toMatchObject({ space: { removed: 0, skipped: [{ why: 'sign_in_log' }] } })
+        expect((await both([finish('restore', hash)], undefined, { ...ASIDE, ...PROD })).run.host?.outcome).toBe('ok')
+        expect(await ok(`cat ${P}/logs/web1/auth.log`)).toBe('a')
+      })
+
+      it('one without such logs goes on production too', async () => {
+        await fresh()
+        expect((await both([step(true)], undefined, PROD)).run.steps[0]!.space).toMatchObject({ removed: 1 })
+      })
+
+      it.each([['at once', true], ['from its place aside', false]])('a delete that broke off %s is not certain, and can be finished', async (_n, now) => {
+        await fresh()
+        const half = (c: string) => c.replace('rm -rf --one-file-system -- "./$N"', () => 'rm -f -- "./$N/big"; kill -9 $$')
+        let run
+        if (now) {
+          onTheWay = half
+          run = (await both([step(true)]).finally(() => (onTheWay = null))).run
+        } else {
+          const { check } = await both([step(false)])
+          const seen = parseSeen(check.steps[0]!.expect)!
+          onTheWay = half
+          run = (await both([finish('delete', seen.what === 'folder' ? seen.items[0]!.hash : '')], undefined, ASIDE).finally(() => (onTheWay = null))).run
+        }
+        expect(run.host?.outcome).toBe('failed')
+        expect(run.steps[0]).toMatchObject({ status: 'failed', note: 'stopped part way: some may be gone', space: { removed: 0, freed: 0, unsure: true, skipped: [{ why: 'unknown' }] } })
+        // Its list no longer fits what was moved; a plan without one lists what is left and deletes just that.
+        expect((await checkOnly(finish('delete'), ASIDE)).space!.skipped[0]!.why).toBe('changed')
+        const changed = await both([finish('delete', null)], () => ok(`touch ${asideFolder(P, RUN, 's1')}/old/new`), ASIDE)
+        expect(changed.run.steps[0]!.space!.skipped[0]!.why).toBe('changed')
+        const left = await both([finish('delete', null)], undefined, ASIDE)
+        const seen = parseSeen(left.check.steps[0]!.expect)!
+        expect(seen.what === 'folder' && seen.items[0]!.entries).toBe(4)
+        expect(left.run.steps[0]!.space).toMatchObject({ removed: 1, unsure: false })
+        expect(await ok('ls -A /srv/app')).toBe('')
+      })
+
+      it('a connection that never came up says nothing happened; one lost without a word says nobody knows', async () => {
+        await fresh()
+        onTheWay = (c) => (c.includes('mkdir -m 700') ? `echo 'ssh: connect to host 127.0.0.1 port 22: Connection refused' >&2; exit 255` : c)
+        expect((await both([step(true)]).finally(() => (onTheWay = null))).run.steps[0]!.space).toBeNull()
+        onTheWay = (c) => (c.includes('mkdir -m 700') ? 'exit 255' : c)
+        expect((await both([step(true)]).finally(() => (onTheWay = null))).run.steps[0]!.space).toMatchObject({ unsure: true })
+      })
+    })
+
+    it('counts a file with a name outside the folder as giving nothing back', async () => {
+      await fresh()
+      await ok(`ln ${P}/big /srv/app/big-too; ln ${P}/sub/f ${P}/sub/f2`)
+      const c = await checkOnly(step(true))
+      const seen = parseSeen(c.expect)!
+      expect(seen.what === 'folder' && seen.items[0]!.bytes).toBeLessThan(100_000)
+      expect(seen.what === 'folder' && seen.items[0]!.bytes).toBeGreaterThanOrEqual(4096)
     })
 
     it('deletes at once only when the plan says so', async () => {

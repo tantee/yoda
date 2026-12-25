@@ -297,7 +297,7 @@ export const LookProposalView = z.object({
 })
 export type LookProposalView = z.infer<typeof LookProposalView>
 /** A folder that was moved aside and waits on the server (the server page). */
-export const SetAsideRow = z.object({ id: uuid, path: z.string(), at: z.string(), entries: z.number().int(), bytes: z.number().int(), movedAt: z.string(), planId: uuid, /** The open plan that puts it back or deletes it. */ openPlanId: uuid.nullable(), canAct: z.boolean() })
+export const SetAsideRow = z.object({ id: uuid, path: z.string(), at: z.string(), entries: z.number().int(), bytes: z.number().int(), movedAt: z.string(), planId: uuid, /** False: a removal broke off, so it may be incomplete, gone, or never moved. */ whole: z.boolean(), /** The open plan that puts it back or deletes it. */ openPlanId: uuid.nullable(), canAct: z.boolean() })
 export type SetAsideRow = z.infer<typeof SetAsideRow>
 export const LookSessionView = z.object({
   id: uuid,
