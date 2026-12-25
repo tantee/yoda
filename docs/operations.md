@@ -2153,7 +2153,8 @@ also covers each affected asset's environment, patient-data and not-for-AI flags
 the plan was made voids its approval, and the infra runner's apply is refused (the change fails) if an asset was
 marked as holding patient data or not for AI in the meantime.
 
-Only an asset's owner or an admin may change its owners or turn its patient-data flag off (`owner_or_admin_only`);
+Only an asset's owner or an admin may change its owners or turn its patient-data flag off (`owner_or_admin_only`; turning it
+off needs a reason and a recent sign-in since 1.126.0, section 8l);
 anyone who may edit it can turn the flag on. Each such change is an audit entry (`protection_changed`).
 
 *As code*, approving reads the MR's head commit from GitLab/GitHub (`head_unknown` when it cannot) and binds the
@@ -3358,7 +3359,7 @@ approval, start, stop, step and rollback is in `infra_ops_audit`.
 - **Free commands are not a boundary.** The list of refused commands (secrets, encodings such as base64 or `xxd`,
   `eval`, inline interpreters, shred, cron, `systemctl stop/disable/mask`, writes under `/etc`) catches mistakes; a
   free command is always high risk and two people read it before it runs. While "one admin approves alone" is on, that
-  can be one person, who also asked for it: read free commands with more care, or keep the setting off.
+  can be one person, who also asked for it: they must tick each free command as read, but nobody else reads it.
 - **What approvers see.** The plan page shows each step's exact parameters: the file path and its whole content or
   block, the command as written, packages, unit, config-test file, backup paths, and the hosts a step is narrowed to.
   Titles, reasons and notes are marked as the assistant's words; file content is shown open unless it is over 60
@@ -3414,31 +3415,50 @@ infra operators count as OPS. When a plan is proposed on a shared host, the PMs 
 are told (an `infra_alert` notification). The 7-day credential cooling for approvers (#208) applies as before.
 
 **One admin approves alone (1.126.0, owner's decision of 2026-12-25).** With one admin and nobody else who may approve, a
-high plan could never run. **ตั้งค่าระบบ → ความปลอดภัย** has a setting for this, off by default (`department_settings.one_admin_approval`).
+high plan could never run. **ตั้งค่าระบบ → ความปลอดภัย** has a setting for this, off by default (`department_settings.one_admin_since`, the time it was
+turned on; empty is off).
 Leave it off when two people can approve: with it on nobody else checks, and one stolen admin account is enough to
 change the servers.
 
 - **Turning it on or off** is for admins, in the page. Turning on needs a sign-in within the last 10 minutes; turning off does not.
   Both write `infra.one_admin_approval` to the settings audit log and tell every admin (`security_alert`).
-- **What it allows:** the admin who asked for a plan approves it alone, on the plan page, for medium and high plans. They need
-  the plan hash, the dry-run hash and the digest of the log they were shown, the blast radius ticked, a reason (at
-  least 10 characters) and a sign-in within the last 10 minutes. An API token, the assistant, a chat channel and a runner
-  cannot (`page_only`). If somebody else asked, the ordinary rules apply: the lone admin asks for the plan again themself.
-- **What always needs two people:** a plan with a server that holds patient data (as planned, or marked since) and
-  `storage.format` (`two_people_always`). Production changes as code (section 8d) do not read this setting.
-- **What it does not touch:** maintenance windows and the urgent start, the 24 hours, refusals, the lock-out guard, the canary
-  and the batches.
+- **What it allows:** the admin who asked for a plan approves it alone, on the plan page, for medium plans (one other approver) and
+  high ones (two). They need the plan hash, the dry-run hash and the digest of the log the page loaded, the blast radius ticked, a
+  reason (at least 10 characters) and a sign-in within the last 10 minutes. An API token, the assistant, a chat channel and a
+  runner cannot (`page_only`). If somebody else asked, the ordinary rules apply: the lone admin asks for the plan again themself.
+- **What they tick one by one:** the dialog shows every free `command`, `ssh.config`, `firewall.ufw` and (off production and
+  shared servers) `app.dcm4chee.storage` step in full, and the lines of a file that load code (the whole file when such a line goes
+  on over the next ones). Core refuses the approval when one is not ticked (`alone_steps_not_read`); the audit row lists them
+  (`stepsRead`).
+- **What always needs two people** (`two_people_always`, looked at when approving, at the start, on continuing and for every
+  batch): `storage.format`; `app.dcm4chee.storage` on production and shared servers; and a server that holds patient data. That
+  is a server marked so, one that a marked asset *runs on* or is *part of* (through any number of links, retired assets too), one
+  with the same site and address as a marked record, and one whose mark came off in the last 7 days. The plan page names the
+  asset and the links, so a wrong link can be corrected. Production changes as code (section 8d) do not read this setting.
+- **Every admin is told of each approval alone,** the approver too (`security_alert`): who, which servers, the reason and a
+  link to the plan. An alert about an approval you did not give means somebody uses your account: press Stop on the run, turn the
+  setting off, and end your sessions.
+- **What it does not touch:** maintenance windows and the urgent start (the same admin can start outside the window, with a
+  reason), how long a plan stays valid, refusals, the lock-out guard, the canary and the batches.
 - **The mark:** the approval row has `alone` and the reason (the database refuses one without a reason), the plan and
   the run show **อนุมัติคนเดียว**, and `infra.ops.plan.approved` and `infra.ops.run.started` carry `approvedAlone: true`.
-- **Turning it off, or the approver no longer being an admin,** stops a plan approved alone from starting and a run from
-  continuing after the canary, a pause or a batch (`approved_alone_void`). The batch already on the hosts finishes. Turned
-  on again within the plan's 24 hours, the approval counts again; reject the plan if it should not.
+- **Turning it off, the approver no longer being an admin, or their account being switched off** stops a plan approved alone from
+  starting and a run from continuing after the canary, a pause or a batch (`approved_alone_void`). Turned on again, an
+  approval from before does not come back: ask for the plan again. The batch already on the hosts finishes; press **หยุด** on the run
+  to stop it at the next step.
+- **An earlier refusal:** the plan page shows plans on the same servers that somebody other than their requester turned down in the 7
+  days before. It does not block.
 - **The 7 days after an administrator set someone's sign-in** hold for the lone admin too. The first admin of a new install is not
   caught by it: only a password or account set by *another* admin from **บุคลากร** starts the 7 days.
 - **When too few people could approve,** the plan page names who could, who is within the 7 days, and shows the setting
   to admins only.
-- **Know this gap:** an admin may clear a server's patient-data mark (audited) and then approve alone. The setting trusts the
-  admin account, so protect it (two-step sign-in in Keycloak).
+- **Taking the patient-data mark off** (on the asset's page; an owner or an admin) needs a reason and a sign-in within the last
+  10 minutes, with the setting on or off (`patient_data_reason_required`, `reauth_required`). It is audited (`protection_changed`) and
+  every admin is told. `infra_patient_marks_lifted` keeps the date by asset and by site and address, so deleting the server or
+  moving it, and adding it again at the same address, does not start afresh. An import never takes the mark off.
+- **What this does not see:** the same machine added under another name or address of its own, and a marked asset that was never
+  linked to its server, or whose link somebody removed (the history has it). Keep the links right, and protect the admin account (two-step sign-in in
+  Keycloak).
 
 **maxFailPercent (O8).** A plan may say `stopOn: {maxFailPercent: n}` (at most 10): the run goes on past failed hosts
 while at most n% of all targets failed, and ends **done** with `some_hosts_failed` listing them; beyond it the run stops

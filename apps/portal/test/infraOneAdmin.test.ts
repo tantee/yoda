@@ -183,7 +183,7 @@ describe('too few people', () => {
 
   it('says two people always approve where the setting never helps', async () => {
     await planPage({ tooFew: { names: [], cooling: [] }, oneAdmin: { on: false, never: { reason: 'patient_data_linked', asset: { id: 'db-1', name: 'image-db' }, path: ['image-db', 'web-1'], until: null } } })
-    expect(at('server-plan-two-always').text()).toContain('infra.ops.tooFew.never.patient_data_linked(name=image-db path=image-db → web-1')
+    expect(at('server-plan-two-always').text()).toContain('infra.ops.tooFew.never.patient_data_linked(name=image-db,path=image-db → web-1')
     expect(at('server-plan-two-always').find('a').attributes('href')).toBe('/infra/assets/db-1')
     expect(at('server-plan-one-admin').exists()).toBe(false)
   })

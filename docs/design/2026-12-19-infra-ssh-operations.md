@@ -423,16 +423,19 @@ certificate on test); it never approves or starts a medium or high step. Product
 **One admin (1.126.0, owner's decision of 2026-12-25).** An install with one admin could never run a high plan. A setting,
 off by default and turned on only by an admin, lets an admin approve a server plan they asked for, alone:
 
-- They must have the dry-run result of exactly this plan (the same hashes and log digest), a written reason and a sign-in
+- They must have the dry-run log of exactly this plan loaded (the same hashes and log digest), a written reason and a sign-in
   within the last 10 minutes. Only the plan page can do it: no API token, chat channel, AI or runner.
-- The approval is marked *approved alone* on the plan, the run and in the audit log. Turning the setting on or off is audited
-  and told to every admin. Turned off, a plan approved alone no longer starts or continues.
-- **Two people whatever the setting says:** servers that hold patient data, and `storage.format`. Production changes as code
-  keep their two approvers.
+- They tick each free command, `ssh.config`, `firewall.ufw`, archive storage step and the lines of files that load code, shown word
+  for word. Core refuses without. (Owner: ticks, no second person, for these.)
+- The approval is marked *approved alone* on the plan, the run and in the audit log, and every admin is told each time. Turning
+  the setting on or off is audited and told to every admin. Turned off, a plan approved alone never starts or continues again.
+- **Two people whatever the setting says:** servers that hold patient data, through the links *runs on* and *part of* too;
+  `storage.format`; `app.dcm4chee.storage` on production and shared servers. Production changes as code keep their two approvers.
+- **The patient-data mark** comes off only with a reason and a recent sign-in, every admin is told, and for 7 days nobody approves
+  alone on that server. The date is kept by site and address too, so deleting and adding the server again does not reset it.
 - Everything else in this section and §8 stays. The 7 days after an administrator set someone's sign-in count for the lone admin too.
-- What is lost: nobody else checks, and one stolen admin account is enough. The free `command` step rests on two people
-  reading it, so it is the first candidate if the owner wants more steps that always need two people. The owner has not
-  decided that; no such rule was added.
+- What is lost: nobody else checks, one stolen admin account is enough, and the same admin may start outside the window with the
+  urgent start.
 
 ## 10. What Yoda remembers per server
 

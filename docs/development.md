@@ -951,7 +951,8 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   their own conversation; the assistant plans from there with `propose_server_plan`. There is no second engine.
 - **One admin approves alone** (1.126.0): the setting and its audit in `src/infra/ssh/one-admin.ts` (`GET/PUT
   /infra/ops/one-admin`), the rule in `approvePlan` (`ops.ts`; only the route passes `page`, so no other caller can), what
-  always needs two people in `twoPeopleAlways` (shared), who could approve in `src/infra/approvers.ts` (the request dialog
+  always needs two people in `twoPeopleAlways` (shared) and `neverAlone` (`ops.ts`, with the inventory's part in
+  `src/infra/patient-mark.ts`: linked assets, marks taken off lately), the steps ticked one by one in `aloneChecks` (shared), who could approve in `src/infra/approvers.ts` (the request dialog
   and the waiting plan both use it). Tests: `apps/core/test/infra-one-admin.test.ts`, `apps/portal/test/infraOneAdmin.test.ts`.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),

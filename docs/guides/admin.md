@@ -1091,11 +1091,13 @@ says first who can approve and which maintenance window comes next.
   other than the requester. With one administrator and no OPS, PM or DEV on the project, such a plan cannot be approved: add
   people to the project first. The request dialog and the plan name who is missing.
 - **Only one admin?** From 1.126.0 **System settings → ความปลอดภัย** has *One admin approves server plans alone*, off by default.
-  While it is on, an admin may approve a server plan they asked for: they read the dry run, tick what it touches, write a
-  reason and have signed in within the last 10 minutes. Nobody else checks then, and one stolen admin account is enough to change the
-  servers, so leave it off when two people can approve, and turn on two-step sign-in for the admin. Servers with patient data
-  and formatting a disk still need two people, and so do production changes as code. The plan, the run and the audit log
-  say *approved alone*, and every admin is told when the setting changes
+  While it is on, an admin may approve a server plan they asked for: they open it with its dry-run log, tick what it touches,
+  tick each command, SSH, firewall and code step as read, write a reason and have signed in within the last 10 minutes.
+  Nobody else checks then, the same admin can also start it outside the maintenance window, and one stolen admin account is enough
+  to change the servers. Leave it off when two people can approve, and turn on two-step sign-in for the admin. Two people still
+  approve for servers with patient data (or with a marked asset on them), formatting a disk, archive storage on production or
+  shared servers, and production changes as code. The plan, the run and the audit log say *approved alone*, and every admin is told
+  each time and when the setting changes. Turning it off ends such approvals for good
   ([details](../operations.md#production-shared-servers-and-the-phase-3-steps-11070)).
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
@@ -1173,6 +1175,8 @@ notifications or email. They are on by default.
 
 ![The fun-touches switch, turned off](../images/admin-fun-switch.webp)
 
+  From 1.126.0 turning the flag off needs a reason and a sign-in within the last 10 minutes, every admin is told, and for 7 days
+  nobody can approve a plan on that server alone. An import keeps the flag.
 - **Portal:** **System settings → AI**, card **Fun touches**, switch **Playful touches in the portal**. The change
   applies at once for everyone.
 - **Sign-in page:** Keycloak has its own switch: set `YODA_LOGIN_FUN_MODE=false` on the Keycloak server, or use
