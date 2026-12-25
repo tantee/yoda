@@ -64,18 +64,20 @@ export const REMOVE_KINDS: readonly string[] = ['remove.files', 'remove.folder',
 
 // --- logs ---------------------------------------------------------------------------------------------------------------
 
+/** A folder for logs: `log`, `logs`, `web-logs`, and what central log servers use (`syslog`, `rsyslog`, `syslog-ng`). */
+const LOG_FOLDER = '(([^/]*[._-])?logs?|r?syslog(-ng)?)'
 /**
  * A sign-in or audit log by its name and place, its rotated copies too; the journal holds the same records. Written so that
  * `grep -iE` reads it like JavaScript does: the runner finds them in a folder with the same words (security review of #296, M1).
  */
 export const SIGN_IN_LOG = [
   '/(var|run)/log/(audit|journal|sudo-io)(/|$)',
-  '/(([^/]*[._-])?(auth|audit)\\.log|wtmp|btmp|utmp|lastlog2?|faillog|tallylog|wtmpdb)([._-][^/]*)?$',
-  '/(var/backups|logs?)/(.*/)?(secure|sudo(-io)?|auditd?)([._-][^/]*)?$',
-  '/logs?/(.*/)?(auditd?|sudo-io)/',
+  '/(([^/]*[._-])?(auth|audit|sshd)\\.log|wtmp|btmp|utmp|lastlog2?|faillog|tallylog|wtmpdb)([._-][^/]*)?$',
+  `/(var/backups|${LOG_FOLDER})/(.*/)?(secure|sudo(-io)?|auditd?)([._-][^/]*)?$`,
+  `/${LOG_FOLDER}/(.*/)?(auditd?|sudo-io)/`,
 ].join('|')
 /** A log: by its name, or because it lies in a folder for logs. */
-export const ANY_LOG = '\\.log([._-][^/]*)?$|/logs?/'
+export const ANY_LOG = `\\.log([._-][^/]*)?$|/${LOG_FOLDER}/`
 const SIGN_IN = new RegExp(SIGN_IN_LOG, 'i')
 const LOG = new RegExp(ANY_LOG, 'i')
 export const signInLog = (path: string): boolean => SIGN_IN.test(path)

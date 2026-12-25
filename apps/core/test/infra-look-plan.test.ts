@@ -580,8 +580,10 @@ describe('how long it is valid, and what is asked again before the run', () => {
 
   it('checked again after a failed dry run it stays a plan from the look', async () => {
     const { planId, lookId } = await ready([FILES])
-    await app.deps.db.update(serverPlans).set({ status: 'check_failed' }).where(eq(serverPlans.id, planId))
+    await app.deps.db.update(serverPlans).set({ status: 'check_failed', secondCheck: { state: 'running', steps: [] } }).where(eq(serverPlans.id, planId))
     const { body } = await call('boss', 'POST', `/infra/ops/plans/${planId}/recheck`, {})
+    // The answer still on its way is the old plan's: the new one says so at once instead of waiting for it.
+    expect((await plan(body.id)).secondCheck).toEqual({ state: 'not_run', steps: [] })
     expect((await plan(body.id)).plan).toMatchObject({ origin: { kind: 'look', sessionId: lookId }, production: [] })
   })
 })

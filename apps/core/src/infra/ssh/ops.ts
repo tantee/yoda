@@ -510,7 +510,9 @@ export async function recheckPlan(ctx: WorkCtx, me: Me, planId: string): Promise
   const input = inputOf(p.plan)
   await ctx.tx.update(serverPlans).set({ status: p.status === 'rejected' ? 'rejected' : 'cancelled', updatedAt: new Date() }).where(eq(serverPlans.id, planId))
   if (p.plan.origin?.kind === 'look' && !(await proposingOn(ctx.tx))) throw refused('proposing_off')
-  const next = await proposePlan(ctx, me, input, { conversationId: p.conversationId, origin: p.plan.origin, secondCheck: p.secondCheck })
+  // An answer still on its way goes to the old plan, so the new one does not wait for it.
+  const secondCheck: SecondCheck | null = p.secondCheck?.state === 'running' ? { state: 'not_run', steps: [] } : p.secondCheck
+  const next = await proposePlan(ctx, me, input, { conversationId: p.conversationId, origin: p.plan.origin, secondCheck })
   await opsAudit(ctx.tx, { actorId: me.id, actorKind: 'person', siteId: p.siteId, action: 'infra.ops.plan.rechecked', summary: `ลองรันแผน "${p.plan.goalTh.slice(0, 100)}" ใหม่ แผนเดิมปิดแล้ว`, payload: { planId, newPlanId: next, oldStatus: p.status } })
   return next
 }

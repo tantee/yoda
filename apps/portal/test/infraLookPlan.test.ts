@@ -203,6 +203,33 @@ describe('the plan page', () => {
     await openPlan()
   })
 
+  it('opens approving by itself when the second AI has finished, and then stops asking', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let asked = 0
+    let secondCheck: ServerPlanView['secondCheck'] = { state: 'running', steps: [] }
+    await openPlan()
+    w.unmount()
+    answer = () => (asked++, planView({ status: 'awaiting_approval', secondCheck }))
+    await open(ServerPlanCard, { planId: 'p', full: true, logDigest: 'd'.repeat(64), log })
+    expect(at('server-plan-approve').attributes('disabled')).toBeDefined()
+    secondCheck = { state: 'done', steps: [{ stepId: 's1', says: 'does_not_match' }] }
+    await vi.advanceTimersByTimeAsync(3000)
+    await settle()
+    expect(at('server-plan-approve').attributes('disabled')).toBeUndefined()
+    expect(at('server-plan-doubts').exists()).toBe(true)
+    expect(asked).toBe(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(asked).toBe(2)
+  })
+
+  it('says at the top which steps take sign-in records with them', async () => {
+    await openPlan()
+    expect(at('server-plan-sign-in').exists()).toBe(false)
+    w.unmount()
+    await openPlan({}, { log: [log[0], row('s2', { what: 'folder', items: [{ path: '/opt/app/releases', hash: 'b'.repeat(64), entries: 2, bytes: MB, mtime: NOW, signIn: { count: 1, names: ['/opt/app/releases/auth.log'] }, young: { count: 0, names: [] } }] })] })
+    expect(at('server-plan-sign-in').text()).toBe('infra.ops.remove.signIn(steps=2)')
+  })
+
   it('cannot be approved before the list has loaded; the chat card only leads here', async () => {
     await openPlan({}, { log: null, logDigest: null })
     expect(at('server-plan-approve').attributes('disabled')).toBeDefined()

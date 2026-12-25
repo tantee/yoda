@@ -4580,7 +4580,7 @@
       "patientNumber": "How a patient number looks here",
       "patientNumberHint": "# is one digit, for example HN######. If a server prints one, nothing of that step goes to the AI and the look ends.",
       "patientNumberBad": "Use at least four # with letters, digits and - / : . _ only.",
-      "digitsOnly": "This form has digits only, so other numbers of the same length look like it: a process number in a log, or a size that a command prints. The look then stops by mistake. Yoda leaves out the number columns of its own size and process readers. If your number also has letters in front, such as HN, write them.",
+      "digitsOnly": "This form has digits only, so other numbers of the same length look like it: a process number in a log, or a size that a command prints. The look then stops by mistake. Yoda leaves out the number columns of its own size and process readers. If your number also has letters in front, such as HN, write them. A plan also leaves out files and folders with such a number in their name, such as a date (20261201).",
       "noPatientNumber": "We have no patient number with a fixed form. Then only a Thai ID number ends a look.",
       "runner": "The infra runner has its own switch, off by default: infra.look.mode in its config file. The lower of the two counts, so this page alone cannot turn it on.",
       "saved": "Saved",
@@ -7092,7 +7092,7 @@
           "command": "The AI says this command undoes it. Nobody has tried it, and Yoda does not run it by itself:",
           "unknown": "The AI names no way back, so count on there being none."
         },
-        "total": "Goes for good: {n} items. Space that comes back: {size}",
+        "total": "Goes for good: {n} item. Space that comes back: {size} | Goes for good: {n} items. Space that comes back: {size}",
         "totalAside": "Only moved aside: {n} folder(s), {size}. They free nothing until somebody deletes them.",
         "forGood": "Cannot be undone: step {steps}",
         "programs": "Runs a command the AI wrote: step {steps}. Yoda cannot say what it changes or frees.",
@@ -7100,9 +7100,9 @@
         "openLook": "See what it read",
         "programValid": "A command cannot be tried first, so nothing can be compared before the start. That is why this plan holds for 4 hours only.",
         "checkedAgain": "Every item is checked again right before it goes. One that changed, grew, became a link or is in use stays, and the run says so.",
-        "approve": "Approve: {n} items go, {size}",
-        "approveAlone": "Approve alone: {n} items go, {size}",
-        "stayed": "What stayed on the server, and why",
+        "approve": "Approve: {n} item goes, {size} | Approve: {n} items go, {size}",
+        "approveAlone": "Approve alone: {n} item goes, {size} | Approve alone: {n} items go, {size}",
+        "stayed": "What was not removed, or is not known, and why",
         "skip": {
           "gone": "it was already gone",
           "changed": "it changed after the dry run",
@@ -7117,7 +7117,8 @@
         "programUnknown": "Yoda blocks some known programs, but cannot know what this one does. It could remove logs or data. Read it word for word.",
         "programsProduction": "This is a production server. Yoda keeps sign-in and audit logs safe in its own steps, but cannot promise that for a command. Do not approve a command you do not fully understand.",
         "aiChose": "The AI chose the items on this list, not a person, and this is a production server. With the one-admin setting on, one admin may approve them alone. If you do, nobody else has checked the choice.",
-        "more": "and {n} more"
+        "more": "and {n} more",
+        "signIn": "Records of who signed in, or of what was audited, are in this: step {steps}"
       },
       "space": {
         "promised": "Promised before approval",

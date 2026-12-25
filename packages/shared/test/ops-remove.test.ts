@@ -102,8 +102,8 @@ describe('a program and its arguments', () => {
 
 describe('logs', () => {
   it('knows sign-in and audit logs, their rotated copies too', () => {
-    for (const p of ['/var/log/auth.log', '/var/log/auth.log.2.gz', '/var/log/wtmp', '/var/log/btmp.1', '/var/log/secure-20261201', '/var/log/audit/audit.log.1', '/var/log/journal/x/y.journal', '/var/log/sudo.log', '/srv/logs/web1/auth.log', '/srv/logs/web1/secure', '/srv/logs/web1_auth.log.gz', '/opt/app/audit.log', '/opt/app/logs/audit/2024.txt']) expect(signInLog(p), p).toBe(true)
-    for (const p of ['/var/log/syslog.1', '/srv/app/secure.tar', '/var/log/nginx/access.log', '/srv/app/oauth.log', '/srv/app/audit/readme']) expect(signInLog(p), p).toBe(false)
+    for (const p of ['/var/log/auth.log', '/var/log/auth.log.2.gz', '/var/log/wtmp', '/var/log/btmp.1', '/var/log/secure-20261201', '/var/log/audit/audit.log.1', '/var/log/journal/x/y.journal', '/var/log/sudo.log', '/srv/logs/web1/auth.log', '/srv/logs/web1/secure', '/srv/logs/web1_auth.log.gz', '/opt/app/audit.log', '/opt/app/logs/audit/2024.txt', '/opt/app/sshd.log.1', '/srv/syslog/web1/secure', '/srv/rsyslog/web1/sudo.log', '/srv/web-logs/a/secure-20261201']) expect(signInLog(p), p).toBe(true)
+    for (const p of ['/var/log/syslog.1', '/srv/app/secure.tar', '/var/log/nginx/access.log', '/srv/app/oauth.log', '/srv/app/audit/readme', '/srv/blog/app/secure.php', '/srv/catalog/secure']) expect(signInLog(p), p).toBe(false)
   })
   it('never deletes them on production, and trims the journal there only beyond 90 days', () => {
     const auth = [step('remove.files', { paths: ['/var/log/auth.log.1'] })]

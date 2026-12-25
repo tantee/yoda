@@ -269,7 +269,7 @@ said what it is. So **`shared` counts as production until someone sets another e
 | **Other logs younger than 90 days** | A clear warning, never a refusal | The same |
 
 - **"Written by the AI" covers every free command**, also in plans from the chat: their text comes from the AI too.
-- **Sign-in and audit logs:** `auth.log`, `audit.log`, `secure`, `wtmp`, `btmp`, `lastlog`, `faillog`, `sudo` logs, `/var/log/audit`, with their rotated copies; also those of other servers and apps, in a folder `log` or `logs` anywhere. On production refused at any age. For a program only by the names in its arguments, `/var/log` and `/var` too: what it does by itself nobody can check.
+- **Sign-in and audit logs:** `auth.log`, `audit.log`, `sshd.log`, `secure`, `wtmp`, `btmp`, `lastlog`, `faillog`, `sudo` logs, `/var/log/audit`, with their rotated copies; also those of other servers and apps, in a folder for logs anywhere (`log`, `logs`, `web-logs`, `syslog`, `rsyslog`). On production refused at any age. For a program only by the names in its arguments, `/var/log` and `/var` too: what it does by itself nobody can check.
 - **The runner hears with every job which of its servers count as production now**, also for plans from the chat, and checks the same rules again.
 - **Named items on production** may be approved by one admin when that setting is on. The page then says that the AI chose them and that nobody else has checked the choice.
 - **The journal holds sign-in records too**, on Debian 12 only there. On production (owner, 2026-12-26) entries **older than 90 days** may go, always with two approvers other than the requester. Whatever could remove younger ones is refused in code: a
@@ -388,5 +388,6 @@ A review of the code of 1.128.0 (2026-12-26) found the approval chain, the hashe
 - **Is a folder still needed?** Compose files are looked for only below `/opt` and `/srv`, and a path built from a variable (`${DATA}/x`) is not seen. Moving aside first covers this; deleting at once does not.
 - **The age of a journal file** comes from its last entry and its file time. After a time with a wrong clock a file could hold newer entries before an older last one.
 - **Short moments remain** between the simulated and the real removal of packages, between looking at an image's tag and removing it, and in `/var/log` on Ubuntu, where the group `syslog` could swap a name for another file of that folder.
+- **A disk that is not mounted** makes a folder on it look gone. One dry run in that time takes a folder that is "not certain" off the server's list for good. Nothing is deleted, but nobody is reminded of it.
 - **After the upgrade:** a server that stopped being production in the 7 days before it is not known as such.
 - **`server_set_aside.plan_id` keeps its plan from being deleted.** Nothing deletes plans today; a later clean-up of old plans must know this.

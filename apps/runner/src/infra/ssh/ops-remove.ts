@@ -286,7 +286,8 @@ ${
 A=${q(run.aside)}; A0=$(avail "$D"); cd -P -- "$D" || exit 6
 mkdir -m 700 -- "$A" || no failed 'the folder to move it to is there already'
 mv -T -n -- "./$N" "$A/$N"; [ -d "$A/$N" ] && [ ! -e "./$N" ] || { rmdir -- "$A" 2>/dev/null; no failed 'it could not be moved'; }
-back() { mv -T -n -- "$A/$N" "./$N" && rmdir -- "$A"; no "$1" "$2, so it was put back"; }
+# Something may have its old name by now: then it still waits in $A, and this ends like a removal that broke off (\`brokeOff\`).
+back() { mv -T -n -- "$A/$N" "./$N"; [ -d "./$N" ] && [ ! -e "$A/$N" ] || { echo "$2, and it could not be put back" >&2; exit 8; }; rmdir -- "$A"; no "$1" "$2, so it was put back"; }
 [ "$(list "$A/$N" | cut -f1)" = ${q(run.hash)} ] || back changed 'it changed while it was moved'
 busy "$A/$N" "$W" && back in_use 'a program has something in it open'
 printf '@@moved\\n'

@@ -1,4 +1,4 @@
-import { REMOVE_KINDS, parseSeen, seenBytes, wayBack, type OpsStep, type RemoveSeen, type RunLogEntry } from '@yoda/shared'
+import { REMOVE_KINDS, parseSeen, seenBytes, seenWarnings, wayBack, type OpsStep, type RemoveSeen, type RunLogEntry } from '@yoda/shared'
 
 /**
  * What a plan takes away, read from the rows of its dry run (1.128.0). The digest of those same rows goes with an
@@ -19,15 +19,18 @@ export type Removal = {
   /** The numbers of the steps that cannot be undone, and of those that run a program. */
   forGood: number[]
   programs: number[]
+  /** The numbers of the steps that take sign-in or audit records with them. */
+  signIn: number[]
 }
 export function removal(steps: readonly OpsStep[], log: readonly RunLogEntry[] | null | undefined): Removal | null {
   if (!steps.some((s) => REMOVE_KINDS.includes(s.kind) || s.kind === 'program')) return null
-  const r: Removal = { items: 0, bytes: 0, atMost: false, asideBytes: 0, aside: 0, forGood: [], programs: [] }
+  const r: Removal = { items: 0, bytes: 0, atMost: false, asideBytes: 0, aside: 0, forGood: [], programs: [], signIn: [] }
   steps.forEach((s, i) => {
     if (s.kind === 'program') r.programs.push(i + 1)
     if (wayBack(s) === 'none') r.forGood.push(i + 1)
     const seen = REMOVE_KINDS.includes(s.kind) ? seenOf(log, s.id) : null
     if (!seen || (s.kind === 'aside.finish' && s.params.action === 'restore')) return
+    if (seenWarnings(s.kind, null, seen, new Date()).some((w) => w.warning === 'sign_in_logs' || w.warning === 'journal_sign_in')) r.signIn.push(i + 1)
     if (s.kind === 'remove.folder' && !s.params.now) {
       r.aside++
       r.asideBytes += seenBytes(seen)

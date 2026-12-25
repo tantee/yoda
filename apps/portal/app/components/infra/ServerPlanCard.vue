@@ -55,7 +55,8 @@ async function load() {
   } catch (e) {
     loadError.value = e
   }
-  if (!stopped && (loadError.value || (plan.value && planLive(plan.value.status) && !plan.value.runId))) timer = setTimeout(load, loadError.value ? 10_000 : 3000)
+  // Also while the second AI compares: approving opens with its answer.
+  if (!stopped && (loadError.value || (plan.value && (planLive(plan.value.status) || (plan.value.status === 'awaiting_approval' && comparing.value)) && !plan.value.runId))) timer = setTimeout(load, loadError.value ? 10_000 : 3000)
 }
 watch(() => props.planId, load, { immediate: true })
 onBeforeUnmount(() => {
@@ -89,7 +90,7 @@ const lookId = computed(() => (p.value?.plan.origin?.kind === 'look' ? p.value.p
 const doubts = computed(() => (p.value?.secondCheck?.steps ?? []).filter((x) => x.says !== 'matches').map((x) => ({ ...x, n: p.value!.plan.steps.findIndex((s) => s.id === x.stepId) + 1 })))
 /** On production with the one-admin setting one person may approve named items; the AI picked them, and the page says so. */
 const aiChose = computed(() => !!lookId.value && !!goes.value && !!p.value?.production.length && !!p.value.oneAdmin?.on && !p.value.oneAdmin.never)
-const approveLabel = computed(() => (goes.value?.items ? t('infra.ops.remove.approve', { n: goes.value.items, size: size(goes.value.bytes, goes.value.atMost) }) : t('infra.ops.action.approve')))
+const approveLabel = computed(() => (goes.value?.items ? t('infra.ops.remove.approve', { n: goes.value.items, size: size(goes.value.bytes, goes.value.atMost) }, goes.value.items) : t('infra.ops.action.approve')))
 const hostName = (id: string) => p.value?.hosts.find((h) => h.assetId === id)?.name ?? id
 const dryRunDone = computed(() => !!p.value && p.value.status !== 'checking')
 /** May this person approve or confirm here: the full page, with the dry-run log in front of them. */
@@ -180,9 +181,10 @@ function recheck() {
         <v-alert v-if="p.proposingOff" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-proposing-off">{{ t('infra.ops.reason.proposing_off') }}</v-alert>
         <template v-if="full">
           <section v-if="goes" class="goes mt-3" data-testid="server-plan-goes">
-            <div v-if="goes.items" class="text-body-1 font-weight-medium">{{ t('infra.ops.remove.total', { n: goes.items, size: size(goes.bytes, goes.atMost) }) }}</div>
+            <div v-if="goes.items" class="text-body-1 font-weight-medium">{{ t('infra.ops.remove.total', { n: goes.items, size: size(goes.bytes, goes.atMost) }, goes.items) }}</div>
             <div v-if="goes.aside">{{ t('infra.ops.remove.totalAside', { n: goes.aside, size: byteSize(goes.asideBytes) }) }}</div>
             <div v-if="goes.forGood.length" class="text-error font-weight-medium">{{ t('infra.ops.remove.forGood', { steps: goes.forGood.join(', ') }) }}</div>
+            <div v-if="goes.signIn.length" class="text-warning font-weight-medium" data-testid="server-plan-sign-in">{{ t('infra.ops.remove.signIn', { steps: goes.signIn.join(', ') }) }}</div>
             <div v-if="goes.programs.length">{{ t('infra.ops.remove.programs', { steps: goes.programs.join(', ') }) }}</div>
             <div v-if="goes.programs.length && p.production.length" class="text-error font-weight-medium" data-testid="server-plan-program-production">{{ t('infra.ops.remove.programsProduction') }}</div>
           </section>
@@ -347,7 +349,7 @@ function recheck() {
       <template #start><MissingFields id="server-plan-alone-missing" :items="aloneMissing" /></template>
       <template #actions>
         <v-btn variant="text" @click="aloneOpen = false">{{ t('common.cancel') }}</v-btn>
-        <v-btn color="warning" :aria-describedby="aloneMissing.length ? 'server-plan-alone-missing' : undefined" :disabled="!!aloneMissing.length" :loading="busy" data-testid="server-plan-alone-go" @click="approveAlone">{{ goes?.items ? t('infra.ops.remove.approveAlone', { n: goes.items, size: size(goes.bytes, goes.atMost) }) : t('infra.ops.alone.action') }}</v-btn>
+        <v-btn color="warning" :aria-describedby="aloneMissing.length ? 'server-plan-alone-missing' : undefined" :disabled="!!aloneMissing.length" :loading="busy" data-testid="server-plan-alone-go" @click="approveAlone">{{ goes?.items ? t('infra.ops.remove.approveAlone', { n: goes.items, size: size(goes.bytes, goes.atMost) }, goes.items) : t('infra.ops.alone.action') }}</v-btn>
       </template>
     </AppDialog>
     <SettingsReauthDialog v-model="reauthOpen" :stash="null" :text="t('infra.ops.alone.reauth')" />

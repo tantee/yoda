@@ -313,6 +313,20 @@ rm -f $J/*@*; one system@old1 300 200; one system@old2 190 100; one system@strad
       })
     })
 
+    it('says it was put back only when it was; otherwise it is not certain and still where it waits', async () => {
+      const meanwhile = (more: string) => (c: string) => c.replace('[ "$(list "$A/$N"', () => `touch "$A/$N/new"; ${more}[ "$(list "$A/$N"`)
+      await fresh()
+      onTheWay = meanwhile('')
+      const back = (await both([step(true)]).finally(() => (onTheWay = null))).run.steps[0]!
+      expect(back.space).toMatchObject({ unsure: false, skipped: [{ why: 'changed' }] })
+      expect(await ok(`ls -A /srv/app; ls ${P}/new`)).toBe(`old\n${P}/new`)
+      await fresh()
+      onTheWay = meanwhile('mkdir "./$N"; ')
+      const stuck = (await both([step(true)]).finally(() => (onTheWay = null))).run.steps[0]!
+      expect(stuck).toMatchObject({ status: 'failed', output: expect.stringContaining('could not be put back'), space: { removed: 0, unsure: true, skipped: [{ why: 'unknown' }] } })
+      expect(await there(`${asideFolder(P, RUN, 's1')}/old/sub/f`)).toBe(true)
+    })
+
     it('takes a large one: its own reading does not count as use', async () => {
       await fresh()
       await ok(`cd ${P}; for d in $(seq 1 40); do mkdir d$d; (cd d$d; seq 1 1000 | xargs touch); done`)
