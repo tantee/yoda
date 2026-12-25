@@ -3457,17 +3457,24 @@ After a change away from `prod` a server still counts for 7 days. Maintenance wi
 |---|---|---|
 | Items listed by name (files, folders, images, packages) | The usual approvals | The usual approvals |
 | A command the AI wrote, or settings that load code | Always two approvers other than the requester | The usual approvals |
-| Sign-in and audit logs | Refused | A warning |
+| Sign-in and audit logs, also inside a folder | Refused | A warning |
 | Journal entries older than 90 days | Always two approvers other than the requester | A warning |
 | Younger journal entries | Refused | A warning |
 
 This also changes plans from the chat: a free command on a production server can no longer be approved by one admin alone.
+**A command is the exception to every row:** Yoda goes by the names in it and cannot know what the program does. The two people who read it are the protection. With the one-admin setting on, one admin may still approve items listed by name on production; the page then says that the AI chose them.
 
 **What the runner does.** Each item is read again right before it goes: identity, size, times, owner. A file that is open, a folder that a container, unit or config file names, a mount, a link, an image any container uses, and a package that would take another one with it all stay.
 Deleting goes by plain name from inside the checked folder. **There is no copy.** The run's log names what stayed and why.
+On a production server a folder with a sign-in or audit log anywhere in it stays whole. Move those logs out by hand first if the rest may go. Elsewhere the page says how many such logs, and logs younger than 90 days, are in it.
 
 **Folders moved aside** wait in `.yoda-aside-<run>-<step>` beside where they were, readable by root only, and still take their space. The server's page lists them. **Put back** and **Delete for good** each make a plan of one step with its own approval.
 After 7 days whoever asked for the plan is reminded once. Do not move or delete such a folder by hand: Yoda then says that it changed, and leaves it alone.
+
+**A removal broke off** (the connection was lost, or the runner died). The run says "stopped part way", and the log shows which items are not known. A folder shows on the server's page as **not certain**: **Delete what is left** makes a plan that lists what is there now and deletes just that; **Put back** works only when all of it is there.
+If nothing is there any more, the dry run of such a plan takes it off the list. An empty folder `.yoda-aside-…` that stays behind can be removed by hand with `rmdir`.
+
+**"Approving opens when the second AI has finished comparing."** That takes seconds, and 5 minutes at most. Its doubts never block an approval.
 
 **A plan is refused again and again.** The look's page says so after four tries. The rules are fixed on purpose (no system folders, databases, disk images, volumes). Say in the wish what to leave out, or do that part by hand.
 

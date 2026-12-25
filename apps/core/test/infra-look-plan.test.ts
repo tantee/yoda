@@ -460,12 +460,13 @@ describe('production', () => {
     await always()
     await oneAdmin()
     await approvers()
-    const { planId } = await ready([s], { environment: 'prod' })
+    const { planId, assetId } = await ready([s], { environment: 'prod' })
     expect(await plan(planId)).toMatchObject({ production: [{ why: 'environment' }], oneAdmin: { on: true, never: { reason } }, can: { approveAlone: false } })
     expect(await alone(planId)).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
     expect((await approve(planId, 'ann')).body).toEqual({ status: 'awaiting_approval', waitingFor: ['approvers:1'] })
     expect((await approve(planId, 'ben')).body.status).toBe('approved')
     expect((await startPlan(planId)).status).toBe(201)
+    expect((await work('ops_run'))!.production).toEqual([assetId])
   }, 20_000)
 
   it('elsewhere, and for items by name also there, an admin may approve alone with every step ticked', async () => {

@@ -13,10 +13,12 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
   anything, and lists every file, folder, image and package by name with its size. Then the usual approvals.
 - **Checked again right before it goes.** An item that changed, grew, became a link or is in use stays, and the run says which and why. Nothing is ever added. Afterwards the run shows the space promised, the size of what went, and how much free space really grew.
 - **What cannot be undone is said by Yoda, in red,** not by the AI. Folders can be moved aside first instead of deleted: the server's page then lists them with **Put back** and **Delete for good**. Nothing deletes them by itself.
-- **Production servers** are stricter. A command the AI wrote, also in a plan from the chat, always needs two approvers other than the requester, also while one admin may approve alone. Sign-in and audit logs are never deleted. Entries of the system journal
+- **Production servers** are stricter. A command the AI wrote, also in a plan from the chat, always needs two approvers other than the requester, also while one admin may approve alone. Yoda's own steps never delete sign-in and audit logs there, also not inside a folder. Entries of the system journal
   go only when older than 90 days, and also with two approvers. **A server set to "shared" counts as production until you set another environment**, and one that was production still counts for 7 days.
 - **Other servers:** Yoda warns clearly about sign-in logs and logs younger than 90 days, and the person decides.
-- **Commands the AI writes in such a plan run without a shell**, one program with its arguments. Their plan holds for 4 hours, because a command cannot be tried first.
+- **Commands the AI writes in such a plan run without a shell**, one program with its arguments. Their plan holds for 4 hours, because a command cannot be tried first. Yoda blocks some known programs but cannot know what a command does, and the page says so.
+- **A second AI compares each step with its description**, in both languages. Approving opens when it has finished, after 5 minutes at the latest. Its doubts show and never block.
+- **A removal that breaks off** is recorded as such: the run says what is not known, and a half-deleted folder shows on the server's page, where a plan can delete what is left.
 - **Approvals of plans that wait during the upgrade:** reload the plan page before you approve. The page now proves the contents of the dry-run log, not only that it was loaded.
 
 ## 1.127.0 — 2026-12-25

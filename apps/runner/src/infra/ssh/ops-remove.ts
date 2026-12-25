@@ -225,7 +225,8 @@ logs() (
   tell young ${q(ANY_LOG)} || exit 1
 )
 # Is anything in it, or the folder itself, open somewhere (in any container too)?
-busy() { find "$1" -printf '%D:%i\\n' | sort -u | { held > "$2/held"; [ -s "$2/held" ] || exit 0; comm -12 - "$2/held" | grep -q .; }; }`
+# One after the other: a list still being made would hold the folder open itself.
+busy() { find "$1" -printf '%D:%i\\n' >"$2/in" || return 0; sort -u -o "$2/in" "$2/in" || return 0; held >"$2/held" || return 0; [ -s "$2/held" ] || return 0; comm -12 "$2/in" "$2/held" | grep -q .; }`
 
 /** Everything that would make a folder one that is still needed. Prints the reason and leaves with 5. */
 const USED = `no() { printf '@@no\\t%s\\n' "$1"; echo "$2" >&2; exit 5; }

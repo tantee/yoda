@@ -116,7 +116,7 @@ describe('logs', () => {
   })
   it('a program that names them, or the folder that holds them all, in any way is refused on production', () => {
     const line = (l: string) => ({ program: l.split(' ')[0]!, args: l.split(' ').slice(1) })
-    for (const l of ['mv -n /var/log /srv/old/log', 'x /var', 'x /var/log/', 'x //var/./log', 'x -f/var/log/audit/a', 'x --file=/var/log/auth.log', 'x var/log', 'x a:/var/log/wtmp', 'x -o/srv/a,/run/log/journal']) {
+    for (const l of ['mv -n /var/log /srv/old/log', 'x /var', 'x /var/log/', 'x -f/var/log', 'x //var/./log', 'x -f/var/log/audit/a', 'x --file=/var/log/auth.log', 'x var/log', 'x a:/var/log/wtmp', 'x -o/srv/a,/run/log/journal']) {
       expect(programTouchesSignInLogs(line(l)), l).toBe(true)
       expect(problems([step('program', { ...line(l), asRoot: true, back: null })], { production: [A] }).length, l).toBeGreaterThan(0)
     }

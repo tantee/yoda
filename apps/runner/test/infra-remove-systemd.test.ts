@@ -313,6 +313,13 @@ rm -f $J/*@*; one system@old1 300 200; one system@old2 190 100; one system@strad
       })
     })
 
+    it('takes a large one: its own reading does not count as use', async () => {
+      await fresh()
+      await ok(`cd ${P}; for d in $(seq 1 40); do mkdir d$d; (cd d$d; seq 1 1000 | xargs touch); done`)
+      const { run } = await both([step(true)])
+      expect(run.steps[0]!.space).toMatchObject({ removed: 1, skipped: [] })
+    })
+
     it('counts a file with a name outside the folder as giving nothing back', async () => {
       await fresh()
       await ok(`ln ${P}/big /srv/app/big-too; ln ${P}/sub/f ${P}/sub/f2`)

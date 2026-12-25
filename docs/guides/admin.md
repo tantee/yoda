@@ -1114,8 +1114,9 @@ says first who can approve and which maintenance window comes next.
   1. Update the infra runners to 1.128.0.
   2. Set the environment of your servers. One that still says *shared* counts as production, so its rules are stricter.
   3. Know who approves. On production a command the AI wrote always needs two people other than the requester, also while *One admin approves server plans alone* is on. With fewer people such a plan cannot run.
+  4. Know what *One admin approves server plans alone* still allows on production: files, folders, images and packages listed by name. The AI chose them, and the page says so to the admin who approves.
 
-  Sign-in and audit logs are never deleted on production; its system journal only beyond 90 days, with two approvers. Turning this off also stops plans that wait
+  Yoda's own steps never delete sign-in and audit logs on production, also not inside a folder. For a command the AI wrote Yoda cannot promise that, so two people read it. The system journal there loses only entries older than 90 days, with two approvers. Turning this off also stops plans that wait
   ([details](../operations.md#cleanup-plans-after-a-look-11280)).
 - **Who approves:** low risk, the requester confirms; medium, one DEV, OPS, PM or OWNER of the servers' projects (or
   an admin); high, two people other than the requester, one of them OPS or PM, an OWNER for a server with patient
