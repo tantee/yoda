@@ -3,7 +3,7 @@ import type { PresentationCreated, PresentationOptions, PresentationState, WorkI
 import { and, eq } from 'drizzle-orm'
 import { strFromU8, unzipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { projectMembers, projects, workspaces, workspaceVersions } from '../src/db/schema.js'
+import { attachments, projectMembers, projects, workspaces, workspaceVersions } from '../src/db/schema.js'
 import { fitSize, lineCount } from '../src/discussions/text-fit.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { LiveBus } from '../src/live/bus.js'
@@ -128,6 +128,7 @@ describe('presentation export', { timeout: 60_000 }, () => {
   it('makes slides of the version on screen, and changes nothing in the work', async () => {
     const { ws, projectId } = await atSignoff()
     const db = await testDb()
+    const files = await db.select().from(attachments)
     const before = await db.select().from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))
     const o = (await call(ba, 'GET', `/workspaces/${ws.id}/presentation?n=${ws.headN}`)).json() as PresentationOptions
     expect(o.versionLabel).toBe(`ข้อกำหนด ฉบับ ${ws.headN}`)
@@ -148,6 +149,9 @@ describe('presentation export', { timeout: 60_000 }, () => {
     expect(f.notes).toContain(LONG)
     expect(f.names.filter((n) => n.startsWith('ppt/media/') && n.endsWith('.png'))).toHaveLength(2)
     expect(await db.select().from(workspaceVersions).where(eq(workspaceVersions.workspaceId, ws.id))).toEqual(before)
+
+    // An export is not a project file: nothing for the knowledge screening to read (1.122.0).
+    expect(await db.select().from(attachments)).toEqual(files)
 
     // An older version says so.
     const old = await make(ba, `/workspaces/${ws.id}`, { n: 1, parts: ['proposal'] })

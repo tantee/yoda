@@ -71,7 +71,7 @@ export async function putUpload(storage: Pick<Storage, 'put'>, prefix: string, f
 export async function insertUpload(
   db: Db | Tx,
   stored: StoredBytes,
-  values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'discussionId' | 'noAi' | 'uploadedBy' | 'draft'>,
+  values: Pick<typeof attachments.$inferInsert, 'projectId' | 'conversationId' | 'workItemId' | 'taskId' | 'discussionId' | 'noAi' | 'uploadedBy' | 'draft' | 'origin'>,
 ): Promise<typeof attachments.$inferSelect> {
   const { text, ...file } = stored
   const [row] = await db

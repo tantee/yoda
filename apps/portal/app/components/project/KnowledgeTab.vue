@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import type { Attachment, KnowledgeEntry, KnowledgeSearchHit, KnowledgeType, Repo } from '@yoda/shared'
+import type { KnowledgeEntry, KnowledgeSearchHit, KnowledgeType, Repo } from '@yoda/shared'
 import KnowledgeCard from '~/components/knowledge/Card.vue'
 import KnowledgePanel from '~/components/knowledge/Panel.vue'
 import KnowledgeReviewList from '~/components/knowledge/ReviewList.vue'
+import KnowledgeFiles from '~/components/project/KnowledgeFiles.vue'
 import {
   authorOf,
   facetsOf,
@@ -21,7 +22,7 @@ import {
  * filters (type, status incl. "may be out of date", source repository, AI or person); cards with a plain-text
  * excerpt; a "needs review" section for AI drafts and entries due for review; grouping and sorting; and "show
  * more" paging. Clicking a card opens the reader in a wide side panel (the card is also a real link to the
- * reader page). Uploaded files are listed below.
+ * reader page). The project's files are below, the ones the AI made knowledge of first.
  */
 const props = defineProps<{ projectId: string; isMember?: boolean; canManage?: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -30,8 +31,6 @@ const { t } = useI18n()
 const api = useApi()
 const route = useRoute()
 const router = useRouter()
-const { download } = useUpload()
-const { date } = useDateFormat()
 
 const PAGE = 24
 /** Loaded in pages of 200 (the API maximum), up to this many: projects keep tens to hundreds of entries. */
@@ -44,7 +43,6 @@ const total = ref(0)
 const loading = ref(true)
 const loadFailure = ref<unknown>(null)
 const repos = ref<Repo[]>([])
-const attachments = ref<Attachment[]>([])
 const error = ref('')
 const uploadOpen = ref(false)
 
@@ -93,17 +91,6 @@ async function loadEntries() {
 
 async function loadRepos() {
   repos.value = await api<Repo[]>(`/projects/${props.projectId}/repos`).catch(() => [])
-}
-
-let attSeq = 0
-async function loadAttachments() {
-  const mine = ++attSeq
-  try {
-    const list = await api<Attachment[]>(`/projects/${props.projectId}/attachments`)
-    if (mine === attSeq) attachments.value = list
-  } catch (e) {
-    if (mine === attSeq) error.value = t(errorKey(e))
-  }
 }
 
 let searchSeq = 0
@@ -241,38 +228,29 @@ onBeforeUnmount(() => io?.disconnect())
 
 const refresh = ref<{ reload: () => Promise<void> } | null>(null)
 const onboarding = ref<{ reload: () => Promise<void> } | null>(null)
+const files = ref<{ reload: () => Promise<void> } | null>(null)
+// The AI screens files in the background: its summaries and the files' states show as they come.
+let liveTimer: ReturnType<typeof setTimeout> | undefined
+useLiveEvents((e) => {
+  if (e.projectId !== props.projectId || !['knowledge.screened', 'knowledge.retired', 'knowledge.discarded', 'knowledge.restored'].includes(e.type)) return
+  clearTimeout(liveTimer)
+  liveTimer = setTimeout(() => void Promise.all([loadEntries(), files.value?.reload()]), 800)
+})
+onBeforeUnmount(() => clearTimeout(liveTimer))
 async function onChanged() {
-  await Promise.all([loadEntries(), onboarding.value?.reload(), refresh.value?.reload(), q.value?.trim() ? runSearch() : null])
+  await Promise.all([loadEntries(), files.value?.reload(), onboarding.value?.reload(), refresh.value?.reload(), q.value?.trim() ? runSearch() : null])
   emit('changed')
 }
 
 async function onUploaded() {
   uploadOpen.value = false
-  await Promise.all([loadEntries(), loadAttachments()])
+  await Promise.all([loadEntries(), files.value?.reload()])
   emit('changed')
-}
-
-async function toggleNoAi(a: Attachment, v: boolean | null) {
-  try {
-    await api(`/attachments/${a.id}`, { method: 'PATCH', body: { noAi: !!v } })
-  } catch (e) {
-    error.value = t(errorKey(e))
-  }
-  await loadAttachments()
-}
-
-async function save(a: Attachment) {
-  try {
-    await download(a.id, a.fileName)
-  } catch (e) {
-    error.value = t((e as { key?: string }).key ?? 'errors.generic')
-  }
 }
 
 onMounted(() => {
   loadEntries()
   loadRepos()
-  loadAttachments()
 })
 
 defineExpose({ reload: loadEntries })
@@ -420,31 +398,12 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
           </div>
         </div>
 
-        <v-card>
-          <div class="card-head">
-            <h2>{{ t('knowledge.attachments') }} <span class="count-pill ml-1">{{ attachments.length }}</span></h2>
-          </div>
-          <p v-if="!attachments.length" class="card-body text-medium-emphasis mb-0" data-testid="attachments-empty">{{ t('knowledge.noAttachments') }}</p>
-          <ul v-else class="attachment-list" data-testid="attachments">
-            <li v-for="a in attachments" :key="a.id" class="attachment-row" data-testid="attachment-row">
-              <v-icon icon="mdi-file-document-outline" size="20" class="text-medium-emphasis" aria-hidden="true" />
-              <div class="attachment-row__main">
-                <div class="font-weight-medium">{{ a.fileName }}</div>
-                <div class="text-caption text-medium-emphasis">
-                  {{ (a.sizeBytes / 1024).toFixed(1) }} KB · {{ a.uploadedByName }} · {{ date(a.createdAt) }}<template v-if="a.hasText"> · {{ t('knowledge.hasText') }}</template>
-                </div>
-              </div>
-              <div class="attachment-row__actions">
-                <v-checkbox :model-value="a.noAi" :label="t('knowledge.noAi')" density="compact" hide-details @update:model-value="(v) => toggleNoAi(a, v)" />
-                <v-btn variant="text" color="primary" size="small" prepend-icon="mdi-download" data-testid="attachment-download" @click="save(a)">{{ t('knowledge.download') }}</v-btn>
-              </div>
-            </li>
-          </ul>
-        </v-card>
+        <KnowledgeFiles ref="files" :project-id="projectId" :entries="all" :can-decide="!!(isMember || canManage)" :can-manage="canManage ?? false" @changed="onChanged" @open="open" />
       </div>
     </div>
 
     <AppDialog v-model="uploadOpen" :title="t('knowledge.uploadTitle')" data-testid="upload-dialog">
+      <p class="text-body-2 text-medium-emphasis mb-3">{{ t('knowledge.files.uploadHint') }}</p>
       <AttachmentUpload :project-id="projectId" @uploaded="onUploaded" />
       <template #actions>
         <v-btn variant="text" @click="uploadOpen = false">{{ t('common.close') }}</v-btn>
@@ -494,11 +453,6 @@ const snippetOf = (e: KnowledgeEntry | KnowledgeSearchHit) => ('snippet' in e ? 
 .kb__group-title { margin-bottom: 10px; }
 .kb__cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
 .kb__more { display: flex; justify-content: center; margin-top: 16px; }
-.attachment-list { list-style: none; margin: 0; padding: 0; }
-.attachment-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 16px; }
-.attachment-row + .attachment-row { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.attachment-row__main { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
-.attachment-row__actions { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 /* Wide: the sidebar on the left. Narrow: types as a scrolling row of chips above the list. */
 @media (min-width: 960px) {
   .kb__layout { grid-template-columns: 232px minmax(0, 1fr); gap: 28px; }

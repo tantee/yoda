@@ -1141,7 +1141,8 @@
       "shared": "Knowledge sharing changed",
       "discarded": "Discarded a knowledge draft",
       "retired": "Took knowledge out of use",
-      "restored": "Restored knowledge"
+      "restored": "Restored knowledge",
+      "screened": "AI screened project files"
     },
     "run": {
       "claimed": "AI runner started the task",
@@ -1448,10 +1449,8 @@
     "newEntry": "Add knowledge",
     "close": "Close",
     "by": "by",
-    "attachments": "Attachments",
     "noAttachments": "No attachments yet",
     "download": "Download",
-    "hasText": "Searchable text",
     "uploadFile": "Upload file",
     "dropHere": "Drag a file here or click to choose",
     "uploadNoAi": "Do not send this file to AI",
@@ -1691,6 +1690,54 @@
         "shadow": "Shadow",
         "kit": "Controls and shell"
       }
+    },
+    "files": {
+      "title": "Files kept as knowledge",
+      "intro": "AI reads new files and summarizes only what matters. Raw results and copies are folded away below; every file can still be downloaded.",
+      "waiting": "{n} files are waiting for AI to screen them.",
+      "soon": "It works through them by itself.",
+      "started": "AI has started.",
+      "screenNow": "Screen now",
+      "blocked": {
+        "no_ai": "This project does not use AI. Choose the files to keep yourself.",
+        "archived": "The project is archived.",
+        "ai_unavailable": "AI is not set up. Choose the files to keep yourself.",
+        "budget": "The project's AI budget for this month is used up; screening continues next month or when the budget is raised.",
+        "daily_limit": "Today's screening limit is reached; it continues tomorrow."
+      },
+      "noneKept": "No file has been kept as knowledge yet.",
+      "summaryOf": "AI summary of {n} files",
+      "keptAs": "Kept as it is",
+      "more": "Show more ({n} left)",
+      "rest": "Raw files and files AI left out ({n})",
+      "restHint": "These are not in the project's knowledge, so they do not show up in search or in AI answers. Choose Keep as knowledge if one should.",
+      "find": "Find a file by name",
+      "noMatch": "No file with that name",
+      "keep": "Keep as knowledge",
+      "keepOf": "Keep {name} as knowledge",
+      "skip": "Leave out",
+      "skipOf": "Leave {name} out of knowledge",
+      "chip": "From files",
+      "originals": "Original files ({n})",
+      "uploadHint": "AI reads the file after the upload and adds a summary to knowledge if it matters. You can keep the whole file as knowledge yourself.",
+      "reason": {
+        "ai": "AI found nothing in it worth keeping.",
+        "person_kept": "Someone chose to keep it.",
+        "person_skipped": "Someone chose to leave it out.",
+        "duplicate": "Same text as another file.",
+        "older_version": "A newer version of this file replaced it.",
+        "sensitive_skipped": "It may hold sensitive data, so AI did not read it.",
+        "sensitive_kept": "It may hold sensitive data, so AI did not read it; its entry stays as it was.",
+        "undecided_skipped": "AI gave no answer about this file.",
+        "undecided_kept": "AI gave no answer about this file; its entry stays as it was.",
+        "edited": "Someone edited or checked its entry, so AI leaves it alone.",
+        "ai_error": "AI could not read it the last time; it will be tried again.",
+        "no_text": "No readable text, such as an image.",
+        "chat_file": "Attached in a chat.",
+        "defect_file": "Evidence of a defect report.",
+        "no_ai": "Marked \"do not send to AI\"."
+      },
+      "keepWhole": "Keep whole file"
     }
   },
   "ai": {
@@ -3071,6 +3118,13 @@
       "met": "Delivered",
       "blocked": "Blocked",
       "dropped": "Stopped waiting"
+    },
+    "knowledgeFile": {
+      "waiting": "Waiting for AI",
+      "summarized": "AI summary",
+      "kept": "Kept as knowledge",
+      "skipped": "Left out",
+      "raw": "Raw file"
     }
   },
   "stateView": {

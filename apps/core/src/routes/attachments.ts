@@ -9,6 +9,8 @@ import { readUpload as readMultipart, storeUpload as storeMultipart } from '../a
 import { attachments, defectReports, discussions, tasks, workItems } from '../db/schema.js'
 import { purgeOne } from '../defects/retention.js'
 import { canManageProject, requireActiveProject } from '../projects/access.js'
+import { queueScreening } from '../knowledge/screen-queue.js'
+import { decideFile } from '../knowledge/screen.js'
 import { propagateAttachmentNoAi } from '../knowledge/service.js'
 import { recordEvent, runWork } from '../work/context.js'
 import { canSeeProject } from '../work/queries.js'
@@ -16,7 +18,8 @@ import { RateLimiter, UPLOAD_LIMITS } from '../settings/rate-limit.js'
 
 const IdParams = z.object({ id: z.string().uuid() })
 const ListQuery = z.object({ workItemId: z.string().uuid().optional(), taskId: z.string().uuid().optional() })
-const Patch = z.object({ noAi: z.boolean() })
+/** `noAi`: do not send the file to AI. `knowledge` (1.122.0): a person's word on keeping it as project knowledge. */
+const Patch = z.object({ noAi: z.boolean().optional(), knowledge: z.enum(['keep', 'skip']).optional() }).refine((b) => b.noAi !== undefined || b.knowledge !== undefined, 'nothing to change')
 const RemoveBody = z.object({ reason: z.string().trim().min(1).max(500) })
 const OptionalUuid = z.string().uuid().optional()
 const ConversationFileParams = z.object({ conversationId: z.string().uuid(), id: z.string().uuid() })
@@ -180,10 +183,12 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
     const [row] = await db().select().from(attachments).where(eq(attachments.id, id))
     if (!row?.projectId || !(await canSeeProject(db(), me, row.projectId))) throw notFound()
     if (isTaskDraftFile(row) && row.uploadedBy !== me.id) throw notFound()
-    if (row.uploadedBy !== me.id && !(await canManageProject(db(), me, row.projectId))) throw forbidden()
+    // Any member keeps knowledge, as any member writes it; the AI flag is its uploader's and the PM's.
+    const { noAi } = body
+    if (noAi !== undefined && row.uploadedBy !== me.id && !(await canManageProject(db(), me, row.projectId))) throw forbidden()
     // A Yoda Tester file may go to AI only when its own report is neither from a production site nor sensitive
     // (core decides both, never the extension): marking it "do not send" is always allowed, clearing it is not there.
-    if (!body.noAi && row.role && row.workItemId) {
+    if (noAi === false && row.role && row.workItemId) {
       const [d] = await db()
         .select({ productionSite: defectReports.productionSite, sensitive: defectReports.sensitive })
         .from(defectReports)
@@ -191,18 +196,23 @@ export function attachmentRoutes(app: FastifyInstance, opts: { onStored: Attachm
       if (!d || d.productionSite || d.sensitive) throw invalidState('defect_file_kept_from_ai')
     }
     await runWork(app.deps, { id: me.id, kind: 'person' }, async (ctx) => {
-      await ctx.tx.update(attachments).set({ noAi: body.noAi }).where(eq(attachments.id, id))
-      // In place on the current entry: a handling flag, not a content change (see propagateAttachmentNoAi).
-      await propagateAttachmentNoAi(ctx, id, body.noAi)
-      if (row.noAi !== body.noAi) {
-        await recordEvent(ctx, {
-          type: 'attachment.no_ai',
-          projectId: row.projectId!,
-          workItemId: row.workItemId,
-          taskId: row.taskId,
-          payload: { attachmentId: id, noAi: body.noAi, role: row.role },
-        })
+      if (noAi !== undefined) {
+        await ctx.tx.update(attachments).set({ noAi }).where(eq(attachments.id, id))
+        // In place on the current entry: a handling flag, not a content change (see propagateAttachmentNoAi).
+        await propagateAttachmentNoAi(ctx, id, noAi)
+        if (row.noAi !== noAi) {
+          await recordEvent(ctx, {
+            type: 'attachment.no_ai',
+            projectId: row.projectId!,
+            workItemId: row.workItemId,
+            taskId: row.taskId,
+            payload: { attachmentId: id, noAi, role: row.role },
+          })
+          // The AI may read it now.
+          if (!noAi && !row.draft) queueScreening(ctx, row.projectId!)
+        }
       }
+      if (body.knowledge) await decideFile(ctx, me, id, body.knowledge)
     })
     return getAttachment(db(), id)
   })

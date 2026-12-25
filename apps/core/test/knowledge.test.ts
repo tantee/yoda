@@ -416,11 +416,13 @@ describe('knowledge API', () => {
     expect(evs.map((x) => x.type).filter((t) => t.startsWith('knowledge.'))).toEqual(['knowledge.created', 'knowledge.created', 'knowledge.confirmed'])
   })
 
-  it('a .txt upload creates a confirmed document entry; PATCH noAi propagates to it', async () => {
+  it('a .txt upload is not knowledge until a person keeps it (1.122.0); PATCH noAi propagates to its entry', async () => {
     await setup()
     const p = await newProject()
     const attId = await uploadTxt(app, p, 'ผลแล็บ.txt', 'ผลแล็บของผู้ป่วยนอก ปกติ')
     try {
+      expect(await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.attachmentId, attId))).toEqual([])
+      expect((await call(dev, 'PATCH', `/attachments/${attId}`, { knowledge: 'keep' })).statusCode).toBe(200)
       const [entry] = await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.attachmentId, attId))
       expect(entry).toMatchObject({
         type: 'document', scope: 'project', projectId: p, status: 'confirmed', sourceKind: 'upload',
@@ -456,6 +458,7 @@ describe('knowledge API', () => {
     const own = await uploadTxt(app, p, 'ลับเฉพาะ.txt', 'รายชื่อผู้ป่วยลับเฉพาะ')
     const plain = await uploadTxt(app, p, 'ทั่วไป.txt', 'คู่มือทั่วไปเปิดเผยได้')
     try {
+      for (const att of [own, plain]) expect((await call(dev, 'PATCH', `/attachments/${att}`, { knowledge: 'keep' })).statusCode).toBe(200)
       await drain()
       const current = async (attId: string) => {
         const [e] = await app.deps.db
@@ -521,8 +524,7 @@ describe('knowledge API', () => {
       const p = await newProject()
       const attId = await uploadTxt(appA, p, 'a.txt', 'ข้อความ')
       try {
-        const [e] = await app.deps.db.select().from(knowledgeEntries).where(eq(knowledgeEntries.attachmentId, attId))
-        expect(sentA).toEqual([`embed-entry:${e!.id}`])
+        expect(sentA).toEqual([`knowledge-screen:${p}`])
         expect(sentB).toEqual([])
       } finally {
         await removeStored([attId])

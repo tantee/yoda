@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { splitDesignDoc, type AgentTask, type KnowledgeEntry, type KnowledgeSearchHit, type Repo } from '@yoda/shared'
+import { splitDesignDoc, type AgentTask, type Attachment, type KnowledgeEntry, type KnowledgeSearchHit, type Repo } from '@yoda/shared'
 import type { KnowledgeDraft } from './Editor.vue'
 import { agentErrorText, errorReason } from '~/utils/agentTasks'
 import { renderMarkdownDoc } from '~/utils/markdown'
@@ -35,6 +35,7 @@ const emit = defineEmits<{
 const { t, te } = useI18n()
 const { dateTime, relative } = useDateFormat()
 const api = useApi()
+const { download } = useUpload()
 const { me } = useMe()
 
 const entry = ref<KnowledgeEntry | null>(null)
@@ -52,6 +53,8 @@ const confirmDiscard = ref(false)
 let afterDiscard: (() => void) | null = null
 const diffFor = ref<string | null>(null)
 const searchRelated = ref<KnowledgeSearchHit[]>([])
+/** The project files the entry was written from (1.122.0). */
+const originals = ref<Attachment[]>([])
 const ownRepos = ref<Repo[]>([])
 const activeHeading = ref<string | null>(null)
 const bodyEl = ref<HTMLElement | null>(null)
@@ -141,10 +144,24 @@ async function load(id: string) {
       if (mine === loadSeq) current.value = lineage.find(x => !x.supersededAt) ?? null
     }
     loadRelated(e, mine)
+    loadOriginals(e, mine)
   } catch (err) {
     if (mine === loadSeq) loadFailure.value = err
   } finally {
     if (mine === loadSeq) loading.value = false
+  }
+}
+
+async function loadOriginals(e: KnowledgeEntry, seq: number) {
+  originals.value = []
+  const list = await api<Attachment[]>(`/knowledge/${e.id}/files`).catch(() => [])
+  if (seq === loadSeq) originals.value = list
+}
+async function saveOriginal(a: Attachment) {
+  try {
+    await download(a.id, a.fileName)
+  } catch (e) {
+    error.value = t((e as { key?: string }).key ?? 'errors.generic')
   }
 }
 
@@ -175,6 +192,7 @@ function reset() {
   current.value = null
   loadFailure.value = null
   searchRelated.value = []
+  originals.value = []
   editing.value = false
   if (props.entryId) {
     load(props.entryId)
@@ -483,7 +501,16 @@ async function setShare(share: 'none' | 'related' | 'department') {
                 </div>
               </li>
             </ul>
-            <p v-else class="text-body-2 text-medium-emphasis mb-0">{{ t('knowledge.reader.noSources') }}</p>
+            <p v-else-if="!originals.length" class="text-body-2 text-medium-emphasis mb-0">{{ t('knowledge.reader.noSources') }}</p>
+            <template v-if="originals.length">
+              <div class="text-caption text-medium-emphasis mt-2">{{ t('knowledge.files.originals', { n: originals.length }) }}</div>
+              <ul class="kr__sources" data-testid="entry-files">
+                <li v-for="a in originals" :key="a.id">
+                  <v-icon icon="mdi-file-document-outline" size="16" aria-hidden="true" />
+                  <button type="button" class="kr__file" data-testid="entry-file" @click="saveOriginal(a)">{{ a.fileName }}</button>
+                </li>
+              </ul>
+            </template>
           </section>
 
           <section v-if="versions.length" class="kr__box" data-testid="versions">
@@ -578,6 +605,9 @@ async function setShare(share: 'none' | 'related' | 'department') {
 .kr__sources li .v-icon { margin-top: 3px; flex: none; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .kr__source-link { overflow-wrap: anywhere; font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .8125rem; }
 a.kr__source-link, .kr__related a { color: rgb(var(--v-theme-primary)); text-decoration: none; }
+.kr__file { padding: 0; border: 0; background: none; color: rgb(var(--v-theme-primary)); font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.kr__file:hover { text-decoration: underline; }
+.kr__file:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 2px; }
 a.kr__source-link:hover, .kr__related a:hover { text-decoration: underline; }
 .kr__versions li + li, .kr__related li + li { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .kr__version-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; }

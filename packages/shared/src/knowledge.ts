@@ -205,6 +205,51 @@ export const KnowledgeSearchHit = KnowledgeEntry.extend({
 })
 export type KnowledgeSearchHit = z.infer<typeof KnowledgeSearchHit>
 
+/**
+ * Where a project file stands in the project's knowledge (1.122.0, docs/design/knowledge-screening.md):
+ * - `waiting`: the AI has not read it yet (`reason`: why the last try did not finish);
+ * - `summarized`: the AI wrote what matters in it into the knowledge entry `entryId` (several files may share one);
+ * - `kept`: its full text is a knowledge entry, because a person said so or edited it;
+ * - `skipped`: screened out, by the AI, a rule or a person (`reason`, and the AI's own words in `note`);
+ * - `raw`: never screened (no text, a chat or defect file, "do not send to AI").
+ */
+export const AttachmentKnowledgeState = z.enum(['waiting', 'summarized', 'kept', 'skipped', 'raw'])
+export type AttachmentKnowledgeState = z.infer<typeof AttachmentKnowledgeState>
+/** The states a row stores; a file without one is `waiting` or `raw`. */
+export const StoredKnowledgeState = z.enum(['summarized', 'kept', 'skipped'])
+export type StoredKnowledgeState = z.infer<typeof StoredKnowledgeState>
+export const AttachmentKnowledgeReason = z.enum([
+  // screened out
+  'ai', 'person', 'duplicate', 'older_version', 'sensitive', 'undecided',
+  // kept
+  'edited',
+  // waiting
+  'ai_error',
+  // raw
+  'no_text', 'chat_file', 'defect_file', 'no_ai',
+])
+export type AttachmentKnowledgeReason = z.infer<typeof AttachmentKnowledgeReason>
+export const AttachmentKnowledgeBy = z.enum(['ai', 'rule', 'person'])
+export type AttachmentKnowledgeBy = z.infer<typeof AttachmentKnowledgeBy>
+export const AttachmentKnowledge = z.object({
+  state: AttachmentKnowledgeState,
+  reason: AttachmentKnowledgeReason.nullable(),
+  /** The AI's reason for leaving the file out, in the team language. */
+  note: z.string().nullable(),
+  by: AttachmentKnowledgeBy.nullable(),
+  at: z.string().nullable(),
+  /** The live knowledge entry that holds the file (its summary, or its text). */
+  entryId: uuid.nullable(),
+})
+export type AttachmentKnowledge = z.infer<typeof AttachmentKnowledge>
+
+/** Why a project's files are not being screened now; null when they are. */
+export const KnowledgeScreeningBlock = z.enum(['no_ai', 'archived', 'ai_unavailable', 'budget', 'daily_limit'])
+export type KnowledgeScreeningBlock = z.infer<typeof KnowledgeScreeningBlock>
+/** `GET /projects/:id/knowledge/screening`. */
+export const KnowledgeScreening = z.object({ waiting: z.number().int(), blocked: KnowledgeScreeningBlock.nullable() })
+export type KnowledgeScreening = z.infer<typeof KnowledgeScreening>
+
 export const Attachment = z.object({
   id: uuid,
   projectId: uuid.nullable(),
@@ -230,6 +275,8 @@ export const Attachment = z.object({
   purgedAt: z.string().nullable().default(null),
   /** A defect screenshot or video (1.38): its place in the report's gallery, caption and page; null otherwise. */
   capture: DefectCaptureInfo.nullable().default(null),
+  /** 1.122.0: the file's place in the project's knowledge; null where it is not looked up (a task's or a chat's files). */
+  knowledge: AttachmentKnowledge.nullable().default(null),
 })
 export type Attachment = z.infer<typeof Attachment>
 

@@ -566,7 +566,7 @@ describe('request triage phase C: re-review of PR #223 (1.113.2)', () => {
     const [a1] = await of(w1)
     const [a2] = await of(w2)
     expect(a1?.id).toBe(f!.id)
-    expect(a2).toMatchObject({ fileName: 'spec.txt', projectId: p, uploadedBy: nurse.id })
+    expect(a2).toMatchObject({ fileName: 'spec.txt', projectId: p, uploadedBy: nurse.id, origin: 'request' })
     expect(a2!.storageKey).not.toBe(key)
     const chunks: Buffer[] = []
     for await (const x of await app.deps.storage!.get(a2!.storageKey)) chunks.push(Buffer.from(x as Uint8Array))

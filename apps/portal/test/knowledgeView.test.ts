@@ -211,6 +211,20 @@ describe('knowledge components', () => {
   })
 })
 
+describe('summaries of files (1.122.0)', () => {
+  it('the card says the AI wrote it from files, not from work', async () => {
+    const e = entry({ status: 'draft', sourceKind: 'ai', sourceRef: 'screen:f1', sources: [{ workItemId: '00000000-0000-4000-8000-000000000001' }] as never })
+    const html = await render(KnowledgeCard, { entry: e, href: '/x' })
+    expect(html).toContain('data-testid="files-chip"')
+    expect(html).not.toContain('captured-chip')
+  })
+  it('the reader lists the original files to download', () => {
+    const src = readFileSync(new URL('../app/components/knowledge/Reader.vue', import.meta.url), 'utf8')
+    expect(src).toContain('`/knowledge/${e.id}/files`')
+    expect(src).toContain('data-testid="entry-file"')
+  })
+})
+
 describe('knowledge capture (1.48)', () => {
   it('a captured entry cites its work item or task, linked inside the portal', () => {
     expect(sourceHref({ workItemId: 'w1' } as never, [], 'p1')).toBe('/work-items/w1')

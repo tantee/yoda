@@ -53,6 +53,7 @@ export async function copySplitFiles(deps: { db: Db; storage: Storage }, request
             noAi: f.noAi,
             extractedText: f.extractedText,
             uploadedBy: f.uploadedBy,
+            origin: 'request',
           })
           .returning({ id: attachments.id })
         await tx

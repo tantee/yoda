@@ -48,6 +48,8 @@ export async function insertDraftFile(ctx: WorkCtx, p: Place, personId: string, 
     noAi: o.keepFromAi || p.noAi,
     uploadedBy: personId,
     draft: true,
+    // Made outside Yoda, by whoever: a summary of it always waits for a person (knowledge/screen.ts).
+    origin: 'outside',
   })
   await addTaskDraftFile(ctx.tx, p.task.id, personId, row.id)
   await recordEvent(ctx, {

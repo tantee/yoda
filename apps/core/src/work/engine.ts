@@ -67,7 +67,8 @@ import { recordConvertedRequest } from '../requests/service.js'
 import { usableLabelIds } from '../requests/labels.js'
 import { createProposal, supersedePending } from '../proposals/service.js'
 import { notTaskDraftFile, taskDraftFile } from '../attachments/service.js'
-import { addAttachmentEntry, confirmEntry, createEntry } from '../knowledge/service.js'
+import { queueScreening } from '../knowledge/screen-queue.js'
+import { confirmEntry, createEntry } from '../knowledge/service.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
 import { lockProject, requireActiveProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
@@ -1262,7 +1263,7 @@ export async function submitTask(
   if (draft !== 'page') await requireDraftDropped(tx, taskId, me.id, draft.drop)
   else if ((await unseenDraftFiles(tx, taskId, me.id, result.attachmentIds)).length) throw draftChanged()
   // A requester may only attach files they uploaded themselves, never other project files.
-  const fromDraft = await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
+  await linkAttachments(tx, task, result.attachmentIds, me, asRequester)
 
   if (via && decides) throw invalidState('approval_not_applicable')
   // 1.117.41: a decided design review hands its agreements on, whichever way the decision went.
@@ -1279,8 +1280,8 @@ export async function submitTask(
   if (!decides || result.decision === 'approve') {
     const heads = await reviewedHeads(tx, item, task)
     await acceptTask(ctx, item, task, result, via ? { reason: 'runner_result', payload: { ...heads, ...via } } : { payload: heads })
-    // 1.117.11: only now, with the submit, do files from the draft become project knowledge.
-    for (const f of fromDraft) await addAttachmentEntry(ctx, f, f.extractedText)
+    // Only now, with the submit, may the result's files become project knowledge: screened, never as they are (1.122.0).
+    if (result.attachmentIds.length) queueScreening(ctx, task.projectId)
     // ทำได้ดี / ขอบคุณทีม go with a person's approval only (never a runner's), stored apart from the result.
     if (kudos && decides && !via) {
       const def = await taskDefinition(tx, task, item)
@@ -1516,10 +1517,10 @@ export async function acceptRunnerResultAsSystem(
  * requester's samples), which join the task's project. Anything else → 404 (never confirms other projects' or
  * people's ids). A file already linked to another task, or on another work item → 409 `invalid_state`,
  * so a submit never moves files off other tasks. Project-level files join the task's work item. A file of the
- * submitter's own unsent draft of this task stops being a draft (another person's is 404); those rows are returned.
+ * submitter's own unsent draft of this task stops being a draft (another person's is 404).
  */
-async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asRequester: boolean): Promise<(typeof attachments.$inferSelect)[]> {
-  if (!ids.length) return []
+async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asRequester: boolean): Promise<void> {
+  if (!ids.length) return
   const ownChatFile = and(
     isNull(attachments.projectId),
     eq(attachments.uploadedBy, me.id),
@@ -1551,7 +1552,7 @@ async function linkAttachments(tx: Tx, task: TaskRow, ids: string[], me: Me, asR
     .update(attachments)
     .set({ projectId: task.projectId, taskId: task.id, workItemId: task.workItemId })
     .where(inArray(attachments.id, ids))
-  return tx.update(attachments).set({ draft: false }).where(and(inArray(attachments.id, ids), taskDraftFile())).returning()
+  await tx.update(attachments).set({ draft: false }).where(and(inArray(attachments.id, ids), taskDraftFile()))
 }
 
 /**

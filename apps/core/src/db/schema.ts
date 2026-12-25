@@ -141,6 +141,8 @@ import {
   type WorkingHours,
   GrantRevokeReason,
   StoredAttachmentRole,
+  StoredKnowledgeState,
+  AttachmentKnowledgeBy,
   DefectKind,
   DefectSeverity,
   type DefectBackendBuild,
@@ -1767,8 +1769,33 @@ export const attachments = pgTable(
     runId: uuid('run_id').references((): AnyPgColumn => agentRuns.id, { onDelete: 'set null' }),
     /** A file of a discussion topic (1.58): a deck may show it (an image) or read it (its text). */
     discussionId: uuid('discussion_id').references((): AnyPgColumn => discussions.id, { onDelete: 'set null' }),
+    /**
+     * 1.122.0 (knowledge/screen.ts): what screening decided about the file; null = not decided (waiting, or a file that is
+     * never screened, see `knowledgeView`). `knowledge_reason` with a null state says why the last try did not finish.
+     */
+    knowledgeState: text('knowledge_state'),
+    knowledgeReason: text('knowledge_reason'),
+    /** The AI's own words for leaving it out (team language). */
+    knowledgeNote: text('knowledge_note'),
+    knowledgeBy: text('knowledge_by'),
+    knowledgePersonId: uuid('knowledge_person_id').references(() => people.id, { onDelete: 'set null' }),
+    /** The model that decided. */
+    knowledgeModel: text('knowledge_model'),
+    /** When it was decided, or last tried. */
+    knowledgeAt: timestamp('knowledge_at', { withTimezone: true }),
+    /** `knowledge_entries.lineage_id` of the entry that holds the file (its summary or its text): any version of it. */
+    knowledgeLineageId: uuid('knowledge_lineage_id'),
+    /** SHA-256 of the extracted text, set when the file is screened: the same text is never screened twice. */
+    contentHash: text('content_hash'),
+    /** Handed in from outside Yoda, or copied from a request: not staff's own file although a staff member's name is on it. */
+    origin: text('origin'),
   },
   (t) => [
+    check('attachments_knowledge_state_check', sql`${t.knowledgeState} in (${list(StoredKnowledgeState.options)})`),
+    check('attachments_knowledge_by_check', sql`${t.knowledgeBy} in (${list(AttachmentKnowledgeBy.options)})`),
+    check('attachments_origin_check', sql`${t.origin} in ('outside', 'request')`),
+    index('attachments_project_created_idx').on(t.projectId, t.createdAt).where(sql`${t.projectId} is not null`),
+    index('attachments_knowledge_lineage_idx').on(t.knowledgeLineageId).where(sql`${t.knowledgeLineageId} is not null`),
     check('attachments_owner_check', sql`${t.projectId} is not null or ${t.conversationId} is not null`),
     check('attachments_format_check', sql`${t.format} in (${list(ArtifactFormat.options)})`),
     index('attachments_agent_task_idx').on(t.agentTaskId).where(sql`${t.agentTaskId} is not null`),
@@ -1847,6 +1874,7 @@ export const knowledgeEntries = pgTable(
       .where(sql`${t.supersededAt} is null`),
     index('knowledge_entries_title_trgm_idx').using('gin', t.title.op('gin_trgm_ops')),
     index('knowledge_entries_body_trgm_idx').using('gin', t.body.op('gin_trgm_ops')),
+    index('knowledge_entries_attachment_idx').on(t.attachmentId).where(sql`${t.attachmentId} is not null`),
     index('knowledge_entries_supersedes_idx').on(t.supersedesId).where(sql`${t.supersedesId} is not null`),
     index('knowledge_entries_discussion_idx').on(t.discussionId).where(sql`${t.discussionId} is not null`),
     check('knowledge_entries_decision_state_check', sql`${t.decisionState} is null or ${t.decisionState} in (${list(DecisionState.options)})`),

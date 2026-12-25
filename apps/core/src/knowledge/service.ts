@@ -51,6 +51,11 @@ export type CreateInput = KnowledgeCreate & {
   topic?: 'design' | null
 }
 
+/** `source_ref` of the entries file screening writes: this prefix and the first file's id. */
+export const SCREEN_REF = 'screen:'
+/** The same, of a text written from staff's own files only (`staffOwn`). */
+export const SCREEN_STAFF_REF = `${SCREEN_REF}staff:`
+
 /** Sources as stored: paths without a leading `./` or `/`, duplicates dropped. */
 export function cleanSources(sources: KnowledgeSource[] | undefined): KnowledgeSource[] {
   const seen = new Set<string>()
@@ -498,7 +503,8 @@ async function insertNextVersion(
     changes = { ...changes, share: 'none' }
     unshared = 'not_pm'
   }
-  await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, old.id))
+  // An entry brought back (`keepFileEntry`) keeps the time it was retired.
+  await ctx.tx.update(knowledgeEntries).set({ supersededAt: sql`coalesce(${knowledgeEntries.supersededAt}, now())` }).where(eq(knowledgeEntries.id, old.id))
   const { id: _id, createdAt: _c, supersededAt: _s, createdBy: _b, checkedAt: _k, dueAt: _d, dueReason: _r, ...rest } = old
   const byPerson = ctx.actorKind === 'person' && (changes.status ?? old.status) === 'confirmed'
   const [row] = await ctx.tx
@@ -621,6 +627,7 @@ export async function discardDraft(ctx: WorkCtx, me: Me | null, id: string): Pro
   }
   await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, row.id))
   await settleCaptures(ctx, row.id, 'dropped')
+  await followFiles(ctx, row, false)
   await recordKnowledgeEvent(ctx, 'knowledge.discarded', row)
 }
 
@@ -669,6 +676,7 @@ async function acceptLocked(ctx: WorkCtx, me: Me | null, draft: EntryRow, edits:
     await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(eq(knowledgeEntries.id, target.id))
     await recordKnowledgeEvent(ctx, 'knowledge.retired', target, { proposalId: draft.id, ...(draft.proposalReason ? { why: draft.proposalReason.slice(0, 500) } : {}) })
     await queueIssueResync(ctx, target)
+    await followFiles(ctx, target, false)
     await retireProposal(ctx, draft)
     await settleCaptures(ctx, draft.id, 'confirmed', { entryId: target.id, me })
     return target.id
@@ -734,6 +742,7 @@ export async function restoreEntry(ctx: WorkCtx, me: Me | null, id: string): Pro
   await assertWritable(ctx.tx, me, last.projectId)
   await assertMemoryEditor(ctx.tx, me, last)
   if (!last.supersededAt || last.status !== 'confirmed') throw invalidState()
+  await followFiles(ctx, last, true)
   return insertNextVersion(ctx, last, {}, 'knowledge.restored')
 }
 
@@ -761,6 +770,8 @@ export async function proposeVersion(
      * refresh run's, another item's) stays for its reviewer and the new one waits beside it.
      */
     replaceOnlyCapturesOf?: string
+    /** File screening (1.122.0): replace only the waiting proposals screening itself wrote. */
+    replaceOnlyScreenings?: boolean
   },
 ): Promise<string> {
   const [target] = await ctx.tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, input.targetId)).for('update')
@@ -768,7 +779,9 @@ export async function proposeVersion(
   if (target.supersededAt || target.status !== 'confirmed' || target.noAi) throw invalidState('not_current')
   const own = input.replaceOnlyCapturesOf
     ? sql`exists (select 1 from knowledge_captures kc where kc.entry_id = ${knowledgeEntries.id} and kc.work_item_id = ${input.replaceOnlyCapturesOf})`
-    : undefined
+    : input.replaceOnlyScreenings
+      ? sql`${knowledgeEntries.sourceRef} like ${`${SCREEN_REF}%`}`
+      : undefined
   const replaced = await ctx.tx
     .update(knowledgeEntries)
     .set({ supersededAt: new Date() })
@@ -797,28 +810,84 @@ export async function proposeVersion(
 
 // ---------- attachments ----------
 
-/** Upload hook: a text-bearing attachment becomes a confirmed `document` entry. */
-export async function createAttachmentEntry(deps: WorkDeps, a: AttachmentRow, text: string | null): Promise<string | null> {
-  return runWork(deps, { id: a.uploadedBy, kind: 'person' }, (ctx) => addAttachmentEntry(ctx, a, text))
+/**
+ * 1.122.0: a file no longer becomes an entry by itself. `keepFileEntry` is a person's "keep as knowledge" (its full
+ * text, a confirmed `document`); the AI's screening writes summaries instead (knowledge/screen.ts). The file's text entry,
+ * live or retired, is the one of `attachmentId` with source `upload`.
+ */
+const fileEntry = (attachmentId: string) => and(eq(knowledgeEntries.attachmentId, attachmentId), eq(knowledgeEntries.sourceKind, 'upload'))!
+
+/** The file's live text entry, locked; null when it has none. */
+export async function lockFileEntry(tx: Tx, attachmentId: string): Promise<EntryRow | null> {
+  const [row] = await tx.select().from(knowledgeEntries).where(and(fileEntry(attachmentId), isNull(knowledgeEntries.supersededAt))).limit(1).for('update')
+  return row ?? null
 }
 
-/** The same inside the caller's transaction (1.117.11: a draft file, once its task is submitted). */
-export async function addAttachmentEntry(ctx: WorkCtx, a: AttachmentRow, text: string | null): Promise<string | null> {
-  // Conversation attachments (no project) never become knowledge entries; nor does a file still in someone's draft.
-  const projectId = a.projectId
-  if (!text?.trim() || !projectId || a.draft) return null
-  return createEntry(ctx, null, {
-    scope: a.workItemId ? 'work_item' : 'project',
-    projectId,
-    workItemId: a.workItemId ?? undefined,
-    type: 'document',
-    title: a.fileName,
-    body: text,
-    noAi: a.noAi,
-    status: 'confirmed',
-    sourceKind: 'upload',
-    attachmentId: a.id,
-  })
+/** The file's full text as a confirmed entry: the live one, the one screening retired brought back, or a new one. */
+export async function keepFileEntry(ctx: WorkCtx, me: Me, a: AttachmentRow, noAi: boolean): Promise<EntryRow> {
+  if (!a.projectId || a.draft) throw invalidState()
+  await assertWritable(ctx.tx, me, a.projectId)
+  const live = await lockFileEntry(ctx.tx, a.id)
+  if (live) return live
+  const [last] = await ctx.tx.select().from(knowledgeEntries).where(fileEntry(a.id)).orderBy(desc(knowledgeEntries.createdAt), desc(knowledgeEntries.version)).limit(1).for('update')
+  const id = last
+    ? await insertNextVersion(ctx, last, { status: 'confirmed', noAi: last.noAi || noAi }, 'knowledge.restored')
+    : await createEntry(ctx, me, {
+        scope: a.workItemId ? 'work_item' : 'project',
+        projectId: a.projectId,
+        workItemId: a.workItemId ?? undefined,
+        type: 'document',
+        title: a.fileName,
+        body: a.extractedText ?? '',
+        noAi,
+        status: 'confirmed',
+        sourceKind: 'upload',
+        attachmentId: a.id,
+      })
+  const [row] = await ctx.tx.select().from(knowledgeEntries).where(eq(knowledgeEntries.id, id))
+  return row!
+}
+
+/**
+ * Takes a live entry out of the knowledge base: superseded, so no list, search or AI reads it; the row and its history
+ * stay (`knowledge.retired` says why) and `keepFileEntry` brings a file's text back.
+ */
+export async function retireEntry(ctx: WorkCtx, row: EntryRow, why: string, attachmentId: string | null): Promise<void> {
+  await ctx.tx.update(knowledgeEntries).set({ supersededAt: new Date() }).where(and(eq(knowledgeEntries.id, row.id), isNull(knowledgeEntries.supersededAt)))
+  await recordKnowledgeEvent(ctx, 'knowledge.retired', row, { attachmentId, why })
+  await queueIssueResync(ctx, row)
+}
+
+/**
+ * A person dropped an entry made of files, or brought it back (one at a time or many, 1.118.0): its files say so too,
+ * and the AI does not decide on them again.
+ */
+async function followFiles(ctx: WorkCtx, row: EntryRow, back: boolean): Promise<void> {
+  const a = attachments
+  const own = row.sourceKind === 'upload' && row.attachmentId ? row.attachmentId : null
+  if (!own && !row.sourceRef?.startsWith(SCREEN_REF)) return
+  await ctx.tx
+    .update(a)
+    .set({
+      knowledgeState: back ? (own ? 'kept' : 'summarized') : 'skipped',
+      knowledgeReason: 'person',
+      knowledgeNote: null,
+      knowledgeBy: 'person',
+      knowledgePersonId: ctx.actorId,
+      knowledgeAt: sql`now()`,
+      ...(back ? { knowledgeLineageId: row.lineageId } : {}),
+    })
+    .where(
+      and(
+        own ? eq(a.id, own) : eq(a.knowledgeLineageId, row.lineageId),
+        back ? and(eq(a.knowledgeState, 'skipped'), eq(a.knowledgeReason, 'person')) : own ? undefined : eq(a.knowledgeState, 'summarized'),
+      ),
+    )
+}
+
+/** The next version of an AI-written file summary, by the system (never as a person's check). */
+export async function rewriteSummary(ctx: WorkCtx, old: EntryRow, changes: { title: string; body: string; status: KnowledgeStatus; sourceRef: string }): Promise<string> {
+  return insertNextVersion(ctx, old, changes, 'knowledge.updated')
 }
 
 /**
@@ -828,7 +897,16 @@ export async function addAttachmentEntry(ctx: WorkCtx, a: AttachmentRow, text: s
  * effective flag (entry noAi OR attachment noAi), which embedEntry and forAi search check separately.
  */
 export async function propagateAttachmentNoAi(ctx: WorkCtx, attachmentId: string, noAi: boolean): Promise<void> {
-  const current = and(eq(knowledgeEntries.attachmentId, attachmentId), isNull(knowledgeEntries.supersededAt))
+  // 1.122.0: also the AI summary the file went into, and a new version of it waiting for a person.
+  const lineage = sql`(select a.knowledge_lineage_id from attachments a where a.id = ${attachmentId})`
+  const current = and(
+    isNull(knowledgeEntries.supersededAt),
+    or(
+      eq(knowledgeEntries.attachmentId, attachmentId),
+      sql`${knowledgeEntries.lineageId} = ${lineage}`,
+      sql`${knowledgeEntries.supersedesId} in (select k.id from knowledge_entries k where k.lineage_id = ${lineage})`,
+    ),
+  )
   const rows = noAi
     ? await ctx.tx.update(knowledgeEntries).set({ noAi: true }).where(current).returning({ id: knowledgeEntries.id })
     : await ctx.tx.select({ id: knowledgeEntries.id }).from(knowledgeEntries).where(current)

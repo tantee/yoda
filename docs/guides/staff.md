@@ -346,6 +346,13 @@ cancelled items have their own columns after the steps. Each shows the day it cl
 ![The AI intake setting under the autonomy setting](../images/staff-project-ai-intake.webp)
 - **Knowledge** holds the project's facts, decisions and documents, shared by people and AI. Facts the AI saves
   from chat stay drafts until a person confirms them.
+- **Files** (1.122.0): the AI reads the project's files and writes a short summary of what matters, with the original
+  files linked to it. **Files kept as knowledge** on the Knowledge tab shows those files under their entry; raw
+  results, copies and files the AI left out are folded under **Raw files and files AI left out**, each with the
+  reason. Choose **Keep as knowledge** to add a file's whole text yourself, or **Leave out** to take it out; every
+  file can still be downloaded. A summary the AI is sure of, written only from files staff uploaded, is confirmed by
+  itself; any other waits in **Needs review**, marked **From files**. Files marked **No AI** are never read: keep them by hand if they matter. Only
+  knowledge is searched, so a file left out does not show up in the search or in AI answers.
 - **May be out of date** (1.21): confirmed knowledge nobody has checked for the project's review period (90 days
   to start), or whose cited file changed in the repository, shows this chip; the AI is told too. Open it and
   choose **Still correct** if it is. With **Knowledge refresh** on (**Settings → AI & budget**: on by default in

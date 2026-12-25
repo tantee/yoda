@@ -1,14 +1,18 @@
 import { DecisionState, KnowledgeAcceptVersion, KnowledgeCaptureConfirm, KnowledgeCreate, KnowledgeDecide, KnowledgeReadRequest, KnowledgeStatus, KnowledgeType, KnowledgeUpdate } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { and, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { invalidState, notFound, requireStaff } from '../auth/plugin.js'
+import { attachments } from '../db/schema.js'
+import { forbidden, invalidState, notFound, requireStaff } from '../auth/plugin.js'
 import { requestEntryRefresh } from '../agent-tasks/refresh.js'
 import { queueCodebaseOnboarding } from '../agent-tasks/onboarding.js'
 import { getAgentTask } from '../agent-tasks/service.js'
 import { searchKnowledge } from '../knowledge/search.js'
 import { decideProposals } from '../knowledge/decide.js'
 import { knowledgeRepos, projectDesignSystem } from '../knowledge/reads.js'
-import { requireActiveProject } from '../projects/access.js'
+import { filesOfEntry, requestScreening, screeningStatus } from '../knowledge/screen.js'
+import { projectFiles } from '../attachments/service.js'
+import { canManageProject, requireActiveProject } from '../projects/access.js'
 import { confirmCapture, dropCapture, listCaptures } from '../knowledge/capture.js'
 import {
   acceptVersion,
@@ -102,6 +106,37 @@ export function knowledgeRoutes(app: FastifyInstance): void {
     const versions = await listVersions(db(), request.me, id)
     if (!versions) throw notFound()
     return versions
+  })
+
+  /** 1.122.0: the files the entry was written from, for members of its project (none for a reader it is shared with). */
+  app.get('/knowledge/:id/files', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const e = await entryOr404(request, id)
+    if (!e.projectId || !(await canSeeProject(db(), request.me, e.projectId))) return []
+    return projectFiles(db(), and(eq(attachments.projectId, e.projectId), eq(attachments.draft, false), filesOfEntry(e))!)
+  })
+
+  /** 1.122.0: the project files the AI has yet to screen, and what holds it up. */
+  app.get('/projects/:id/knowledge/screening', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    if (!(await canSeeProject(db(), request.me, id))) throw notFound()
+    return screeningStatus(app.deps, id)
+  })
+
+  /** Screen now, failed tries too: the project's PM or an admin. 409 with the reason when it cannot run. */
+  app.post('/projects/:id/knowledge/screening', async (request, reply) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    const me = request.me
+    if (!(await canSeeProject(db(), me, id))) throw notFound()
+    if (!(await canManageProject(db(), me, id))) throw forbidden()
+    await requireActiveProject(db(), id)
+    const status = await screeningStatus(app.deps, id)
+    if (status.blocked) throw invalidState(`screening_${status.blocked}`)
+    await runWork(app.deps, { id: me.id, kind: 'person' }, (ctx) => requestScreening(ctx, id))
+    return reply.status(202).send(status)
   })
 
   app.post('/knowledge', async (request, reply) => {
