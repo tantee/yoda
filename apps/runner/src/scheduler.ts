@@ -64,7 +64,7 @@ async function defaultSsh(cfg: RunnerConfig, core: CoreClient, log: (l: string) 
     // Old days go at start-up and daily, also on a runner that gets no ops jobs (security review of #214, N7).
     pruneOpsLog(opsLogDir)
     setInterval(() => pruneOpsLog(opsLogDir), 86_400_000).unref()
-    return { key, tools: DEFAULT_TOOLS, parallel: infra.sshParallel, peers, peersFile, log, generations: fileGenerations(generationsPath(keyFile)), opsLogDir, proxmox }
+    return { key, tools: DEFAULT_TOOLS, parallel: infra.sshParallel, peers, peersFile, log, generations: fileGenerations(generationsPath(keyFile)), opsLogDir, proxmox, look: infra.look }
   } catch (err) {
     log(`yoda-runner: ssh jobs are off: ${err instanceof McpToolError ? err.message : shortError(err)}`)
     return undefined

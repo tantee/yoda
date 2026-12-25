@@ -1,5 +1,7 @@
 import {
+  DiskFacts,
   FactSet,
+  diskSystemOnly,
   findSecret,
   scrubFacts,
   type FactsBySet,
@@ -37,6 +39,12 @@ export async function storeFacts(ctx: WorkCtx, assetId: string, set: FactSet, fa
     await ctx.tx.insert(infraHostFacts).values({ assetId, set, facts: clean, observedAt: now, jobId })
   }
   return hidden
+}
+
+/** The `disk` facts as they may be kept and shown (1.127.0): only the fixed system folders, whatever a runner sent. */
+export function diskFactsFor(facts: unknown): unknown {
+  const f = DiskFacts.safeParse(facts)
+  return f.success ? diskSystemOnly(f.data) : {}
 }
 
 /** How long the set before the latest is kept (for "what changed"); older copies are dropped by the daily job. */
@@ -144,7 +152,7 @@ export async function serverProfile(db: Conn, me: Me, assetId: string): Promise<
     facts: FactSet.options
       .map((set) => rows.find((r) => r.set === set))
       .filter((r): r is FactRows[number] => !!r)
-      .map((r) => ({ set: r.set as FactSet, observedAt: r.observedAt.toISOString(), facts: r.facts, previousAt: iso(r.previousAt) })),
+      .map((r) => ({ set: r.set as FactSet, observedAt: r.observedAt.toISOString(), facts: r.set === 'disk' ? diskFactsFor(r.facts) : r.facts, previousAt: iso(r.previousAt) })),
     summary: summaryOf(rows, assetId),
     notes: await hostNotes(db, assetId),
     runs: (await canSeeHostOps(db, me, assetId)) ? await hostJobs(db, assetId) : [],

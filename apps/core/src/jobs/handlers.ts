@@ -58,6 +58,8 @@ import { infraReminders } from '../infra/alerts.js'
 import { sweepSshJobs } from '../infra/ssh/jobs.js'
 import { prunePreviousFacts } from '../infra/ssh/facts.js'
 import { credentialReminders } from '../infra/ssh/reminders.js'
+import { purgeLookOutputs, sweepLooks } from '../infra/ssh/look.js'
+import { runLookAi } from '../infra/ssh/look-ai.js'
 import { summariseRun } from '../infra/ssh/ops-summary.js'
 import { startDueRuns } from '../infra/ssh/ops.js'
 import { maintainConversation } from '../secretary/memory.js'
@@ -117,6 +119,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('infra-ops-summary', async (run) => {
     await summariseRun(deps, run.id)
   })
+  // 1.127.0: the AI's own run of a looking session (its only tools read the one server).
+  await deps.jobs.work('infra-look', (run) => runLookAi(deps, run))
   await deps.jobs.work('chat-agent-result', async (run) => {
     await postAgentResult(deps, run)
   })
@@ -255,6 +259,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     }
     // Add server (security review of #280, N2): one-time passwords and removals past their time end without a runner.
     await step('ssh jobs', () => sweepSshJobs(deps))
+    // Looking sessions nobody took, whose runner fell silent, or past their time (1.127.0).
+    await step('looking sessions', () => sweepLooks(deps))
     await step('leases', () => expireLeases(deps))
     // Automatic applies of runner results whose undo window has passed (1.50.0).
     await step('applies', async () => {
@@ -323,6 +329,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
     const flagged = await infraReminders(deps)
     const rotate = await credentialReminders(deps)
     const pruned = await prunePreviousFacts(deps.db)
+    const outputs = await purgeLookOutputs(deps)
+    if (outputs) console.info(`infra-daily: deleted ${outputs} outputs of old looking sessions`)
     if (n || flagged || rotate || pruned) console.info(`infra-daily: queued ${n} imports, ${flagged} reminders, ${rotate} rotation reminders, ${pruned} old fact copies dropped`)
   })
   await deps.jobs.work('defect-retention', async () => {

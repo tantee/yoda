@@ -26,6 +26,7 @@ import { insertAgentTask, taskRepos } from '../agent-tasks/service.js'
 import { aiScope, renderOutline } from '../infra/ai.js'
 import { repoTools, RepoRefusal, type RepoToolDeps } from './repo-tools.js'
 import { relationTools } from './relation-tools.js'
+import type { LookAi } from '../infra/ssh/look.js'
 import { serverTools } from './server-tools.js'
 import { myProjects } from '../relations/surface.js'
 
@@ -73,6 +74,8 @@ export type ToolScope = {
   touchProjects?: (projectIds: string[]) => Promise<void>
   /** The conversation the answer goes to: an agent task started from it posts its result there; repository reads are audited with it. */
   conversationId?: string | null
+  /** The person's message this turn answers (a looking session's question is their own words, 1.127.0). */
+  messageId?: string | null
   /** Another team's text reached the model this turn (review M3 of PR #222): the turn's web reads narrow. */
   foreignContent?: () => void
 }
@@ -127,7 +130,7 @@ const guardedWith =
 const EXTENSION_ONLY = 'Defect reports are filed with Yoda Tester only; choose another workflow template.'
 
 /** `repos`: the code host connections for the read-only repository tools (absent: no repository tools). */
-export type ToolDeps = { db: Db; ai: Pick<AiGateway, 'embed'>; repos?: RepoToolDeps }
+export type ToolDeps = { db: Db; ai: Pick<AiGateway, 'embed'> & Partial<LookAi>; repos?: RepoToolDeps }
 
 async function noAiProjects(db: Db, ids: string[]): Promise<Set<string>> {
   const set = [...new Set(ids)]
@@ -599,7 +602,7 @@ function staffTools(deps: ToolDeps, me: Me, pending: PendingAction[], scope: Too
   }
   // Server operations (1.101.0, phase 1: read only): staff, never in a thread a requester or outsider reads.
   if (!scope.requesterVisible && !scope.hideStaffNames) {
-    Object.assign(tools, serverTools(db, me, pending, { projectId: scope.projectId, conversationId: scope.conversationId }, guarded, (m) => new ToolRefusal(m)))
+    Object.assign(tools, serverTools(db, me, pending, { projectId: scope.projectId, conversationId: scope.conversationId, messageId: scope.messageId, ai: deps.ai }, guarded, (m) => new ToolRefusal(m)))
   }
   // Work across projects (1.104.0): the project directory, by name, package or API type (directory cards only).
   // 1.109.0: and the send card of a request to another project (the person sends it, D8).

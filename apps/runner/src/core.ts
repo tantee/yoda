@@ -15,6 +15,11 @@ import {
   type RegisterRunnerKeyInput,
   type ReportSshJobInput,
   type OpsProgressInput,
+  type LookClaimInput,
+  LookNext,
+  type LookNextInput,
+  type LookReport,
+  LookSessionJob,
   type RecordInfraVerificationInput,
   type ReportInfraStepInput,
   type ListSourcesInput,
@@ -252,6 +257,9 @@ const Outputs = {
   infra_ssh_ops_progress: z.object({ active: z.boolean() }),
   report_infra_ssh_job: z.object({ status: z.string() }),
   infra_ssh_peer_send: z.object({ id: z.string() }),
+  infra_look_claim: z.object({ session: LookSessionJob.nullable() }),
+  infra_look_next: LookNext,
+  infra_look_report: z.object({ active: z.boolean() }),
   infra_ssh_peer_poll: PollPeersResult,
 }
 type ToolName = keyof typeof Outputs
@@ -369,6 +377,10 @@ export class CoreClient {
   infraSshPeerSend = (input: SendPeerMessageInput) => this.call('infra_ssh_peer_send', input)
   infraSshPeerPoll = (input: PollPeersInput) => this.call('infra_ssh_peer_poll', input)
   reportInfraSshJob = (report: ReportSshJobInput) => this.call('report_infra_ssh_job', { report })
+  /** 1.127.0: looking sessions (the runner says what its own switch allows; core hands it no more). */
+  infraLookClaim = (input: z.infer<typeof LookClaimInput>) => this.call('infra_look_claim', input)
+  infraLookNext = (input: z.infer<typeof LookNextInput>) => this.call('infra_look_next', input)
+  infraLookReport = (report: LookReport) => this.call('infra_look_report', { report })
   /** 1.103.0: step results of a dry run or a batch as they finish; `{ active: false }` stops before the next step. */
   infraSshOpsProgress = (input: OpsProgressInput) => this.call('infra_ssh_ops_progress', input)
 

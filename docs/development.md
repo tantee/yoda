@@ -954,6 +954,13 @@ Phase C of the proposal: AI changes to test, preview and dev environments, appro
   always needs two people in `twoPeopleAlways` (shared) and `neverAlone` (`ops.ts`, with the inventory's part in
   `src/infra/patient-mark.ts`: linked assets, marks taken off lately), the steps ticked one by one in `aloneChecks` (shared), who could approve in `src/infra/approvers.ts` (the request dialog
   and the waiting plan both use it). Tests: `apps/core/test/infra-one-admin.test.ts`, `apps/portal/test/infraOneAdmin.test.ts`.
+- **The AI looks at servers** (1.127.0, [design](design/2026-12-25-ai-server-investigation.md)): the contract, masking and personal-data check in
+  `packages/shared/src/infra-look.ts`; sessions, terms and the checks before every step in core's `src/infra/ssh/look.ts`; the AI's own run in `look-ai.ts` (job
+  `infra-look`, three tools, never the chat's); on the runner `look-sandbox.ts` (unit properties and the check), `look-readers.ts` and `look.ts`. Change `SANDBOX_VERSION` with any
+  change to the properties, the check or the copy of `/etc`. The real test needs docker and takes about a minute per system:
+  `YODA_SYSTEMD_TEST=1 YODA_LOOK_IMAGE=ubuntu:24.04 pnpm exec vitest run --project runner infra-look-systemd` (default `debian:12`). It leaves out every
+  property in turn: a new one must make the check refuse, or be named in `SECOND_LAYER` with a reason.
+  `infra-look-machine` runs the check on CI's own VM, whose mounts are a real server's; it runs nowhere else.
 - **Runner** (`apps/runner/src/infra/apply.ts`): with `infra.apply` the infra loop also asks for steps every
   `stepSeconds`; dry run, apply (`base_changed` when the panel's fresh dry run differs from the approved one),
   verify (instance, job, the panel's audit) and rollback, over HTTPS with the CI credential pinned to the panel's

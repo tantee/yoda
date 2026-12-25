@@ -328,6 +328,9 @@ describe('the gimmick stays on its own surfaces', () => {
     expect(sites).toEqual({
       // whole-page loads: a caption in fun mode
       'app/components/baseline/Scope.vue SkeletonList': 'quiet',
+      'app/components/infra/ServerLookStart.vue SkeletonList': 'quiet',
+      'app/components/settings/ServerLookCard.vue SkeletonList': 'quiet',
+      'app/pages/infra/looks/[id].vue SkeletonList': 'caption',
       'app/components/baseline/Memory.vue SkeletonList': 'quiet',
       'app/pages/todo/index.vue SkeletonList': 'caption',
       'app/components/meetings/CalendarView.vue SkeletonList': 'quiet',

@@ -1,7 +1,9 @@
 import {
   ADD_SERVER_RUNNER_VERSION,
   BOOTSTRAP_TTL_MINUTES,
+  DISK_MAX_HOSTS,
   FACT_SCHEMAS,
+  INFRA_LOOK_RUNNER_VERSION,
   INFRA_SSH_JOB_TIMEOUT_MINUTES,
   INFRA_SSH_RUNNER_VERSION,
   OPS_JOB_STALE_MINUTES,
@@ -20,7 +22,7 @@ import {
   olderVersion,
   targetAllowed,
 } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, lt, ne, notInArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNull, lt, ne, notInArray, or, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraCredentialSeals, infraCredentials, infraHostKeys, infraRunnerKeys, infraSites, infraSshHosts, infraSshJobs, people, runners } from '../../db/schema.js'
@@ -28,7 +30,7 @@ import type { RunnerCtx } from '../../runners/claims.js'
 import { meFromPerson } from '../../runners/records.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../../work/context.js'
 import { canManageCredentials, cannotOperate, inScope, normalizeTags, opsAudit } from './access.js'
-import { findingsOf, storeFacts } from './facts.js'
+import { diskFactsFor, findingsOf, storeFacts } from './facts.js'
 import { completeScan, markHostKeyChanged, sendsPassword, sshHostViews } from './hosts.js'
 import { completeGenerate, completeReseal, failGenerate, sealKeys } from './vault.js'
 import { endSetupLink } from './setup-link.js'
@@ -69,6 +71,10 @@ export async function requestFacts(ctx: WorkCtx, me: Me, input: FactRunInput, op
   const bySite = new Map<string, string[]>()
   for (const h of hosts) bySite.set(h.siteId, [...(bySite.get(h.siteId) ?? []), h.assetId])
   const kind = opts.kind ?? 'facts'
+  if (kind === 'facts' && input.sets.includes('disk')) {
+    if (ids.length > DISK_MAX_HOSTS) throw new HttpError(422, { error: 'host_refused', reason: 'disk_too_many_hosts' })
+    for (const siteId of bySite.keys()) if (await diskNeedsNewerRunner(ctx.tx, siteId)) throw new HttpError(422, { error: 'host_refused', reason: 'runner_too_old_for_disk' })
+  }
   const out: string[] = []
   for (const [siteId, assetIds] of bySite) {
     const id = await queueJob(ctx, { kind, siteId, requestedBy: me.id, assetIds, sets: kind === 'facts' ? input.sets : [], conversationId: opts.conversationId ?? null })
@@ -86,8 +92,18 @@ export async function requestFacts(ctx: WorkCtx, me: Me, input: FactRunInput, op
   return out
 }
 
+/** 1.127.0: every runner of the site is older than the `disk` set, so nobody could take the job (it would wait forever). */
+export async function diskNeedsNewerRunner(db: Conn, siteId: string): Promise<boolean> {
+  const rows = await db
+    .select({ version: runners.version })
+    .from(infraRunnerKeys)
+    .innerJoin(runners, eq(runners.id, infraRunnerKeys.runnerId))
+    .where(and(eq(infraRunnerKeys.siteId, siteId), eq(infraRunnerKeys.status, 'confirmed'), isNull(runners.revokedAt)))
+  return rows.length > 0 && rows.every((r) => !r.version || olderVersion(r.version, INFRA_LOOK_RUNNER_VERSION))
+}
+
 /** May this runner run SSH jobs: kind `infra`, `infra-ssh`, new enough, and a confirmed key in a site. */
-async function sshRunner(db: Conn, rc: RunnerCtx): Promise<{ siteId: string; fingerprint: string } | null> {
+export async function sshRunner(db: Conn, rc: RunnerCtx): Promise<{ siteId: string; fingerprint: string } | null> {
   const r = rc.runner
   if (r.kind !== 'infra' || !r.capabilities.includes('infra-ssh') || !r.version || olderVersion(r.version, INFRA_SSH_RUNNER_VERSION)) return null
   const [k] = await db.select().from(infraRunnerKeys).where(eq(infraRunnerKeys.runnerId, r.id))
@@ -131,7 +147,7 @@ async function expireStale(ctx: WorkCtx): Promise<void> {
 }
 
 /** The bundle for one host: its pin and the seals for this runner's key, or why it is skipped (§4.6, §4.3). */
-async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester: Me | null): Promise<{ hosts: BundleHost[]; skipped: { assetId: string; outcome: HostOutcome }[] }> {
+export async function bundleHosts(tx: Conn, job: Pick<JobRow, 'siteId' | 'assetIds' | 'payload'>, fingerprint: string, requester: Me | null): Promise<{ hosts: BundleHost[]; skipped: { assetId: string; outcome: HostOutcome }[] }> {
   const rows = await tx
     .select({ h: infraSshHosts, name: infraAssets.name, state: infraAssets.state, k: infraHostKeys })
     .from(infraSshHosts)
@@ -209,7 +225,7 @@ async function bundleHosts(tx: Conn, job: JobRow, fingerprint: string, requester
   return { hosts, skipped }
 }
 
-async function personMe(tx: Conn, id: string | null): Promise<Me | null> {
+export async function personMe(tx: Conn, id: string | null): Promise<Me | null> {
   if (!id) return null
   const [p] = await tx.select().from(people).where(eq(people.id, id))
   return p ? meFromPerson(p) : null
@@ -232,10 +248,12 @@ export async function claimSshJob(deps: WorkDeps, rc: RunnerCtx): Promise<SshJob
     // A runner older than 1.120.0 cannot remove yoda-ops: those jobs would fill its window of 20 and keep other work from
     // it (security review of #280, M4).
     const old = !rc.runner.version || olderVersion(rc.runner.version, ADD_SERVER_RUNNER_VERSION)
+    // The same for the `disk` set (1.127.0), which an older runner cannot read.
+    const oldDisk = !rc.runner.version || olderVersion(rc.runner.version, INFRA_LOOK_RUNNER_VERSION)
     const queued = await ctx.tx
       .select()
       .from(infraSshJobs)
-      .where(and(eq(infraSshJobs.siteId, me.siteId), eq(infraSshJobs.status, 'queued'), old ? ne(infraSshJobs.kind, 'remove_ops') : sql`true`))
+      .where(and(eq(infraSshJobs.siteId, me.siteId), eq(infraSshJobs.status, 'queued'), old ? ne(infraSshJobs.kind, 'remove_ops') : sql`true`, oldDisk ? sql`not ('disk' = any(${infraSshJobs.sets}))` : sql`true`))
       .orderBy(asc(infraSshJobs.createdAt))
       .limit(20)
       .for('update', { skipLocked: true })
@@ -280,6 +298,8 @@ async function buildJob(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, fingerprint: s
       return buildRemoveOpsJob(ctx, rc, job, fingerprint)
     case 'facts':
     case 'test_login': {
+      // An older runner cannot read a job that names the `disk` set: it waits for a newer one of the site.
+      if (job.sets.includes('disk') && (!rc.runner.version || olderVersion(rc.runner.version, INFRA_LOOK_RUNNER_VERSION))) return 'later'
       const requester = await personMe(ctx.tx, job.requestedBy)
       const { hosts, skipped } = await bundleHosts(ctx.tx, job, fingerprint, requester)
       if (!hosts.length) {
@@ -471,7 +491,8 @@ async function applyHostResults(ctx: WorkCtx, rc: RunnerCtx, job: JobRow, result
         const schema = FACT_SCHEMAS[s.set]
         const parsed = s.ok ? schema.safeParse(s.facts) : null
         if (parsed?.success) {
-          const hidden = await storeFacts(ctx, r.assetId, s.set, parsed.data, job.id)
+          const facts = s.set === 'disk' ? diskFactsFor(parsed.data) : parsed.data
+          const hidden = await storeFacts(ctx, r.assetId, s.set, facts, job.id)
           if (hidden.length) await opsAudit(ctx.tx, { ...base, action: 'infra.secret_rejected', summary: `ซ่อนค่าที่ดูเหมือนความลับ ${hidden.length} ช่อง (${s.set})`, payload: { fields: hidden.slice(0, 20) } })
           sets.push({ set: s.set, ok: true, error: null })
         } else sets.push({ set: s.set, ok: false, error: s.ok ? 'bad_shape' : (s.error ?? 'failed').slice(0, 200) })
@@ -498,10 +519,11 @@ export async function jobViews(db: Conn, rows: JobRow[]): Promise<SshJobView[]> 
   const runnerNames = new Map((runnerIds.length ? await db.select({ id: runners.id, name: runners.name }).from(runners).where(inArray(runners.id, runnerIds)) : []).map((r) => [r.id, r.name]))
   const out: SshJobView[] = []
   for (const r of rows) {
-    const res = (r.result?.hosts as { assetId: string; outcome?: HostOutcome; error?: string | null }[] | undefined) ?? []
+    const res = (r.result?.hosts as { assetId: string; outcome?: HostOutcome; error?: string | null; sets?: { set: string; ok: boolean; error: string | null }[] }[] | undefined) ?? []
     const hosts = (r.assetIds.length ? r.assetIds : res.map((h) => h.assetId)).map((id) => {
       const h = res.find((x) => x.assetId === id)
-      return { assetId: id, name: names.get(id) ?? id, outcome: (h?.outcome as HostOutcome | undefined) ?? null, error: h?.error ?? null }
+      const failed = (h?.sets ?? []).filter((x) => !x.ok).map((x) => ({ set: x.set, error: x.error }))
+      return { assetId: id, name: names.get(id) ?? id, outcome: (h?.outcome as HostOutcome | undefined) ?? null, error: h?.error ?? null, ...(failed.length ? { failedSets: failed } : {}) }
     })
     out.push({
       id: r.id,

@@ -50,6 +50,9 @@ import {
   ReportSetupScanInput,
   splitAgentResult,
   type AgentResult,
+  LookClaimInput,
+  LookNextInput,
+  LookReport,
 } from '@yoda/shared'
 import { clipVisibly, MARK_CHARS, markTranslated, projectLanguages, projectOfRun, toTeamLanguage, TRANSLATE_TIMEOUT_MS, withOriginalDetails, type TeamTextInput } from '../ai/language.js'
 import { translationWithheld } from '../defects/ai-view.js'
@@ -73,6 +76,7 @@ import { pollScan, reportScan } from '../agent-baseline/scans.js'
 import { collectorSources, reportSnapshot } from '../infra/collect.js'
 import { infraAssetForRun, infraContextForRun, infraGraphForRun } from '../infra/runs.js'
 import { claimInfraStep, proposeInfraChange, recordInfraVerification, reportInfraStep } from '../infra/changes.js'
+import { claimLook, nextLook, reportLook } from '../infra/ssh/look.js'
 import { claimSshJob, reportSshJob, sshJobActive } from '../infra/ssh/jobs.js'
 import { opsProgress } from '../infra/ssh/ops.js'
 import { registerRunnerKey } from '../infra/ssh/vault.js'
@@ -522,6 +526,24 @@ function infraRunnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<
       input: z.object({ report: ReportSshJobInput }),
       run: (i) => reportSshJob(deps, rc, i.report),
     }),
+    infra_look_claim: tool({
+      description:
+        "Runners with infra-ssh and a confirmed key (1.127.0+): say what this runner's own config allows the AI to do on servers ({ mode }: off, readers or commands) and take the next looking session a person started on this site, never with more than that. Returns { session } (null when there is none).",
+      input: LookClaimInput,
+      run: async (i) => ({ session: await claimLook(deps, rc, i.mode) }),
+    }),
+    infra_look_next: tool({
+      description:
+        'Runners with infra-ssh (1.127.0+): does this looking session still stand, and its next step ({ sessionId, busy }; busy: one is running, none is wanted). Rights, marks, switches and the login are checked each time. Also a sign of life. Returns { active, item }; active false: end the running unit on the server and stop.',
+      input: LookNextInput,
+      run: (i) => nextLook(deps, rc, i),
+    }),
+    infra_look_report: tool({
+      description:
+        "Runners with infra-ssh (1.127.0+): report on a looking session ({ report }): the sandbox check (ready), one step's masked output (item), or why the runner ended it (ended). Returns { active }.",
+      input: z.object({ report: LookReport }),
+      run: (i) => reportLook(deps, rc, i.report),
+    }),
     report_infra_snapshot: tool({
       description:
         'Report what a source holds now: one item per thing seen (key, kind, name, plain facts, links by key). Never include secret values, environment variables or command output; core drops anything that looks like a secret. complete: false when only part could be read (then nothing is marked missing). On failure send error and no items. Returns the counts.',
@@ -550,7 +572,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.126.0' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.127.0' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

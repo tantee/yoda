@@ -109,7 +109,7 @@ jobs:
         with: { node-version-file: .nvmrc, cache: pnpm }
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: docker pull -q alpine:3.20 && docker pull -q debian:12-slim && docker pull -q busybox:1.36
-      - run: YODA_SSHD_TEST=1 pnpm exec vitest run --project runner infra-ssh-sshd infra-ssh-ops-sshd infra-bootstrap-sshd infra-short-command
+      - run: YODA_SSHD_TEST=1 pnpm exec vitest run --project runner infra-ssh-sshd infra-ssh-ops-sshd infra-bootstrap-sshd infra-short-command infra-disk-container
 
   # 1.124.0: the infra runner's automatic update for real: the installer, the timer and the runner in a throwaway Debian
   # container with its own systemd, release key and stand-in for Yoda: update, bad signature, roll-back, busy, tampering.
@@ -124,6 +124,37 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: docker pull -q debian:12
       - run: YODA_SYSTEMD_TEST=1 pnpm exec vitest run --project runner infra-update-systemd
+
+  # 1.127.0: looking sessions for real: readers and AI-written commands in their sandbox, with planted secrets, on every
+  # distribution the guide names. Each is a throwaway container with its own systemd.
+  infra-look:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: docker pull -q ${{ matrix.image }}
+      - run: YODA_SYSTEMD_TEST=1 YODA_LOOK_IMAGE=${{ matrix.image }} pnpm exec vitest run --project runner infra-look-systemd
+
+  # The same check on a machine, not in a container: this job's own throwaway Ubuntu, whose mounts and kernel settings
+  # are those of a real server.
+  infra-look-machine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version-file: .nvmrc, cache: pnpm }
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: YODA_LOOK_MACHINE=1 pnpm exec vitest run --project runner infra-look-machine
 
   # The Reporter extension end to end (plan B12): the unpacked e2e build in Playwright's Chromium, against a stub Yoda
   # (apps/extension/e2e/stub-yoda.ts). Its unit tests run in the test job with the rest.

@@ -169,6 +169,9 @@ describe('MCP server', () => {
     expect((await infra.listTools()).tools.map((t) => t.name).sort()).toEqual([
       'infra_claim_step',
       'infra_list_sources',
+      'infra_look_claim',
+      'infra_look_next',
+      'infra_look_report',
       'infra_ssh_claim',
       'infra_ssh_job_active',
       'infra_ssh_ops_progress',

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { findSecret } from './infra.js'
+import { DiskFacts } from './infra-disk.js'
 import { OPS_MAX_HOSTS, OpsHostResult, OpsStepResult, ResolvedPlan } from './infra-ssh-ops.js'
 
 /**
@@ -364,11 +365,11 @@ export type ImportKnownHostsResult = z.infer<typeof ImportKnownHostsResult>
 // Facts (§6): a fixed catalogue, read only
 // ---------------------------------------------------------------------------------------------------------------
 
-/** The phase 1 fact sets. `app:dcm4chee` comes with the dcm4chee steps (phase 3). */
-export const FactSet = z.enum(['system', 'packages', 'services', 'containers', 'storage', 'web'])
+/** The phase 1 fact sets, and `disk` (1.127.0: what fills the disks; asked for by name only, it takes minutes). */
+export const FactSet = z.enum(['system', 'packages', 'services', 'containers', 'storage', 'web', 'disk'])
 export type FactSet = z.infer<typeof FactSet>
 /** The sets that read as root (become): only these, and only the listed readers inside them. */
-export const FACT_SETS_BECOME: readonly FactSet[] = ['services', 'containers', 'storage', 'web']
+export const FACT_SETS_BECOME: readonly FactSet[] = ['services', 'containers', 'storage', 'web', 'disk']
 
 const s = (max = 200) => z.string().max(max)
 const n = z.number().finite()
@@ -448,6 +449,7 @@ export const FACT_SCHEMAS = {
   containers: ContainersFacts,
   storage: StorageFacts,
   web: WebFacts,
+  disk: DiskFacts,
 } as const satisfies Record<FactSet, z.ZodTypeAny>
 
 export type FactsBySet = { [K in FactSet]: z.infer<(typeof FACT_SCHEMAS)[K]> }
@@ -585,7 +587,9 @@ export const SshJob = z.discriminatedUnion('kind', [
    * connects, whether or not an account is named.
    */
   z.object({ id: uuid, kind: z.literal('scan_host_key'), hosts: z.array(z.object({ assetId: uuid, address: z.string(), port: z.number().int(), probeUser: z.string().optional(), checkAddress: z.boolean().optional() })).min(1) }),
-  /** `selfCheck` (1.120.0, Add server): also check the `yoda-ops` account, its sudo and its `authorized_keys`. */
+  /**
+   * `selfCheck` (1.120.0, Add server): also check the `yoda-ops` account, its sudo and its `authorized_keys`.
+   */
   z.object({ id: uuid, kind: z.literal('facts'), sets: z.array(FactSet).min(1), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })), selfCheck: z.boolean().optional() }),
   z.object({ id: uuid, kind: z.literal('test_login'), hosts: z.array(BundleHost), skipped: z.array(z.object({ assetId: uuid, outcome: HostOutcome })) }),
   z.object({ id: uuid, kind: z.literal('reseal'), credentials: z.array(BundleCredential).min(1), recipients: z.array(SealRecipient).min(1) }),
@@ -711,7 +715,7 @@ export const SshJobView = z.object({
   runnerName: z.string().nullable(),
   requestedByName: z.string().nullable(),
   sets: z.array(FactSet),
-  hosts: z.array(z.object({ assetId: uuid, name: z.string(), outcome: HostOutcome.nullable(), error: z.string().nullable() })),
+  hosts: z.array(z.object({ assetId: uuid, name: z.string(), outcome: HostOutcome.nullable(), error: z.string().nullable(), failedSets: z.array(z.object({ set: z.string(), error: z.string().nullable() })).optional() })),
   /** The findings that matter (fact runs): short Thai and English lines. */
   findings: z.array(z.object({ th: z.string(), en: z.string(), level: z.enum(['info', 'warn', 'alert']) })),
   error: z.string().nullable(),

@@ -3,10 +3,10 @@ import type { ContainersFacts, FactSet, PackagesFacts, ServicesFacts, StorageFac
 /**
  * The fact catalogue (§6): one fixed, read-only shell script per set and its parser. Plain code, no model. The scripts
  * never read environment variables, `.env` or compose `env_file` contents, `docker inspect` output, private keys or
- * data; the parsers keep only the listed fields. Sets in `FACT_SETS_BECOME` run under sudo (or as root).
+ * data; the parsers keep only the listed fields. The `disk` set has its own file (disk.ts). Sets in `FACT_SETS_BECOME` run under sudo (or as root).
  */
 
-export const SCRIPTS: Record<FactSet, string> = {
+export const SCRIPTS: Record<Exclude<FactSet, 'disk'>, string> = {
   system: [
     'echo @@hostname@@; hostname 2>/dev/null',
     'echo @@os@@; cat /etc/os-release 2>/dev/null',
@@ -287,7 +287,7 @@ export function parseWeb(out: string): WebFacts {
   return { server, version: version ? clip(version, 120) : null, configTest: t === 'ok' ? 'ok' : t === 'failed' ? 'failed' : 'not_run', sites, settings, hiddenLines }
 }
 
-export const PARSERS: Record<FactSet, (out: string) => unknown> = {
+export const PARSERS: Record<Exclude<FactSet, 'disk'>, (out: string) => unknown> = {
   system: parseSystem,
   packages: parsePackages,
   services: parseServices,

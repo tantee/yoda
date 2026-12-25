@@ -36,7 +36,7 @@ import {
   type PlanProblem,
   type ReportSshJobInput,
 } from '@yoda/shared'
-import { and, arrayOverlaps, eq, inArray, lte, sql } from 'drizzle-orm'
+import { and, arrayOverlaps, eq, inArray, lte, ne, sql } from 'drizzle-orm'
 import { HttpError, forbidden, invalidState, notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import {
@@ -130,7 +130,8 @@ export async function hostInfo(db: Conn, me: Me, assetIds: string[]): Promise<Ma
   const facts = await db
     .select({ assetId: infraHostFacts.assetId, at: sql<Date>`max(${infraHostFacts.observedAt})`.mapWith((v) => new Date(v)) })
     .from(infraHostFacts)
-    .where(inArray(infraHostFacts.assetId, assetIds))
+    // Not the `disk` set (1.127.0): it says nothing about packages or stacks, so it never makes older facts fresh.
+    .where(and(inArray(infraHostFacts.assetId, assetIds), ne(infraHostFacts.set, 'disk')))
     .groupBy(infraHostFacts.assetId)
   const containers = await db
     .select({ assetId: infraHostFacts.assetId, facts: infraHostFacts.facts })

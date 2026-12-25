@@ -8,6 +8,7 @@ import CategorySection from '~/components/settings/CategorySection.vue'
 import CopyField from '~/components/settings/CopyField.vue'
 import DirectoryLdap from '~/components/settings/DirectoryLdap.vue'
 import OneAdminCard from '~/components/settings/OneAdminCard.vue'
+import ServerLookCard from '~/components/settings/ServerLookCard.vue'
 import ProxyHttps from '~/components/settings/ProxyHttps.vue'
 import ReauthDialog from '~/components/settings/ReauthDialog.vue'
 import CodeHosts from '~/components/settings/CodeHosts.vue'
@@ -344,6 +345,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
 
           <AiDepartment v-if="page.id === 'ai'" />
           <OneAdminCard v-if="page.id === 'security'" @saved="auditRefresh++" @reauth="oneAdminReauth = true" />
+          <ServerLookCard v-if="page.id === 'security'" @saved="auditRefresh++" @reauth="oneAdminReauth = true" />
         </template>
       </div>
 

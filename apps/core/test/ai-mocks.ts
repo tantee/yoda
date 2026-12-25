@@ -49,7 +49,7 @@ export function embeddingModel(modelId: string, dims = 1024) {
   })
 }
 
-type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
+export type Turn = { text?: string; toolCalls?: { name: string; input: unknown }[] }
 
 /** A finished stream for one model turn: optional text, then tool calls (finish reason `tool-calls` if any). */
 export function turnStream(turn: Turn, i = 1000, o = 500): ReadableStream<never> {
