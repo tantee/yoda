@@ -7,4 +7,4 @@ export function waitingDraftOf(e: unknown): WaitingDraft | null {
 }
 
 /** The ids to send back as `dropDraft`: exactly what the person was shown, so anything newer is refused again. */
-export const waitingIds = (w: WaitingDraft): string[] => [...w.files.map((f) => f.id), ...(w.proposalId ? [w.proposalId] : [])]
+export const waitingIds = (w: WaitingDraft): string[] => [...w.files.map((f) => f.id), ...(w.proposalId ? [w.proposalId] : []), ...(w.typedId ? [w.typedId] : [])]

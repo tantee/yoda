@@ -8,6 +8,7 @@ import {
   WorkspaceAskInput,
   WorkspaceAlternativeInput,
   WorkspaceDocumentInput,
+  WorkspaceDocumentUpdate,
   WorkspaceMessageInput,
   WorkspaceOpsInput,
   WorkspacePolishInput,
@@ -26,6 +27,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { HttpError, requireSignedIn, requireStaff } from '../auth/plugin.js'
 import { RateLimiter } from '../settings/rate-limit.js'
+import { behindOf, updateDocument } from '../workspace/behind.js'
 import { HandOffInput, handOff, workspaceDocument } from '../workspace/document.js'
 import { actOnAlternative, createAlternative } from '../workspace/alternatives.js'
 import { actOnScreenPin, addPlainPin, addScreenPin, plainScreenDoc, plainView, polishScreens, previewDocScreen, saveHandScreen, screenDoc, screensPart, sketchFromButton, taskDocScreen } from '../workspace/screens.js'
@@ -107,7 +109,9 @@ function requireRev(body: unknown): unknown {
   const fullView = async (me: Me, id: string, line?: string | null): Promise<WorkspaceFullView> => {
     const view = await workspaceView(deps(), me, id, { line: line ?? null })
     const ws = await visibleWorkspace(deps().db, me, id)
-    return { ...view, ...(await screensPart(deps(), me, ws, line ?? null)), ...(await teamPart(deps().db, me, ws)) }
+    // 1.125.1: only the main line has an agreed document.
+    const behind = ws.agreedN && !line ? await behindOf(deps().db, me, ws, ws.agreedN) : null
+    return { ...view, behind, ...(await screensPart(deps(), me, ws, line ?? null)), ...(await teamPart(deps().db, me, ws)) }
   }
   const limit = (limiter: RateLimiter, request: FastifyRequest, reply: FastifyReply) => {
     const r = limiter.take(request.me.id)
@@ -212,6 +216,15 @@ function requireRev(body: unknown): unknown {
     limit(documentLimit, request, reply)
     const { id } = IdParams.parse(request.params)
     return workspaceDocument(deps(), request.me, id, WorkspaceDocumentInput.parse(request.body))
+  })
+
+  /** 1.125.1: agrees what is newer than the document, as the person was shown it, so the next one has it. */
+  app.post('/workspaces/:id/document/update', async (request, reply) => {
+    requireStaff(request)
+    limit(writeLimit, request, reply)
+    const { id } = IdParams.parse(request.params)
+    await updateDocument(deps(), request.me, id, WorkspaceDocumentUpdate.parse(request.body))
+    return fullView(request.me, id)
   })
 
   // ---- 1.93.0: alternatives, screens, pins, the runner polish and the requester's plain view ----

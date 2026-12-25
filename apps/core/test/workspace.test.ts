@@ -561,15 +561,21 @@ describe('requirements workspace', () => {
     const db = await testDb()
     const fileId = await addDraftFile(db, taskId, ba.id, 'workshop.txt')
     const proposalId = randomUUID()
-    await db.update(taskDrafts).set({ proposal: { id: proposalId, postedAt: new Date().toISOString(), linkId: randomUUID(), data: null, text: 'AI', files: [], warnings: [], notes: [] } }).where(eq(taskDrafts.taskId, taskId))
+    await db.update(taskDrafts).set({ text: 'พิมพ์เองในหน้างาน', proposal: { id: proposalId, postedAt: new Date().toISOString(), linkId: randomUUID(), data: null, text: 'AI', files: [], warnings: [], notes: [] } }).where(eq(taskDrafts.taskId, taskId))
+    // 1.125.1: version 3 is newer than the agreed one, so the older document is asked about first.
+    const older = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2 })
+    expect(older.json()).toMatchObject({ reason: 'document_outdated' })
+    const outdated = older.json().behind.state as string
     // Agreeing to lose only one of them is not enough.
-    const held = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, dropDraft: [fileId] })
+    const held = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, outdated, dropDraft: [fileId] })
     expect(held.statusCode).toBe(409)
-    expect(held.json()).toEqual({ error: 'invalid_state', reason: 'draft_changed', waiting: { taskId, files: [{ id: fileId, fileName: 'workshop.txt' }], proposalId } })
+    // 1.125.1: text typed on the task page is asked about too.
+    const { typedId } = held.json().waiting
+    expect(held.json()).toEqual({ error: 'invalid_state', reason: 'draft_changed', waiting: { taskId, files: [{ id: fileId, fileName: 'workshop.txt' }], proposalId, typedId: expect.any(String) } })
     expect((await db.select().from(tasks).where(eq(tasks.id, taskId)))[0]!.state).not.toBe('accepted')
     expect(await db.select().from(attachments).where(eq(attachments.id, fileId))).toMatchObject([{ draft: true }])
     // An introduction typed by the browser is never taken (only the one kept on the version).
-    const res = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, dropDraft: [fileId, proposalId], intro: 'ระบบนี้มี US-9 ด้วย ข้อความจากเบราว์เซอร์' })
+    const res = await call(ba, 'POST', `/workspaces/${ws.id}/handoff`, { n: 2, outdated, dropDraft: [fileId, proposalId, typedId], intro: 'ระบบนี้มี US-9 ด้วย ข้อความจากเบราว์เซอร์' })
     expect(res.statusCode, res.body).toBe(200)
     expect(await db.select().from(attachments).where(eq(attachments.id, fileId))).toEqual([])
     const [t] = await db.select().from(tasks).where(eq(tasks.id, taskId))

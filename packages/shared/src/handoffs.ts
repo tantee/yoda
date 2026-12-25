@@ -15,7 +15,7 @@ import { SessionDigest } from './work-sessions.js'
  * task in from somewhere other than its page. It comes with 409 `draft_changed`, to that person only; sending the ids
  * back as `dropDraft` says they saw them and the hand-off may delete them.
  */
-export type WaitingDraft = { taskId: string; files: { id: string; fileName: string }[]; proposalId: string | null }
+export type WaitingDraft = { taskId: string; files: { id: string; fileName: string }[]; proposalId: string | null; /** 1.125.1: text typed on the task page that a workspace's hand-off would delete (an id of exactly that text). */ typedId?: string | null }
 export const DropDraft = z.array(z.string().uuid()).max(200).default([])
 
 /** `code_agent`: a code task taken to a code agent (worktrees, token); `outside`: any other task (§14). */

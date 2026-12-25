@@ -18,6 +18,7 @@ const { t } = useI18n()
     <ul class="waiting-draft__list text-body-2 mb-2">
       <li v-for="f in props.waiting.files" :key="f.id">{{ f.fileName }}</li>
       <li v-if="props.waiting.proposalId">{{ t('outside.waiting.proposal') }}</li>
+      <li v-if="props.waiting.typedId">{{ t('outside.waiting.typed') }}</li>
     </ul>
     <div class="d-flex flex-wrap ga-2">
       <v-btn size="small" variant="outlined" :to="`/todo/${props.waiting.taskId}`" data-testid="waiting-draft-open">{{ t('outside.waiting.open') }}</v-btn>

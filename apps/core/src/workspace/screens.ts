@@ -267,15 +267,17 @@ export async function screenDoc(deps: Pick<WorkDeps, 'db' | 'config'>, me: Me, i
  * Sketches and runner designs need not make a version. Pick the newest round ready when this version was agreed,
  * falling back to the latest ready one for a screen first drawn later. A hand edit also records its exact round on
  * the model, so a restore or an adopted alternative retains the edit even across branches.
+ *
+ * `now` (1.125.1): the pages as they would be if version `n` were agreed now, also those made since it was agreed.
  */
-export async function documentPages(db: Conn, ws: Pick<WorkspaceRow, 'id'>, n: number, model: WorkspaceModel): Promise<SrsScreenPage[]> {
+export async function documentPages(db: Conn, ws: Pick<WorkspaceRow, 'id'>, n: number, model: WorkspaceModel, opts: { now?: boolean } = {}): Promise<SrsScreenPage[]> {
   if (!model.screens.length) return []
   const rows = await db
     .select({
       id: workspaceScreens.id, key: workspaceScreens.screenKey, round: workspaceScreens.round,
       source: workspaceScreens.source, line: workspaceScreens.alternativeId, states: workspaceScreens.states,
       inVersion: sql<boolean>`(${workspaceScreens.versionN} is null or ${workspaceScreens.versionN} <= ${workspaceVersions.n})
-          and (${workspaceVersions.agreedAt} is null or ${workspaceScreens.updatedAt} <= ${workspaceVersions.agreedAt})`,
+          and (${opts.now ?? false} or ${workspaceVersions.agreedAt} is null or ${workspaceScreens.updatedAt} <= ${workspaceVersions.agreedAt})`,
     })
     .from(workspaceScreens)
     .innerJoin(workspaceVersions, and(eq(workspaceVersions.workspaceId, workspaceScreens.workspaceId), eq(workspaceVersions.n, n)))
@@ -580,7 +582,10 @@ export async function handoffScreenFiles(db: Conn, storage: Storage, ws: Workspa
   return files
 }
 
-/** Rounds documents show: of the agreed version (main line), and those recorded on results handed in. Never pruned. */
+/**
+ * Rounds documents show: of the agreed version (main line), and those recorded on results handed in, a design's too
+ * (1.125.1: its result names the design workspace, its pages are here). Never pruned.
+ */
 async function documentRounds(tx: Tx, workspaceId: string): Promise<Set<string>> {
   const [ws] = await tx.select({ agreedN: workspaces.agreedN, workItemId: workspaces.workItemId }).from(workspaces).where(eq(workspaces.id, workspaceId))
   if (!ws) return new Set()
@@ -588,7 +593,7 @@ async function documentRounds(tx: Tx, workspaceId: string): Promise<Set<string>>
   const handed = await tx
     .select({ screens: sql<{ roundId: string }[] | null>`${tasks.result}->'workspace'->'screens'` })
     .from(tasks)
-    .where(and(eq(tasks.workItemId, ws.workItemId), sql`${tasks.result}->'workspace'->>'workspaceId' = ${workspaceId}`))
+    .where(and(eq(tasks.workItemId, ws.workItemId), sql`${tasks.result}->'workspace'->'screens' is not null`))
   return new Set([...agreed.map((p) => p.roundId), ...handed.flatMap((h) => (h.screens ?? []).map((s) => s.roundId))])
 }
 

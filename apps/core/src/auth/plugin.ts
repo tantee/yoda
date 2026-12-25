@@ -1,4 +1,4 @@
-import type { Me, WaitingDraft } from '@yoda/shared'
+import type { Me, WaitingDraft, WorkspaceBehind } from '@yoda/shared'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { jwtVerify } from 'jose'
@@ -117,6 +117,8 @@ export class HttpError extends Error {
       rules?: string[]
       /** 1.117.15: what the caller's own draft still holds (`invalid_state` reason `draft_changed` on a hand-off). */
       waiting?: WaitingDraft
+      /** 1.125.1: what is newer than the document being handed in (`invalid_state` reason `document_outdated`). */
+      behind?: WorkspaceBehind
       /** Keycloak's own reason for a refusal (never a credential). */
       detail?: string
       /** 1.120.0, Add server: the server an address belongs to (`retired`, `address_in_use`) and its name. */

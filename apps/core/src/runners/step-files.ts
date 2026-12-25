@@ -200,8 +200,14 @@ async function earlierStepFiles(
     .innerJoin(agentTasks, eq(agentTasks.id, attachments.agentTaskId))
     .where(and(inArray(agentTasks.taskId, ids), eq(attachments.draft, false), ...sendable()))
     .orderBy(asc(attachments.createdAt), asc(attachments.id))
+  // 1.125.1: a design handed in with mock pages of its own replaces the ones an earlier hand-off brought.
+  const workspaceFile = (row: AttachmentRow) => /^projects\/[^/]+\/workspaces\//.test(row.storageKey)
+  const isPage = (row: AttachmentRow) => workspaceFile(row) && /^screen-S-\d+/i.test(row.fileName)
+  const designs = new Set(onTasks.filter((row) => workspaceFile(row) && /^design-model-v\d+\.json$/.test(row.fileName)).map((row) => row.taskId))
+  const redrawn = onTasks.some((row) => designs.has(row.taskId) && isPage(row))
+  const current = redrawn ? onTasks.filter((row) => designs.has(row.taskId) || !(isPage(row) || (workspaceFile(row) && row.fileName === 'screens.json'))) : onTasks
   return [
-    ...onTasks.map((row): Candidate => ({ row, kind: 'input', label: earlierFileLabel(row, label(row.taskId)) })),
+    ...current.map((row): Candidate => ({ row, kind: 'input', label: earlierFileLabel(row, label(row.taskId)) })),
     ...kept.map(({ a, taskId }): Candidate => ({ row: a, kind: 'input', label: earlierFileLabel(a, label(taskId)) })),
   ]
 }

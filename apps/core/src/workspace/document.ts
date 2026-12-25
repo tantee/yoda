@@ -12,6 +12,7 @@ import { requireCanSubmit, submitTask } from '../work/engine.js'
 import { designDocument, designHandOff, type HandOffDeps } from './design-document.js'
 import { aiBlocked, canEditWorkspace, lockWorkspace, requireOpenWorkspace, takeIntroTurn, versionOf, visibleWorkspace } from './service.js'
 import { closeOpenAsks } from './asks.js'
+import { behindOf, requireSeenBehind } from './behind.js'
 import { documentPages, handoffScreenFiles } from './screens.js'
 
 /**
@@ -84,11 +85,17 @@ export async function workspaceDocument(deps: TurnDeps, me: Me, id: string, inpu
     parts: srsParts(model, o),
     checks: srsChecks(model, !!v.agreedAt, pages),
     aiIntro: !!intro,
+    behind: await behindOf(deps.db, me, ws, input.n),
   }
 }
 
 /** `dropDraft`: files and a waiting AI result in the person's task draft that they agreed to lose (409 `draft_changed`). */
-export const HandOffInput = z.object({ n: z.number().int().min(1), dropDraft: DropDraft })
+export const HandOffInput = z.object({
+  n: z.number().int().min(1),
+  dropDraft: DropDraft,
+  /** 1.125.1: the `state` of an out-of-date document the person chose to hand in as it is (409 `document_outdated`). */
+  outdated: z.string().max(100).optional(),
+})
 
 /**
  * `POST /workspaces/:id/handoff`: hands the SRS of the agreed version (the newest agreed, `n`) in as the result of the
@@ -98,7 +105,7 @@ export const HandOffInput = z.object({ n: z.number().int().min(1), dropDraft: Dr
 export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.infer<typeof HandOffInput>): Promise<{ taskId: string }> {
   const ws = await visibleWorkspace(deps.db, me, id)
   // 1.92.0: a design workspace hands in the design document, with the design model as a file.
-  if (ws.kind === 'design') return designHandOff(deps, me, ws, input.n, input.dropDraft)
+  if (ws.kind === 'design') return designHandOff(deps, me, ws, input)
   const v = await versionOf(deps.db, ws.id, input.n)
   if (!v.agreedAt) throw invalidState('not_agreed')
   if (ws.agreedN !== input.n) throw invalidState('not_newest_agreed')
@@ -114,6 +121,7 @@ export async function handOff(deps: HandOffDeps, me: Me, id: string, input: z.in
   // storage write, as the design hand-off is (security review of #179, M1).
   await requireCanSubmit(deps.db, me, taskId)
   await requireOpenWorkspace(deps.db, ws)
+  await requireSeenBehind(deps.db, me, ws, input.n, input.outdated)
   const pages = await documentPages(deps.db, ws, input.n, model)
   const files = pages.length ? await handoffScreenFiles(deps.db, deps.storage, ws, input.n, model, pages) : []
   const stored: { key: string; f: (typeof files)[number] }[] = []

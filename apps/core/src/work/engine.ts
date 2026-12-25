@@ -1260,7 +1260,7 @@ export async function submitTask(
   // confidence / missing are the AI drafter's own note; a person's submission never carries them.
   const { confidence: _confidence, missing: _missing, agreements: _agreements, ...submitted } = result
   result = { ...submitted, attachmentIds: [...new Set(result.attachmentIds)] }
-  if (draft !== 'page') await requireDraftDropped(tx, taskId, me.id, draft.drop)
+  if (draft !== 'page') await requireDraftDropped(tx, taskId, me.id, draft.drop, !!result.workspace)
   else if ((await unseenDraftFiles(tx, taskId, me.id, result.attachmentIds)).length) throw draftChanged()
   // A requester may only attach files they uploaded themselves, never other project files.
   await linkAttachments(tx, task, result.attachmentIds, me, asRequester)

@@ -1107,6 +1107,11 @@ item. The item's history records it.
   questions) goes with it, so the requester's sign-off, test cases and later steps work as before.
   The introduction takes one of the day's AI turns; it is written once per version and kept with it (opening the
   document again calls no AI). Only the newest agreed version can be handed in.
+- **When the document is older than the workspace (1.125.1).** The document shows the agreed version, with the mockups as they were
+  when it was agreed. When something is newer, also a mockup the AI only drew again, the workspace and the document say so and list it.
+  **อัปเดตเอกสาร** (Update the document) agrees the workspace as it is now and makes the document again. **ส่งเป็นผลงาน** with an
+  older document asks first. After a reviewer sends the work back: change the mockups, press **อัปเดตเอกสาร**, then hand in
+  again. What was handed in before stays as it was. Text you typed on the task page is not replaced without asking.
 
 ### The design workspace (1.92)
 
@@ -1145,6 +1150,8 @@ then drafts the first version). Work items started earlier keep their workflow v
   paragraph). Its checks: agreed, every story carried, every API tied to a story, no open pin, no open question.
   **ส่งเป็นผลงาน** hands it in with the model as a file (`design-model-v<n>.json`, and the screens when the requirement
   has them); review, approval and the dev step read it as before, and the implement step's runner gets the files.
+  When the requirements or their mockups are newer, **อัปเดตเอกสาร** (1.125.1) agrees both the requirements and the design as they are
+  now, so the document gets the current mockups. You need to be able to edit both; otherwise it says whom to ask.
 
 ### Screens, data and alternatives in the workspace (1.93)
 

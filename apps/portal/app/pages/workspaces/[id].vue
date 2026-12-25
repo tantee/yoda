@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WaitingDraft, type WorkspaceAskPreview, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type WorkspaceUndoResult, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
+import { StepProgress, WORKSPACE_HEARTBEAT_MS, WORKSPACE_POLL_MS, WorkspacePresence, type ChatStep, type WaitingDraft, type WorkspaceAskPreview, type WorkspaceBehind, type WorkspaceCandidate, type WorkspaceDocument, type WorkspaceFullView, type WorkspaceMockDoc, type WorkspaceModel, type WorkspacePresenceInput, type WorkspaceTeamPart, type WorkspaceUndoResult, type ScreenPinInput, type WsDiffEntry, type WsOp } from '@yoda/shared'
 import { z } from 'zod'
 import { waitingDraftOf } from '~/utils/waitingDraft'
 import { promptTaken, workspaceErrorKey } from '~/utils/workspace'
@@ -541,19 +541,38 @@ async function makeDocument() {
   }
 }
 /** `dropDraft`: what waits in the person's task draft, once they agreed to lose it (409 `draft_changed` lists it). */
-async function handoff(dropDraft: string[] = []) {
+async function handoff(dropDraft: string[] = [], outdated?: string) {
   if (!view.value || !doc.value) return
   doc.busy = true
   doc.error = ''
   doc.waiting = null
   try {
-    await api(`/workspaces/${id}/handoff`, { method: 'POST', body: { n: doc.value.n, ...(dropDraft.length ? { dropDraft } : {}) } })
+    await api(`/workspaces/${id}/handoff`, { method: 'POST', body: { n: doc.value.n, ...(dropDraft.length ? { dropDraft } : {}), ...(outdated ? { outdated } : {}) } })
     const taskId = view.value.taskId
     doc.open = false
     await navigateTo(taskId ? `/todo/${taskId}` : `/work-items/${view.value.workItemId}`)
   } catch (e) {
     doc.waiting = waitingDraftOf(e)
     if (!doc.waiting) doc.error = messageOf(e)
+    // It went out of date while it was open: the document now says with what.
+    const behind = (e as { data?: { behind?: WorkspaceBehind } }).data?.behind
+    if (behind && doc.value) doc.value = { ...doc.value, behind }
+  } finally {
+    doc.busy = false
+  }
+}
+/** 1.125.1: agrees what is newer than the open document, as it was shown, and makes the document again. */
+async function updateDocument(state: string) {
+  doc.busy = true
+  doc.error = ''
+  try {
+    take(await api<WorkspaceFullView>(`/workspaces/${id}/document/update`, { method: 'POST', body: { state } }), true)
+    await makeDocument()
+  } catch (e) {
+    const failed = messageOf(e)
+    // The workspace moved on since it was shown: the document says again what is newer.
+    if (reasonOf(e).reason === 'changed_since') await makeDocument()
+    doc.error = failed
   } finally {
     doc.busy = false
   }
@@ -626,6 +645,7 @@ function download(markdown: string) {
       @present="presentOpen = true"
       @close-document="doc.open = false"
       @handoff="handoff"
+      @update-document="updateDocument"
       @download="download"
       @pin="pin"
       @resolve="(pinId: string) => act(`pins/${pinId}/resolve`)"
@@ -659,6 +679,7 @@ function download(markdown: string) {
       @present="presentOpen = true"
       @close-document="doc.open = false"
       @handoff="handoff"
+      @update-document="updateDocument"
       @download="download"
       @sketch="sketch"
       @sketch-all="sketchRun('sketch-missing')"

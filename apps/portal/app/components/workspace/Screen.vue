@@ -56,7 +56,9 @@ const emit = defineEmits<{
   /** 1.121.0: slides of the version looked at. */
   present: []
   closeDocument: []
-  handoff: [dropDraft?: string[]]
+  handoff: [dropDraft?: string[], outdated?: string]
+  /** 1.125.1: bring what is newer into the out-of-date document. */
+  updateDocument: [state: string]
   download: [markdown: string]
   sketch: [screen: string, request: string]
   /** Every screen without a picture, in one go (1.117.21). */
@@ -80,6 +82,12 @@ const tab = ref(props.initialTab ?? 'map')
 const pane = ref<'chat' | 'visual'>(props.initialPane ?? 'visual')
 
 const atHead = computed(() => props.viewing === props.view.headN)
+/** Shown while the newest version is the agreed one: otherwise the draft chip and the agree button say it. */
+const documentBehind = computed(() => (atHead.value && !props.view.readOnly && props.view.agreedN === props.view.headN ? props.view.behind : null))
+const behindWhat = computed(() => {
+  const ids = (documentBehind.value?.changes ?? []).map((c) => c.id)
+  return ids.length > 4 ? `${ids.slice(0, 4).join(', ')} +${(documentBehind.value?.total ?? ids.length) - 4}` : ids.join(', ')
+})
 /** A "no AI" project or item with no chat history: no chat column, the visual editor takes the room (§10). */
 const noChat = computed(() => !props.view.ai.available && ['no_ai', 'sensitive', 'restricted'].includes(props.view.ai.reason ?? '') && !props.view.messages.length)
 const { canLayout, layout, setLayout, showChat } = useChatLayout(phone, noChat)
@@ -221,6 +229,13 @@ const tabs = computed(() => [
     </header>
 
     <WorkspaceReadOnlyNote :can-edit="view.canEdit" :read-only="view.readOnly" />
+    <!-- 1.125.1: a mock drawn again makes no version, so nothing else here says the agreed document is behind. -->
+    <v-alert v-if="documentBehind" type="warning" variant="tonal" density="compact" icon="mdi-file-clock-outline" data-testid="ws-behind-note">
+      <div class="d-flex align-center ga-2 flex-wrap">
+        <span class="ws-behind-text">{{ t('workspace.behind.note', { n: view.agreedN, what: behindWhat }) }}</span>
+        <v-btn size="small" variant="flat" color="primary" class="ml-auto" data-testid="ws-behind-open" @click="emit('document')">{{ t('workspace.behind.open') }}</v-btn>
+      </div>
+    </v-alert>
     <v-alert v-if="noChat" type="info" variant="tonal" density="compact" icon="mdi-robot-off-outline" data-testid="ws-no-ai">{{ t(view.ai.reason === 'no_ai' ? 'workspace.chat.closed.noAi' : 'workspace.chat.closed.restricted') }}</v-alert>
 
     <v-alert v-if="sentBack.length" type="warning" variant="tonal" density="compact" icon="mdi-undo-variant" data-testid="ws-sent-back">
@@ -367,7 +382,8 @@ const tabs = computed(() => [
       :error="doc.error"
       :waiting="doc.waiting"
       @update:model-value="(v: boolean) => !v && emit('closeDocument')"
-      @handoff="(d?: string[]) => emit('handoff', d)"
+      @handoff="(d?: string[], o?: string) => emit('handoff', d, o)"
+      @update="(s: string) => emit('updateDocument', s)"
       @download="emit('download', $event)"
     />
   </div>
@@ -375,6 +391,7 @@ const tabs = computed(() => [
 
 <style scoped>
 .ws { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+.ws-behind-text { flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .ws-top { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .ws-top__title { flex: 1; min-width: 260px; }
 .ws-top__title h1 { margin: 0 0 6px; font-weight: 600; }

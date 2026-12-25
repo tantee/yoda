@@ -136,6 +136,7 @@ function close() {
     <v-skeleton-loader v-else-if="!options" type="list-item-two-line, list-item@3" />
     <template v-else>
       <p class="text-body-2 mb-1" data-testid="presentation-version">{{ t('presentation.from', { version: options.versionLabel }) }}</p>
+      <v-alert v-if="options.outdated && step === 'choose'" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="presentation-outdated">{{ t('presentation.outdated') }}</v-alert>
       <template v-if="step === 'choose'">
         <p class="text-body-2 text-medium-emphasis mb-3">{{ t('presentation.hint') }}</p>
         <p v-if="!options.parts.length" data-testid="presentation-empty">{{ t('presentation.empty') }}</p>
