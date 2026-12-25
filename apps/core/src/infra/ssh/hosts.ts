@@ -25,6 +25,7 @@ import { recipientsOf } from '../collect.js'
 import { visibleTo } from '../service.js'
 import { canConfirmHostKey, canEditSshHost, canManageCredentials, cannotOperate, inScope, isInfraOperator, normalizeTags, opsAudit } from './access.js'
 import { queueJob } from './jobs.js'
+import { endSetupLink } from './setup-link.js'
 
 /** How to reach a host (§5) and its pinned host key (§4.6, O12). */
 
@@ -182,6 +183,7 @@ export async function setSshHost(ctx: WorkCtx, me: Me, assetId: string, input: S
     const [c] = await ctx.tx.select().from(infraCredentials).where(eq(infraCredentials.id, credentialId))
     if (!c || c.siteId !== site.id) throw hostRefused('credential')
   }
+  await endSetupLink(ctx.tx, assetId)
   const values = { siteId: input.siteId, address: input.address, port: input.port, credentialId, tags }
   await ctx.tx
     .insert(infraSshHosts)
@@ -210,6 +212,7 @@ export async function removeSshHost(ctx: WorkCtx, me: Me, assetId: string): Prom
   const [pin] = await ctx.tx.select().from(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   if (pin?.confirmedByManager && !(await canManageCredentials(ctx.tx, me))) throw forbidden()
   if (await bootstrapLive(ctx.tx, assetId)) throw new HttpError(409, { error: 'bootstrap_running' })
+  await endSetupLink(ctx.tx, assetId)
   await ctx.tx.delete(infraHostKeys).where(eq(infraHostKeys.assetId, assetId))
   const rows = await ctx.tx.delete(infraSshHosts).where(eq(infraSshHosts.assetId, assetId)).returning({ siteId: infraSshHosts.siteId })
   if (rows.length) await opsAudit(ctx.tx, { ...actor(ctx), action: 'infra.host.access_removed', siteId: rows[0]!.siteId, assetId, summary: `${a.name}: เลิกเข้าใช้ทาง SSH` })

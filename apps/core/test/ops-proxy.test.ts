@@ -145,4 +145,15 @@ describe.runIf(docker && has('curl', ['--version']))('the running proxy caps req
   it('a 60 MiB POST to the defects path gets 413', () => {
     expect(post('/api/extension/defects', join(dir, '60.bin'))).toBe('413')
   }, 150_000)
+
+  // 1.123.0: what the setup script's short address serves runs as root; its token must not stay in the proxy's log.
+  it('an error is logged without the token in the address', () => {
+    run(['rm', '-f', `${tag}-portal`])
+    const token = 'Ab-_'.repeat(8)
+    const get = (path: string) => spawnSync('curl', ['-sk', '--max-time', '20', '--resolve', `portal.example.org:${port}:127.0.0.1`, '-o', '/dev/null', '-w', '%{http_code}', '-e', `https://portal.example.org/api/s/${token}`, `https://portal.example.org:${port}${path}`], { encoding: 'utf8' }).stdout.trim()
+    for (const path of [`/api/s/${token}`, `/api/%73/${token}`, `/api/cal/${token}.ics`, `/api/outside/handback/${token}`, `/api/s%2F${token}`, `/api/s//${token}`, `/api/s/x/${token}`, `/api/c%61l/${token}.ics`]) expect(get(path), path).toBe('502')
+    const log = run(['logs', `${tag}-proxy`])
+    expect(`${log.stdout}${log.stderr}`).toContain('/s/[redacted]')
+    expect(`${log.stdout}${log.stderr}`).not.toContain(token)
+  }, 90_000)
 })

@@ -6875,6 +6875,37 @@ export const infraHostKeys = pgTable(
 )
 
 /**
+ * The short address of the key-only Add server script (1.123.0): at most one per server, so a new command replaces the
+ * one before. Only the token's SHA-256 is kept. The row goes when the login works, the server is retired, restored,
+ * deleted or started again (infra/ssh/setup-link.ts); past `expires_at` it answers nothing.
+ */
+export const infraSetupLinks = pgTable(
+  'infra_setup_links',
+  {
+    assetId: uuid('asset_id')
+      .primaryKey()
+      .references(() => infraAssets.id, { onDelete: 'cascade' }),
+    id: uuid('id').notNull().defaultRandom(),
+    tokenHash: text('token_hash').notNull(),
+    siteId: uuid('site_id')
+      .notNull()
+      .references(() => infraSites.id, { onDelete: 'cascade' }),
+    credentialId: uuid('credential_id')
+      .notNull()
+      .references(() => infraCredentials.id, { onDelete: 'cascade' }),
+    sudoMode: text('sudo_mode').notNull(),
+    /** SHA-256 of the script the page showed: another text (a new key, other runner addresses) is never served. */
+    scriptHash: text('script_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    fetches: integer('fetches').notNull().default(0),
+    lastFetchedAt: timestamp('last_fetched_at', { withTimezone: true }),
+    lastFetchedFrom: text('last_fetched_from'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex('infra_setup_links_token_idx').on(t.tokenHash), check('infra_setup_links_sudo_check', sql`${t.sudoMode} in ('none', 'full')`)],
+)
+
+/**
  * Work an infra runner of a site does (no model on that machine): make a key, scan host keys, a read-only fact run,
  * a test login, re-seal credentials for a new runner key. `payload` and `result` never hold a value in clear.
  */

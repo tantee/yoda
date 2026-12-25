@@ -448,7 +448,7 @@ exec /usr/sbin/sshd -D -e
       expect(cmd.onServer).not.toMatch(/PRIVATE KEY/)
       // In a root session the person already has (sudo is there and lets root in without a password).
       for (let i = 0; i < 2; i++) expect(execFileSync('docker', ['exec', '-i', NAME, 'sh'], { input: cmd.onServer, encoding: 'utf8', stdio: 'pipe' })).toContain('@@ok@@')
-      expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toEqual([`restrict,from="${client}" ${site.line}`])
+      expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim().split('\n')).toEqual([`restrict,from="${client}" ${site.line.split(' ').slice(0, 2).join(' ')} yoda-ops`])
       const login = { ...opsHost(), login: { ...opsHost().login, blob: await sealedSite() } }
       const t = (await runSshJob(deps, { id: ID(93), kind: 'test_login', hosts: [login], skipped: [] })) as Extract<ReportSshJobInput, { kind: 'test_login' }>
       expect(t.hosts[0]).toMatchObject({ outcome: 'ok' })
@@ -576,7 +576,7 @@ sys.stdout.write(out.decode('utf8','replace'))
 `
     const res = spawnSync('python3', ['-c', driver], { env: { PATH: `${join(home, 'bin')}:/usr/bin:/bin`, HOME: home, CMD: cmd, PW: password }, encoding: 'utf8', timeout: 120_000 })
     expect(res.stdout).toContain('@@ok@@')
-    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim()).toBe(`restrict,from="${client}" ${site.line}`)
+    expect(sh('cat /home/yoda-ops/.ssh/authorized_keys').trim()).toBe(`restrict,from="${client}" ${site.line.split(' ').slice(0, 2).join(' ')} yoda-ops`)
     expect(sh('ls -a /home/admin')).not.toContain('.yoda-ops-setup.sh')
   }, 180_000)
 })

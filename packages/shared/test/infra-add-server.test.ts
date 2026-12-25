@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { AddServerBootstrap, AddServerKeyInput, AddServerStart, BOOTSTRAP_FINISH_SCRIPT, BOOTSTRAP_MADE_FILE, BOOTSTRAP_SCRIPT, BOOTSTRAP_STATE_DIR, BOOTSTRAP_UNDO_SCRIPT, BootstrapDecision, ReportSshJobInput, SealedValue, SshJobKind, bootstrapAad, bootstrapSnippet, posixQuote, sealAad } from '../src/index.js'
 
@@ -103,5 +104,65 @@ describe('Add server 1.120.0: addresses a runner is never sent to (security revi
     // What a resolver hands the runner.
     for (const a of ['127.0.0.53', '169.254.169.254', '::1', 'fe80::42', '::ffff:127.0.0.1', '0.0.0.0']) expect(refusedIp(a), a).toBe(true)
     for (const a of ['10.20.1.9', '2001:db8::1', 'db.hospital.local']) expect(refusedIp(a), a).toBe(false)
+  })
+})
+
+describe('the key-only script and its short address (1.123.0)', () => {
+  const KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbBjUMjKOkNf4zz1FBr3vvGaOT82AMxoAFK1x/ML6gQ'
+  const values = { mode: 'full', fromAddresses: ['10.20.0.15', 'fd00::15', '10.21.0.0/24'], publicKey: `${KEY} yoda-ops@secret-site` } as const
+  const TOKEN = 'Ab-_'.repeat(8)
+
+  it('is the fixed script with its values quoted, in one function called on the last line', async () => {
+    const { opsScript, opsCommands } = await import('../src/index.js')
+    const s = opsScript(values)
+    expect(s).toContain(BOOTSTRAP_SCRIPT.trimEnd())
+    expect(s).toContain(`\nset -- 'full' '10.20.0.15,fd00::15,10.21.0.0/24' '${KEY} yoda-ops'\n`)
+    expect(s).not.toContain('secret-site')
+    expect(s).not.toContain('YODA_OPS')
+    expect(s.split('\n').filter((l) => l && !l.startsWith('#'))[0]).toBe('yoda_ops_setup() {')
+    expect(s.endsWith('\n}\n{ yoda_ops_setup; }\n')).toBe(true)
+    const c = opsCommands({ ...values, address: '10.20.1.9', port: 22, user: null })
+    for (const long of [c.onServer, c.fromComputer]) expect(long).toContain(`\n${s}YODA_OPS\n`)
+  })
+
+  it('refuses a value that is not wholly what it should be', async () => {
+    const { opsScript } = await import('../src/index.js')
+    const bad: Record<string, unknown>[] = [
+      { mode: "full'; id; '" },
+      { fromAddresses: [] },
+      { fromAddresses: ["10.0.0.1'; id #"] },
+      { fromAddresses: ['10.0.0.1,0.0.0.0/0'] },
+      { fromAddresses: ['*'] },
+      { fromAddresses: ['10.0.0.1\nid'] },
+      { publicKey: "ssh-ed25519 AAAA'; id #" },
+      { publicKey: KEY.replace('ssh-ed25519', 'ssh-rsa') },
+      { publicKey: '' },
+    ]
+    for (const b of bad) expect(() => opsScript({ ...values, ...b } as never), JSON.stringify(b)).toThrow()
+    // What follows the key (a comment, another line) never gets in.
+    expect(opsScript({ ...values, publicKey: `${KEY} $(id)\nssh-ed25519 AAAA other` })).toBe(opsScript(values))
+  })
+
+  it('cut off at any point it runs nothing (a download that stopped half way)', async () => {
+    const { opsScript } = await import('../src/index.js')
+    // The function's first act says that it ran, and stops: the real body never runs here.
+    const s = opsScript(values).replace("\nset -- 'full'", "\necho RAN; exit 0\nset -- 'full'")
+    const run = (text: string) => spawnSync('sh', { input: text, encoding: 'utf8' }).stdout
+    expect(run(s)).toBe('RAN\n')
+    const last = s.trimEnd().length
+    const cuts = [...Array(120).keys()].map((i) => last - 1 - i)
+    for (let i = 0; i < last - 120; i += 61) cuts.push(i)
+    for (const n of cuts) expect(run(s.slice(0, n)), `cut at ${n}`).toBe('')
+  }, 60_000)
+
+  it('the address is under the public URL, https and plain characters only', async () => {
+    const { setupScriptUrl, setupScriptCommands } = await import('../src/index.js')
+    expect(setupScriptUrl('https://yoda.example.org/', TOKEN)).toBe(`https://yoda.example.org/api/s/${TOKEN}`)
+    expect(setupScriptUrl('https://10.0.0.5:8443/yoda', TOKEN)).toBe(`https://10.0.0.5:8443/yoda/api/s/${TOKEN}`)
+    for (const u of ['http://yoda.example.org', 'https://u:p@yoda.example.org', 'https://yoda.example.org/?a=1', 'https://yoda.example.org/;id', 'https://yoda.example.org/#x', 'https://[fd00::1]', 'javascript:alert(1)', '']) expect(setupScriptUrl(u, TOKEN), u).toBeNull()
+    expect(setupScriptUrl('https://yoda.example.org', 'x; id')).toBeNull()
+    const url = setupScriptUrl('https://yoda.example.org', TOKEN)!
+    expect(setupScriptCommands(url)).toEqual({ curl: `curl -fsS ${url} | sudo sh`, wget: `wget --max-redirect=0 -qO- ${url} | sudo sh`, read: `curl -fsS ${url} -o ~/yoda-setup.sh && less ~/yoda-setup.sh`, run: 'sudo sh ~/yoda-setup.sh' })
+    expect(setupScriptCommands(url, true).curl).toBe(`curl -fsS ${url} | sh`)
   })
 })

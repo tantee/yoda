@@ -21,6 +21,7 @@ import type { Db, Tx } from '../db/client.js'
 import { infraAssetProjects, infraAssets, infraAudit, infraLinks, people, projectMembers, projects } from '../db/schema.js'
 import type { WorkCtx } from '../work/context.js'
 import { assertNoSecrets } from './secrets.js'
+import { endSetupLink } from './ssh/setup-link.js'
 
 /**
  * The inventory (docs/design/infra-assets-proposal.md, phase A): assets, their projects, links and history. Staff see
@@ -425,6 +426,7 @@ export async function retireAsset(ctx: WorkCtx, me: Me, id: string): Promise<voi
   await assertCanEdit(ctx.tx, me, row)
   if (row.state === 'retired') return
   await ctx.tx.update(infraAssets).set({ state: 'retired', updatedAt: new Date() }).where(eq(infraAssets.id, id))
+  await endSetupLink(ctx.tx, id)
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'retired', summary: 'retired' })
 }
 
@@ -445,6 +447,7 @@ export async function restoreAsset(ctx: WorkCtx, me: Me, id: string): Promise<vo
   if (row.state === 'active') return
   await assertNameFree(ctx.tx, row.kind, row.name, id)
   await ctx.tx.update(infraAssets).set({ state: 'active', updatedAt: new Date() }).where(eq(infraAssets.id, id))
+  await endSetupLink(ctx.tx, id)
   await writeAudit(ctx.tx, { assetId: id, ...actorOf(ctx), action: 'restored', summary: 'restored' })
 }
 

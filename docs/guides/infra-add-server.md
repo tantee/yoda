@@ -73,21 +73,55 @@ Trying again is safe: the setup only adds what is missing. You can leave the pag
 ## Servers that take keys only
 
 When the server does not take passwords for the account, the page says so and does not use the password. It shows
-**one command** in two forms:
+**one command** to run as root on the server. Choose one of three ways; each runs the same script:
 
-- **On the server:** paste it into a root-capable shell on the server (`sudo sh -s …`).
-- **From your computer:** it uses your own SSH key to copy the script and then runs it with `sudo`. `sudo` may ask
-  for your password in your own terminal.
+| Way | Use it when |
+| --- | --- |
+| **Short command** (since 1.123.0) | The server can reach Yoda. One line: `curl -fsS https://<yoda>/api/s/<code> \| sudo sh`. |
+| **Long command** | The server cannot reach Yoda (a closed network), does not trust Yoda's certificate, or has neither `curl` nor GNU `wget` (Alpine without `curl`, for example). The command carries the whole script. |
+| **From your computer** | You have no session open on the server. It uses your own SSH key to copy the script, then runs it with `sudo`; `sudo` may ask for your password in your own terminal. |
 
-Each form has a **Copy** button. *More options* also shows the script itself, for reading: pasted without the command around
-it, it does nothing useful. If the browser does not allow copying, the page selects the text for you to copy by hand.
+Each command has a **Copy** button. If the browser does not allow copying, the page selects the text for you to copy by hand.
 
-The command holds no secret: it contains only the site's public key and the runner addresses. It is safe to run twice,
-and you can read it first. It creates `yoda-ops` with the same limits as the automatic way. Yoda checks the new login by
-itself for 15 minutes: the first time a minute after the command is shown, then every 2½ minutes, and never more than 4
-times in any 10 minutes, so a ban tool on the server (fail2ban) does not block the runner. The page shows when it checks
-next. Ran it already? Press **I ran it, check now** (it counts in the same 4). When the time is up, the page offers
-**Try again**. The host key is pinned before this first login too.
+The script holds no secret: only the site's public key and the runner addresses, never the server's name or its project.
+It is safe to run twice. It creates `yoda-ops` with the same limits as the automatic way.
+
+### The short command
+
+![The key-only way: the short command, and when the script was downloaded](../images/infra-add-server-short.webp)
+
+- **It works only while Yoda waits for the login (15 minutes).** It stops earlier when the login works, when a new
+  command is made (reloading the page makes one), or when the server is retired, deleted, restored or started again.
+  Then `curl` prints an error and nothing runs.
+- **You can run it again** within that time, for example after a mistyped `sudo` password. A link preview or a scanner
+  that opens the address does not use it up.
+- **Already root?** Tick *I am root already* and the command leaves out `sudo`. **No `curl`?** Open the `wget` form.
+  It is for GNU `wget` (Debian, Ubuntu, Red Hat and others). On **Alpine**, and wherever `wget` is BusyBox, it stops with an
+  error about `--max-redirect` and runs nothing, because that `wget` may not check the certificate: install `curl` there,
+  or use the long command.
+- **The certificate is not trusted.** This is usual when Yoda uses its internal CA and the server does not know it.
+  Use the long command, or add the CA's root to the server first. **Never add `-k`**: without the check, someone
+  in between could send another script, and it would run as root.
+- **Not offered?** Yoda's public address (System settings → General) is not `https`. The page says so and shows the
+  other two ways.
+- **Read it first.** The page shows the whole script. Or save it, read it, then run the same file:
+
+  ```sh
+  curl -fsS https://<yoda>/api/s/<code> -o ~/yoda-setup.sh && less ~/yoda-setup.sh
+  sudo sh ~/yoda-setup.sh
+  ```
+
+  `curl` without `sh`, or a browser, only shows the text. A download cut off half way runs nothing.
+- **The page shows each download**, with its time and address, and the audit history keeps them. A download you do not
+  recognise gave away no secret and no access to anything. Pass the command on only to the person who will run it.
+
+### Checking the login
+
+Yoda checks the new login by itself for 15 minutes: about 20 seconds after the script is downloaded; else the first time
+a minute after the command is shown, then every 2½ minutes. It never checks more than 4 times in any 10 minutes, so a
+ban tool on the server (fail2ban) does not block the runner. The page shows when it checks next. Ran it already? Press
+**I ran it, check now** (it counts in the same 4). When the time is up, the page offers **Try again**, with a new
+command. The host key is pinned before this first login too.
 
 Yoda never asks for a private key and has no way to upload or paste one.
 

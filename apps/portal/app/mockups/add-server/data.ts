@@ -1,4 +1,4 @@
-import { BOOTSTRAP_SCRIPT, opsCommands, runnerKeyFingerprint, type AddServerCheck, type InfraAsset, type InfraAssetDetail, type AddServerState, type InfraSite, type Project, type SealKey } from '@yoda/shared'
+import { BOOTSTRAP_SCRIPT, opsCommands, opsScript, setupScriptUrl, runnerKeyFingerprint, type AddServerCheck, type AddServerKeyWaitStarted, type InfraAsset, type InfraAssetDetail, type AddServerState, type InfraSite, type Project, type SealKey } from '@yoda/shared'
 import { me } from '../project-bots/data'
 
 /** Sample data for /_mockups/add-server/<view>: the real Add server page at each of its stages (invented values). */
@@ -11,7 +11,7 @@ const SITE_KEY = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGo9b8Xn2xH1n5vR7wqk0yZbQ4
 const RUNNER_PUB = 'm3Zp0Qk7yT1bXq9W2eR5uI8oP4aS6dF3gH1jK0lZxCv'
 const HOST_FP = 'SHA256:q8Vn0sL3kZ1mY7tW2bR5xC9dF4gH6jK0pA3eS8uI1oE'
 
-export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'patient', 'refused'] as const
+export const VIEWS = ['form', 'progress', 'done', 'failed', 'locked', 'keyonly', 'keyfetched', 'keyended', 'keynohttps', 'patient', 'refused'] as const
 export type View = (typeof VIEWS)[number]
 
 const sites: InfraSite[] = [{ id: SITE, name: 'ศูนย์ข้อมูลรามา (DC-A)', note: '', fromAddresses: ['10.20.0.15'], runners: [{ runnerId: uuid(3), name: 'infra-dc-a', fingerprint: 'yr1:…', online: true }], hostCount: 12, createdAt: '2026-12-01T02:00:00.000Z' }]
@@ -23,6 +23,10 @@ const projects = [
 const checks = (s: Partial<Record<AddServerCheck['key'], AddServerCheck['state']>>): AddServerCheck[] =>
   (['hostKey', 'account', 'sudo', 'restricted', 'newLogin', 'facts', 'passwordDiscarded'] as const).map((key) => ({ key, state: s[key] ?? 'pending' }))
 
+/** The key-only way: its short address shown, fetched, replaced by a newer one, or not offered (no https). */
+const isKeyView = (v: View) => v.startsWith('key')
+const LINK = uuid(31)
+
 export function stateFor(view: View): AddServerState {
   const base: AddServerState = {
     assetId: ASSET,
@@ -30,7 +34,7 @@ export function stateFor(view: View): AddServerState {
     siteId: SITE,
     siteName: sites[0]!.name,
     address: '10.20.1.9',
-    port: view === 'keyonly' ? 2233 : 22,
+    port: isKeyView(view) ? 2233 : 22,
     environment: 'prod',
     holdsPatientData: view === 'patient',
     retired: false,
@@ -65,7 +69,10 @@ export function stateFor(view: View): AddServerState {
     case 'locked':
       return { ...base, stage: 'failed', bootstrap: boot('failed'), sealedTo, failure: { reason: 'wrong_password', step: 'login', prompt: null }, failedAttempts: 5, lockWarning: true, retryAt: new Date(Date.now() + 41 * 60_000).toISOString(), checks: checks({ hostKey: 'ok', passwordDiscarded: 'ok' }) }
     case 'keyonly':
-      return { ...base, stage: 'key_wait', authMethods: ['publickey'], keyWait: { until: new Date(Date.now() + 12 * 60_000).toISOString(), tries: 2, last: 'auth_failed', sudoMode: 'full', nextAt: new Date(Date.now() + 2 * 60_000).toISOString() }, checks: checks({ hostKey: 'ok', passwordDiscarded: 'skipped' }) }
+    case 'keyfetched':
+    case 'keyended':
+    case 'keynohttps':
+      return { ...base, stage: 'key_wait', authMethods: ['publickey'], keyWait: { until: new Date(Date.now() + 12 * 60_000).toISOString(), tries: 2, last: 'auth_failed', sudoMode: 'full', nextAt: new Date(Date.now() + 2 * 60_000).toISOString(), link: view === 'keynohttps' ? null : { id: view === 'keyended' ? uuid(32) : LINK, fetches: view === 'keyfetched' ? 1 : 0, lastFetchedAt: view === 'keyfetched' ? new Date(Date.now() - 15_000).toISOString() : null, lastFetchedFrom: view === 'keyfetched' ? '10.20.1.9' : null } }, checks: checks({ hostKey: 'ok', passwordDiscarded: 'skipped' }) }
     case 'patient':
       return { ...base, stage: 'trust', holdsPatientData: true, hostKey: { ...base.hostKey, status: 'scanned', fingerprint: null, firstContact: false, pinnedByName: null, pinnedAt: null } }
     default:
@@ -81,7 +88,16 @@ export function mockApiFor(view: View) {
     if (path === '/projects') return projects
     if (path.endsWith('/seal-keys')) return [{ runnerId: uuid(3), runnerName: 'infra-dc-a', publicKey: RUNNER_PUB, fingerprint: await runnerKeyFingerprint(RUNNER_PUB), confirmedVia: 'pairing' }] satisfies SealKey[]
     if (path.endsWith('/state') || path.endsWith('/key-wait/tick')) return stateFor(view)
-    if (path.endsWith('/key-wait')) return { until: new Date(Date.now() + 12 * 60_000).toISOString(), status: 'active', ...opsCommands({ mode: 'full', fromAddresses: ['10.20.0.15'], publicKey: SITE_KEY, address: '10.20.1.9', port: 2233, user: 'somchai' }) }
+    if (path.endsWith('/key-wait')) {
+      const values = { mode: 'full' as const, fromAddresses: ['10.20.0.15'], publicKey: SITE_KEY }
+      return {
+        status: 'active',
+        until: new Date(Date.now() + 12 * 60_000).toISOString(),
+        ...opsCommands({ ...values, address: '10.20.1.9', port: 2233, user: 'somchai' }),
+        script: opsScript(values),
+        link: view === 'keynohttps' ? null : { id: LINK, url: setupScriptUrl('https://yoda.example.org', 'sample-token-not-a-real-one-0000')! },
+      } satisfies AddServerKeyWaitStarted
+    }
     if (path.endsWith('/key')) return { credentialId: uuid(30), status: 'active', publicKey: SITE_KEY, fingerprint: 'SHA256:site', fromAddresses: ['10.20.0.15'], authorizedKeysLine: null, snippet: BOOTSTRAP_SCRIPT }
     if (opts.method === 'POST') return {}
     throw Object.assign(new Error('not in the mockup'), { statusCode: 404 })

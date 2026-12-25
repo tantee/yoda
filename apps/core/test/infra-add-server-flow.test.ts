@@ -1,12 +1,14 @@
-import { b64uEncode, bootstrapAad, ed25519PublicLine, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
+import { spawnSync } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
+import { maskFeedToken, b64uEncode, bootstrapAad, ed25519PublicLine, runnerKeyFingerprint, sealAad, sealTo, type Me, type SshJob, type WebKey } from '@yoda/shared'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { AppDeps } from '../src/app.js'
-import { infraAssetProjects, infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
+import { buildApp, LOGGER_OPTIONS, type AppDeps } from '../src/app.js'
+import { infraAssetProjects, infraAssets, infraAudit, infraHostKeys, infraOpsAudit, infraSetupLinks, infraSites, infraSshHosts, infraSshJobs, notifications, people, projectMembers, projects, runners } from '../src/db/schema.js'
 import { addServerKey, cancelRemoveOps, requestBootstrap, startAddServer, trustHostKey } from '../src/infra/ssh/add-server.js'
 import { addServerState, keyWaitTick, removeOpsView, requestRemoveOps, retargetAddServer, startKeyWait } from '../src/infra/ssh/add-server-flow.js'
 import { claimSshJob, reportSshJob, sweepSshJobs } from '../src/infra/ssh/jobs.js'
-import { requestScan } from '../src/infra/ssh/hosts.js'
+import { requestScan, setSshHost } from '../src/infra/ssh/hosts.js'
 import { deleteAssetForever, restoreAsset, retireAsset } from '../src/infra/service.js'
 import { confirmRunnerKey, createSite, registerRunnerKey, sealKeys } from '../src/infra/ssh/vault.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
@@ -53,6 +55,8 @@ const as = <T>(me: Me, fn: Parameters<typeof runWork<T>>[2]) => runWork(deps, { 
 const ED_PUB = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMbBjUMjKOkNf4zz1FBr3vvGaOT82AMxoAFK1x/ML6gQ test@x'
 const HOST_KEY = ED_PUB.split(' ')[1]!
 const FP = 'SHA256:r7bHqjWpV4G/E7RkkRTaSX6STpO8gQVa4gR0wXhHJeA'
+/** Yoda's configured public URL. */
+const PUBLIC_URL = 'https://yoda.example.org'
 const SITE = { name: 'DC-A', note: '', fromAddresses: ['10.20.0.15'] }
 const ADDRESS = '10.20.1.9'
 
@@ -257,13 +261,15 @@ describe('Add server 1.120.0: key-only servers', () => {
     await scan(r, { authMethods: ['publickey'] })
     expect(await state(assetId)).toMatchObject({ authMethods: ['publickey'] })
     // The host key is pinned before the first login here too.
-    await expect(as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))).rejects.toMatchObject({ body: { reason: 'host_key_unconfirmed' } })
+    await expect(as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))).rejects.toMatchObject({ body: { reason: 'host_key_unconfirmed' } })
     await as(operator, (ctx) => trustHostKey(ctx, operator, assetId, { fingerprint: FP, compared: false }))
-    expect(await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))).toMatchObject({ status: 'pending' })
+    expect(await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))).toMatchObject({ status: 'pending' })
     const pub = await generate(r)
-    const w = await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false, loginUser: 'ubuntu' }))
+    const w = await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false, loginUser: 'ubuntu' }, PUBLIC_URL))
     expect(w.status).toBe('active')
-    expect(w.onServer).toContain(`sudo sh -s -- 'full' '10.20.0.15' '${pub}' <<'YODA_OPS'`)
+    // The site's name in the key's comment stays out of the command.
+    expect(w.onServer).toContain(`set -- 'full' '10.20.0.15' '${pub.split(' ').slice(0, 2).join(' ')} yoda-ops'\n`)
+    expect(w.onServer).toMatch(/^sudo sh <<'YODA_OPS'\n/)
     expect(w.fromComputer).toContain(`ssh -p 2233 'ubuntu@${ADDRESS}'`)
     expect(w.fromComputer).toContain('ssh -p 2233 -t')
     expect(`${w.onServer}${w.fromComputer}`).not.toMatch(/PRIVATE KEY|ys1\./)
@@ -307,7 +313,7 @@ describe('Add server 1.120.0: key-only servers', () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
-    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))
     for (let i = 0; i < 4; i++) {
       await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
       const check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
@@ -324,7 +330,7 @@ describe('Add server 1.120.0: key-only servers', () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
-    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))
     // The audit is append-only: the clock moves instead.
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
@@ -512,7 +518,7 @@ describe('Add server 1.120.0: security review of #280', () => {
     await scan(r, { authMethods: ['publickey'] })
     // Pinned on the server page, with no click on this server's key.
     await deps.db.update(infraHostKeys).set({ status: 'confirmed', algorithm: 'ssh-ed25519', key: HOST_KEY, fingerprint: FP, confirmedByManager: true, confirmedAt: new Date() }).where(eq(infraHostKeys.assetId, assetId))
-    await expect(as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))).rejects.toMatchObject({ body: { reason: 'compare_required' } })
+    await expect(as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))).rejects.toMatchObject({ body: { reason: 'compare_required' } })
   })
 
   it('M6: key-wait follows the project rule for an operator outside the project', async () => {
@@ -520,9 +526,9 @@ describe('Add server 1.120.0: security review of #280', () => {
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
     const outside = await person('operator-2', { operator: true })
-    await expect(as(outside, (ctx) => startKeyWait(ctx, outside, assetId, { sudoMode: 'full', replace: false }))).rejects.toMatchObject({ body: { reason: 'not_operator' } })
+    await expect(as(outside, (ctx) => startKeyWait(ctx, outside, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))).rejects.toMatchObject({ body: { reason: 'not_operator' } })
     // The person whose own run made the server: the check may run before the project rule is set up.
-    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))
     await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
     const check = (await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'test_login')))[0]!
     expect(check.payload).toMatchObject({ keyWait: true, wizard: true })
@@ -690,13 +696,13 @@ describe('Add server 1.120.0: re-check of #280', () => {
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
     for (let i = 0; i < 4; i++) {
-      await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+      await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))
       await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
       const check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
       expect(check.kind).toBe('test_login')
       await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'auth_failed', sets: [] }] })
     }
-    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))
     await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
     expect(await claimSshJob(deps, r)).toBeNull()
   })
@@ -715,7 +721,7 @@ describe('Add server 1.120.0: re-check of #280', () => {
     const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
     const r = await pairedRunner('infra-a', siteId)
     const assetId = await ready(r, siteId)
-    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }))
+    await as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: 'full', replace: false }, PUBLIC_URL))
     const outside = await person('operator-2', { operator: true })
     await expect(as(outside, (ctx) => keyWaitTick(ctx, outside, assetId, true))).rejects.toMatchObject({ body: { reason: 'not_operator' } })
     expect((await deps.db.select().from(infraSshJobs).where(eq(infraSshJobs.kind, 'test_login')))).toHaveLength(0)
@@ -802,3 +808,269 @@ describe('Add server 1.121.1: follow-ups to the review of #280', () => {
 
 void infraHostKeys
 void bootstrapAad
+
+/** The short address of the key-only script (1.123.0): public, and what it answers runs as root. */
+describe('Add server 1.123.0: the short address of the key-only command', () => {
+  const wait = (assetId: string, publicUrl = PUBLIC_URL, mode: 'none' | 'full' = 'full') => as(operator, (ctx) => startKeyWait(ctx, operator, assetId, { sudoMode: mode, replace: false }, publicUrl))
+  const tokenOf = (url: string) => url.split('/').pop()!
+  async function serverWithLink(extra: Record<string, unknown> = {}) {
+    const siteId = await as(admin, (ctx) => createSite(ctx, SITE))
+    const r = await pairedRunner('infra-a', siteId)
+    const assetId = await ready(r, siteId, 'full', extra)
+    const w = await wait(assetId)
+    return { siteId, r, assetId, w, token: tokenOf(w.link!.url) }
+  }
+  let app: Awaited<ReturnType<typeof buildApp>> | null = null
+  const http = async () => (app ??= await buildApp(deps))
+  const get = async (token: string, headers: Record<string, string> = {}) => (await http()).inject({ method: 'GET', url: `/s/${token}`, headers })
+  afterEach(async () => {
+    await app?.close()
+    app = null
+  })
+  /** The one answer every token that does not work gets. */
+  const GONE = { status: 404, body: `# Yoda\necho 'Yoda: this command does not work any more. Make a new one on the Add server page.' >&2\nexit 1\n` }
+  const answer = async (token: string) => {
+    const x = await get(token)
+    const { date: _d, ...headers } = x.headers
+    return { status: x.statusCode, body: x.body, headers }
+  }
+
+  it('serves the very script the page shows, with no sign-in, as plain text nobody keeps', async () => {
+    const { w, token, assetId } = await serverWithLink({ name: 'secret-server-name', holdsPatientData: false })
+    expect(w.link!.url).toMatch(/^https:\/\/yoda\.example\.org\/api\/s\/[A-Za-z0-9_-]{32}$/)
+    const x = await get(token)
+    expect(x.statusCode).toBe(200)
+    expect(x.body).toBe(w.script)
+    // One source for every way to run it.
+    expect(w.onServer).toContain(x.body.trimEnd())
+    expect(w.fromComputer).toContain(x.body.trimEnd())
+    expect(x.headers).toMatchObject({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'x-robots-tag': 'noindex, nofollow, noarchive', 'referrer-policy': 'no-referrer' })
+    // Nothing about the server, its project, the site or the person.
+    for (const secret of ['secret-server-name', ADDRESS, 'PACS', 'DC-A', 'dc-a', 'operator', assetId, w.link!.id, token]) expect(x.body, secret).not.toContain(secret)
+    // Only the hash is kept.
+    const rows = await deps.db.select().from(infraSetupLinks)
+    expect(rows).toHaveLength(1)
+    expect(JSON.stringify(rows)).not.toContain(token)
+    expect(JSON.stringify(await deps.db.select().from(infraOpsAudit))).not.toContain(token)
+  })
+
+  it('may be fetched again while it works; each fetch is written down with its address, and the page sees it', async () => {
+    const { token, assetId, w } = await serverWithLink()
+    expect((await state(assetId)).keyWait!.link).toEqual({ id: w.link!.id, fetches: 0, lastFetchedAt: null, lastFetchedFrom: null })
+    for (let i = 0; i < 3; i++) expect((await get(token, { 'x-forwarded-for': `10.20.1.${i}` })).statusCode).toBe(200)
+    const rows = await audit('infra.add_server.script_fetched')
+    expect(rows.map((x) => x.payload)).toEqual([0, 1, 2].map((i) => ({ link: w.link!.id, from: `10.20.1.${i}`, count: i + 1 })))
+    expect(rows[0]).toMatchObject({ assetId, actorKind: 'system', actorId: null })
+    expect((await state(assetId)).keyWait!.link).toMatchObject({ fetches: 3, lastFetchedFrom: '10.20.1.2' })
+  })
+
+  it('checks the login soon after a fetch, once, and keeps the last check of the budget', async () => {
+    const { r, token, assetId } = await serverWithLink()
+    const tick = () => as(operator, (ctx) => keyWaitTick(ctx, operator, assetId))
+    await get(token)
+    const { nextAt } = await tick()
+    expect(Date.parse(nextAt!) - Date.now()).toBeLessThanOrEqual(21_000) // the fetch time is the database's clock
+    expect(await claimSshJob(deps, r)).toBeNull()
+    const t0 = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(t0 + 21_000)
+      await tick()
+      const check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
+      expect(check.kind).toBe('test_login')
+      await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'auth_failed', sets: [] }] })
+      // No new fetch: the regular gap again.
+      vi.setSystemTime(t0 + 60_000)
+      await tick()
+      expect(await claimSshJob(deps, r)).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+    // Two more checks: a scanner that keeps fetching does not take the fourth.
+    for (let i = 0; i < 2; i++) {
+      await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
+      const check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
+      await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'auth_failed', sets: [] }] })
+    }
+    await get(token)
+    expect(Date.parse((await tick()).nextAt!) - Date.now()).toBeGreaterThan(100_000)
+  })
+
+  it('unknown, malformed, expired, replaced and ended tokens all get the same answer, safe to pipe into sh', async () => {
+    const { assetId, token, r } = await serverWithLink()
+    const unknown = await answer('A'.repeat(32))
+    expect(unknown).toMatchObject(GONE)
+    const same = async (tk: string, why: string) => expect(await answer(tk), why).toEqual(unknown)
+    await same('short', 'malformed')
+    await same('%27%3Bid%3B', 'malformed, quoted')
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(Date.now() + 15 * 60_000 + 1000)
+      await same(token, 'expired')
+    } finally {
+      vi.useRealTimers()
+    }
+    expect((await get(token)).statusCode).toBe(200)
+    const next = tokenOf((await wait(assetId)).link!.url)
+    await same(token, 'a new command')
+    expect((await get(next)).statusCode).toBe(200)
+    // The login works.
+    await as(operator, (ctx) => keyWaitTick(ctx, operator, assetId, true))
+    const check = (await claimSshJob(deps, r)) as Extract<SshJob, { kind: 'test_login' }>
+    await reportSshJob(deps, r, { jobId: check.id, kind: 'test_login', ok: true, hosts: [{ assetId, outcome: 'ok', sets: [] }] })
+    await same(next, 'the login worked')
+    expect(await audit('infra.add_server.script_fetched')).toHaveLength(2)
+  })
+
+  it('ends when the server is retired (and stays ended when restored), started again, moved, deleted or given a password', async () => {
+    const { assetId, siteId } = await serverWithLink()
+    const fresh = async () => tokenOf((await wait(assetId)).link!.url)
+    const ended = async (tk: string, why: string) => expect((await get(tk)).statusCode, why).toBe(404)
+    let tk = await fresh()
+    expect((await get(tk)).statusCode).toBe(200)
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+    await ended(tk, 'retired')
+    await as(operator, (ctx) => restoreAsset(ctx, operator, assetId))
+    await ended(tk, 'restored')
+
+    tk = await fresh()
+    await start(operator, siteId)
+    await ended(tk, 'started again')
+    tk = await fresh()
+    await as(operator, (ctx) => retargetAddServer(ctx, operator, assetId, { address: ADDRESS, port: 22 }))
+    await ended(tk, 'tried again')
+    tk = await fresh()
+    await bootstrap(siteId, assetId)
+    await ended(tk, 'the password way')
+    await deps.db.update(infraSshJobs).set({ status: 'failed' }).where(eq(infraSshJobs.kind, 'bootstrap'))
+    tk = await fresh()
+    await as(operator, (ctx) => setSshHost(ctx, operator, assetId, { siteId, address: ADDRESS, port: 22, credentialId: null }))
+    await ended(tk, 'its access changed')
+    tk = await fresh()
+    await as(operator, (ctx) => retireAsset(ctx, operator, assetId))
+    await as(operator, (ctx) => deleteAssetForever(ctx, operator, assetId))
+    await ended(tk, 'deleted')
+    expect(await deps.db.select().from(infraSetupLinks)).toHaveLength(0)
+  })
+
+  it('never serves another text than the page showed: a changed key, runner address or host key ends it', async () => {
+    const { assetId, siteId, token } = await serverWithLink()
+    await deps.db.update(infraSites).set({ fromAddresses: ['10.20.0.15', '10.20.0.16'] }).where(eq(infraSites.id, siteId))
+    expect((await get(token)).statusCode).toBe(404)
+    await deps.db.update(infraSites).set({ fromAddresses: SITE.fromAddresses }).where(eq(infraSites.id, siteId))
+    expect((await get(token)).statusCode).toBe(200)
+    await deps.db.update(infraHostKeys).set({ status: 'changed' }).where(eq(infraHostKeys.assetId, assetId))
+    expect((await get(token)).statusCode).toBe(404)
+  })
+
+  it('uses the configured public URL, never the Host header; no short address unless it is https', async () => {
+    const { assetId, token } = await serverWithLink()
+    for (const url of ['http://yoda.example.org', 'http://localhost:3000', 'https://a:b@yoda.example.org', 'https://yoda.example.org/$(id)', 'not a url']) {
+      const w = await wait(assetId, url)
+      expect(w.link, url).toBeNull()
+      expect(w.onServer, url).toContain(w.script!.trimEnd())
+    }
+    expect((await get(token)).statusCode).toBe(404)
+    deps.config.portalUrl = 'https://yoda.example.org:8443/portal'
+    const { authed } = await signedIn()
+    const x = await authed(`/infra/add-server/${assetId}/key-wait`)
+    expect(x.headers['cache-control']).toBe('no-store')
+    expect(x.json().link.url).toMatch(/^https:\/\/yoda\.example\.org:8443\/portal\/api\/s\/[A-Za-z0-9_-]{32}$/)
+  })
+
+  async function signedIn() {
+    const { signToken } = await import('./jwt.js')
+    await deps.db.update(people).set({ keycloakSub: 'sub-operator' }).where(eq(people.id, operator.id))
+    const bearer = await signToken({ sub: 'sub-operator', preferred_username: 'operator', name: 'operator', groups: [deps.config.staffGroup] })
+    const a = await http()
+    return { authed: (url: string) => a.inject({ method: 'POST', url, headers: { authorization: `Bearer ${bearer}`, host: 'evil.example', 'x-forwarded-host': 'evil.example' }, payload: { sudoMode: 'full' } }) }
+  }
+
+  it('answers GET only, limits the rate, and gives no other path without sign-in', async () => {
+    const { token } = await serverWithLink()
+    const a = await http()
+    for (const method of ['HEAD', 'POST', 'PUT', 'DELETE', 'OPTIONS'] as const) {
+      const x = await a.inject({ method, url: `/s/${token}` })
+      expect(x.statusCode, method).toBe(405)
+      expect(x.headers['content-type'], method).toContain('text/plain')
+    }
+    expect(await audit('infra.add_server.script_fetched')).toHaveLength(0)
+    for (const url of ['/s', '/s/', `/s/${token}/x`, `/s/${token}/../../infra/sites`]) expect([401, 404], url).toContain((await a.inject({ method: 'GET', url })).statusCode)
+    for (let i = 0; i < 10; i++) expect((await get(token)).statusCode).toBe(200)
+    const slow = await get(token)
+    expect(slow.statusCode).toBe(429)
+    expect(Number(slow.headers['retry-after'])).toBeGreaterThan(0)
+    expect(slow.body).toMatch(/^# Yoda\necho '[^']+' >&2\nexit 1\n$/)
+    // Another address is not held back by it.
+    expect((await get(token, { 'x-forwarded-for': '10.20.1.77' })).statusCode).toBe(200)
+  })
+
+  it('wrong tokens never hold back a right one from the same address, and cost one small read at a time', async () => {
+    const { token } = await serverWithLink()
+    const a = await http()
+    const reads = vi.spyOn(deps.db, 'select')
+    const wrong = (n: number) => Promise.all([...Array(n).keys()].map((i) => a.inject({ method: 'GET', url: `/s/${String(i).padStart(32, 'A')}` })))
+    const flood = wrong(1000)
+    const right = await get(token)
+    expect(right.statusCode).toBe(200)
+    const codes = (await flood).map((x) => x.statusCode)
+    expect(codes.filter((c) => c === 404)).toHaveLength(60)
+    expect(codes.filter((c) => c === 429)).toHaveLength(940)
+    // 1,001 requests: a few reads of the live links, not one each.
+    expect(reads.mock.calls.length).toBeLessThan(20)
+    reads.mockRestore()
+    // The address is over its limit of failures now: the right token still works, and a malformed one costs no read.
+    expect((await get('A'.repeat(32))).statusCode).toBe(429)
+    expect((await get(token)).statusCode).toBe(200)
+  })
+
+  it('a token made while others ask is found', async () => {
+    const { assetId } = await serverWithLink()
+    await http()
+    for (let i = 0; i < 3; i++) {
+      const noise = Promise.all([...Array(20).keys()].map(() => get('B'.repeat(32))))
+      expect((await get(tokenOf((await wait(assetId)).link!.url))).statusCode).toBe(200)
+      await noise
+    }
+  })
+
+  it('no answer without a sign-in quotes the address: piped into sh without -f, none runs what is in it (S1)', async () => {
+    const a = await http()
+    const base = await a.listen({ port: 0, host: '127.0.0.1' })
+    const evil = '$(echo$IFS$9RAN>&2)`echo$IFS$9RAN`'
+    const raw = (method: string, path: string) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const rq = httpRequest({ host: '127.0.0.1', port: Number(new URL(base).port), method, path }, (rs) => {
+          let body = ''
+          rs.on('data', (d) => (body += d)).on('end', () => resolve({ status: rs.statusCode!, body }))
+        })
+        rq.on('error', reject).end()
+      })
+    const seen = new Set<number>()
+    for (const prefix of ['/s/', '/cal/', '/%73/', '/outside/handback/', '/nowhere/'])
+      for (const rest of [evil, evil + 'A'.repeat(120), `${evil}%zz`, `x/${evil}`, `?q=${evil}`, `${evil}?q=${evil}`])
+        for (const method of ['GET', 'POST', 'OPTIONS']) {
+          const x = await raw(method, prefix + rest)
+          seen.add(x.status)
+          const what = `${method} ${prefix}${rest}: ${x.status} ${x.body}`
+          expect(x.status, what).toBeGreaterThanOrEqual(400)
+          expect(x.body, what).not.toMatch(/IFS|RAN/)
+          const sh = spawnSync('sh', { input: x.body, encoding: 'utf8' })
+          expect(sh.stdout, what).toBe('')
+          expect(sh.stderr, what).not.toContain('RAN')
+        }
+    // Fastify's own two are among them.
+    for (const s of [400, 404, 405, 414]) expect([...seen]).toContain(s)
+    const long = await raw('GET', `/s/${evil}${'A'.repeat(120)}`)
+    expect(long).toEqual({ status: 414, body: "# Yoda\necho 'Yoda: this address is not valid.' >&2\nexit 1\n" })
+  }, 60_000)
+
+  it('the token is masked in the request log', () => {
+    const token = 'Ab-_'.repeat(8)
+    for (const url of [`/s/${token}`, `/api/s/${token}?x=1`, `/%73/${token}`, `/api/s%2F${token}`, `/api/s//${token}`, `/api/s/x/${token}`, `/api/c%61l/${token}.ics`, `/api/cal/${token}.ics?x=1`, `/api/outside//handback/${token}`]) {
+      expect(maskFeedToken(url)).not.toContain(token)
+      expect(LOGGER_OPTIONS.serializers.req({ method: 'GET', url }).url).not.toContain(token)
+    }
+    for (const url of ['/projects/s1/tasks', '/projects/x/tasks?q=s', '/calendar/2026', '/me/calendar-feeds/1']) expect(maskFeedToken(url)).toBe(url)
+  })
+})

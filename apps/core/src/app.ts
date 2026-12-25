@@ -1,9 +1,10 @@
 import { codeHostRoutes } from './routes/code-hosts.js'
 import { githubRoutes } from './routes/github.js'
 import multipart from '@fastify/multipart'
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from 'fastify'
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyServerOptions } from 'fastify'
 import type { JWTVerifyGetKey } from 'jose'
 import { randomUUID } from 'node:crypto'
+import { maskFeedToken } from '@yoda/shared'
 import { ZodError } from 'zod'
 import { recordAiFailure } from './ai/failures.js'
 import { ResponseShapeError } from './response-shape.js'
@@ -87,6 +88,7 @@ import { infraRoutes } from './routes/infra.js'
 import { infraChangeRoutes } from './routes/infra-changes.js'
 import { infraSshRoutes } from './routes/infra-ssh.js'
 import { infraOpsRoutes } from './routes/infra-ops.js'
+import { setupScriptRoutes } from './routes/setup-script.js'
 import type { ProxyProbe } from './proxy-status.js'
 import type { ProxyManager } from './proxy/manager.js'
 import type { KeycloakSync } from './keycloak/sync.js'
@@ -176,7 +178,7 @@ export const LOGGER_OPTIONS = {
     censor: '[redacted]',
   },
   serializers: {
-    // Fastify's request line, with a calendar feed's secret token (the whole key to the feed, 1.69.0) masked.
+    // Fastify's request line, with the secret tokens that are part of an address masked.
     req: (req: { method?: string; url?: string; host?: string; ip?: string; socket?: { remotePort?: number } }) => ({
       method: req.method,
       url: maskFeedToken(req.url ?? ''),
@@ -187,9 +189,17 @@ export const LOGGER_OPTIONS = {
   },
 } satisfies Exclude<FastifyServerOptions['logger'], boolean | undefined>
 
-/** `/cal/<token>.ics` (and `/api/cal/…`), and the public hand-back link `/outside/handback/<token>`, with the token masked in logs. */
-export const maskFeedToken = (url: string) =>
-  url.replace(/\/cal\/[^/?#]+/g, '/cal/[redacted]').replace(/\/outside\/handback\/[^/?#]+/g, '/outside/handback/[redacted]')
+/**
+ * Fastify's own answers to an address it cannot read (a bad escape: 400; a part over 100 characters: 414), which come
+ * before any route and by default quote the address. One fixed text: these addresses may be piped into a shell
+ * (`/s/<token>`), where a quoted `$(…)` would run.
+ */
+export function unreadableAddress(err: { statusCode?: number }, _request: unknown, reply: FastifyReply): void {
+  void reply
+    .status(err.statusCode ?? 400)
+    .headers({ 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+    .send("# Yoda\necho 'Yoda: this address is not valid.' >&2\nexit 1\n")
+}
 
 /**
  * The client address and scheme come from X-Forwarded-For / -Proto only when the direct peer is internal (the
@@ -217,7 +227,7 @@ export function outerProxyHint(peer: string, forwardedFor: string | string[] | u
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const hops = deps.config.trustedProxyHops ?? 1
   // Request ids are UUIDs: an unexpected error's id is also its row id in the admin error log (`requestId` in the 500).
-  const app = Fastify({ logger: process.env.VITEST ? false : LOGGER_OPTIONS, trustProxy: trustProxy(hops), genReqId: () => randomUUID() })
+  const app = Fastify({ logger: process.env.VITEST ? false : LOGGER_OPTIONS, trustProxy: trustProxy(hops), genReqId: () => randomUUID(), frameworkErrors: unreadableAddress })
   app.decorate('deps', deps)
   let proxyWarned = false
   app.addHook('onRequest', async (request) => {
@@ -256,6 +266,9 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     )
     return reply.status(500).header('x-request-id', requestId).send({ error: 'internal', requestId })
   })
+
+  // Fastify's own text quotes the method and the address (see unreadableAddress).
+  app.setNotFoundHandler(async (_request, reply) => reply.status(404).send({ error: 'not_found' }))
 
   registerAuth(app)
   await app.register(multipart, {
@@ -341,6 +354,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   infraChangeRoutes(app)
   infraSshRoutes(app)
   infraOpsRoutes(app)
+  setupScriptRoutes(app)
   proxyRoutes(app)
   streamRoutes(app)
   // A text-bearing upload is screened soon (knowledge/screen.ts): it is never knowledge by itself. The attachment is

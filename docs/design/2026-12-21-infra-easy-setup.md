@@ -294,3 +294,29 @@ Runners already set up keep working: their confirmed keys, sites, `sshPeers` and
 - **E10. Order of work.** (a) Pairing with key and abilities + installer (items 1–2) as one release, the wizard
   (item 4) next, the peer invite (item 3) last, since most sites have one runner. (b) All in one release.
   **Recommended: (a).**
+
+## Later: the short command of the key-only way (1.123.0)
+
+Owner's request: instead of a long script to copy, one short-lived public address to `curl` on the server. Its content
+runs as root, so the choices are:
+
+- **Under `/api` (`/api/s/<token>`),** not a new top-level path: every proxy already passes `/api` on, so nothing is
+  opened and an upgrade needs no step.
+- **Reusable while the key wait runs (15 minutes), not single use.** A failed run is repeated with the same line, and a
+  link preview or a scanner cannot use it up. Single use would protect nothing: the script holds no secret, and fetching it
+  gives no access. It ends with the wait, the login, a newer command, or a change to the server.
+- **No run id and no site name in the script.** The run id is the shell's own process id, as in the long command, so two
+  runs at once do not share a state folder.
+- **No `-L` in the command.** The address never redirects, so following one could only fetch something else.
+
+| Threat | Answer |
+| --- | --- |
+| Guessing an address | 192 random bits, rate limits, one answer for unknown, expired and ended |
+| Reading the database | only the token's hash is there |
+| A link that leaks (chat, shell history, a proxy's log) | short life; it shows a public key and the runner addresses, and changes nothing in Yoda except the fetch count and one early login check, within the usual limit |
+| Another script in its place | `https` only, from the configured public URL and never the request's host; the page warns against `-k`; the same script can be read on the page |
+| A download cut off | the script is one function, called on the last line: a part of it is a syntax error |
+| An error page piped into `sh` | HTTP errors (`curl -f` prints nothing), and each body is a line that prints a message and exits 1; no error answer of core or the portal quotes the address |
+| `wget` that checks no certificate (BusyBox) or follows redirects (GNU) | `--max-redirect=0`: BusyBox refuses the option and stops, GNU follows none |
+| Wrong tokens sent to shut out a right one | the token is looked up first; only failures count against an address |
+| Core itself taken over | not covered, as for the long command: core shows both. Reading the script first is the check |
