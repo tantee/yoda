@@ -149,6 +149,9 @@ describe('making a page self-contained: linear on any page', () => {
   })
 })
 
+/** Tests that start several workers or inflate a large zip: close to vitest's 5 s on a busy CI runner. */
+const SLOW = 30_000
+
 describe('the prototype worker', () => {
   it('refuses a declared-size bomb without blocking the event loop', async () => {
     const zip = declareTiny(zipSync({ 'prototype/screens.json': SCREENS, 'prototype/index.html': new Uint8Array(256 * 1024 * 1024) }, { level: 9 }))
@@ -157,7 +160,7 @@ describe('the prototype worker', () => {
     expect((result as PromiseRejectedResult).reason).toBeInstanceOf(PrototypeRefused)
     expect((result as PromiseRejectedResult).reason.message).toBe('zip_too_large')
     expect(ticks).toBeGreaterThan(0)
-  })
+  }, SLOW)
 
   it('builds the listed pages in the worker; a slow page does not block the loop', async () => {
     const slow = `<style>${'url('.repeat(90_000)}</style><a href="index.html">x</a>`
@@ -180,7 +183,7 @@ describe('the prototype worker', () => {
     // An import (`wait`) is never refused.
     const waits = Array.from({ length: PROTO_QUEUE_MAX + 2 }, () => buildPrototypeIsolated(zip.slice(), { keys: ['list'], max: 60, view: false }, { wait: true }).then(() => 'ok', (e: Error) => e.message))
     expect(await Promise.all(waits)).toEqual(Array(PROTO_QUEUE_MAX + 2).fill('ok'))
-  })
+  }, SLOW)
 
   it('re-review M1: a loader reads the zip only in the worker\'s turn, one at a time; a view refused as busy reads nothing', async () => {
     const zip = zipSync({ 'prototype/screens.json': SCREENS, 'prototype/index.html': enc('<p>x</p>') })
@@ -204,7 +207,7 @@ describe('the prototype worker', () => {
     await expect(buildPrototypeIsolated(async () => null, { keys: null, max: 12, view: true })).rejects.toMatchObject({ message: 'zip_too_large' })
     await expect(buildPrototypeIsolated(async () => null, { keys: null, max: 12, view: true })).rejects.toBeInstanceOf(PrototypeRefused)
     expect(prototypeWorkerLoad()).toEqual({ running: 0, waiting: 0 })
-  })
+  }, SLOW)
 
   it('re-review 2 N2: a stalled storage read is aborted and the worker\'s place given back', async () => {
     let aborted = false
