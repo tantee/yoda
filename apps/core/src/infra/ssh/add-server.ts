@@ -111,7 +111,7 @@ export async function startAddServer(ctx: WorkCtx, me: Me, input: AddServerStart
       restored = true
     } else {
       carried = { holdsPatientData: input.holdsPatientData || found.a.holdsPatientData, noAi: input.noAi || found.a.noAi }
-      await deleteAssetForever(ctx, me, found.a.id)
+      await deleteAssetForever(ctx, me, found.a.id, { markCarried: found.a.holdsPatientData })
     }
   }
   // A removal of yoda-ops still queued for this address would take the login off the server being added (M4); one a

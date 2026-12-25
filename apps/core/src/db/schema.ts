@@ -2115,10 +2115,10 @@ export const departmentSettings = pgTable(
     /** 1.122.3: monthly runner minutes of each project that follows the default. */
     projectRunnerMinutes: integer('project_runner_minutes').notNull().default(3000),
     /**
-     * 1.126.0 (admins): an admin may approve a server plan they asked for, alone. Off by default. Never for servers that
-     * hold patient data nor for formatting a disk (`twoPeopleAlways`).
+     * 1.126.0 (admins): since when an admin may approve a server plan they asked for, alone (null: off, the default). An
+     * approval given alone before this moment no longer counts, so turning the setting off ends them for good.
      */
-    oneAdminApproval: boolean('one_admin_approval').notNull().default(false),
+    oneAdminSince: timestamp('one_admin_since', { withTimezone: true }),
     /** Workflow policy (workflow customization D5, admins): extra request type floors and hidden built-ins. */
     workflowPolicy: jsonb('workflow_policy').$type<WorkflowPolicy>().notNull().default(sql`'{"requestTypeFloors":{},"hidden":[]}'::jsonb`),
     /** The secretary's agentic limits per reply (1.41.0): most tool steps and seconds, and the reasoning level. */
@@ -4829,6 +4829,28 @@ export const infraLinks = pgTable(
     unique('infra_links_unique').on(t.fromId, t.toId, t.kind),
     index('infra_links_to_idx').on(t.toId),
   ],
+)
+
+/**
+ * When a patient-data mark went away (1.126.0, security review of #294, M1): cleared, its asset deleted, or its server moved
+ * to another address. Kept by asset and by site and address, without references, so it outlives a server that is deleted
+ * and added again. For some days nobody approves a plan on that server alone.
+ */
+export const infraPatientMarksLifted = pgTable(
+  'infra_patient_marks_lifted',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    at: timestamp('at', { withTimezone: true }).notNull().defaultNow(),
+    assetId: uuid('asset_id').notNull(),
+    /** The asset that carried the mark (for the page, once it is gone). */
+    assetName: text('asset_name').notNull(),
+    siteId: uuid('site_id'),
+    address: text('address'),
+    how: text('how').notNull(),
+    reason: text('reason'),
+    by: uuid('by'),
+  },
+  (t) => [check('infra_patient_marks_lifted_how_check', sql`${t.how} in ('cleared', 'deleted', 'moved')`), index('infra_patient_marks_lifted_at_idx').on(t.at)],
 )
 
 /** Every change to an asset or a source (§6.9): who, what, when. Never deleted (also not with its asset); never holds a secret. */

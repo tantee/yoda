@@ -1,5 +1,5 @@
 {
-  "id": "e082aa5e-30c3-4a56-a10c-d4132cb5a88a",
+  "id": "762b2750-e18b-4ca4-a8b7-c3e0961c5ddb",
   "prevId": "255e82c5-612b-4f74-9299-aac58251666b",
   "version": "7",
   "dialect": "postgresql",
@@ -8952,12 +8952,11 @@
           "notNull": true,
           "default": 3000
         },
-        "one_admin_approval": {
-          "name": "one_admin_approval",
-          "type": "boolean",
+        "one_admin_since": {
+          "name": "one_admin_since",
+          "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true,
-          "default": false
+          "notNull": false
         },
         "workflow_policy": {
           "name": "workflow_policy",
@@ -15765,6 +15764,95 @@
         "infra_ops_audit_actor_kind_check": {
           "name": "infra_ops_audit_actor_kind_check",
           "value": "\"infra_ops_audit\".\"actor_kind\" in ('person', 'system', 'runner')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.infra_patient_marks_lifted": {
+      "name": "infra_patient_marks_lifted",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "at": {
+          "name": "at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "asset_id": {
+          "name": "asset_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "asset_name": {
+          "name": "asset_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "how": {
+          "name": "how",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "by": {
+          "name": "by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "infra_patient_marks_lifted_at_idx": {
+          "name": "infra_patient_marks_lifted_at_idx",
+          "columns": [
+            {
+              "expression": "at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "infra_patient_marks_lifted_how_check": {
+          "name": "infra_patient_marks_lifted_how_check",
+          "value": "\"infra_patient_marks_lifted\".\"how\" in ('cleared', 'deleted', 'moved')"
         }
       },
       "isRLSEnabled": false

@@ -590,15 +590,15 @@ describe('security review fixes', () => {
 
   it('only an owner or an admin changes the owners or turns the patient-data flag off (audited)', async () => {
     const a = await asset('appt-test', { holdsPatientData: true })
-    const as = (me: Me, patch: unknown) => runWork(deps, { id: me.id, kind: 'person' }, (ctx) => updateAsset(ctx, me, a, InfraAssetPatch.parse(patch)))
+    const as = (me: Me, patch: unknown) => runWork(deps, { id: me.id, kind: 'person' }, (ctx) => updateAsset(ctx, me, a, InfraAssetPatch.parse(patch), { recentSignIn: true }))
     await expect(as(dev, { holdsPatientData: false })).rejects.toMatchObject({ statusCode: 403, body: { reason: 'owner_or_admin_only' } })
     await expect(as(dev, { owners: [{ personId: dev.id, team: null }] })).rejects.toMatchObject({ body: { reason: 'owner_or_admin_only' } })
     await as(dev, { notes: 'checked' })
-    await as(owner, { holdsPatientData: false })
+    await as(owner, { holdsPatientData: false, patientDataReason: 'the data moved away' })
     await as(dev, { holdsPatientData: true })
     await as(admin, { owners: [{ personId: pm.id, team: null }] })
     const audit = await deps.db.select().from(infraAudit).where(and(eq(infraAudit.assetId, a), eq(infraAudit.action, 'protection_changed')))
-    expect(audit.map((x) => x.summary)).toEqual(['holdsPatientData: yes → no', 'holdsPatientData: no → yes', expect.stringContaining('owners:')])
+    expect(audit.map((x) => x.summary)).toEqual(['holdsPatientData: yes → no; reason: the data moved away', 'holdsPatientData: no → yes', expect.stringContaining('owners:')])
   })
 
   it('an asset edited after planning changes the plan hash: approval and the runner\'s steps refuse it', async () => {

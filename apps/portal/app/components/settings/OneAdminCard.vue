@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { OneAdminApproval } from '@yoda/shared'
+import { PATIENT_MARK_WAIT_DAYS, type OneAdminApproval } from '@yoda/shared'
 import { nextTick, ref, useApi, useI18n, useRoute } from '#imports'
 import { errorKey } from '~/utils/errors'
 import ConfirmDialog from '../ConfirmDialog.vue'
@@ -72,7 +72,7 @@ async function save(next: boolean) {
       </ul>
       <div class="font-weight-medium">{{ t('settings.oneAdmin.keepsTitle') }}</div>
       <ul class="one-admin-list mb-3">
-        <li>{{ t('settings.oneAdmin.keepsTwo') }}</li>
+        <li>{{ t('settings.oneAdmin.keepsTwo', { days: PATIENT_MARK_WAIT_DAYS }) }}</li>
         <li>{{ t('settings.oneAdmin.keepsCode') }}</li>
         <li>{{ t('settings.oneAdmin.keepsMarks') }}</li>
       </ul>

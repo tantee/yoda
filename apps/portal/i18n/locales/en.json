@@ -4548,18 +4548,18 @@
       "title": "One admin approves server plans alone",
       "on": "On",
       "off": "Off",
-      "what": "Some server plans need two approvers who are not the person who asked: every plan on production or shared servers, and the first plan on any server. With only one admin such a plan can never run. While this is on, an admin may approve a server plan they asked for themself, alone.",
+      "what": "Some server plans need two approvers who are not the person who asked: every plan on production or shared servers, and the first plan on any server. Others need one, such as package updates on a test server. With only one admin such a plan can never run. While this is on, an admin may approve any of these plans they asked for themself, alone.",
       "lostTitle": "What you lose",
-      "lostCheck": "Nobody else checks the plan before it runs, so a mistake is not caught.",
+      "lostCheck": "Nobody else checks the plan before it runs, so a mistake is not caught. The same admin may also start it at once, outside the maintenance window, with a reason.",
       "lostAccount": "One stolen admin account is enough to change your servers.",
       "keepsTitle": "What stays",
-      "keepsTwo": "Servers that hold patient data, and formatting a disk, always need two people.",
+      "keepsTwo": "Two people always approve: servers that hold patient data, or that carry something marked as holding it, for {days} days after such a mark is taken off too; formatting a disk; and adding archive storage on production or shared servers.",
       "keepsCode": "A production change made as code (a merge request) keeps its two approvers.",
-      "keepsMarks": "The admin reads the dry run, writes a reason and signs in again. The plan, the run and the audit log say \"approved alone\".",
+      "keepsMarks": "The admin opens the plan with its dry-run log, ticks each command, SSH, firewall and code-loading step as read, writes a reason and signs in again. The plan, the run and the audit log say \"approved alone\", and every admin is told each time.",
       "turnOn": "Turn on",
       "turnOff": "Turn off",
       "confirmTitle": "Let one admin approve server plans alone?",
-      "confirmText": "Nobody else will check these plans, and one stolen admin account will be enough to change your servers. Every admin is told, and the change is in the audit log. If two people can approve, keep this off.",
+      "confirmText": "Nobody else will check these plans, and one stolen admin account will be enough to change your servers. Every admin is told now and at every approval alone. Turning this off later ends such approvals for good, but a batch that is already running finishes: press Stop on the run to stop it. If two people can approve, keep this off.",
       "reauth": "Turning this on needs a sign-in within the last 10 minutes. You will sign in and come back to this page."
     }
   },
@@ -6052,7 +6052,13 @@
       "dupKey": "Fact name \"{key}\" is used twice",
       "secretValue": "\"{field}\" looks like a password or token: record where the secret lives, never its value",
       "secretRefused": "Values that look like passwords or tokens are refused. Record where the secret lives instead.",
-      "nameTaken": "An asset of this kind already has this name"
+      "nameTaken": "An asset of this kind already has this name",
+      "unmark": {
+        "text": "Take off the patient-data mark only if no patient data is, or was, kept here. Every admin is told now, with your reason. For {days} days, nobody can approve a plan on this server alone.",
+        "reason": "Why the mark comes off",
+        "missing": "Write why the patient-data mark comes off, at least {n} characters",
+        "reauth": "Taking off the patient-data mark needs a sign-in within the last 10 minutes. You will sign in and come back to this page. Changes in this form are not kept."
+      }
     },
     "secrets": {
       "title": "Secrets (references only)",
@@ -6679,7 +6685,8 @@
         "serialsHint": "From the disk itself or the console, not copied from the plan: formatting erases it.",
         "urgentIntro": "This starts the plan now, outside the hosts' maintenance window. Only for an urgent fix; the reason is kept with the run and in the audit log.",
         "urgentReason": "Why it cannot wait for the window",
-        "urgentReasonHint": "At least 10 characters"
+        "urgentReasonHint": "At least 10 characters",
+        "earlierRejections": "Another person turned down a plan on the same servers in the {days} days before this one:"
       },
       "risk": {
         "read": "Read only",
@@ -6876,10 +6883,11 @@
         "urgent_pm_only": "Only a PM of the hosts' projects or an admin can start outside the window.",
         "serials_mismatch": "The serials typed do not match the disks in the plan.",
         "max_fail_not_for_high": "A high-risk plan always stops on the first failure.",
-        "two_people_always": "Two people always approve a plan that touches patient-data servers or formats a disk.",
+        "two_people_always": "Two people always approve this plan: it touches patient data, formats a disk, or adds archive storage on a production or shared server.",
         "page_only": "Approving alone is possible only on the plan page.",
         "alone_not_needed": "You do not approve this plan alone: use the ordinary approval.",
-        "alone_reason_required": "Write why you approve it alone."
+        "alone_reason_required": "Write why you approve it alone.",
+        "alone_steps_not_read": "Tick every step in the list as read, then approve."
       },
       "detail": {
         "aiWords": "AI:",
@@ -6959,12 +6967,27 @@
         "action": "Approve alone",
         "chip": "approved alone",
         "marked": "Approved alone by {name}; nobody else checked",
-        "intro": "You asked for this plan and you approve it alone: nobody else checks it before it runs. Read every step and the dry run first. The plan, the run and the audit log are marked \"approved alone\", with your reason.",
+        "intro": "You asked for this plan and you approve it alone: nobody else checks it before it runs. Read every step and the dry run first. The plan, the run and the audit log are marked \"approved alone\", and every admin is told now, with your reason.",
         "reason": "Why you approve it alone",
         "reasonHint": "At least {n} characters",
         "ackShort": "the check of what it touches",
         "reauth": "Approving alone needs a sign-in within the last 10 minutes. You will sign in and come back to this page.",
-        "void": "This plan was approved alone, and that no longer counts: the setting was turned off, or the person who approved is no longer an admin. Reject it and ask again."
+        "void": "This plan was approved alone, and that no longer counts: the setting was turned off since, the person who approved is no longer an admin, or the plan now needs two people. Reject it and ask again.",
+        "stepShort": "step {n} read",
+        "step": {
+          "command": "Step {n} runs this command",
+          "ssh": "Step {n} changes how SSH lets people in",
+          "firewall": "Step {n} changes the firewall",
+          "archive": "Step {n} adds storage to the image archive",
+          "code": "Step {n} writes a file that loads code"
+        },
+        "read": {
+          "command": "I read this command word for word and know what it does",
+          "ssh": "I read this. A mistake can lock us out of the server",
+          "firewall": "I read these rules. A mistake can lock us out or open the server to others",
+          "archive": "I read this. New images will be kept there",
+          "code": "I read these lines and know what code they load"
+        }
       },
       "tooFew": {
         "names": "There are not enough people to approve this plan. Who could: {names}.",
@@ -6972,11 +6995,16 @@
         "cooling": "Not yet, because an administrator set their sign-in within the last {days} days: {names}.",
         "fix": "A PM adds members to the project, or an administrator gives someone the right.",
         "never": {
-          "patient_data": "A server in this plan holds patient data, so two people always approve.",
-          "storage_format": "This plan formats a disk, so two people always approve."
+          "patient_data": "{name} holds patient data, so two people always approve.",
+          "patient_data_linked": "{name} holds patient data and runs on a server in this plan ({path}), so two people always approve. If a link is wrong, correct it in the inventory.",
+          "patient_data_address": "{name} has the same address as a server in this plan and holds patient data, so two people always approve.",
+          "patient_data_lifted": "The patient-data mark of {name} was taken off lately, so two people approve until {until}.",
+          "storage_format": "This plan formats a disk, so two people always approve.",
+          "archive_storage": "This plan adds archive storage on a production or shared server, so two people always approve."
         },
         "oneAdmin": "If you are the only admin, a setting lets an admin approve a server plan they asked for themself, alone. It is off now.",
-        "oneAdminLink": "Read about it in System settings"
+        "oneAdminLink": "Read about it in System settings",
+        "openAsset": "Open {name}"
       }
     },
     "vault": {

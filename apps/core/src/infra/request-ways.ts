@@ -31,6 +31,7 @@ import { canSeeProject } from '../work/queries.js'
 import { approversOf, candidates, projectsOwning } from './approvers.js'
 import { LIVE, panelTargets, policyOf, prodProgress } from './changes.js'
 import { prodReady } from './prod-readiness.js'
+import { patientDataBlock } from './patient-mark.js'
 import { visibleTo } from './service.js'
 import { canManageCredentials, cannotOperate } from './ssh/access.js'
 import { oneAdminApproval } from './ssh/one-admin.js'
@@ -101,7 +102,7 @@ async function serverWay(db: Db, me: Me, assets: Asset[], now: Date): Promise<In
   const notes: ('host_busy' | 'no_root')[] = []
   if ((await busyHosts(db, ids)).length) notes.push('host_busy')
   if ([...hosts.values()].some((h) => h.ready && !h.canRoot)) notes.push('no_root')
-  const mayBeAlone = me.isAdmin && !risk.ownerNeededFor.length
+  const mayBeAlone = me.isAdmin && !(await patientDataBlock(db, ids))
   const on = mayBeAlone && (await oneAdminApproval(db))
   return {
     ok: !problems.length,

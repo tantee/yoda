@@ -790,18 +790,55 @@ export function planRisk(plan: Pick<ServerPlanInput, 'steps' | 'targets' | 'unsu
 }
 
 /**
- * What needs two people even when the "one admin" setting is on (1.126.0, owner's decision of 2026-12-25): servers that
- * hold patient data, and formatting a disk. Null: an admin may approve their own plan alone while the setting is on.
+ * What needs two people even when the "one admin" setting is on (1.126.0, owner's decisions of 2026-12-25): servers that
+ * hold patient data, formatting a disk, and adding archive storage on production and shared servers (an archive holds
+ * patient images). Null: an admin may approve their own plan alone while the setting is on. Core adds what only the
+ * inventory knows (`NeverAlone`: marked assets on the server, a mark taken off lately).
  */
-export const TwoPeopleAlways = z.enum(['patient_data', 'storage_format'])
+export const TwoPeopleAlways = z.enum(['patient_data', 'patient_data_linked', 'patient_data_address', 'patient_data_lifted', 'storage_format', 'archive_storage'])
 export type TwoPeopleAlways = z.infer<typeof TwoPeopleAlways>
-export function twoPeopleAlways(plan: { steps: readonly { kind: string }[]; ownerNeededFor: readonly string[] }): TwoPeopleAlways | null {
+export function twoPeopleAlways(plan: { steps: readonly { id: string; kind: string }[]; ownerNeededFor: readonly string[]; stepRisks: readonly { stepId: string; reasons: readonly string[] }[] }): TwoPeopleAlways | null {
   if (plan.ownerNeededFor.length) return 'patient_data'
-  return plan.steps.some((s) => s.kind === 'storage.format') ? 'storage_format' : null
+  if (plan.steps.some((s) => s.kind === 'storage.format')) return 'storage_format'
+  const onShared = (id: string) => plan.stepRisks.some((r) => r.stepId === id && r.reasons.some((x) => x === 'production' || x === 'shared_host'))
+  return plan.steps.some((s) => s.kind === 'app.dcm4chee.storage' && onShared(s.id)) ? 'archive_storage' : null
+}
+/** The same with what it is about: the asset, the links from it to the server (names), and until when. */
+export const NeverAlone = z.object({
+  reason: TwoPeopleAlways,
+  asset: z.object({ id: uuid.nullable(), name: z.string() }).nullable(),
+  path: z.array(z.string()),
+  until: z.string().nullable(),
+})
+export type NeverAlone = z.infer<typeof NeverAlone>
+
+/**
+ * Steps an admin who approves alone reads and ticks one by one (security review of #294, S3): what a dry run or a list
+ * cannot vouch for, word for word. Core refuses the approval when one is not ticked; the plan hash binds the words.
+ */
+export type AloneCheck = { stepId: string; kind: 'command' | 'ssh' | 'firewall' | 'archive' | 'code'; /** The lines that load code (kind `code`). */ code: string | null }
+const ALONE_CHECKS: Partial<Record<OpsStep['kind'], AloneCheck['kind']>> = { command: 'command', 'ssh.config': 'ssh', 'firewall.ufw': 'firewall', 'app.dcm4chee.storage': 'archive' }
+export function aloneChecks(steps: readonly OpsStep[]): AloneCheck[] {
+  return steps.flatMap((s): AloneCheck[] => {
+    const kind = ALONE_CHECKS[s.kind]
+    if (kind) return [{ stepId: s.id, kind, code: null }]
+    const text = s.kind === 'file.write' ? s.params.content : s.kind === 'file.edit' && s.params.state === 'present' ? s.params.block : null
+    if (text === null || (s.kind !== 'file.write' && s.kind !== 'file.edit') || !configLoadsCode(text, s.params.path)) return []
+    return [{ stepId: s.id, kind: 'code', code: codeLines(text, s.params.path) }]
+  })
+}
+/** The lines that load code; the whole text when one goes on over the next lines, so none of the code is left out. */
+function codeLines(text: string, path: string): string {
+  const lines = text.split('\n')
+  const hit = lines.filter((l) => configLoadsCode(l, path))
+  const goesOn = (l: string) => /[{<]|\\\s*$/.test(l) || [/'/g, /"/g].some((q) => (l.match(q)?.length ?? 0) % 2) || (webFlavor(path) === 'nginx' && !/;\s*(#.*)?$/.test(l))
+  return hit.length && !hit.some(goesOn) && !configLoadsCode(lines.filter((l) => !hit.includes(l)).join('\n'), path) ? hit.join('\n') : text
 }
 
 /** The least a reason must say (an urgent start, an approval alone). */
 export const OPS_REASON_MIN = 10
+/** How long a plan shows that another person turned down an earlier one on its servers. */
+export const OPS_REJECTION_SHOWN_DAYS = 7
 
 /** `GET` and `PUT /infra/ops/one-admin` (admins): may an admin approve a server plan they asked for, alone? */
 export const OneAdminApproval = z.object({ on: z.boolean() })
@@ -973,9 +1010,11 @@ export const ServerPlanView = z.object({
   /** 1.126.0: waiting for approvers, and all who could approve are not enough. Null: enough people, or nothing to approve. */
   tooFew: z.object({ names: z.array(z.string()), cooling: z.array(z.string()) }).nullable().default(null),
   /** 1.126.0, for admins only (null otherwise): the "one admin" setting, and what needs two people whatever it says. */
-  oneAdmin: z.object({ on: z.boolean(), never: TwoPeopleAlways.nullable() }).nullable().default(null),
-  /** 1.126.0: approved alone, and that no longer counts (the setting was turned off, or the person is no longer an admin). */
+  oneAdmin: z.object({ on: z.boolean(), never: NeverAlone.nullable() }).nullable().default(null),
+  /** 1.126.0: approved alone, and that no longer counts (the setting was turned off since, the person is no longer an admin, or the plan now needs two people). */
   aloneVoid: z.boolean().default(false),
+  /** 1.126.0: plans on the same servers another person turned down in the last `OPS_REJECTION_SHOWN_DAYS` days. */
+  earlierRejections: z.array(z.object({ planId: uuid, goal: z.string(), goalTh: z.string(), byName: z.string().nullable(), reason: z.string(), at: z.string() })).default([]),
   /** Phase 3: the plan runs only inside its hosts' maintenance windows (§8.3). */
   window: z.object({ needed: z.boolean(), open: z.boolean(), nextOpen: z.string().nullable(), closes: z.string().nullable(), missing: z.array(z.string()) }).optional(),
   /** `storage.format` steps: each approver types the disks' serials (§7.3). */
@@ -1052,8 +1091,8 @@ export const ApprovePlanInput = z.object({
   logDigest: z.string().regex(/^[0-9a-f]{64}$/),
   /** `storage.format`: the serials of the disks to format, typed by the approver (not copied from the page). */
   serials: z.array(z.string().trim().max(80)).max(10).default([]),
-  /** 1.126.0: "I approve my own plan alone", with the reason (the "one admin" setting; core checks every condition). */
-  alone: z.object({ reason: z.string().trim().min(OPS_REASON_MIN).max(1000) }).optional(),
+  /** 1.126.0: "I approve my own plan alone", with the reason and the ids of the steps ticked as read (`aloneChecks`; the "one admin" setting; core checks every condition). */
+  alone: z.object({ reason: z.string().trim().min(OPS_REASON_MIN).max(1000), read: z.array(z.string().max(40)).max(OPS_MAX_STEPS).default([]) }).optional(),
 })
 export type ApprovePlanInput = z.infer<typeof ApprovePlanInput>
 

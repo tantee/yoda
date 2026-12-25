@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import MissingFields from '~/components/MissingFields.vue'
 import { missingText } from '~/utils/missingFields'
-import { ACCOUNT_SET_COOLING_DAYS, OPS_REASON_MIN, type ServerPlanView } from '@yoda/shared'
+import CopyBox from '~/components/infra/CopyBox.vue'
+import NeverAlone from '~/components/infra/NeverAlone.vue'
+import { ACCOUNT_SET_COOLING_DAYS, OPS_REASON_MIN, OPS_REJECTION_SHOWN_DAYS, aloneChecks, type ServerPlanView } from '@yoda/shared'
 import { recentSignIn } from '~/utils/accounts'
 import { opsErrorText, planLive, planStatusColor, riskColor, stepStatusColor, waitingKey } from '~/utils/infraOps'
 import { outcomeColor } from '~/utils/infraSsh'
@@ -35,6 +37,9 @@ const urgentReason = ref('')
 /** 1.126.0: the admin who asked approves alone (the "one admin" setting): what is lost, a reason, a recent sign-in. */
 const aloneOpen = ref(false)
 const aloneReason = ref('')
+/** The steps nothing else vouches for, each with its own tick (security review of #294, S3); core refuses without them. */
+const aloneRead = ref<string[]>([])
+const toRead = computed(() => aloneChecks(p.value?.plan.steps ?? []).map((c) => ({ ...c, n: p.value!.plan.steps.findIndex((s) => s.id === c.stepId) + 1, step: p.value!.plan.steps.find((s) => s.id === c.stepId)! })))
 const reauthOpen = ref(false)
 let timer: ReturnType<typeof setTimeout> | null = null
 let stopped = false
@@ -88,17 +93,19 @@ const serialsOk = computed(() => !p.value?.serialsNeeded || serials.value.length
 function approve() {
   return act(() => api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest, serials: serials.value } }))
 }
-const aloneMissing = computed(() => [...(p.value?.plan.blastRadiusAck && !blastAck.value ? [t('infra.ops.alone.ackShort')] : []), ...missingText(t, t('infra.ops.alone.reason'), aloneReason.value, OPS_REASON_MIN)])
+const aloneMissing = computed(() => [...toRead.value.filter((c) => !aloneRead.value.includes(c.stepId)).map((c) => t('infra.ops.alone.stepShort', { n: c.n })), ...(p.value?.plan.blastRadiusAck && !blastAck.value ? [t('infra.ops.alone.ackShort')] : []), ...missingText(t, t('infra.ops.alone.reason'), aloneReason.value, OPS_REASON_MIN)])
 /** The sign-in is asked for before the dialog opens, so nothing typed is lost on the way. */
 function askAlone() {
   const { $keycloak } = useNuxtApp()
-  if (recentSignIn(($keycloak?.tokenParsed as { auth_time?: number } | undefined)?.auth_time)) aloneOpen.value = true
-  else reauthOpen.value = true
+  if (recentSignIn(($keycloak?.tokenParsed as { auth_time?: number } | undefined)?.auth_time)) {
+    aloneRead.value = []
+    aloneOpen.value = true
+  } else reauthOpen.value = true
 }
 function approveAlone() {
   return act(async () => {
     try {
-      await api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest, alone: { reason: aloneReason.value.trim() } } })
+      await api(`/infra/ops/plans/${props.planId}/approve`, { method: 'POST', body: { planHash: p.value!.planHash, dryRunHash: p.value!.dryRunHash, blastRadiusAck: blastAck.value, logDigest: props.logDigest, alone: { reason: aloneReason.value.trim(), read: aloneRead.value } } })
       aloneReason.value = ''
     } catch (e) {
       if ((e as { data?: { error?: string } }).data?.error !== 'reauth_required') throw e
@@ -208,12 +215,21 @@ function recheck() {
           <div>{{ p.tooFew.names.length ? t('infra.ops.tooFew.names', { names: p.tooFew.names.join(', ') }) : t('infra.ops.tooFew.nobody') }}</div>
           <div v-if="p.tooFew.cooling.length">{{ t('infra.ops.tooFew.cooling', { names: p.tooFew.cooling.join(', '), days: ACCOUNT_SET_COOLING_DAYS }) }}</div>
           <div v-if="!p.can.approveAlone">{{ t('infra.ops.tooFew.fix') }}</div>
-          <div v-if="p.oneAdmin?.never" data-testid="server-plan-two-always">{{ t(`infra.ops.tooFew.never.${p.oneAdmin.never}`) }}</div>
+          <NeverAlone v-if="p.oneAdmin?.never" :never="p.oneAdmin.never" data-testid="server-plan-two-always" />
           <div v-else-if="p.oneAdmin && !p.oneAdmin.on" data-testid="server-plan-one-admin">
             {{ t('infra.ops.tooFew.oneAdmin') }} <NuxtLink to="/admin/settings/security#one-admin">{{ t('infra.ops.tooFew.oneAdminLink') }}</NuxtLink>
           </div>
         </v-alert>
-        <v-alert v-if="p.aloneVoid" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-alone-void">{{ t('infra.ops.alone.void') }}</v-alert>
+        <v-alert v-if="p.aloneVoid" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-alone-void">
+          <div>{{ t('infra.ops.alone.void') }}</div>
+          <NeverAlone v-if="p.oneAdmin?.never" :never="p.oneAdmin.never" />
+        </v-alert>
+        <v-alert v-if="p.earlierRejections.length" type="warning" variant="tonal" density="compact" class="mt-2 text-body-2" data-testid="server-plan-earlier-rejections">
+          <div>{{ t('infra.ops.plan.earlierRejections', { days: OPS_REJECTION_SHOWN_DAYS }) }}</div>
+          <div v-for="r in p.earlierRejections" :key="r.planId">
+            <NuxtLink :to="`/infra/ops/plans/${r.planId}`">{{ locale === 'th' ? r.goalTh : r.goal }}</NuxtLink> · {{ r.byName ?? '—' }} · <span :title="dateTime(r.at)">{{ relative(r.at) }}</span><template v-if="r.reason"> — {{ r.reason }}</template>
+          </div>
+        </v-alert>
         <div v-if="p.window?.needed && !p.runId" class="text-caption mt-1" :class="p.window.missing.length ? 'text-error' : p.window.open ? 'text-success' : 'text-warning'" data-testid="server-plan-window">
           <v-icon icon="mdi-calendar-clock-outline" size="14" class="mr-1" aria-hidden="true" />
           <template v-if="p.window.missing.length">{{ t('infra.ops.window.missing', { hosts: p.window.missing.join(', ') }) }}</template>
@@ -279,6 +295,15 @@ function recheck() {
 
     <AppDialog v-model="aloneOpen" :title="t('infra.ops.alone.action')" size="form" :busy="busy">
       <p class="text-body-2 mb-2">{{ t('infra.ops.alone.intro') }}</p>
+      <section v-for="c in toRead" :key="c.stepId" class="mb-3" data-testid="server-plan-alone-step">
+        <div class="text-body-2 font-weight-medium">{{ t(`infra.ops.alone.step.${c.kind}`, { n: c.n }) }}</div>
+        <template v-if="c.code !== null">
+          <code v-if="'path' in c.step.params" class="text-caption">{{ c.step.params.path }}</code>
+          <CopyBox :text="c.code" read-only :max-height="240" testid="server-plan-alone-code" />
+        </template>
+        <InfraServerStepDetail v-else :step="c.step" :host-name="hostName" />
+        <v-checkbox v-model="aloneRead" :value="c.stepId" density="compact" hide-details :label="t(`infra.ops.alone.read.${c.kind}`)" data-testid="server-plan-alone-read" />
+      </section>
       <v-checkbox v-if="p?.plan.blastRadiusAck" v-model="blastAck" density="compact" hide-details class="mb-2" :label="t('infra.ops.plan.blastAck', { n: p.hosts.length })" data-testid="server-plan-alone-ack" />
       <v-textarea v-model="aloneReason" :label="t('infra.ops.alone.reason')" :hint="t('infra.ops.alone.reasonHint', { n: OPS_REASON_MIN })" persistent-hint rows="2" auto-grow maxlength="1000" counter data-testid="server-plan-alone-reason" />
       <template #start><MissingFields id="server-plan-alone-missing" :items="aloneMissing" /></template>

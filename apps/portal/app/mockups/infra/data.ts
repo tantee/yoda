@@ -83,7 +83,7 @@ export const plan: ServerPlanView = {
     verify: [], expectedDowntime: { perHost: '1 นาที', total: '1 นาที' }, notes: '', unsure: false, risk: 'high', stepRisks: [{ stepId: 's1', risk: 'high', reasons: [] }], rule: 'one' as ServerPlanView['plan']['rule'], requesterMayApprove: false, ownerNeededFor: [], ownerOrAdminNeededFor: [], blastRadiusAck: true, stopOn: 'any' as ServerPlanView['plan']['stopOn'],
   },
   hosts: [{ assetId: IDS.asset, name: 'web-01', environment: 'test', batch: 0, canary: true }], dryRun: [{ assetId: IDS.asset, outcome: 'ok', error: null, steps: [] }], approvals: [], waitingFor: ['approvers:1'],
-  can: { confirm: false, approve: true, reject: true, start: true, recheck: true, startUrgent: true, approveAlone: false }, tooFew: null, oneAdmin: null, aloneVoid: false, window: { needed: true, open: false, nextOpen: AT, closes: null, missing: [] }, serialsNeeded: 1, approveBlocked: null, runId: null, expiresAt: AT, createdAt: AT, error: null,
+  can: { confirm: false, approve: true, reject: true, start: true, recheck: true, startUrgent: true, approveAlone: false }, tooFew: null, oneAdmin: null, aloneVoid: false, earlierRejections: [], window: { needed: true, open: false, nextOpen: AT, closes: null, missing: [] }, serialsNeeded: 1, approveBlocked: null, runId: null, expiresAt: AT, createdAt: AT, error: null,
 }
 
 const change: InfraChangeView = {

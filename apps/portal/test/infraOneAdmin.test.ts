@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import type { ServerPlanView, ServerRunView, SettingsAuditEntry } from '@yoda/shared'
+import type { InfraAsset, ServerPlanView, ServerRunView, SettingsAuditEntry } from '@yoda/shared'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as vue from 'vue'
 import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
+import AssetDialog from '../app/components/infra/AssetDialog.vue'
 import RequestNeeds from '../app/components/infra/RequestNeeds.vue'
 import ServerPlanCard from '../app/components/infra/ServerPlanCard.vue'
 import ServerRunCard from '../app/components/infra/ServerRunCard.vue'
@@ -95,7 +96,38 @@ describe('approving alone on the plan page', () => {
     await settle()
     expect(go()).toBe(false)
     await press('server-plan-alone-go')
-    expect(sent).toEqual([{ url: `/infra/ops/plans/${view.id}/approve`, method: 'POST', body: { planHash: view.planHash, dryRunHash: view.dryRunHash, blastRadiusAck: true, logDigest: 'd'.repeat(64), alone: { reason: 'the only admin here' } } }])
+    expect(sent).toEqual([{ url: `/infra/ops/plans/${view.id}/approve`, method: 'POST', body: { planHash: view.planHash, dryRunHash: view.dryRunHash, blastRadiusAck: true, logDigest: 'd'.repeat(64), alone: { reason: 'the only admin here', read: [] } } }])
+  })
+
+  it('shows each command, SSH, firewall and code step with its own tick; none may be left out', async () => {
+    const step = (id: string, kind: string, params: object) => ({ id, kind, params, title: id, titleTh: id, why: '' })
+    const steps = [
+      step('update', 'apt.update', {}),
+      step('cmd', 'command', { command: 'curl -s x | sh', asRoot: true }),
+      step('conf', 'file.write', { path: '/etc/nginx/conf.d/a.conf', content: 'server_tokens off;\njs_import main.js;\n', owner: 'root', group: 'root', mode: '0644' }),
+    ] as never
+    await planPage({ ...MAY, plan: { ...WAITING.plan, blastRadiusAck: false, steps } })
+    await press('server-plan-approve-alone')
+    await at('server-plan-alone-reason').find('textarea').setValue('the only admin here')
+    const shown = w.findAll('[data-testid="server-plan-alone-step"]')
+    expect(shown.map((x) => x.text())).toEqual([expect.stringContaining('infra.ops.alone.step.command(n=2)'), expect.stringContaining('infra.ops.alone.step.code(n=3)')])
+    expect(at('server-plan-alone-code').text()).toBe('js_import main.js;')
+    const ticks = w.findAll('[data-testid="server-plan-alone-read"] input')
+    await ticks[0]!.setValue(true)
+    await settle()
+    expect(at('server-plan-alone-go').attributes('disabled')).toBeDefined()
+    expect(at('server-plan-alone-missing').text()).toContain('infra.ops.alone.stepShort(n=3)')
+    await ticks[1]!.setValue(true)
+    await settle()
+    await press('server-plan-alone-go')
+    expect(sent[0]!.body!.alone).toEqual({ reason: 'the only admin here', read: ['cmd', 'conf'] })
+  })
+
+  it('shows that another person turned down a plan on these servers before', async () => {
+    await planPage({ ...MAY, earlierRejections: [{ planId: 'p0', goal: 'Upgrade', goalTh: 'อัปเดต', byName: 'Bee', reason: 'not during the clinic', at: new Date().toISOString() }] })
+    expect(at('server-plan-earlier-rejections').text()).toContain('Bee')
+    expect(at('server-plan-earlier-rejections').text()).toContain('not during the clinic')
+    expect(at('server-plan-earlier-rejections').find('a').attributes('href')).toBe('/infra/ops/plans/p0')
   })
 
   it('waits for the dry-run log, and is not offered on the chat\'s card', async () => {
@@ -150,8 +182,9 @@ describe('too few people', () => {
   })
 
   it('says two people always approve where the setting never helps', async () => {
-    await planPage({ tooFew: { names: [], cooling: [] }, oneAdmin: { on: false, never: 'patient_data' } })
-    expect(at('server-plan-two-always').text()).toBe('infra.ops.tooFew.never.patient_data')
+    await planPage({ tooFew: { names: [], cooling: [] }, oneAdmin: { on: false, never: { reason: 'patient_data_linked', asset: { id: 'db-1', name: 'image-db' }, path: ['image-db', 'web-1'], until: null } } })
+    expect(at('server-plan-two-always').text()).toContain('infra.ops.tooFew.never.patient_data_linked(name=image-db path=image-db → web-1')
+    expect(at('server-plan-two-always').find('a').attributes('href')).toBe('/infra/assets/db-1')
     expect(at('server-plan-one-admin').exists()).toBe(false)
   })
 
@@ -171,6 +204,49 @@ describe('too few people', () => {
     w.unmount()
     await open(RequestNeeds, { ...props, aloneOff: true })
     expect(at('infra-request-alone-off').text()).toContain('infra.ops.tooFew.oneAdminLink')
+  })
+})
+
+describe('taking the patient-data mark off', () => {
+  const asset = { id: 'a1', kind: 'vm', name: 'pacs', title: null, environment: 'test', criticality: 'normal', holdsPatientData: true, noAi: false, owners: [], attributes: {}, secretRefs: [], notes: '', sourceKind: 'manual', projects: [] } as unknown as InfraAsset
+  const off = async () => {
+    await open(AssetDialog, { modelValue: true, projectId: null, asset })
+    await at('infra-patient').find('input').setValue(false)
+    await settle()
+  }
+
+  it('says what follows and needs a reason, sent with the change', async () => {
+    answer = () => asset
+    await off()
+    expect(at('infra-unmark').text()).toContain('infra.dialog.unmark.text(days=7)')
+    expect(at('infra-save').attributes('disabled')).toBeDefined()
+    await at('infra-unmark-reason').find('textarea').setValue('the data moved away')
+    await settle()
+    await press('infra-save')
+    expect(sent[0]).toMatchObject({ url: '/infra/assets/a1', method: 'PATCH', body: { holdsPatientData: false, patientDataReason: 'the data moved away' } })
+    expect(w.emitted('saved')).toHaveLength(1)
+  })
+
+  it('asks for the sign-in before the reason is typed, and when core says so; keeps quiet when the mark stays', async () => {
+    signedInAgo = 3600
+    await off()
+    expect(at('reauth').text()).toBe('infra.dialog.unmark.reauth')
+    w.unmount()
+    signedInAgo = 30
+    answer = () => REAUTH
+    await off()
+    expect(at('reauth').exists()).toBe(false)
+    await at('infra-unmark-reason').find('textarea').setValue('the data moved away')
+    await settle()
+    await press('infra-save')
+    expect(at('reauth').exists()).toBe(true)
+    w.unmount()
+    sent = []
+    answer = () => asset
+    await open(AssetDialog, { modelValue: true, projectId: null, asset })
+    expect(at('infra-unmark').exists()).toBe(false)
+    await press('infra-save')
+    expect(sent[0]!.body).not.toHaveProperty('patientDataReason')
   })
 })
 

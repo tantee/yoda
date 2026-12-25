@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { dryRunLogDigest, b64uEncode, runnerKeyFingerprint, sealAad, sealTo, type Me, type OpsJob, type OpsStepResult, type RunLogEntry, type ServerPlanInput, type ServerPlanView, type WebKey } from '@yoda/shared'
+import { InfraImport, dryRunLogDigest, b64uEncode, runnerKeyFingerprint, sealAad, sealTo, type Me, type OpsJob, type OpsStepResult, type RunLogEntry, type ServerPlanInput, type ServerPlanView, type WebKey } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { accountCredentialSets, departmentSettings, infraAssetProjects, infraAssets, infraHostFacts, infraOpsAudit, notifications, people, projectMembers, projects, runners, serverPlanApprovals, serverPlans, serverRunHosts, serverRuns, settingsAudit } from '../src/db/schema.js'
+import { accountCredentialSets, departmentSettings, infraAssetProjects, infraAssets, infraHostFacts, infraLinks, infraOpsAudit, infraPatientMarksLifted, infraSshHosts, notifications, people, projectMembers, projects, runners, serverPlanApprovals, serverPlans, serverRunHosts, serverRuns, settingsAudit } from '../src/db/schema.js'
+import { deleteAssetForever, importAssets } from '../src/infra/service.js'
 import { requestWays } from '../src/infra/request-ways.js'
 import { confirmHostKey, setSshHost } from '../src/infra/ssh/hosts.js'
 import { claimSshJob, reportSshJob } from '../src/infra/ssh/jobs.js'
-import { approvePlan, waitingFor } from '../src/infra/ssh/ops.js'
+import { approvePlan, startDueRuns, waitingFor } from '../src/infra/ssh/ops.js'
 import { addWindow } from '../src/infra/ssh/ops-windows.js'
 import { confirmRunnerKey, createSite, importCredential, registerRunnerKey, sealKeys } from '../src/infra/ssh/vault.js'
 import type { InlineJobQueue } from '../src/jobs/queue.js'
@@ -38,7 +39,7 @@ const now = () => Math.floor(Date.now() / 1000)
 const token = (username: string, signedIn: number | null = 30, claims: Record<string, unknown> = {}) =>
   signToken({ sub: `sub-${username}`, preferred_username: username, name: username, groups: ['/it-dev'], ...(signedIn === null ? {} : { auth_time: now() - signedIn }), ...claims })
 
-async function call(as: string | { token: string }, method: 'GET' | 'POST' | 'PUT', url: string, payload?: object) {
+async function call(as: string | { token: string }, method: 'GET' | 'POST' | 'PUT' | 'PATCH', url: string, payload?: object) {
   const bearer = typeof as === 'string' ? await token(as) : as.token
   const res = await app.inject({ method, url, headers: { authorization: `Bearer ${bearer}` }, ...(payload ? { payload } : {}) })
   return { status: res.statusCode, body: res.json() }
@@ -91,7 +92,7 @@ async function work(kind: 'ops_check' | 'ops_run') {
 /** A plan `who` asked for, dry-run and waiting. */
 async function plan(who: string, targets: string[], steps = UPGRADE): Promise<string> {
   const res = await call(who, 'POST', '/infra/ops/plans', { goal: 'Upgrade packages', goalTh: 'อัปเดตแพ็กเกจ', targets, pauseBetween: 'none', steps, verify: [], expectedDowntime: { perHost: '', total: '' }, notes: '', unsure: false })
-  expect(res).toMatchObject({ status: 201 })
+  expect(res, JSON.stringify(res.body)).toMatchObject({ status: 201 })
   await work('ops_check')
   return res.body.id as string
 }
@@ -106,7 +107,7 @@ const REASON = 'only admin here, checked the dry run myself'
 const alone = async (who: string, id: string, over: Record<string, unknown> = {}, bearer: string | { token: string } = who) =>
   call(bearer, 'POST', `/infra/ops/plans/${id}/approve`, { ...(await seen(who, id)), alone: { reason: REASON }, ...over })
 const turn = (on: boolean, who: string | { token: string } = 'boss') => call(who, 'PUT', '/infra/ops/one-admin', { on })
-const stored = async () => (await app.deps.db.select({ on: departmentSettings.oneAdminApproval }).from(departmentSettings))[0]?.on ?? false
+const stored = async () => !!(await app.deps.db.select({ since: departmentSettings.oneAdminSince }).from(departmentSettings))[0]?.since
 const opsRows = (action: string) => app.deps.db.select().from(infraOpsAudit).where(eq(infraOpsAudit.action, action))
 
 beforeEach(async () => {
@@ -242,7 +243,7 @@ describe('approving alone', () => {
     await turn(true)
     const pacs = await host('pacs', { holdsPatientData: true })
     const id = await plan('boss', [pacs])
-    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { on: true, never: 'patient_data' } })
+    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { on: true, never: { reason: 'patient_data', asset: { id: pacs, name: 'pacs' } } } })
     expect(await alone('boss', id)).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
     const web = await host('web-1')
     const later = await plan('boss', [web])
@@ -260,7 +261,7 @@ describe('approving alone', () => {
   it('on: formatting a disk keeps two people, whichever step of the plan it is', async () => {
     await turn(true)
     const id = await plan('boss', [await host('store-1')], [step('update', 'apt.update'), ...FORMAT])
-    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { never: 'storage_format' } })
+    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { never: { reason: 'storage_format', asset: null } } })
     expect(await alone('boss', id, { serials: ['drive1'] })).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
     // Even a row that says "alone" does not count for such a plan.
     const [p] = await app.deps.db.select().from(serverPlans).where(eq(serverPlans.id, id))
@@ -294,7 +295,7 @@ describe('approving alone', () => {
     const { token: runnerToken } = newRunnerToken()
     for (const bearer of ['yoda_xt_abcdefghijklmnopqrstuvwxyz', runnerToken, await token('boss', 30, { azp: 'other-client' }), await token('boss', 30, { typ: 'ID' })]) expect((await alone('boss', id, {}, { token: bearer })).status).toBe(401)
     // The assistant, a chat channel, a job: they call the service, never the route, and have no page to speak for.
-    const input = { ...(await seen('boss', id)), alone: { reason: REASON } }
+    const input = { ...(await seen('boss', id)), alone: { reason: REASON, read: [] } }
     await expect(as(boss, (ctx) => approvePlan(ctx, boss, id, input))).rejects.toMatchObject({ statusCode: 403, body: { reason: 'page_only' } })
     expect(await app.deps.db.select().from(serverPlanApprovals)).toEqual([])
   })
@@ -324,8 +325,14 @@ describe('approving alone', () => {
     await turn(false)
     expect(await view('boss', id)).toMatchObject({ aloneVoid: true, can: { start: false } })
     expect(await call('boss', 'POST', `/infra/ops/plans/${id}/start`, {})).toMatchObject({ status: 409, body: { reason: 'plan_context_changed', problems: [{ reason: 'approved_alone_void' }] } })
+    // Turned on again: what was approved before stays void; a new approval counts.
     await turn(true)
-    const { body } = await call('boss', 'POST', `/infra/ops/plans/${id}/start`, {})
+    expect(await view('boss', id)).toMatchObject({ aloneVoid: true, can: { start: false } })
+    expect(await call('boss', 'POST', `/infra/ops/plans/${id}/start`, {})).toMatchObject({ status: 409, body: { reason: 'plan_context_changed' } })
+    await call('boss', 'POST', `/infra/ops/plans/${id}/reject`, { reason: 'asked again' })
+    const again = await plan('boss', [a, b])
+    expect((await alone('boss', again)).status).toBe(200)
+    const { body } = await call('boss', 'POST', `/infra/ops/plans/${again}/start`, {})
     await work('ops_run')
     // The canary ran; the rest waits for a person.
     expect((await call('boss', 'GET', `/infra/ops/runs/${body.runId}`)).body).toMatchObject({ status: 'paused' })
@@ -334,11 +341,224 @@ describe('approving alone', () => {
     expect(await call('second', 'POST', `/infra/ops/runs/${body.runId}/resume`)).toMatchObject({ status: 409, body: { reason: 'plan_context_changed' } })
   })
 
+  it('an account that is switched off ends its approval', async () => {
+    await turn(true)
+    const id = await plan('boss', [await host('web-1')])
+    expect((await alone('boss', id)).status).toBe(200)
+    await person('second', { isAdmin: true })
+    await app.deps.db.update(people).set({ accountDisabledAt: new Date() }).where(eq(people.id, boss.id))
+    expect(await view('second', id)).toMatchObject({ aloneVoid: true })
+    expect(await call('second', 'POST', `/infra/ops/plans/${id}/start`, {})).toMatchObject({ status: 409, body: { reason: 'plan_context_changed' } })
+  })
+
+  it('turned off after a batch was queued: the runner does not get it; nor when the window it waited for opens', async () => {
+    await turn(true)
+    const id = await plan('boss', [await host('web-1')])
+    expect((await alone('boss', id)).status).toBe(200)
+    const { body } = await call('boss', 'POST', `/infra/ops/plans/${id}/start`, {})
+    await turn(false)
+    expect(await claimSshJob(app.deps, runner)).toBeNull()
+    expect((await call('boss', 'GET', `/infra/ops/runs/${body.runId}`)).body.hosts).toMatchObject([{ status: expect.not.stringMatching(/^(ok|running)$/) }])
+
+    await turn(true)
+    const prod = await host('prod-1', { environment: 'prod' })
+    const tomorrow = new Date(Date.now() + 86_400_000 + 7 * 3_600_000).getUTCDay()
+    await as(boss, (ctx) => addWindow(ctx, boss, { environment: 'prod', days: [tomorrow], start: '00:00', end: '23:59' }))
+    const later = await plan('boss', [prod])
+    expect((await alone('boss', later)).status).toBe(200)
+    const run = (await call('boss', 'POST', `/infra/ops/plans/${later}/start`, {})).body.runId as string
+    await turn(false)
+    await startDueRuns(app.deps, new Date(Date.now() + 86_400_000))
+    expect(await claimSshJob(app.deps, runner)).toBeNull()
+    expect((await call('boss', 'GET', `/infra/ops/runs/${run}`)).body).toMatchObject({ status: expect.not.stringMatching(/^(running|done)$/) })
+  })
+
+  it('every admin is told of each one, the approver too, with the reason and the plan', async () => {
+    const second = await person('second', { isAdmin: true })
+    const ops = await person('ops')
+    await turn(true)
+    const id = await plan('boss', [await host('web-1')])
+    await app.deps.db.delete(notifications)
+    expect((await alone('boss', id)).status).toBe(200)
+    const told = await app.deps.db.select().from(notifications).where(eq(notifications.kind, 'security_alert'))
+    expect(told.map((n) => n.personId).sort()).toEqual([boss.id, second.id].sort())
+    expect(told.map((n) => n.personId)).not.toContain(ops.id)
+    for (const n of told) expect(n).toMatchObject({ link: `/infra/ops/plans/${id}`, body: expect.stringContaining(REASON) })
+  })
+
+  it('every command, SSH, firewall and code step must be ticked as read; core refuses without', async () => {
+    await turn(true)
+    const steps = [
+      step('cmd', 'command', { command: 'systemctl list-timers', asRoot: false }),
+      step('update', 'apt.update'),
+      step('fw', 'firewall.ufw', { rules: [{ action: 'allow', port: 443, proto: 'tcp' }], enable: false }),
+    ]
+    const id = await plan('boss', [await host('web-1')], steps)
+    for (const read of [undefined, [], ['cmd'], ['fw', 'update']]) expect(await alone('boss', id, { alone: { reason: REASON, ...(read ? { read } : {}) } })).toMatchObject({ status: 422, body: { reason: 'alone_steps_not_read' } })
+    expect(await app.deps.db.select().from(serverPlanApprovals)).toEqual([])
+    expect(await alone('boss', id, { alone: { reason: REASON, read: ['cmd', 'fw'] } })).toMatchObject({ status: 200 })
+    expect((await opsRows('infra.ops.plan.approved'))[0]!.payload).toMatchObject({ stepsRead: ['cmd', 'fw'] })
+  })
+
+  it('a plan shows that another person turned down one on the same server before it', async () => {
+    await turn(true)
+    const web = await host('web-1')
+    const ops = await person('ops')
+    await app.deps.db.insert(projectMembers).values({ projectId, personId: ops.id, roles: ['OPS'] })
+    const first = await plan('boss', [web])
+    expect((await call('ops', 'POST', `/infra/ops/plans/${first}/reject`, { reason: 'not during the clinic' })).status).toBe(200)
+    const own = await plan('boss', [web])
+    expect((await view('boss', own)).earlierRejections).toMatchObject([{ planId: first, byName: 'ops', reason: 'not during the clinic' }])
+    await call('boss', 'POST', `/infra/ops/plans/${own}/reject`, { reason: 'my own mistake' })
+    // Turned down by its own requester: that is not another person's word. Another server has none.
+    expect((await view('boss', await plan('boss', [web]))).earlierRejections.map((r) => r.planId)).toEqual([first])
+    expect((await view('boss', await plan('boss', [await host('web-2')]))).earlierRejections).toEqual([])
+  })
+
+  it('adding archive storage keeps two people on production, not on a test server (the extra tick)', async () => {
+    const storage = [step('st', 'app.dcm4chee.storage', { file: '/opt/arc/compose.yml', device: 'dcm4chee-arc', storageId: 'fs2', path: '/storage/fs2', writeStorage: false })]
+    await turn(true)
+    const t = await plan('boss', [await host('arc-test')], storage)
+    expect(await view('boss', t)).toMatchObject({ can: { approveAlone: true }, oneAdmin: { never: null } })
+    expect(await alone('boss', t)).toMatchObject({ status: 422, body: { reason: 'alone_steps_not_read' } })
+    expect((await alone('boss', t, { alone: { reason: REASON, read: ['st'] } })).status).toBe(200)
+    await as(boss, (ctx) => addWindow(ctx, boss, { environment: 'prod', days: [1], start: '00:00', end: '23:59' }))
+    const p = await plan('boss', [await host('arc-prod', { environment: 'prod' })], storage)
+    expect(await view('boss', p)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { never: { reason: 'archive_storage' } } })
+    expect(await alone('boss', p, { alone: { reason: REASON, read: ['st'] } })).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
+  })
+
   it('the database keeps no approval "alone" without a reason', async () => {
     const id = await plan('boss', [await host('web-1')])
     const row = { planId: id, personId: boss.id, decision: 'approve', planHash: 'x', roles: ['admin'], alone: true }
     await expect(app.deps.db.insert(serverPlanApprovals).values(row)).rejects.toThrow()
     await expect(app.deps.db.insert(serverPlanApprovals).values({ ...row, decision: 'confirm', reason: REASON })).rejects.toThrow()
+  })
+})
+
+describe('the patient-data mark', () => {
+  const WHY = 'moved to the archive server last week'
+  const clear = (who: string | { token: string }, id: string, over: Record<string, unknown> = {}) => call(who, 'PATCH', `/infra/assets/${id}`, { holdsPatientData: false, patientDataReason: WHY, ...over })
+  const link = (fromId: string, toId: string, kind = 'runs_on') => app.deps.db.insert(infraLinks).values({ fromId, toId, kind }).returning()
+  /** What a plan on this server would say (one at a time per server, so it is turned down again). */
+  const never = async (id: string) => {
+    const p = await plan('boss', [id])
+    const said = (await view('boss', p)).oneAdmin!.never
+    expect((await call('boss', 'POST', `/infra/ops/plans/${p}/reject`, { reason: 'only looking' })).status).toBe(200)
+    return said
+  }
+  const age = (days: number) => app.deps.db.update(infraPatientMarksLifted).set({ at: new Date(Date.now() - days * 86_400_000) })
+  const addressOf = async (id: string) => (await app.deps.db.select().from(infraSshHosts).where(eq(infraSshHosts.assetId, id)))[0]!
+  const marked = async (id: string) => (await app.deps.db.select().from(infraAssets).where(eq(infraAssets.id, id)))[0]!.holdsPatientData
+
+  it('comes off with a reason and a recent sign-in; every admin is told', async () => {
+    const second = await person('second', { isAdmin: true })
+    const pacs = await host('pacs', { holdsPatientData: true })
+    expect(await clear('boss', pacs, { patientDataReason: undefined })).toMatchObject({ status: 422, body: { reason: 'patient_data_reason_required' } })
+    expect(await clear('boss', pacs, { patientDataReason: 'short' })).toMatchObject({ status: 400 })
+    for (const ago of [601, null]) expect(await clear({ token: await token('boss', ago) }, pacs)).toMatchObject({ status: 401, body: { error: 'reauth_required' } })
+    expect(await marked(pacs)).toBe(true)
+    await app.deps.db.delete(notifications)
+    expect((await clear('boss', pacs)).status).toBe(200)
+    expect(await marked(pacs)).toBe(false)
+    const told = await app.deps.db.select().from(notifications).where(eq(notifications.kind, 'security_alert'))
+    expect(told.map((n) => n.personId).sort()).toEqual([boss.id, second.id].sort())
+    expect(told[0]!.body).toContain(WHY)
+    // Other changes, and setting the mark, ask nothing.
+    expect((await call({ token: await token('boss', 3600) }, 'PATCH', `/infra/assets/${pacs}`, { holdsPatientData: true, notes: 'x' })).status).toBe(200)
+  })
+
+  it('off for less than 7 days: no approving alone, also when it was set and cleared after the approval', async () => {
+    await turn(true)
+    const pacs = await host('pacs', { holdsPatientData: true })
+    await clear('boss', pacs)
+    const id = await plan('boss', [pacs])
+    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { never: { reason: 'patient_data_lifted', asset: { id: pacs, name: 'pacs' }, until: expect.any(String) } } })
+    expect(await alone('boss', id)).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
+    await age(6.9)
+    expect((await alone('boss', id)).status).toBe(403)
+    await age(7.1)
+    expect((await alone('boss', id)).status).toBe(200)
+    await call('boss', 'PATCH', `/infra/assets/${pacs}`, { holdsPatientData: true })
+    await clear('boss', pacs)
+    expect(await view('boss', id)).toMatchObject({ aloneVoid: true, can: { start: false } })
+    expect(await call('boss', 'POST', `/infra/ops/plans/${id}/start`, {})).toMatchObject({ status: 409, body: { problems: [{ reason: 'two_people_always' }] } })
+  })
+
+  it('deleting the server and adding it again does not reset the date, nor lets an earlier date start over', async () => {
+    await turn(true)
+    const pacs = await host('pacs', { holdsPatientData: true })
+    const { address } = await addressOf(pacs)
+    const readd = async (name: string) => {
+      hosts = Number(address.split('.')[3]) - 2
+      return host(name)
+    }
+    await app.deps.db.update(infraAssets).set({ state: 'retired' }).where(eq(infraAssets.id, pacs))
+    // Retired, and a second record of the same address: the mark still holds it back.
+    const twin = await readd('pacs-new')
+    expect(await never(twin)).toMatchObject({ reason: 'patient_data_address', asset: { id: pacs } })
+    await as(boss, (ctx) => deleteAssetForever(ctx, boss, pacs))
+    expect(await never(twin)).toMatchObject({ reason: 'patient_data_lifted', asset: { id: null, name: 'pacs' } })
+    await age(5)
+    await app.deps.db.update(infraAssets).set({ state: 'retired' }).where(eq(infraAssets.id, twin))
+    await as(boss, (ctx) => deleteAssetForever(ctx, boss, twin))
+    const third = await readd('pacs-3')
+    const until = (await never(third))!.until!
+    expect(Math.round((Date.parse(until) - Date.now()) / 86_400_000)).toBe(2)
+  })
+
+  it('moving the server to another address leaves the date at the old one', async () => {
+    await turn(true)
+    const pacs = await host('pacs', { holdsPatientData: true })
+    const old = await addressOf(pacs)
+    await as(boss, (ctx) => setSshHost(ctx, boss, pacs, { siteId, address: '10.20.1.99', port: 22, credentialId: credId, tags: [] }))
+    hosts = Number(old.address.split('.')[3]) - 2
+    expect(await never(await host('other'))).toMatchObject({ reason: 'patient_data_lifted', asset: { id: pacs } })
+  })
+
+  it('a list that does not mention the mark never takes it off', async () => {
+    const pacs = await host('pacs', { holdsPatientData: true })
+    const res = await as(boss, (ctx) => importAssets(ctx, boss, InfraImport.parse({ projectId, assets: [{ kind: 'vm', name: 'pacs', environment: 'test' }], links: [] })))
+    expect(res.skipped.join()).toContain('patient-data mark is kept')
+    expect(await marked(pacs)).toBe(true)
+  })
+
+  it('counts through what runs on the server or is part of it, and the page names the links', async () => {
+    await turn(true)
+    const web = await host('web-1')
+    const db = app.deps.db
+    const add = async (kind: string, name: string, holdsPatientData = false) => (await db.insert(infraAssets).values({ kind, name, environment: 'test', holdsPatientData }).returning())[0]!.id
+    const archive = await add('service', 'archive')
+    const store = await add('database', 'image-db', true)
+    await link(archive, web)
+    const [wrong] = await link(store, archive, 'part_of')
+    // A loop in the links does not hang it; `depends_on` does not count.
+    await link(web, store)
+    const id = await plan('boss', [web])
+    expect(await view('boss', id)).toMatchObject({ can: { approveAlone: false }, oneAdmin: { never: { reason: 'patient_data_linked', asset: { id: store, name: 'image-db' }, path: ['image-db', 'archive', 'web-1'] } } })
+    expect(await alone('boss', id)).toMatchObject({ status: 403, body: { reason: 'two_people_always' } })
+    expect((await requestWays(db, boss, [web], projectId)).server).toMatchObject({ alone: false, aloneOff: false })
+    // Cleared on the linked asset: the server under it waits the 7 days too.
+    await clear('boss', store)
+    expect(await view('boss', id)).toMatchObject({ oneAdmin: { never: { reason: 'patient_data_lifted', asset: { id: store } } } })
+    await age(8)
+    expect((await view('boss', id)).can.approveAlone).toBe(true)
+    // The mark back, and the wrong link corrected.
+    await db.update(infraAssets).set({ holdsPatientData: true }).where(eq(infraAssets.id, store))
+    expect((await view('boss', id)).can.approveAlone).toBe(false)
+    await db.delete(infraLinks).where(eq(infraLinks.id, wrong!.id))
+    await link(store, web, 'depends_on')
+    expect((await view('boss', id)).can.approveAlone).toBe(true)
+  })
+
+  it('deleting the marked asset that ran on a server leaves its date on the server', async () => {
+    await turn(true)
+    const web = await host('web-1')
+    const [store] = await app.deps.db.insert(infraAssets).values({ kind: 'database', name: 'image-db', environment: 'test', holdsPatientData: true, state: 'retired' }).returning()
+    await link(store!.id, web)
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_linked' })
+    await as(boss, (ctx) => deleteAssetForever(ctx, boss, store!.id))
+    expect(await never(web)).toMatchObject({ reason: 'patient_data_lifted', asset: { id: null, name: 'image-db' } })
   })
 })
 

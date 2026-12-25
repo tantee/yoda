@@ -1,5 +1,5 @@
-import type { Me, RunLogEntry, ServerPlanView, ServerRunView } from '@yoda/shared'
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
+import { OPS_REJECTION_SHOWN_DAYS, type Me, type RunLogEntry, type ServerPlanView, type ServerRunView } from '@yoda/shared'
+import { and, arrayOverlaps, asc, desc, eq, gt, inArray, lt, ne, sql } from 'drizzle-orm'
 import { notFound } from '../../auth/plugin.js'
 import type { Db, Tx } from '../../db/client.js'
 import { infraAssets, infraSites, people, serverPlanApprovals, serverPlans, serverRunHosts, serverRunSteps, serverRuns } from '../../db/schema.js'
@@ -68,6 +68,31 @@ async function tooFew(db: Conn, p: PlanRow, approvals: Awaited<ReturnType<typeof
   return missing.length ? { names, cooling } : null
 }
 
+/**
+ * Plans on the same servers that somebody other than their requester turned down lately (security review of #294, N5):
+ * whoever asks again, or checks it again, and approves alone sees it, and so does everybody who reads the plan.
+ */
+async function earlierRejections(db: Conn, p: PlanRow): Promise<ServerPlanView['earlierRejections']> {
+  const rows = await db
+    .select({ planId: serverPlans.id, plan: serverPlans.plan, byName: people.displayName, reason: serverPlanApprovals.reason, at: serverPlanApprovals.createdAt })
+    .from(serverPlanApprovals)
+    .innerJoin(serverPlans, eq(serverPlans.id, serverPlanApprovals.planId))
+    .innerJoin(people, eq(people.id, serverPlanApprovals.personId))
+    .where(
+      and(
+        eq(serverPlanApprovals.decision, 'reject'),
+        sql`${serverPlanApprovals.personId} is distinct from ${serverPlans.requestedBy}`,
+        ne(serverPlans.id, p.id),
+        arrayOverlaps(serverPlans.assetIds, p.assetIds),
+        lt(serverPlanApprovals.createdAt, p.createdAt),
+        gt(serverPlanApprovals.createdAt, new Date(p.createdAt.getTime() - OPS_REJECTION_SHOWN_DAYS * 86_400_000)),
+      ),
+    )
+    .orderBy(desc(serverPlanApprovals.createdAt))
+    .limit(3)
+  return rows.map((r) => ({ planId: r.planId, goal: r.plan.goal, goalTh: r.plan.goalTh, byName: r.byName, reason: r.reason ?? '', at: r.at.toISOString() }))
+}
+
 export async function planView(db: Conn, me: Me, id: string, now = new Date()): Promise<ServerPlanView> {
   const p = await planRow(db, me, id)
   const approvals = await approvalsOf(db, p.id)
@@ -93,7 +118,7 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const waits = status === 'awaiting_approval' && p.plan.rule !== 'confirm'
   const own = p.plan.rule === 'one' && p.plan.requesterMayApprove
   // 1.126.0: an admin who asked for it may approve it alone while the setting is on; the 7 days hold for them too.
-  const oneAdmin = me.isAdmin ? { on: await oneAdminApproval(db), never: await neverAlone(db, p.plan) } : null
+  const oneAdmin = me.isAdmin ? { on: await oneAdminApproval(db), never: await neverAlone(db, me, p.plan) } : null
   const mayAlone = waits && requester && !own && !!oneAdmin?.on && !oneAdmin.never
   const deciding = waits && (!requester || mayAlone)
   const blocked = !deciding
@@ -107,7 +132,7 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
   const eligible = (p.plan.rule === 'one' ? q.medium : q.high) && !cooling
   const open = ['checking', 'check_failed', 'awaiting_approval', 'approved'].includes(status)
   const ws = await windowState(db, p.plan.targets, now)
-  const voided = status === 'approved' && !run && (await aloneVoid(db, approvals))
+  const voided = status === 'approved' && !run && approvals.some((a) => a.alone) && ((await aloneVoid(db, approvals)) || !!(await neverAlone(db, me, p.plan)))
   const mayStart = status === 'approved' && !run && !voided && (requester || approver || me.isAdmin)
   return {
     id: p.id,
@@ -146,6 +171,7 @@ export async function planView(db: Conn, me: Me, id: string, now = new Date()): 
     tooFew: waits ? await tooFew(db, p, approvals) : null,
     oneAdmin,
     aloneVoid: voided,
+    earlierRejections: ['checking', 'awaiting_approval', 'approved'].includes(status) ? await earlierRejections(db, p) : [],
     serialsNeeded: p.plan.steps.filter((s) => s.kind === 'storage.format').length,
     approveBlocked: cooling && (p.plan.rule === 'one' ? q.medium : q.high) ? blocked : null,
     runId: run?.id ?? null,

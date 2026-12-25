@@ -244,6 +244,11 @@ export const InfraAssetCreate = z.object({
 })
 export type InfraAssetCreate = z.infer<typeof InfraAssetCreate>
 
+/** After the patient-data mark comes off, nobody approves a plan on that server alone for this long (security review of #294, M1). */
+export const PATIENT_MARK_WAIT_DAYS = 7
+/** The least the reason for taking it off must say. */
+export const PATIENT_MARK_REASON_MIN = 10
+
 /**
  * A change by a person. Imported assets (any source but `manual`) take only the Yoda-only fields (D2): owners,
  * projects, criticality, patient data, no-AI, title, notes and secret references; their facts change at the source.
@@ -255,6 +260,8 @@ export const InfraAssetPatch = z
     environment: AssetEnvironment,
     criticality: AssetCriticality,
     holdsPatientData: z.boolean(),
+    /** Why the patient-data mark is taken off (needed then, with a recent sign-in). */
+    patientDataReason: z.string().trim().min(PATIENT_MARK_REASON_MIN).max(1000),
     noAi: z.boolean(),
     owners: z.array(AssetOwner).max(10),
     projects: z.array(AssetProjectLink).min(1).max(20),
