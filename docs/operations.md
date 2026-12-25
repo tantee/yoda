@@ -2840,8 +2840,9 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
   ```
 
 - **Upgrades (1.124.0):** the infra runner updates itself, on by default for new installs. **One installed before 1.124.0
-  needs one run of the installer** on that machine, as your own user, when no server operation runs (the service restarts):
-  `curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh`. It upgrades the runner, adds
+  needs one run of the installer** on that machine, from an admin account that runs no AI agent, when no server operation runs
+  (the service restarts):
+  the one-liner in the [install guide, Upgrade a runner](guides/install.md#upgrade-a-runner). It upgrades the runner, adds
   the timer and asks whether to turn it on. By hand: `sudo yoda-runner-infra update`, or `yoda-runner upgrade` for every
   runner of the machine. On or off: `sudo yoda-runner-infra auto-update on|off`. The Runners page shows the setting, the last
   check, and the command when a runner is behind.
@@ -2852,16 +2853,31 @@ unless `--dedicated-user` says it is kept for that runner alone. What the code c
     Yoda for its turn, so two runners of a site do not update at the same moment. Root replaces the program by one rename
     (and Node.js, against the checksum in the signed installer), starts the service, and waits up to 4 minutes for it to
     reach Yoda and stay up. If it does not, the old version comes back; the timer then leaves that release alone for a day.
+    Every file is flushed to the disk before it is used, and `update-recover.sh` (root's, run before each check) puts the
+    old program back when a power cut left one that does not start.
   - *It waits, and never forces.* A running operation, one-time password step or `yoda-ops` removal is finished first. After
-    3 hours of waiting that check gives up and says so (`busy`); the next check tries again.
+    3 hours of waiting that check gives up and says so (`busy`); the next check tries again. Yoda gives one runner of a
+    site the turn for 3 hours at most, then the others go first for an hour.
   - *What decides:* only files root owns, in `/opt/yoda-runner`: the program and its key, `update.json` (from the
     installer) and `update-state.json`. The infra user can write none of them, and root reads nothing of that user's, not
     even a log: only whether its process ended, and one exit code. A wrong answer there can delay an update or bring the old
     version back, nothing else. Settings such as `YODA_RELEASE_PUBKEY` in the environment, an older release, a symlink or a
     file others can write are refused. An automatic update means that a release signed with the project's key runs as root on
     this machine without a person: turn it off where that is not wanted.
+  - *From which account:* the installer's infra part needs `sudo`, so run it from an admin account that runs no AI agent.
+    Root reads no file the calling account could change (the unit files, the command and the settings never pass through a
+    temporary folder, and `yoda-runner upgrade` runs the checked installer from memory). An agent with the same account
+    could still put a false `sudo` in its `PATH` or `~/.profile`. `sudo yoda-runner-infra update` and the timer use only
+    root's files.
+  - *Release address:* root's own, in `update.json`; a `--base-url` typed on the command line changes it, after a question.
+    The one saved for the task runner is never used. A mirror whose `LATEST` stands still keeps the runner on an old
+    release: doctor and the Runners page say so when that release is older than Yoda.
+  - *Two limits to know.* Yoda gives the turns, so a Yoda that was broken into can hold updates back (the machine's log says
+    `busy`), but cannot choose a version, an address or a key. And what a runner reports is its own word: an infra user that
+    was broken into can report any version, or refuse contact so that a good release is rolled back once a day. Root's log
+    (`journalctl -u yoda-runner-infra-update`) stays right in both cases.
   - *Look at it:* `sudo journalctl -u yoda-runner-infra-update`, `systemctl list-timers yoda-runner-infra-update.timer`,
-    `sudo yoda-runner-infra doctor`.
+    `sudo yoda-runner-infra doctor`. The Runners page warns when the timer is stopped or the last check is over a day old.
   - *Remove the runner:* `install-runner.sh --remove-infra` takes the services, the timer, the command and
     `/opt/yoda-runner`; the user and its home with the sealing key stay until you remove them (it prints how). Revoke the
     runner in Yoda.

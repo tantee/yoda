@@ -8,6 +8,7 @@ import { infraDrain, updateReporter } from '../src/infra-drain.js'
 import { contactProblem, infraStatusPath, infraStatusWriter, readInfraStatus } from '../src/infra-status.js'
 import { formatInfraStatus, INFRA_MENU, initialInfraTui, reduceInfraTui, renderInfraTui, rootLines } from '../src/infra-tui.js'
 import { Slots } from '../src/loop.js'
+import { autoLine, infraAuto } from '../src/infra-place.js'
 import { formatTuiStatus, gatherTuiStatus } from '../src/tui.js'
 import { RUNNER_VERSION } from '../src/version.js'
 import { tempDir, TOKEN } from './helpers.js'
@@ -207,7 +208,8 @@ describe('the runner\u2019s half of the update', () => {
 
   it('reports the state to Yoda when it starts, when it changes and every hour', async () => {
     let now = 0
-    const report = updateReporter({ cfg: cfg(), fetch: fakeFetch, dir, timerLink: link, now: () => now })
+    let timer = 0
+    const report = updateReporter({ cfg: cfg(), fetch: fakeFetch, dir, timerLink: link, now: () => now, run: () => ({ status: timer }) })
     await report()
     await report()
     expect(posts).toEqual([{ path: '/api/runner/update-state', body: { auto: 'on', checkedAt: null, latest: null, result: null, started: true } }])
@@ -217,6 +219,33 @@ describe('the runner\u2019s half of the update', () => {
     now += 3_600_001
     await report()
     expect(posts).toHaveLength(3)
+    // The timer was stopped (review of #289, S4): said at the next look.
+    timer = 3
+    now += 60_000
+    await report()
+    expect(posts[3]!.body.auto).toBe('stopped')
+  })
+
+  it('"on" is only said of a timer that runs, and a last check over a day ago is a warning (review of #289, S4)', async () => {
+    const run = (status: number | null) => () => ({ status })
+    expect([0, 3, 4, 1, null].map((s) => infraAuto(dir, link, run(s)))).toEqual(['on', 'stopped', 'stopped', 'on', 'on'])
+    expect(infraAuto(dir, '/nowhere', run(3))).toBe('off')
+    expect(autoLine('stopped', null)).toContain('its timer does not run')
+    const level = async (o: Partial<InfraFactsDeps> = {}) => infraChecks(await gatherInfra(facts(o)), facts()).find((c) => c.what === 'auto-update')!.level
+    const checked = (ms: number) => writeFileSync(join(dir, 'update-state.json'), JSON.stringify({ checkedAt: new Date(Date.now() - ms).toISOString(), latest: '1.124.0', result: 'current', detail: 'x' }))
+    checked(3_600_000)
+    expect(await level()).toBe('ok')
+    expect(await level({ run: (cmd, args) => (args[0] === 'is-active' ? ({ status: 3, stdout: '', stderr: '' } as never) : facts().run(cmd, args)) })).toBe('warn')
+    checked(25 * 3_600_000)
+    expect(await level()).toBe('warn')
+  })
+
+  it('a release source that names an older release than Yoda\u2019s own is a warning (review of #289, S1)', async () => {
+    const f = await gatherInfra(facts())
+    f.core!.infra!.coreVersion = '99.1.0'
+    expect(infraChecks(f, facts()).find((c) => c.what === 'releases')).toMatchObject({ level: 'warn', detail: expect.stringContaining('names 99.0.0 as the latest release, but Yoda itself is 99.1.0') })
+    f.core!.infra!.coreVersion = '99.0.0'
+    expect(infraChecks(f, facts()).some((c) => c.what === 'releases')).toBe(false)
   })
 
   it('contact counts only from this process, this version, after Yoda answered it', () => {

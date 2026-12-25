@@ -466,7 +466,9 @@ last checked and how it went. **Update available** on it shows the command for t
 or, on an infra runner installed before 1.124.0 (*Auto-update not set up*), the installer to run there once:
 `curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh`. Run that when no server
 operation runs; it asks whether the runner may update itself from then on. *The runner stayed busy* means that a check
-waited 3 hours without a free moment: nothing was interrupted, and the next check tries again. `sudo yoda-runner-infra` on
+waited 3 hours without a free moment: nothing was interrupted, and the next check tries again. *Its timer is stopped* or *no
+check for over a day*: run `sudo yoda-runner-infra auto-update on` there and look at `sudo yoda-runner-infra doctor`. Run the
+installer and other `sudo` work for an infra runner from an account that runs no AI agent. `sudo yoda-runner-infra` on
 the machine is the runner's menu.
 
 The AI's draft of a code review needs a runner from 1.122.2 on that has every repository of the merge requests, with an

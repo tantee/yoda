@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { AccountType, AgentRunState, capabilitiesForKind, InfraUpdateResult, RunnerCapability, RunnerKind, RunnerMode, validInfraCapabilities } from '@yoda/shared'
-import { capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, RUNNER_INSTALL_URL, runnerOutdated, upgradeCommand, runnerStatus, sessionSource, shownTaskState, runnerUsesAi, sortRunners, waitingFor, withinHours, workingRunner } from '../app/utils/runners'
+import { autoUpdateProblem, capabilityNotes, DEFAULT_CAPABILITIES, heartbeatAgeMinutes, heldInfo, RUNNER_UPGRADE_COMMAND, RUNNER_INSTALL_URL, runnerOutdated, upgradeCommand, runnerStatus, sessionSource, shownTaskState, runnerUsesAi, sortRunners, waitingFor, withinHours, workingRunner } from '../app/utils/runners'
 import { isStaffPath, navItemsFor } from '../app/utils/nav'
 
 const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f}`, import.meta.url), 'utf8'))
@@ -163,18 +163,25 @@ describe('runnerOutdated', () => {
     expect(RUNNER_UPGRADE_COMMAND).toBe('yoda-runner upgrade')
     for (const loc of Object.values(LOCALES)) {
       for (const k of ['chip', 'older', 'olderRelease', 'unknown', 'hint', 'hintInfraOn', 'hintInfraOff', 'hintInfraNone']) expect(lookup(loc, `runners.upgrade.${k}`), k).toBeTruthy()
-      for (const k of ['on', 'off', 'none', 'unknown', 'checked', ...InfraUpdateResult.options.map((r) => `result.${r}`)]) expect(lookup(loc, `runners.autoUpdate.${k}`), k).toBeTruthy()
+      for (const k of ['on', 'off', 'stopped', 'none', 'unknown', 'checked', 'problem.overdue', 'problem.behind', ...InfraUpdateResult.options.map((r) => `result.${r}`)]) expect(lookup(loc, `runners.autoUpdate.${k}`), k).toBeTruthy()
     }
   })
   it('1.124.0: an infra runner is also behind the release its own check found, and gets the command its machine has', () => {
-    const state = (auto: 'on' | 'off' | 'none', latest: string | null) => ({ auto, latest, checkedAt: '2026-12-24T00:00:00Z', result: 'current' as const, reportedAt: '2026-12-24T00:00:00Z' })
+    const state = (auto: 'on' | 'off' | 'stopped' | 'none', latest: string | null) => ({ auto, latest, checkedAt: '2026-12-24T00:00:00Z', result: 'current' as const, reportedAt: '2026-12-24T00:00:00Z' })
     const infra = { ...seen, kind: 'infra' as const, version: '1.24.0' }
     expect(runnerOutdated({ ...infra, updateState: state('off', '1.25.0') }, '1.24.0')).toBe(true)
     expect(runnerOutdated({ ...infra, updateState: state('off', '1.24.0') }, '1.24.0')).toBe(false)
     expect(runnerOutdated({ ...infra, updateState: state('on', 'x') }, '1.24.1')).toBe(true)
-    for (const auto of ['on', 'off'] as const) expect(upgradeCommand({ kind: 'infra', updateState: state(auto, null) })).toBe('sudo yoda-runner-infra update')
+    for (const auto of ['on', 'off', 'stopped'] as const) expect(upgradeCommand({ kind: 'infra', updateState: state(auto, null) })).toBe('sudo yoda-runner-infra update')
     for (const updateState of [state('none', null), null, undefined]) expect(upgradeCommand({ kind: 'infra', updateState })).toBe(`curl -fsSL ${RUNNER_INSTALL_URL} | sh`)
     expect(upgradeCommand({ kind: 'server', updateState: null })).toBe('yoda-runner upgrade')
+    // "On" is not all there is to say (review of #289, S1 and S4).
+    const at = (hours: number) => new Date(Date.parse('2026-12-24T00:00:00Z') + hours * 3_600_000)
+    expect(autoUpdateProblem(state('on', '1.24.0'), '1.24.0', at(12))).toBeNull()
+    expect(autoUpdateProblem(state('on', '1.24.0'), '1.24.0', at(25))).toBe('overdue')
+    expect(autoUpdateProblem(state('stopped', '1.24.0'), '1.24.0', at(1))).toBe('overdue')
+    expect(autoUpdateProblem(state('on', '1.23.0'), '1.24.0', at(1))).toBe('behind')
+    for (const s of [state('off', '1.23.0'), state('none', null), null]) expect(autoUpdateProblem(s, '1.24.0', at(99))).toBeNull()
   })
 })
 

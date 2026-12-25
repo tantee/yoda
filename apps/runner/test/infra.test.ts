@@ -229,6 +229,19 @@ describe('collecting and reporting', () => {
     expect(lines.join('\n')).toMatch(/dns "dns source": 1 seen/)
   })
 
+  it('a source\u2019s name and an error reach the terminal without escape sequences (review of #289, S6)', async () => {
+    const evil = 'x\u001b]0;t\u0007\u001b[2J\r[sudo] password for alice:'
+    const lines: string[] = []
+    const core = {
+      infraListSources: async () => ({ sources: [{ ...source('dns', { records: [] }, 1), label: evil }, { ...source('proxmox', { credential: evil }, 2), label: evil }] }),
+      reportInfraSnapshot: async () => ({ seen: 1, created: 0, updated: 0, missing: 0, drifted: 0, rejected: [evil], skipped: [evil] }),
+    }
+    await collectOnce(core as never, { ...deps(fakeHttp({}).getJson), resolveDns: async () => ({ type: 'A', values: [] }) } as never, (l) => lines.push(l))
+    expect(lines).toHaveLength(2)
+    // eslint-disable-next-line no-control-regex
+    expect(lines.join('')).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/)
+  })
+
   it('`infra collect --all` collects every source; a runner that is not an infra runner is told so', async () => {
     const path = join(tmp.dir, 'config.json')
     writeFileSync(path, JSON.stringify({ coreUrl: 'https://core.example.invalid', token: TOKEN, infra: { credentials: { pve: { env: 'PVE', hosts: ['pve.example.invalid'] } } } }))

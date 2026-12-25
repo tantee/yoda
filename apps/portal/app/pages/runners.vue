@@ -321,7 +321,7 @@ useLiveEvents((e) => {
                   <span v-if="r.version" class="text-caption" data-testid="runner-version">v{{ r.version }}</span>
                   <RunnerUpgradeHint v-if="outdated(r)" :runner="r" :core-version="coreVersion" />
                 </div>
-                <div v-if="r.kind === 'infra' && !r.revokedAt && r.lastSeenAt" class="runners-table__auto"><RunnerAutoUpdate :runner="r" :relative="relative" /></div>
+                <div v-if="r.kind === 'infra' && !r.revokedAt && r.lastSeenAt" class="runners-table__auto"><RunnerAutoUpdate :runner="r" :core-version="coreVersion" :relative="relative" /></div>
               </td>
               <td class="text-right" data-testid="runner-active-runs">{{ r.activeRuns }}</td>
               <td data-testid="runner-status">
@@ -370,7 +370,7 @@ useLiveEvents((e) => {
               <span v-if="!r.revokedAt && outsideHours(r)" data-testid="runner-outside-hours">{{ t('runners.outsideHours') }}</span>
               <span v-if="r.version" data-testid="runner-version">v{{ r.version }}</span>
               <RunnerUpgradeHint v-if="outdated(r)" :runner="r" :core-version="coreVersion" />
-              <RunnerAutoUpdate v-if="r.kind === 'infra' && !r.revokedAt && r.lastSeenAt" :runner="r" :relative="relative" />
+              <RunnerAutoUpdate v-if="r.kind === 'infra' && !r.revokedAt && r.lastSeenAt" :runner="r" :core-version="coreVersion" :relative="relative" />
             </div>
             <div v-if="!r.revokedAt" class="runners-stack__actions">
               <v-btn v-if="canEdit(r)" size="small" variant="outlined" color="primary" prepend-icon="mdi-pencil-outline" data-testid="runner-edit" @click="edit(r)">{{ t('runners.edit.action.edit') }}</v-btn>

@@ -36,6 +36,8 @@
 #    signed release, waits until no job runs, replaces the program, and puts the old one back when the new one does not
 #    reach Yoda. The infra user can write none of what it reads. On for new installs; an infra runner installed before
 #    1.124.0 gets the timer from one rerun of this script, which asks first (--infra-auto-update on|off answers it).
+#    Root reads no file here that this user could change, but what runs as you could still put a false sudo in your PATH:
+#    run the infra part from an admin account that runs no agent.
 #
 # Run again to upgrade in place: with a config that has an instance (~/.config/yoda-runner/config.json, or
 # YODA_RUNNER_CONFIG), it verifies and installs the new version only. No setup, no pairing and no questions about the
@@ -49,8 +51,9 @@
 # /dev/tty; empty: none), YODA_OS_RELEASE (/etc/os-release), YODA_UNAME_S / YODA_UNAME_M / YODA_UNAME_R (uname -s /
 # -m / -r), YODA_NODE_DIST (where Node.js is downloaded from), YODA_LATEST_URL, YODA_INFRA_ROOT (a directory the infra
 # runner's /opt, /var/lib and /etc/systemd paths are under). The infra part runs as root, so it refuses
-# YODA_INFRA_ROOT, another YODA_NODE_DIST, YODA_RELEASE_PUBKEY and YODA_RELEASE_BASE_URL from the environment unless
-# --allow-test-hooks says this is a test machine (1.115.0; --base-url given on the command line stays fine).
+# YODA_INFRA_ROOT, another YODA_NODE_DIST, YODA_RELEASE_PUBKEY, YODA_RELEASE_BASE_URL, YODA_VERSION and YODA_LATEST_URL
+# from the environment unless --allow-test-hooks says this is a test machine (1.115.0; --base-url and --version given on
+# the command line stay fine).
 # POSIX sh; run it as the user the runner works as (not root: the config, the agent's login and the service are
 # per user). sudo only for what it asked about.
 set -eu
@@ -165,6 +168,23 @@ as_root() {
     have sudo || die "$* needs root, and sudo is missing"
     sudo "$@"
   fi
+}
+# root_write FILE MODE TEXT: a root-owned file, in one step (someone may be running the old one). Root never reads a file from
+# a folder this user can write (review of #289, M1): an agent with the same account would swap it first. The text goes
+# from this shell's memory as an argument: no file in $tmp, no here-document (bash keeps those in a file of this user's),
+# and no pipe (a process of the same user can write into one through /proc).
+root_write() {
+  # shellcheck disable=SC2016
+  as_root sh -c 'umask 022; rm -f "$1.new" && printf "%s\n" "$3" >"$1.new" && chown 0:0 "$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1"' sh "$1" "$2" "$3" ||
+    die "could not write $1"
+}
+# A program as root, with nothing of the caller's environment.
+root_clean() { as_root env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin "$@"; }
+# A command as the infra runner's user, without this terminal: what runs as that user must not be able to type into it.
+as_infra() {
+  set -- runuser -u "$infra_user" -- env HOME="$infra_home" YODA_RUNNER_CONFIG="$infra_home/.config/yoda-runner/config.json" "$@"
+  if have setsid; then set -- setsid -w "$@"; fi
+  as_root "$@"
 }
 
 # --- the system --------------------------------------------------------------------------------------------------
@@ -579,9 +599,35 @@ infra_hooks_ok() {
   [ "$node_dist" = "$NODE_DIST" ] || hooks="$hooks YODA_NODE_DIST"
   [ -z "${YODA_RELEASE_PUBKEY:-}" ] || hooks="$hooks YODA_RELEASE_PUBKEY"
   [ "$base_from_env" = no ] || hooks="$hooks YODA_RELEASE_BASE_URL"
+  # An older signed release may have a known hole, and one before 1.124.0 cannot update itself (review of #289, S5).
+  [ "$version_from_env" = no ] || hooks="$hooks YODA_VERSION"
+  [ "$latest_url" = "$LATEST_URL" ] || hooks="$hooks YODA_LATEST_URL"
   [ -n "$hooks" ] || return 0
   [ "$allow_hooks" = yes ] ||
     die "refusing the test settings${hooks} from your environment: the infra runner is installed and run as root (unset them, or pass --allow-test-hooks on a test machine)"
+}
+# Never back to an older release, unless a person typed which one.
+infra_not_older() {
+  { [ "$version_given" = no ] && [ -n "$infra_before" ]; } || return 0
+  ! env -i "$infra_dir/node/bin/node" -e "$OLDER" "$version" "$infra_before" 2>/dev/null ||
+    die "$version is older than the infra runner here ($infra_before): it was left as it is (to go back on purpose: --version $version)"
+}
+# Where root takes the infra runner's releases from, now and at each update: a --base-url typed here, else the mirror in
+# root's own update.json, else GitHub. Never the mirror of this user's runner: that file is this user's (review of #289,
+# S1), and a mirror that stands still keeps the infra runner on an old release. Fails when a person says no to a change.
+infra_source() {
+  had=''
+  if infra_updater; then had=$(sed -n 's/.*"baseUrl":"\([^"]*\)".*/\1/p' "$infra_dir/update.json" | head -n 1); fi
+  infra_mirror=$had
+  if [ "$base_given" = yes ]; then
+    infra_mirror=''
+    [ "$base_url" = "$DEFAULT_BASE_URL" ] || infra_mirror=$(json_url "$base_url") || exit 1
+  fi
+  infra_base=${infra_mirror:-$DEFAULT_BASE_URL}
+  [ "$infra_mirror" != "$had" ] || return 0
+  say "the infra runner takes its releases from $infra_base from now on (until now: ${had:-GitHub, or not set})"
+  { [ -f "$infra_dir/yoda-runner.mjs" ] && [ "$base_from_env" = no ] && [ "$assume_yes" = no ] && tty_ok; } || return 0
+  ask_explicit "is that right (whoever runs that address decides which release this machine sees)?"
 }
 infra_paths() {
   [ -z "$infra_root" ] || plain_path "$infra_root" 'YODA_INFRA_ROOT'
@@ -595,41 +641,37 @@ infra_paths() {
 # 1.124.0: without sudo on a terminal it asks sudo itself; what needs root (update, auto-update on|off, restart, logs) is
 # done by root here, by its own files and with an empty environment. Nothing the infra user prints or returns starts it.
 write_wrapper() {
-  cat >"$tmp/wrapper" <<WRAPPER
-#!/bin/sh
+  text="#!/bin/sh
 # Written by install-runner.sh: run yoda-runner as the infra runner's own OS user ($infra_user), e.g.
 # sudo yoda-runner-infra ssh invite
-[ "\$(id -u)" = 0 ] || {
-  if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then exec sudo $infra_wrapper "\$@"; fi
+[ \"\$(id -u)\" = 0 ] || {
+  if [ -t 0 ] && command -v sudo >/dev/null 2>&1; then exec sudo $infra_wrapper \"\$@\"; fi
   echo 'yoda-runner-infra: run it with sudo' >&2
   exit 1
 }
 cd /
-as_updater() { exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin $infra_dir/node/bin/node $infra_dir/yoda-runner.mjs infra-update "\$@"; }
-case "\${1:-}" in
+as_updater() { exec env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin $infra_dir/node/bin/node $infra_dir/yoda-runner.mjs infra-update \"\$@\"; }
+case \"\${1:-}\" in
   update | upgrade)
     [ \$# = 1 ] || { echo 'usage: sudo yoda-runner-infra update (another version: install-runner.sh --version X.Y.Z)' >&2; exit 1; }
     as_updater now
     ;;
-  auto-update) case "\${2:-}" in on | off) as_updater "\$2" ;; esac ;;
+  auto-update) case \"\${2:-}\" in on | off) as_updater \"\$2\" ;; esac ;;
   restart) exec systemctl restart yoda-runner-infra.service ;;
   logs)
     shift
-    exec journalctl -u yoda-runner-infra -n 200 --no-pager "\$@"
+    exec journalctl -u yoda-runner-infra -n 200 --no-pager \"\$@\"
     ;;
 esac
 export YODA_RUNNER_INFRA=1
-# On a terminal, one of its own: what runs as $infra_user must not be able to type into yours (TIOCSTI).
-if [ -t 0 ] && [ -t 1 ] && runuser --help 2>/dev/null | grep -q -e --pty; then
-  exec runuser --pty -u $infra_user -- env HOME=$infra_home YODA_RUNNER_CONFIG=$infra_home/.config/yoda-runner/config.json $infra_dir/node/bin/node $infra_dir/yoda-runner.mjs "\$@"
-fi
-exec runuser -u $infra_user -- env HOME=$infra_home YODA_RUNNER_CONFIG=$infra_home/.config/yoda-runner/config.json $infra_dir/node/bin/node $infra_dir/yoda-runner.mjs "\$@"
-WRAPPER
+set -- env HOME=$infra_home YODA_RUNNER_CONFIG=$infra_home/.config/yoda-runner/config.json $infra_dir/node/bin/node $infra_dir/yoda-runner.mjs \"\$@\"
+# On a terminal, one of its own: what runs as $infra_user must not be able to type into yours (TIOCSTI). With a pipe or a
+# file on one side, none at all (a session without a controlling terminal).
+if [ -t 0 ] && [ -t 1 ] && runuser --help 2>/dev/null | grep -q -e --pty; then exec runuser --pty -u $infra_user -- \"\$@\"; fi
+if setsid -w true 2>/dev/null; then exec setsid -w runuser -u $infra_user -- \"\$@\"; fi
+exec runuser -u $infra_user -- \"\$@\""
   as_root mkdir -p "$(dirname "$infra_wrapper")"
-  # In one step: a person may be running the old one.
-  as_root cp "$tmp/wrapper" "$infra_wrapper.new"
-  as_root chmod 0755 "$infra_wrapper.new"
-  as_root mv "$infra_wrapper.new" "$infra_wrapper"
+  root_write "$infra_wrapper" 0755 "$text"
 }
 
 # --- the infra runner's updates (1.124.0) ---------------------------------------------------------------------------
@@ -638,21 +680,14 @@ infra_updater() { [ -f "$infra_dir/update.json" ]; }
 # the infra user. It reads no file of that user's; ProtectSystem=strict leaves it no other place to write.
 write_updater() {
   json="{\"user\":\"$infra_user\",\"home\":\"$infra_home\""
-  # The mirror given now, or the one an earlier run was given (the file is root's).
-  mirror=''
-  if [ "$base_given" = yes ]; then mirror=$(json_url "$base_url")
-  elif infra_updater; then mirror=$(sed -n 's/.*"baseUrl":"\([^"]*\)".*/\1/p' "$infra_dir/update.json" | head -n 1)
-  fi
-  [ -z "$mirror" ] || json="$json,\"baseUrl\":\"$(json_url "$mirror")\""
+  [ -z "$infra_mirror" ] || json="$json,\"baseUrl\":\"$infra_mirror\""
   # A test machine only (infra_hooks_ok let these through): they would otherwise be the release's own.
   t=''
   [ -z "${YODA_RELEASE_PUBKEY:-}" ] || t="\"pubkey\":\"$(printf '%s' "$pubkey" | tr -dc 'A-Za-z0-9+/=')\""
   [ "$node_dist" = "$NODE_DIST" ] || t="${t:+$t,}\"nodeDist\":\"$(json_url "$node_dist")\""
   [ "$latest_url" = "$LATEST_URL" ] || [ "$allow_hooks" = no ] || t="${t:+$t,}\"latestUrl\":\"$(json_url "$latest_url")\""
   [ -z "$t" ] || json="$json,\"test\":{$t}"
-  printf '%s\n' "$json}" >"$tmp/update.json"
-  cat >"$tmp/update.service" <<UNIT
-# Written by install-runner.sh: checks for a new Yoda release and installs it for the infra runner, as root.
+  service_unit="# Written by install-runner.sh: checks for a new Yoda release and installs it for the infra runner, as root.
 [Unit]
 Description=Yoda infra runner: install a new release when no job runs
 ConditionPathExists=$infra_unit
@@ -661,7 +696,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart="$infra_dir/node/bin/node" "$infra_dir/yoda-runner.mjs" infra-update run
+ExecStartPre=/bin/sh \"$infra_dir/update-recover.sh\"
+ExecStart=\"$infra_dir/node/bin/node\" \"$infra_dir/yoda-runner.mjs\" infra-update run
 # It waits for a running job (3 hours at most) and has its own limits for every other step.
 TimeoutStartSec=8h
 UMask=0022
@@ -683,10 +719,8 @@ RestrictRealtime=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
-UNIT
-  cat >"$tmp/update.timer" <<UNIT
-# Written by install-runner.sh: sudo yoda-runner-infra auto-update on|off turns it on or off.
+SystemCallFilter=@system-service"
+  timer_unit="# Written by install-runner.sh: sudo yoda-runner-infra auto-update on|off turns it on or off.
 [Unit]
 Description=Yoda infra runner: look for a new release about every 6 hours
 
@@ -696,18 +730,25 @@ OnUnitInactiveSec=6h
 RandomizedDelaySec=1h
 
 [Install]
-WantedBy=timers.target
-UNIT
+WantedBy=timers.target"
   as_root mkdir -p "$infra_units"
-  root_file "$tmp/update.json" "$infra_dir/update.json"
-  root_file "$tmp/update.service" "$infra_units/yoda-runner-infra-update.service"
-  root_file "$tmp/update.timer" "$infra_units/yoda-runner-infra-update.timer"
-}
-root_file() {
-  as_root cp "$1" "$2.new"
-  as_root chown 0:0 "$2.new"
-  as_root chmod 0644 "$2.new"
-  as_root mv "$2.new" "$2"
+  # The way back when power was lost in an update and the program (or its Node.js) does not even start: that program is what
+  # would otherwise repair it (review of #289, S2). Plain sh, and only files in root's own folder.
+  recover="#!/bin/sh
+# Written by install-runner.sh: runs before each update check, as root.
+d=$infra_dir
+[ -e \"\$d/update-journal.json\" ] || exit 0
+v=\$(\"\$d/node/bin/node\" \"\$d/yoda-runner.mjs\" version 2>/dev/null </dev/null) || v=''
+case \"\$v\" in [0-9]*.[0-9]*.[0-9]*) exit 0 ;; esac
+echo 'yoda-runner-infra update: an update was cut off and its program does not start: putting the previous one back'
+for f in yoda-runner.mjs node/bin/node node/.yoda-node; do
+  [ ! -s \"\$d/\$f.previous\" ] || mv -f \"\$d/\$f.previous\" \"\$d/\$f\"
+done
+sync"
+  root_write "$infra_dir/update.json" 0644 "$json}"
+  root_write "$infra_dir/update-recover.sh" 0644 "$recover"
+  root_write "$infra_units/yoda-runner-infra-update.service" 0644 "$service_unit"
+  root_write "$infra_units/yoda-runner-infra-update.timer" 0644 "$timer_unit"
 }
 # A URL inside JSON: nothing that could end the string.
 json_url() {
@@ -730,16 +771,14 @@ set_infra_auto() {
       ;;
     keep) if [ "$timer_was_on" = yes ]; then as_root systemctl start yoda-runner-infra-update.timer || say 'the update timer did not start: sudo yoda-runner-infra auto-update on'; fi ;;
   esac
+  timer_restart=no
 }
-# A person's upgrade wins over an automatic one that is under way: it is stopped, and what it left is cleared, so it never
-# puts an old version back later.
+# A person's upgrade wins over an automatic one that is under way: it is stopped. Only once everything new is downloaded and
+# checked (infra_fetch), and the timer starts again however this script ends (review of #289, S4).
 stop_updater() {
-  timer_was_on=no
   infra_updater || return 0
-  if as_root systemctl is-enabled --quiet yoda-runner-infra-update.timer 2>/dev/null; then timer_was_on=yes; fi
+  if as_root systemctl is-enabled --quiet yoda-runner-infra-update.timer 2>/dev/null; then timer_was_on=yes timer_restart=yes; fi
   as_root systemctl stop yoda-runner-infra-update.timer yoda-runner-infra-update.service || die 'could not stop the automatic update: try again'
-  as_root rm -rf "$infra_dir/update" "$infra_dir/update-journal.json" "$infra_dir/update-now" "$infra_dir/yoda-runner.mjs.previous" \
-    "$infra_dir/node/bin/node.new" "$infra_dir/node/bin/node.previous" "$infra_dir/node/.yoda-node.previous"
 }
 # An upgrade keeps the user the runner was installed with: from its unit, which is root's.
 installed_infra_user() {
@@ -758,8 +797,16 @@ infra_busy() {
   done
   return 1
 }
-# Waits for it before the service restarts, an hour at most; quiet for 3 seconds counts as done.
+# Before the service restarts, an hour at most: asks it to finish its job, take no other and end, as the updater does
+# (1.124.0; review of #289, N5). A runner from before that, or one that does not reach Yoda, knows no such request: then
+# until no operation is seen (quiet for 3 seconds counts as done).
+drains() { [ -n "$1" ] && ! env -i "$infra_node" -e "$OLDER" "$1" 1.124.0 2>/dev/null; }
 infra_wait() {
+  if drains "$infra_before" && drains "$version"; then
+    code=0
+    root_clean "$infra_node" "$infra_dir/yoda-runner.mjs" infra-update drain "$infra_before" || code=$?
+    case "$code" in 0) return 0 ;; 3) return 1 ;; esac
+  fi
   quiet=0 waited=0
   while [ "$quiet" -lt 3 ]; do
     if infra_busy; then
@@ -773,7 +820,7 @@ infra_wait() {
     waited=$((waited + 1))
   done
 }
-infra_version() { "$infra_dir/node/bin/node" "$infra_dir/yoda-runner.mjs" version 2>/dev/null </dev/null | head -n 1; }
+infra_version() { env -i "$infra_dir/node/bin/node" "$infra_dir/yoda-runner.mjs" version 2>/dev/null </dev/null | head -n 1; }
 remove_infra() {
   infra_paths
   infra_hooks_ok
@@ -788,12 +835,12 @@ remove_infra() {
   say "the infra runner was removed. Its user $infra_user and $infra_home (config and sealing key) are kept"
   say "to remove them too: sudo userdel -r $infra_user. Then revoke the runner in Yoda (Runners)"
 }
-# Root's own downloads: into a directory only root can write (rtmp), so nothing this user runs can swap a file
-# between the check and its use.
+# Root's own downloads: into a directory only root can write (stage), so nothing this user runs can swap a file
+# between the check and its use. -q: not this user's ~/.curlrc, where sudo keeps HOME.
 root_fetch() {
   case "$1" in
-    https://*) as_root curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$2" "$1" ;;
-    *) as_root curl -fsSL --retry 2 -o "$2" "$1" ;;
+    https://*) as_root curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 -o "$2" "$1" ;;
+    *) as_root curl -q -fsSL --retry 2 -o "$2" "$1" ;;
   esac || die "download failed: $1"
 }
 root_sha256() {
@@ -808,61 +855,72 @@ plain_path() {
 # downloaded and checked by root on every install and upgrade. Nothing comes from this user's home, PATH or downloads:
 # an agent task running as this user could have changed any of them, and the infra user holds the sealing key.
 # No symlinks are kept (Node.js's npm, npx and corepack links: the infra runner needs node only).
-infra_runtime() {
+# infra_fetch: everything downloaded, checked and unpacked beside the old copy, which it does not touch.
+infra_fetch() {
   plat=$(node_platform) || die "no Node.js build for $uname_s $uname_m: the infra runner cannot be installed here"
-  rtmp=$(as_root mktemp -d) || die 'could not make a temporary directory as root'
   as_root mkdir -p "$infra_dir"
   as_root chown 0:0 "$infra_dir"
   as_root chmod 0755 "$infra_dir"
+  stage=$(as_root mktemp -d "$infra_dir/.install.XXXXXX") || die 'could not make a temporary directory as root'
+  infra_node="$infra_dir/node/bin/node"
+  check_node=$infra_node
   nname="node-v$NODE_VERSION-$plat"
+  new_node=no
   # The same Node.js release stays (root's, unchanged since it was checked); a new one is downloaded and checked.
   if [ "$(as_root cat "$infra_dir/node/.yoda-node" 2>/dev/null || :)" != "$nname" ]; then
     nbase="$node_dist/v$NODE_VERSION"
-    root_fetch "$nbase/SHASUMS256.txt" "$rtmp/SHASUMS256.txt"
-    root_fetch "$nbase/$nname.tar.gz" "$rtmp/$nname.tar.gz"
-    nwant=$(as_root cat "$rtmp/SHASUMS256.txt" | awk -v f="$nname.tar.gz" '$2 == f { print $1 }')
+    root_fetch "$nbase/SHASUMS256.txt" "$stage/SHASUMS256.txt"
+    root_fetch "$nbase/$nname.tar.gz" "$stage/$nname.tar.gz"
+    nwant=$(as_root cat "$stage/SHASUMS256.txt" | awk -v f="$nname.tar.gz" '$2 == f { print $1 }')
     # nodejs.org's own file must also say what this (signed) script says.
     if [ "$node_dist" = "$NODE_DIST" ]; then
       case "$plat" in linux-x64) npin=$NODE_SHA256_X64 ;; *) npin=$NODE_SHA256_ARM64 ;; esac
       [ "$nwant" = "$npin" ] || die "checksum mismatch for $nname.tar.gz (nodejs.org and this release differ): the infra runner was not installed"
     fi
-    [ -n "$nwant" ] && [ "$nwant" = "$(root_sha256 "$rtmp/$nname.tar.gz")" ] ||
+    [ -n "$nwant" ] && [ "$nwant" = "$(root_sha256 "$stage/$nname.tar.gz")" ] ||
       die "checksum mismatch for $nname.tar.gz: the infra runner was not installed"
-    as_root rm -rf "$infra_dir/node.new"
-    as_root mkdir "$infra_dir/node.new"
-    as_root tar -xzf "$rtmp/$nname.tar.gz" -C "$infra_dir/node.new" --strip-components 1 --no-same-owner || die 'could not unpack Node.js'
-    as_root find "$infra_dir/node.new" -type l -exec rm -f {} +
+    as_root mkdir "$stage/node"
+    as_root tar -xzf "$stage/$nname.tar.gz" -C "$stage/node" --strip-components 1 --no-same-owner || die 'could not unpack Node.js'
+    as_root find "$stage/node" -type l -exec rm -f {} +
     # shellcheck disable=SC2016
-    as_root sh -c '[ -f "$1/bin/node" ] && [ ! -L "$1/bin/node" ] && printf "%s\n" "$2" >"$1/.yoda-node"' sh "$infra_dir/node.new" "$nname" ||
+    as_root sh -c '[ -f "$1/bin/node" ] && [ ! -L "$1/bin/node" ] && printf "%s\n" "$2" >"$1/.yoda-node"' sh "$stage/node" "$nname" ||
       die "$nname.tar.gz holds no bin/node: the infra runner was not installed"
-    as_root chown -R 0:0 "$infra_dir/node.new"
-    as_root chmod -R go-w "$infra_dir/node.new"
-    as_root rm -rf "$infra_dir/node"
-    as_root mv "$infra_dir/node.new" "$infra_dir/node"
-    say "Node.js $NODE_VERSION for the infra runner: checked against nodejs.org's SHASUMS256.txt and installed in $infra_dir/node (root's)"
+    as_root chown -R 0:0 "$stage/node"
+    as_root chmod -R go-w "$stage/node"
+    as_root chmod 0755 "$stage/node"
+    new_node=yes
+    check_node="$stage/node/bin/node"
   fi
-  infra_node="$infra_dir/node/bin/node"
-  rbase=$(printf '%s' "$base_url" | sed "s/{version}/$version/g")
+  rbase=$(printf '%s' "$infra_base" | sed "s/{version}/$version/g")
   case "$rbase" in */) ;; *) rbase="$rbase/" ;; esac
-  root_fetch "${rbase}SHA256SUMS" "$rtmp/SHA256SUMS"
-  root_fetch "${rbase}SHA256SUMS.minisig" "$rtmp/SHA256SUMS.minisig"
-  rcomment=$(as_root "$infra_node" -e "$MINISIGN_VERIFY" "$pubkey" "$rtmp/SHA256SUMS" "$rtmp/SHA256SUMS.minisig") ||
+  root_fetch "${rbase}SHA256SUMS" "$stage/SHA256SUMS"
+  root_fetch "${rbase}SHA256SUMS.minisig" "$stage/SHA256SUMS.minisig"
+  rcomment=$(root_clean "$check_node" -e "$MINISIGN_VERIFY" "$pubkey" "$stage/SHA256SUMS" "$stage/SHA256SUMS.minisig") ||
     die 'signature check FAILED for SHA256SUMS (the infra runner): refusing to install it'
   [ "$rcomment" = "yoda release $version" ] || die "signature check FAILED: SHA256SUMS was not signed for release $version ($rcomment)"
-  rwant=$(as_root cat "$rtmp/SHA256SUMS" | awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }')
+  rwant=$(as_root cat "$stage/SHA256SUMS" | awk -v f="$asset" '$2 == f || $2 == "*" f { print $1 }')
   [ -n "$rwant" ] || die "SHA256SUMS of $version lists no $asset"
-  root_fetch "$rbase$asset" "$rtmp/$asset"
-  [ "$rwant" = "$(root_sha256 "$rtmp/$asset")" ] || die "checksum mismatch for $asset (the infra runner): refusing to install it"
-  as_root cp "$rtmp/$asset" "$infra_dir/yoda-runner.mjs.new"
-  # Checked again where it lands, before it replaces the copy the service runs.
-  [ "$rwant" = "$(root_sha256 "$infra_dir/yoda-runner.mjs.new")" ] || die "checksum mismatch for $infra_dir/yoda-runner.mjs.new: not installed"
-  as_root chown 0:0 "$infra_dir/yoda-runner.mjs.new"
-  as_root chmod 0644 "$infra_dir/yoda-runner.mjs.new"
-  as_root mv "$infra_dir/yoda-runner.mjs.new" "$infra_dir/yoda-runner.mjs"
-  as_root rm -f "$infra_dir/node-path"
-  as_root rm -rf "$rtmp"
-  rtmp=''
-  say "the infra runner's copy ($infra_dir): signature and checksum checked again as root"
+  root_fetch "$rbase$asset" "$stage/yoda-runner.mjs"
+  [ "$rwant" = "$(root_sha256 "$stage/yoda-runner.mjs")" ] || die "checksum mismatch for $asset (the infra runner): refusing to install it"
+  as_root chown 0:0 "$stage/yoda-runner.mjs"
+  as_root chmod 0644 "$stage/yoda-runner.mjs"
+  # On the disk before it replaces anything: a power cut must not leave an empty program.
+  as_root sync || :
+  say "the infra runner's $version: signature and checksum checked again as root"
+}
+# infra_place: puts it in place, by renames within root's folder, and clears what an update that was stopped left.
+infra_place() {
+  if [ "$new_node" = yes ]; then
+    [ ! -d "$infra_dir/node" ] || as_root mv "$infra_dir/node" "$stage/node.old"
+    as_root mv "$stage/node" "$infra_dir/node"
+    say "Node.js $NODE_VERSION for the infra runner: checked against nodejs.org's SHASUMS256.txt and installed in $infra_dir/node (root's)"
+  fi
+  as_root mv "$stage/yoda-runner.mjs" "$infra_dir/yoda-runner.mjs"
+  as_root rm -rf "$infra_dir/update-journal.json" "$infra_dir/update" "$infra_dir/update-now" "$infra_dir/node-path" "$infra_dir/node.new" \
+    "$infra_dir/yoda-runner.mjs.new" "$infra_dir/yoda-runner.mjs.previous" \
+    "$infra_dir/node/bin/node.new" "$infra_dir/node/bin/node.previous" "$infra_dir/node/.yoda-node.previous" "$stage"
+  stage=''
+  as_root sync || :
 }
 # The infra runner's user: a new one (made later), or an existing system account with no login shell and its home
 # under /var/lib. Never root, this user, or a person's account: the sealing key would be theirs (review L1).
@@ -891,8 +949,7 @@ check_infra_user() {
 write_unit() {
   # The home is under /var/lib (check_infra_user), so ProtectHome=yes hides every person's home. The paths are plain
   # (plain_path): nothing in them is a systemd specifier or needs quoting.
-  cat >"$tmp/unit" <<UNIT
-# Written by install-runner.sh: the Yoda infra runner (server operations over SSH) as its own OS user.
+  text="# Written by install-runner.sh: the Yoda infra runner (server operations over SSH) as its own OS user.
 [Unit]
 Description=Yoda infra runner (server operations over SSH)
 After=network-online.target
@@ -902,10 +959,10 @@ Wants=network-online.target
 Type=simple
 User=$infra_user
 Group=$infra_user
-Environment="HOME=$infra_home"
-Environment="YODA_RUNNER_INFRA=1"
+Environment=\"HOME=$infra_home\"
+Environment=\"YODA_RUNNER_INFRA=1\"
 WorkingDirectory=$infra_home
-ExecStart="$infra_node" "$infra_dir/yoda-runner.mjs" start
+ExecStart=\"$infra_node\" \"$infra_dir/yoda-runner.mjs\" start
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=1 2
@@ -937,11 +994,9 @@ SystemCallFilter=@system-service
 RemoveIPC=yes
 
 [Install]
-WantedBy=multi-user.target
-UNIT
+WantedBy=multi-user.target"
   as_root mkdir -p "$(dirname "$infra_unit")"
-  as_root cp "$tmp/unit" "$infra_unit"
-  as_root chmod 0644 "$infra_unit"
+  root_write "$infra_unit" 0644 "$text"
 }
 install_infra() {
   infra_platform_ok || die "$NOT_LINUX"
@@ -952,8 +1007,14 @@ install_infra() {
   have runuser || die 'runuser (util-linux) is needed to pair the infra runner as its own user'
   ask "create the OS user $infra_user (if missing) and the system service yoda-runner-infra for the infra runner (sudo)?" 'or leave infra-ssh out of --abilities' ||
     die 'the infra runner needs its own OS user: nothing was set up for it'
+  infra_before=''
+  if infra_installed; then infra_before=$(infra_version) || infra_before=''; fi
+  infra_not_older
+  infra_source || die 'nothing was changed: run it again without --base-url to keep the address it has'
   # Its Node.js and runner first: a failed check leaves no user behind.
-  infra_runtime
+  infra_fetch
+  stop_updater
+  infra_place
   if [ "$infra_exists" = no ]; then
     as_root useradd --system --user-group --create-home --home-dir "$infra_home" --shell /usr/sbin/nologin "$infra_user" ||
       die "could not create the user $infra_user"
@@ -968,8 +1029,7 @@ install_infra() {
   [ "$infra_role" != infra ] || set -- "$@" --infra
   [ "$want_apply" = no ] || set -- "$@" --apply
   say "pairing the infra runner as $infra_user (its SSH sealing key is made first; the pairing code confirms it)"
-  as_root runuser -u "$infra_user" -- env HOME="$infra_home" YODA_RUNNER_CONFIG="$infra_home/.config/yoda-runner/config.json" \
-    "$infra_node" "$infra_dir/yoda-runner.mjs" "$@" </dev/null ||
+  as_infra "$infra_node" "$infra_dir/yoda-runner.mjs" "$@" </dev/null ||
     die 'pairing the infra runner failed (run this again with a new code)'
   write_unit
   write_wrapper
@@ -982,8 +1042,7 @@ install_infra() {
     [ -z "$peer_invite" ] || valid_invite "$peer_invite"
   fi
   if [ -n "$peer_invite" ]; then
-    printf '%s\n' "$peer_invite" | as_root runuser -u "$infra_user" -- env HOME="$infra_home" YODA_RUNNER_CONFIG="$infra_home/.config/yoda-runner/config.json" \
-      "$infra_node" "$infra_dir/yoda-runner.mjs" ssh join - ||
+    printf '%s\n' "$peer_invite" | as_infra "$infra_node" "$infra_dir/yoda-runner.mjs" ssh join - ||
       say 'the invite was not taken: once the service runs, sudo yoda-runner-infra ssh join - (and paste a new invite)'
   fi
   if [ "$service" = no ]; then
@@ -1012,15 +1071,22 @@ upgrade_infra() {
   infra_hooks_ok
   installed_infra_user
   infra_before=$(infra_version) || infra_before=''
+  infra_not_older
   say "upgrading the infra runner in $infra_dir (sudo)"
-  stop_updater
+  if ! infra_source; then
+    infra_behind=yes
+    say 'the infra runner was left as it is. Without --base-url it keeps the address it has: sudo yoda-runner-infra update'
+    return 0
+  fi
+  infra_fetch
   if infra_updater; then [ -n "$infra_auto" ] || infra_auto=keep; fi
-  infra_runtime
+  stop_updater
+  infra_place
   write_wrapper
   write_updater
   if ! infra_wait; then
     infra_behind=yes
-    say 'the infra runner was upgraded, but its service still runs the old version: a server operation is running. When it is done: sudo yoda-runner-infra restart'
+    say 'the infra runner was upgraded, but its service still runs the old version: a server operation is running. It restarts when that is done; if not: sudo yoda-runner-infra restart'
   elif [ -f "$infra_unit" ] && as_root systemctl restart yoda-runner-infra.service; then
     say 'the infra runner (yoda-runner-infra) was upgraded and restarted'
   else
@@ -1034,6 +1100,15 @@ upgrade_infra() {
   say "infra runner: ${infra_before:-(unknown)} → $version"
 }
 
+# However it ends (also Ctrl+C and a failed download): nothing half-made is left, and the update timer runs if it did.
+finish() {
+  code=$?
+  trap - EXIT
+  [ "$timer_restart" = no ] || as_root systemctl start yoda-runner-infra-update.timer || say 'the update timer did not start again: sudo yoda-runner-infra auto-update on'
+  rm -rf "$tmp"
+  [ -z "$stage" ] || as_root rm -rf "$stage" || :
+  exit "$code"
+}
 main() {
   constants
   tty=${YODA_TTY-/dev/tty}
@@ -1046,18 +1121,20 @@ main() {
   latest_url=${YODA_LATEST_URL:-$LATEST_URL}
   lib="$HOME/.local/lib/yoda-runner"
   version=${YODA_VERSION:-}
+  version_given=no version_from_env=no
+  [ -z "$version" ] || version_from_env=yes
   base_url=${YODA_RELEASE_BASE_URL:-}
   base_given=no base_from_env=no
   [ -z "$base_url" ] || { base_given=yes; base_from_env=yes; }
   config=${YODA_RUNNER_CONFIG:-$HOME/.config/yoda-runner/config.json}
   assume_yes=no setup=yes setup_given=no service=ask check_only=no executor='' pair_url='' pair_code=''
   upgrade=no upgrade_only=no unattended=no no_tools='' abilities='' infra_user=yoda-infra allow_hooks=no peer_invite='' peer_invite_ask=no
-  no_infra=no infra_only=no infra_auto='' infra_behind=no remove=no
+  no_infra=no infra_only=no infra_auto='' infra_behind=no remove=no timer_was_on=no timer_restart=no stage=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --pair) [ $# -ge 3 ] || usage 2; pair_url=$2; pair_code=$3; shift 3; continue ;;
       --executor) [ $# -ge 2 ] || usage 2; executor=$2; shift ;;
-      --version) [ $# -ge 2 ] || usage 2; version=$2; shift ;;
+      --version) [ $# -ge 2 ] || usage 2; version=$2; version_given=yes; version_from_env=no; shift ;;
       --base-url) [ $# -ge 2 ] || usage 2; base_url=$2; base_given=yes; base_from_env=no; shift ;;
       --yes | -y) assume_yes=yes ;;
       --setup) setup=yes; setup_given=yes ;;
@@ -1158,8 +1235,10 @@ main() {
   # Before anything is installed: server operations asked for on a system that cannot have them.
   if has_ability infra-ssh || has_ability infra-apply; then infra_platform_ok || die "$NOT_LINUX"; fi
   tmp=$(mktemp -d)
-  rtmp=''
-  trap 'rm -rf "$tmp"; [ -z "$rtmp" ] || as_root rm -rf "$rtmp"' EXIT
+  trap finish EXIT
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   # 1.116.3: the address and the code first, and what the code is for (asked of core with curl), before anything is
   # checked or installed: a machine that only runs server operations gets no coding agent, git or Node.js of this
   # user's, and no task runner. When core cannot say, the runner asks it after it is installed, as before.

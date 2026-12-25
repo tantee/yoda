@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs'
 import { ApiError, updateState, updateTurn, type Fetch } from './api.js'
 import type { RunnerConfig } from './config.js'
-import { INFRA_DIR, infraAuto, readUpdateState, updateStatePath } from './infra-place.js'
+import { INFRA_DIR, infraAuto, readUpdateState, updateStatePath, type InfraAuto } from './infra-place.js'
 import type { Slots } from './loop.js'
 import { sleepFor, type Sleep } from './net.js'
 
@@ -85,14 +85,17 @@ export function infraDrain(proc: DrainDeps['proc'] = process) {
 }
 
 /** Tells Yoda how the automatic update is set and went: at the start, when it changes, and every hour. Never fails. */
-export function updateReporter(o: { cfg: RunnerConfig; fetch?: Fetch; now?: () => number; dir?: string; timerLink?: string }) {
+export function updateReporter(o: { cfg: RunnerConfig; fetch?: Fetch; now?: () => number; dir?: string; timerLink?: string; run?: Parameters<typeof infraAuto>[2] }) {
   const now = o.now ?? Date.now
   const dir = o.dir ?? INFRA_DIR
   let last = ''
   let at = 0
   let started = true
+  let auto: InfraAuto = 'none'
+  let asked = -Infinity
   return async () => {
-    const auto = infraAuto(dir, o.timerLink)
+    // Asked of systemd once a minute at most (a round may be seconds).
+    if (now() - asked >= 60_000) [auto, asked] = [infraAuto(dir, o.timerLink, o.run), now()]
     let mtime = 0
     try {
       mtime = statSync(updateStatePath(dir)).mtimeMs

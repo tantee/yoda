@@ -48,10 +48,11 @@ export type InfraUpdateResult = z.infer<typeof InfraUpdateResult>
 
 /**
  * 1.124.0, `POST /runner/update-state`: an infra runner's auto-update as it reads it on its machine, for the Runners page only
- * (nothing is decided from it). `auto`: `none` when the machine has no update timer (installed before 1.124.0).
+ * (nothing is decided from it). `auto`: `none` when the machine has no update timer (installed before 1.124.0); `stopped` when it is
+ * turned on but its timer does not run.
  */
 export const RunnerUpdateReport = z.object({
-  auto: z.enum(['on', 'off', 'none']),
+  auto: z.enum(['on', 'off', 'stopped', 'none']),
   checkedAt: z.string().datetime().nullable(),
   /** The latest release that check found. */
   latest: releaseVersion.nullable(),
@@ -68,6 +69,11 @@ export const RunnerUpdateTurn = z.object({ go: z.boolean() })
 export type RunnerUpdateTurn = z.infer<typeof RunnerUpdateTurn>
 /** How long a turn lasts unless the runner asks again or starts again. */
 export const RUNNER_UPDATE_TURN_MINUTES = 15
+/** One runner's turn in all, however often it asks again (as long as its updater waits), and how long the others then go first. */
+export const RUNNER_UPDATE_TURN_MAX_MINUTES = 3 * 60
+export const RUNNER_UPDATE_TURN_PAUSE_MINUTES = 60
+/** An infra runner that updates itself looks about every 6 hours: a last check older than this is a problem. */
+export const UPDATE_CHECK_OVERDUE_MS = 24 * 3_600_000
 
 export const Runner = z.object({
   id: uuid,
@@ -282,6 +288,8 @@ export const RunnerInfraInfo = z.object({
   runners: z.array(z.object({ name: z.string(), online: z.boolean(), version: z.string().nullable() })),
   /** SSH jobs and infra change steps this runner works now, and the SSH jobs waiting for a runner of its site. */
   jobs: z.object({ running: z.number().int(), waiting: z.number().int() }),
+  /** Yoda's own version: a release source that names an older one is behind. */
+  coreVersion: z.string().optional(),
 })
 export type RunnerInfraInfo = z.infer<typeof RunnerInfraInfo>
 

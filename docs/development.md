@@ -289,6 +289,8 @@ From this repo instead: `pnpm --filter @yoda/runner build:standalone`, then `nod
 - The infra runner (1.124.0): `infra-update.ts` is root's half of its update (systemd timer, `yoda-runner infra-update
   run`), `infra-drain.ts` the service's half, `infra-tui.ts` and `infra-doctor.ts` its menu and doctor. Root's half must
   never read anything the infra user can write; the process ending and the exit code of `infra-contact` are all it learns.
+  The same goes for the installer and the person who runs it: root's files are written with `root_write` (the text as an
+  argument), never copied from `$tmp`.
   `YODA_SYSTEMD_TEST=1 pnpm exec vitest run --project runner infra-update-systemd` runs the real installer and timer in a
   privileged Debian container with its own systemd (about 5 minutes, needs docker). When `NODE_VERSION` in
   `install-runner.sh` changes, change the two `NODE_SHA256_*` lines with it.

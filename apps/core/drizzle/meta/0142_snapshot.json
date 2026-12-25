@@ -1,5 +1,5 @@
 {
-  "id": "c3cf456d-edd0-430e-923d-2916440c7d11",
+  "id": "255e82c5-612b-4f74-9299-aac58251666b",
   "prevId": "1b439b84-dfc0-4abf-8899-3a64090aec07",
   "version": "7",
   "dialect": "postgresql",
@@ -26561,6 +26561,12 @@
         },
         "update_turn_until": {
           "name": "update_turn_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "update_turn_since": {
+          "name": "update_turn_since",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

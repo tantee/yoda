@@ -2897,8 +2897,10 @@ export const runners = pgTable(
     lastPoll: jsonb('last_poll').$type<RunnerPoll>(),
     /** 1.124.0: an infra runner's auto-update as it last reported it (shown on the Runners page, decides nothing). */
     updateState: jsonb('update_state').$type<RunnerUpdateState>(),
-    /** 1.124.0: this infra runner may update until then; the other runners of its site wait (runners/update-turn.ts). */
+    /** 1.124.0: this infra runner may update until then; the other runners of its site wait (runners/infra-update.ts). */
     updateTurnUntil: timestamp('update_turn_until', { withTimezone: true }),
+    /** When that turn began: it is renewed for 3 hours at most. */
+    updateTurnSince: timestamp('update_turn_since', { withTimezone: true }),
     createdBy: uuid('created_by')
       .notNull()
       .references(() => people.id),

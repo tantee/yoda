@@ -355,7 +355,12 @@ as **its own OS user**: its sealing key opens the site's server credentials. The
 
 - An admin makes the code (**Runners → Add runner**): an **Infra** runner with **Server operations over SSH**, or a
   task runner with **Also server operations over SSH on this machine**, and optionally the site.
-- Run the one-liner as your user. With a code that allows it, the installer asks whether to set up server operations
+- **Use an admin account that runs no AI agent** for this part, and for later upgrades of the infra runner. Its sealing key
+  opens your servers, and the installer uses `sudo`. Since 1.124.0 root reads no file that your account could change, but
+  an agent that works as you could still put a false `sudo` in your `PATH` or `~/.profile` and wait for your password. An
+  infra runner is best on a machine of its own, or set up from another account than the task runner's.
+  `sudo yoda-runner-infra update` uses only root's files.
+- Run the one-liner as that user. With a code that allows it, the installer asks whether to set up server operations
   here (and, when the code allows it, whether the runner also applies infra changes; and whether it works tasks as
   you); `--abilities` answers instead (`tasks`, `infra-ssh`, `infra-apply`). With a task runner's code `--yes` alone
   never adds it; with an infra runner's code it does.
@@ -511,7 +516,7 @@ sudo asks for its password. It ends with one line per runner (old and new versio
 and exits with an error when one was left behind. The infra runner alone: `sudo yoda-runner-infra update`.
 
 It also updates itself. New installs from 1.124.0 on have this on. **An infra runner installed before 1.124.0 needs the
-installer once, by hand,** on that machine, as your own user (it asks for sudo), when no server operation runs, because the
+installer once, by hand,** on that machine, from an admin account that runs no AI agent (it asks for sudo), when no server operation runs, because the
 service restarts (it waits up to an hour for a running SSH operation):
 
 ```sh
@@ -519,7 +524,11 @@ curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runne
 ```
 
 That run upgrades it, adds the update timer and asks whether to turn it on (`--infra-auto-update on` or `off` answers;
-without a terminal it stays off). `yoda-runner upgrade` of an older version does the same. Afterwards:
+without a terminal it stays off). `yoda-runner upgrade` of an older version does the same. A download that fails changes nothing.
+
+The infra runner keeps its own release address, in root's files. A `--base-url` you type changes it (you are asked first);
+the one saved for your task runner is not used for it, because any program of yours can change that file. The infra part
+also refuses `YODA_VERSION` from the environment, and an older release unless you type `--version`. Afterwards:
 
 ```sh
 sudo yoda-runner-infra auto-update        # on or off, and the last check (also in its menu and doctor)

@@ -2567,7 +2567,7 @@
       "olderRelease": "This runner is {version}; the latest release is {latest}. On that machine, run:",
       "hintInfraOn": "This infra runner updates itself: it installs the release when no job runs, usually within a few hours. The command does it now: signature checked, no running job interrupted, and the old version back if the new one does not work.",
       "hintInfraOff": "Automatic updates are off on this infra runner. The command checks the signature, waits until no job runs, and puts the old version back if the new one does not work. To turn automatic updates on: sudo yoda-runner-infra auto-update on",
-      "hintInfraNone": "Run it once as your own user (it asks for sudo) when no server operation runs, because the service restarts. It upgrades the infra runner and asks whether it may update itself from then on. A runner set up by hand: yoda-runner upgrade, as its user."
+      "hintInfraNone": "Run it once from an admin account that runs no AI agent (it asks for sudo) when no server operation runs, because the service restarts. It upgrades the infra runner and asks whether it may update itself from then on. A runner set up by hand: yoda-runner upgrade, as its user."
     },
     "pause": "Pause",
     "resume": "Resume",
@@ -2787,9 +2787,14 @@
     "autoUpdate": {
       "on": "Auto-update on",
       "off": "Auto-update off",
+      "stopped": "Auto-update on, but its timer is stopped",
       "none": "Auto-update not set up",
       "unknown": "Auto-update: not reported",
       "checked": "checked {when}",
+      "problem": {
+        "overdue": "no check for over a day: see \"Upgrade a runner\" in the install guide",
+        "behind": "the newest release it can see is {latest}, older than Yoda ({core})"
+      },
       "result": {
         "current": "up to date",
         "updated": "updated",

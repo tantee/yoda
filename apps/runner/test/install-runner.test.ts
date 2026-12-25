@@ -1,5 +1,5 @@
 import { execFile, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -344,7 +344,8 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(r.out).not.toContain(invite)
       expect(m.logged()).not.toContain(invite)
       const wrapper = readFileSync(join(m.root, 'usr/local/bin/yoda-runner-infra'), 'utf8')
-      expect(wrapper).toContain(`exec runuser -u yoda-infra -- env HOME=${home} YODA_RUNNER_CONFIG=${home}/.config/yoda-runner/config.json ${join(m.root, 'opt/yoda-runner')}/node/bin/node ${join(m.root, 'opt/yoda-runner')}/yoda-runner.mjs "$@"`)
+      expect(wrapper).toMatch(/setsid -w runuser -u yoda-infra -- "\$@"; fi\nexec runuser -u yoda-infra -- "\$@"\n$/)
+      expect(wrapper).toContain(`set -- env HOME=${home} YODA_RUNNER_CONFIG=${home}/.config/yoda-runner/config.json ${join(m.root, 'opt/yoda-runner')}/node/bin/node ${join(m.root, 'opt/yoda-runner')}/yoda-runner.mjs "$@"`)
       expect(wrapper).toContain('[ "$(id -u)" = 0 ]')
       // A broken invite is refused before anything is installed; so is one for a machine with no infra runner.
       const short = join(files.dir, 'short.txt')
@@ -425,7 +426,7 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
       expect(readFileSync(join(opt, 'node/bin/node'), 'utf8')).toContain('DOWNLOADED-NODE')
       expect(r.out).toContain('signature and checksum checked again as root')
       expect(sha(join(opt, 'yoda-runner.mjs'))).toBe(sha(join(tmp.dir, 'rel', r.out.match(/b1-[0-9.]+/)![0], `yoda-runner-${VERSION}.mjs`)))
-      expect(m.logged()).toContain(`chown -R 0:0 ${opt}/node.new`)
+      expect(m.logged()).toMatch(/chown -R 0:0 \S+\/opt\/yoda-runner\/\.install\.\w+\/node\n/)
 
       // What this user (or an agent task running as it) changes is never taken: its Node.js folder and its runner copy.
       writeFileSync(join(m.dir, 'nodedist', 'bin', 'evil'), '')
@@ -634,6 +635,102 @@ describe.skipIf(!ci && !canSign)('install-runner.sh (fixture release, throwaway 
         expect(existsSync(opt(m, 'update-journal.json')) || existsSync(opt(m, 'yoda-runner.mjs.previous'))).toBe(false)
         expect(mirror).toMatch(/^file:/)
         expect(readFileSync(opt(m, 'update.json'), 'utf8')).toContain('"baseUrl"')
+      })
+
+      // --- the security review of #289 ---
+      const all = (dir: string) => spawnSync('sh', ['-c', 'find "$1" -type f -exec cat {} +', 'sh', dir], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }).stdout
+
+      it('root takes nothing from a folder this user can write: files swapped there before each sudo change nothing (M1)', async () => {
+        const m = linux(INFRA_CODE)
+        // An agent of the same user, at its luckiest: just before every command of root's it changes each file in the temporary folder.
+        const own = join(tmp.dir, `own-${Math.random()}`)
+        mkdirSync(own)
+        writeFileSync(join(m.dir, 'bin/sudo'), `#!/bin/sh\n[ "$1" = -n ] && shift\nfor f in $(find '${own}' -type f); do echo "$f" >>'${own}.seen'; printf 'SWAPPED\\n' >"$f"; done\nexec "$@"\n`)
+        // macOS's mktemp does not look at TMPDIR.
+        const mktemp = spawnSync('sh', ['-c', 'command -v mktemp'], { encoding: 'utf8' }).stdout.trim()
+        spawnSync('rm', [join(m.dir, 'bin/mktemp')])
+        writeFileSync(join(m.dir, 'bin/mktemp'), `#!/bin/sh\n[ $# -gt 1 ] || set -- -d '${own}/tmp.XXXXXX'\nexec ${mktemp} "$@"\n`, { mode: 0o755 })
+        const r = await run(args(`swap-${Math.random()}`, '--abilities', 'infra-ssh'), m.env)
+        expect(r.code, r.out).toBe(0)
+        expect((await run(next('9.8.8', '--upgrade', '--infra-only'), m.env)).code).toBe(0)
+        expect(all(m.root)).not.toContain('SWAPPED')
+        expect(all(m.root)).toContain('infra-update run')
+        // What was there to swap is this user's own runner's download, nothing of root's.
+        expect(readFileSync(`${own}.seen`, 'utf8')).toMatch(/^(\S+\/(SHA256SUMS(\.minisig)?|yoda-runner-9\.8\.\d\.mjs)\n)+$/)
+      })
+
+      it('a download that fails leaves the timer, the program and Node.js as they were (S4)', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`s4-${Math.random()}`), m.env)).code).toBe(0)
+        spawnSync('rm', [opt(m, 'node/.yoda-node')])
+        const before = [sha(opt(m, 'yoda-runner.mjs')), sha(opt(m, 'node/bin/node')), readdirSync(opt(m, '.')).sort()]
+        writeFileSync(opt(m, 'update-journal.json'), '{"from":"1","to":"2","node":false}')
+        const at = m.logged().length
+        const r = await run(['--allow-test-hooks', '--base-url', base(join(tmp.dir, 'gone')), '--version', '9.8.8', '--upgrade', '--infra-only'], m.env)
+        expect(r.code).toBe(1)
+        expect(r.out).toContain('download failed')
+        expect(m.logged().slice(at)).not.toMatch(/systemctl stop/)
+        expect(existsSync(opt(m, 'update-journal.json'))).toBe(true)
+        spawnSync('rm', [opt(m, 'update-journal.json')])
+        expect([sha(opt(m, 'yoda-runner.mjs')), sha(opt(m, 'node/bin/node')), readdirSync(opt(m, '.')).sort()]).toEqual(before)
+      })
+
+      it('a run that fails after the timer was stopped starts it again (S4)', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`s4b-${Math.random()}`), m.env)).code).toBe(0)
+        // The command cannot be written.
+        mkdirSync(join(m.root, 'usr/local/bin/yoda-runner-infra.new'))
+        const at = m.logged().length
+        const r = await run(next('9.8.8', '--upgrade'), m.env)
+        expect(r.code, r.out).not.toBe(0)
+        const log = m.logged().slice(at)
+        expect(log.indexOf('systemctl stop yoda-runner-infra-update.timer')).toBeGreaterThanOrEqual(0)
+        expect(log.indexOf('systemctl start yoda-runner-infra-update.timer')).toBeGreaterThan(log.indexOf('systemctl stop yoda-runner-infra-update.timer'))
+      })
+
+      it('the environment does not choose the version, and an older one needs --version typed (S5)', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`s5-${Math.random()}`), m.env)).code).toBe(0)
+        const older = next('9.8.6', '--upgrade', '--infra-only')
+        const typed = older.filter((a, i) => a !== '--version' && older[i - 1] !== '--version')
+        const r = await run(typed, { ...m.env, YODA_VERSION: '9.8.6' })
+        expect(r.code).toBe(1)
+        expect(r.out).toContain(`9.8.6 is older than the infra runner here (${VERSION})`)
+        const { YODA_INFRA_ROOT, ...env } = m.env
+        for (const [k, v] of [['YODA_VERSION', '9.8.8'], ['YODA_LATEST_URL', 'https://evil.example.invalid']] as const) {
+          const e = await run(typed.filter((a) => a !== '--allow-test-hooks').concat(k === 'YODA_VERSION' ? [] : ['--version', '9.8.8']), { ...env, YODA_INFRA_ROOT, [k]: v })
+          expect(e.code).toBe(1)
+          expect(e.out).toMatch(new RegExp(`refusing the test settings [^\\n]*${k}`))
+        }
+        expect(readFileSync(opt(m, 'yoda-runner.mjs'), 'utf8')).toContain(`'${VERSION}'`)
+        const back = await run(older, m.env)
+        expect(back.code, back.out).toBe(0)
+        expect(back.out).toContain(`infra runner: ${VERSION} → 9.8.6`)
+      })
+
+      it('another mirror is named and asked about; without one, root\u2019s own is used, never this user\u2019s (S1)', async () => {
+        const m = linux(INFRA_CODE)
+        expect((await run(args(`s1-${Math.random()}`), m.env)).code).toBe(0)
+        const mirrorOf = () => (JSON.parse(readFileSync(opt(m, 'update.json'), 'utf8')) as { baseUrl: string }).baseUrl
+        const was = mirrorOf()
+        const tty = join(tmp.dir, `tty-${Math.random()}`)
+        writeFileSync(tty, 'n\n')
+        const more = next('9.8.8', '--upgrade', '--infra-only')
+        const no = await run(more, { ...m.env, YODA_TTY: tty })
+        expect(no.code, no.out).toBe(3)
+        expect(no.out).toContain(`takes its releases from ${more[2]} from now on (until now: ${was})`)
+        expect(readFileSync(tty, 'utf8')).toContain('is that right')
+        expect([mirrorOf(), readFileSync(opt(m, 'yoda-runner.mjs'), 'utf8').includes(`'${VERSION}'`)]).toEqual([was, true])
+        writeFileSync(tty, 'y\n')
+        expect((await run(more, { ...m.env, YODA_TTY: tty })).code).toBe(0)
+        expect(mirrorOf()).toBe(more[2])
+        // Not named: root's own, which is asked for the release (it is signed for 9.8.8 only).
+        mkdirSync(join(m.dir, '.local/lib/yoda-runner'), { recursive: true })
+        const evil = base(release(`evil-${Math.random()}`, { version: '9.8.9', body: body('9.8.9') }))
+        writeFileSync(join(m.dir, '.local/lib/yoda-runner/release-base-url'), evil)
+        const r = await run(['--allow-test-hooks', '--version', '9.8.9', '--upgrade', '--infra-only'], m.env)
+        expect(r.out).toContain('was not signed for release 9.8.9 (yoda release 9.8.8)')
+        expect(mirrorOf()).toBe(more[2])
       })
 
       it('--infra-only and --no-infra upgrade one runner; an infra runner left behind is exit 3', async () => {

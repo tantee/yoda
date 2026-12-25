@@ -1,8 +1,9 @@
-import { RUNNER_UPDATE_TURN_MINUTES, type RunnerInfraInfo, type RunnerUpdateReport } from '@yoda/shared'
+import { RUNNER_UPDATE_TURN_MAX_MINUTES, RUNNER_UPDATE_TURN_MINUTES, RUNNER_UPDATE_TURN_PAUSE_MINUTES, type RunnerInfraInfo, type RunnerUpdateReport } from '@yoda/shared'
 import { and, asc, count, eq, gt, isNotNull, isNull, ne, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { infraChanges, infraRunnerKeys, infraSites, infraSshJobs, runners } from '../db/schema.js'
 import { ONLINE_MS } from './queue.js'
+import { VERSION } from '../version.js'
 import type { RunnerRow } from './records.js'
 
 /**
@@ -18,7 +19,8 @@ async function siteOf(db: Pick<Db, 'select'>, runnerId: string): Promise<string 
 
 /**
  * Takes (or keeps) this runner's turn to update; false while another runner of its site has one. The site's row is locked,
- * so two runners that ask at once do not both get it. A turn ends when the runner starts again, or by itself.
+ * so two runners that ask at once do not both get it. A turn ends when the runner starts again, or by itself; one runner has it
+ * for 3 hours at most, then an hour is for the others, so none can keep a site from updating (review of #289, N1).
  */
 export async function takeUpdateTurn(db: Db, runner: RunnerRow, now = new Date()): Promise<boolean> {
   return db.transaction(async (tx) => {
@@ -33,7 +35,13 @@ export async function takeUpdateTurn(db: Db, runner: RunnerRow, now = new Date()
         .limit(1)
       if (other) return false
     }
-    await tx.update(runners).set({ updateTurnUntil: new Date(now.getTime() + RUNNER_UPDATE_TURN_MINUTES * 60_000) }).where(eq(runners.id, runner.id))
+    // From the row, not from the runner's own report: a start ends a turn but does not begin a new 3 hours.
+    const [own] = await tx.select({ since: runners.updateTurnSince }).from(runners).where(eq(runners.id, runner.id)).for('update')
+    const minutes = own?.since ? (now.getTime() - own.since.getTime()) / 60_000 : Infinity
+    const fresh = minutes >= RUNNER_UPDATE_TURN_MAX_MINUTES + RUNNER_UPDATE_TURN_PAUSE_MINUTES
+    if (!fresh && minutes >= RUNNER_UPDATE_TURN_MAX_MINUTES) return false
+    const until = new Date(now.getTime() + RUNNER_UPDATE_TURN_MINUTES * 60_000)
+    await tx.update(runners).set({ updateTurnUntil: until, ...(fresh ? { updateTurnSince: now } : {}) }).where(eq(runners.id, runner.id))
     return true
   })
 }
@@ -68,5 +76,6 @@ export async function infraInfo(db: Db, runner: RunnerRow, now = new Date()): Pr
     site: site ?? null,
     runners: others.map((r) => ({ name: r.name, version: r.version, online: !!r.lastSeenAt && now.getTime() - r.lastSeenAt.getTime() < ONLINE_MS })),
     jobs: { running: Number(ssh?.running ?? 0) + Number(steps?.n ?? 0), waiting: Number(ssh?.waiting ?? 0) },
+    coreVersion: VERSION,
   }
 }

@@ -28,6 +28,7 @@ import { defaultsPrompter, linePrompter, type Prompter } from './prompt-io.js'
 import { runInstances } from './scheduler.js'
 import { installedServicePath, runService } from './service.js'
 import { runSetup, type SetupOptions } from './setup.js'
+import { plain, PLAIN_LINE } from './plain.js'
 import { runUpgrade, UPGRADE_USAGE, type UpgradeDeps } from './upgrade.js'
 import { workTask } from './work.js'
 import { tokenSaverStatus } from './token-saver.js'
@@ -281,7 +282,7 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
         log(INFRA_UPDATE_USAGE)
         return 1
       }
-      io.stdout(`auto-update: ${autoLine(infraAuto(io.infra?.dir, io.infra?.timerLink), readUpdateState(io.infra?.dir))}\n`)
+      io.stdout(`auto-update: ${autoLine(infraAuto(io.infra?.dir, io.infra?.timerLink, io.infra?.run), readUpdateState(io.infra?.dir))}\n`)
       return 0
     }
     if (cmd === 'tui' || (cmd === undefined && io.tty)) {
@@ -529,7 +530,7 @@ export async function runCommand(argv: string[], io: CommandIo = defaultIo): Pro
     // 1.124.0: what the infra runner's menu and the check after an update read.
     const status = infraRole ? infraStatusWriter({ version: RUNNER_VERSION }) : null
     const runLog = status ? (l: string) => (log(l), status.line(l)) : log
-    const report = updateReporter({ cfg: first, fetch: io.fetch, dir: io.infra?.dir, timerLink: io.infra?.timerLink })
+    const report = updateReporter({ cfg: first, fetch: io.fetch, dir: io.infra?.dir, timerLink: io.infra?.timerLink, run: io.infra?.run })
     const infra = status ? { onContact: () => status.contact(), ...(drain ? { afterRound: report } : {}) } : undefined
     try {
       return await withAutoUpdate({
@@ -582,7 +583,7 @@ function infraRoleOf(env: NodeJS.ProcessEnv): boolean {
   }
 }
 
-/** Runs a command for the menu and returns what it printed. */
+/** Runs a command for the menu and returns what it printed, without control characters: Yoda names much of it. */
 const capture = (io: CommandIo) => async (argv: string[], stdin?: string) => {
   let text = ''
   const add = (s: string) => void (text += s)
@@ -592,7 +593,7 @@ const capture = (io: CommandIo) => async (argv: string[], stdin?: string) => {
   } catch (err) {
     add(`yoda-runner: ${err instanceof Error ? err.message : String(err)}`)
   }
-  return { code, lines: text.trimEnd().split('\n') }
+  return { code, lines: text.trimEnd().split('\n').map((l) => plain(l, PLAIN_LINE)) }
 }
 
 /** `yoda-runner tools [list | detect [--quick] | enable TAG [--host] | disable TAG]` (1.99.0). */

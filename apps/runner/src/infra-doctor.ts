@@ -7,8 +7,9 @@ import { configPath, configWarnings, defaultConfigPath, defaultSshKeyPath, other
 import { SKEW_FAIL_MS, SKEW_WARN_MS, type Check, type RunResult } from './doctor.js'
 import { loadOrCreateRunnerKey } from './infra/ssh/keys.js'
 import { peersPath, readPeers } from './infra/ssh/peers.js'
-import { atInfraPlace, autoLine, infraAuto, INFRA_COMMAND, INFRA_SERVICE, readUpdateConfig, readUpdateState, type InfraAuto, type InfraUpdateState } from './infra-place.js'
+import { atInfraPlace, autoLine, checkOverdue, infraAuto, INFRA_COMMAND, INFRA_SERVICE, readUpdateConfig, readUpdateState, type InfraAuto, type InfraUpdateState } from './infra-place.js'
 import { infraStatusPath, readInfraStatus, type InfraStatus } from './infra-status.js'
+import { plain } from './plain.js'
 import { findLatest } from './upgrade.js'
 import { RUNNER_VERSION } from './version.js'
 
@@ -46,16 +47,12 @@ export type InfraFacts = {
   peers: string[]
   auto: InfraAuto
   update: InfraUpdateState | null
+  /** The mirror root takes its releases from; null: GitHub. */
+  mirror: string | null
   /** Auto-update in words. */
   autoText: string
   /** Installed by install-runner.sh in /opt/yoda-runner (else: set up by hand). */
   placed: boolean
-}
-
-/** Text from Yoda or a log, safe on a terminal: no control characters (escape sequences), one line. */
-export const plain = (s: string, max = 200) => {
-  const t = s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/[\p{Cc}\p{Cf}]/gu, ' ')
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
 
 const message = (err: unknown) => plain(err instanceof Error ? err.message : String(err), 300)
@@ -72,7 +69,7 @@ function serviceFacts(run: InfraFactsDeps['run']): InfraService {
 
 export async function gatherInfra(d: InfraFactsDeps): Promise<InfraFacts> {
   const version = d.version ?? RUNNER_VERSION
-  const auto = infraAuto(d.dir, d.timerLink)
+  const auto = infraAuto(d.dir, d.timerLink, d.run)
   const update = readUpdateState(d.dir)
   const placed = atInfraPlace(d.script, d.dir)
   const facts: InfraFacts = {
@@ -90,6 +87,7 @@ export async function gatherInfra(d: InfraFactsDeps): Promise<InfraFacts> {
     peers: [],
     auto,
     update,
+    mirror: readUpdateConfig(d.dir)?.baseUrl ?? null,
     autoText: autoLine(auto, update),
     placed,
   }
@@ -103,7 +101,7 @@ export async function gatherInfra(d: InfraFactsDeps): Promise<InfraFacts> {
   const cfg = facts.cfg
   // Set up by hand as a user's own runner: the task runner's updater keeps it up to date.
   if (cfg && !placed && auto === 'none') facts.autoText = autoUpdateStatus({ env: d.env, home: d.home, script: d.script }, cfg)
-  const latest = findLatest(within(d.fetch ?? fetch, 5000), readUpdateConfig(d.dir)?.baseUrl ?? '').then(
+  const latest = findLatest(within(d.fetch ?? fetch, 5000), facts.mirror ?? '').then(
     (v) => void (facts.latest = v),
     () => undefined,
   )
@@ -199,8 +197,12 @@ export function infraChecks(f: InfraFacts, d: InfraFactsDeps): Check[] {
   const newer = newerRelease(f)
   if (newer) add('warn', 'version', `${f.version}; ${newer} is available: ${updateHint(f)}`)
   else add('ok', 'version', `${f.version}${f.latest ? ' (the latest release)' : ' (cannot tell the latest release)'}`)
+  const yoda = f.core?.infra?.coreVersion
+  if (f.placed && f.latest && yoda && olderVersion(f.latest, yoda)) {
+    add('warn', 'releases', `${f.mirror ? `the mirror ${f.mirror}` : 'GitHub'} names ${f.latest} as the latest release, but Yoda itself is ${plain(yoda)}: this runner stays behind until it names a newer one`)
+  }
   const trouble = ['busy', 'check_failed', 'refused', 'failed', 'rolled_back', 'broken'].includes(f.update?.result ?? '')
-  add(f.placed && (f.auto === 'none' || (f.auto === 'on' && trouble)) ? 'warn' : 'ok', 'auto-update', plain(f.autoText, 600))
+  add(f.placed && (f.auto === 'none' || checkOverdue(f.auto, f.update) || (f.auto === 'on' && trouble)) ? 'warn' : 'ok', 'auto-update', plain(f.autoText, 600))
   return out
 }
 

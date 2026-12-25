@@ -6,9 +6,9 @@ as a GitHub Release, and the version without the `v` is the image tag a host run
 
 ## 1.124.0 — 2026-12-25
 
-**The infra runner has its own menu and updates itself.** Migration `0142_infra_runner_update` adds two columns to `runners`.
-**Do this once on every machine with an infra runner installed before 1.124.0,** as your own user, when no server operation
-runs (its service restarts):
+**The infra runner has its own menu and updates itself.** Migration `0142_infra_runner_update` adds three columns to `runners`.
+**Do this once on every machine with an infra runner installed before 1.124.0,** from an admin account that runs no
+AI agent, when no server operation runs (its service restarts):
 
 ```sh
 curl -fsSL https://github.com/tantee/yoda/releases/latest/download/install-runner.sh | sh
@@ -27,7 +27,7 @@ works as before and is not updated.
   checks the release's signature and checksums, waits until no job runs, replaces the program, and puts the old version back
   when the new one does not reach Yoda. A server operation, one-time password step or `yoda-ops` removal is never
   interrupted; after 3 hours of waiting the check gives up until the next one. Two runners of a site do not update at the
-  same moment. An older release, a test setting in the environment, or a file another user could change is refused. On or
+  same moment, and one runner's turn is 3 hours at most. An older release, a test setting in the environment, or a file another user could change is refused. On or
   off: `sudo yoda-runner-infra auto-update on|off`.
 - **`yoda-runner upgrade` upgrades every runner of the machine.** It stopped when the task runner was already the latest, and
   left the infra runner behind when sudo wanted a password. It now compares both, lets sudo ask on a terminal, ends with one
@@ -39,6 +39,13 @@ works as before and is not updated.
   `--remove-infra`, which removes the services, timer, program and command. It checks the infra runner's Node.js against a
   checksum in the signed installer too, and waits up to an hour for a running SSH operation before it restarts the
   service. A machine with only an infra runner no longer gets a task runner from an upgrade.
+- **Security of the installer's infra part.** Root no longer reads any file from a temporary folder of the person who runs it:
+  another process of that account, such as an AI agent, could swap the service files and get root while an upgrade ran (also
+  possible before 1.124.0). `yoda-runner upgrade` runs the checked installer from memory for the same reason. The infra
+  runner's release address is root's own, never the one saved for the task runner, and a new one is asked about;
+  `YODA_VERSION` and `YODA_LATEST_URL` from the environment are refused, and so is an older release unless `--version` is
+  typed. A failed download changes nothing. Install and upgrade an infra runner from an account that runs no AI agent: a
+  false `sudo` in that account's `PATH` is outside what the installer can prevent.
 
 ## 1.123.1 — 2026-12-25
 

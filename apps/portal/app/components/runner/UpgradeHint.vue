@@ -7,7 +7,7 @@ const props = defineProps<{ runner: Runner; coreVersion: string }>()
 const infra = computed(() => props.runner.kind === 'infra')
 const command = computed(() => upgradeCommand(props.runner))
 /** An infra runner with its updater on installs the release by itself. */
-const hint = computed(() => (!infra.value ? 'hint' : props.runner.updateState?.auto === 'on' ? 'hintInfraOn' : props.runner.updateState?.auto === 'off' ? 'hintInfraOff' : 'hintInfraNone'))
+const hint = computed(() => (!infra.value ? 'hint' : props.runner.updateState?.auto === 'on' ? 'hintInfraOn' : ['off', 'stopped'].includes(props.runner.updateState?.auto ?? '') ? 'hintInfraOff' : 'hintInfraNone'))
 const target = computed(() => newestKnown(props.runner, props.coreVersion))
 const { t } = useI18n()
 const copied = ref(false)

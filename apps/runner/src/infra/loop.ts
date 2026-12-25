@@ -3,6 +3,7 @@ import type { CollectorSource, SnapshotResult } from '@yoda/shared'
 import type { InfraConfig, RunnerConfig } from '../config.js'
 import { McpToolError, type CoreClient } from '../core.js'
 import { COLLECTORS, type CollectorDeps } from './collectors.js'
+import { plain, PLAIN_LINE } from '../plain.js'
 import { panelHttp, stepOnce, type StepDeps } from './apply.js'
 import type { Slots } from '../loop.js'
 import { CollectError, httpGetJson, short } from './http.js'
@@ -73,6 +74,7 @@ export type CollectOutcome = { source: CollectorSource; result?: SnapshotResult;
 
 /** Collects every due source (or all with `all`) once, reporting each. Returns what happened per source. */
 export async function collectOnce(core: CoreClient, deps: CollectorDeps, log: (l: string) => void, opts: { all?: boolean; signal?: AbortSignal } = {}): Promise<CollectOutcome[]> {
+  const say = (l: string) => log(plain(l, PLAIN_LINE))
   const { sources } = await core.infraListSources({ dueOnly: !opts.all })
   const out: CollectOutcome[] = []
   for (const source of sources) {
@@ -82,13 +84,13 @@ export async function collectOnce(core: CoreClient, deps: CollectorDeps, log: (l
       snapshot = await COLLECTORS[source.kind](source, deps)
     } catch (err) {
       const error = short(err)
-      log(`yoda-runner: ${source.kind} "${source.label}": failed (${error})`)
+      say(`yoda-runner: ${source.kind} "${source.label}": failed (${error})`)
       await core.reportInfraSnapshot({ sourceId: source.sourceId, complete: false, items: [], error }).catch(() => undefined)
       out.push({ source, error })
       continue
     }
     const result = await core.reportInfraSnapshot({ sourceId: source.sourceId, complete: snapshot.complete, items: snapshot.items, error: null })
-    log(
+    say(
       `yoda-runner: ${source.kind} "${source.label}": ${result.seen} seen, ${result.created} new, ${result.updated} changed, ${result.missing} missing, ${result.drifted} drifted` +
         (snapshot.complete ? '' : ' (partial: nothing marked missing)') +
         (result.rejected.length ? `; dropped as secret-looking: ${result.rejected.join(', ')}` : '') +
@@ -132,6 +134,9 @@ export async function infraLoop(deps: {
   /** 1.124.0: run after each round (the auto-update report); it never fails. */
   afterRound?: () => Promise<void>
 }): Promise<number> {
+  // Names and errors of Yoda's and of the servers' are in these lines, and an admin reads them on a terminal.
+  const raw = deps.log
+  deps = { ...deps, log: (l) => raw(plain(l, PLAIN_LINE)) }
   const every = (deps.cfg.infra?.pollMinutes ?? 15) * 60_000
   const apply = deps.cfg.infra?.apply === true && !!deps.steps
   const ssh = deps.cfg.infra?.ssh === true && !!deps.ssh

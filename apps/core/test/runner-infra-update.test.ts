@@ -3,7 +3,9 @@ import { eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { infraSites, infraSshJobs, people, runners } from '../src/db/schema.js'
+import { takeUpdateTurn } from '../src/runners/infra-update.js'
 import { getRunner } from '../src/runners/records.js'
+import { VERSION } from '../src/version.js'
 import { resetDb, testDb } from './helpers.js'
 import { auth, login, makeApp, type Who } from './support.js'
 
@@ -68,6 +70,25 @@ describe('update turns', () => {
     expect(await turn(a)).toBe(true)
   })
 
+  it('one runner cannot keep the turn: after 3 hours the others go first for an hour, also when it says it started (review of #289, N1)', async () => {
+    const a = await infra('a')
+    const b = await infra('b', a.siteId)
+    const db = await testDb()
+    const row = async (id: string) => (await db.select().from(runners).where(eq(runners.id, id)))[0]!
+    const t0 = Date.now()
+    const at = async (id: string, minutes: number) => takeUpdateTurn(db, await row(id), new Date(t0 + minutes * 60_000))
+    for (let m = 0; m < 180; m += 10) expect(await at(a.id, m), `${m}`).toBe(true)
+    expect(await at(b.id, 175)).toBe(false)
+    await post(a, '/runner/update-state', { ...state, started: true })
+    expect(await at(a.id, 180)).toBe(false)
+    expect(await at(b.id, 180)).toBe(true)
+    // The other is done, and the hour is over: a new turn of its own.
+    await post(b, '/runner/update-state', { ...state, started: true })
+    expect(await at(a.id, 239)).toBe(false)
+    expect(await at(a.id, 240)).toBe(true)
+    expect(await at(a.id, 419)).toBe(true)
+  })
+
   it('is for infra runners with their token only', async () => {
     expect((await app.inject({ method: 'POST', url: '/runner/update-turn' })).statusCode).toBe(401)
     expect((await app.inject({ method: 'POST', url: '/runner/update-turn', headers: auth(admin) })).statusCode).toBe(401)
@@ -102,6 +123,6 @@ describe('what an infra runner reports and reads', () => {
     ])
     const info = async (r: { token: string }) => (await app.inject({ url: '/runner/info', headers: { authorization: `Bearer ${r.token}`, 'x-yoda-runner-version': '1.124.0' } })).json().infra
     await info(b)
-    expect(await info(a)).toEqual({ site: { name: 'DC A', fromAddresses: ['10.20.0.15'] }, runners: [{ name: 'b', online: true, version: '1.124.0' }], jobs: { running: 1, waiting: 2 } })
+    expect(await info(a)).toEqual({ site: { name: 'DC A', fromAddresses: ['10.20.0.15'] }, runners: [{ name: 'b', online: true, version: '1.124.0' }], jobs: { running: 1, waiting: 2 }, coreVersion: VERSION })
   })
 })

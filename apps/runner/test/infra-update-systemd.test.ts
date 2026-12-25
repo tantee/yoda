@@ -157,8 +157,11 @@ exec /sbin/init
     expect(menu).toContain('dc-a')
     // The infra user's process has a terminal of its own, not root's.
     expect(await ok('cat /usr/local/bin/yoda-runner-infra')).toContain('exec runuser --pty -u yoda-infra')
-    const ttys = (await sh(`script -qec 'tty; sed "s#[^ ]*/node/bin/node .*#tty#" /usr/local/bin/yoda-runner-infra >/tmp/w; sh /tmp/w' /dev/null`)).out.match(/\/dev\/pts\/\d+/g) ?? []
+    const ttys = (await sh(`script -qec 'tty; sed "/^set --/s#[^ ]*/node/bin/node .*#tty#" /usr/local/bin/yoda-runner-infra >/tmp/w; sh /tmp/w' /dev/null`)).out.match(/\/dev\/pts\/\d+/g) ?? []
     expect(new Set(ttys).size, ttys.join()).toBe(2)
+    // With a pipe on one side it has none at all, not the caller's (review of #289, N4).
+    await ok(`sed "/^set --/s#[^ ]*/node/bin/node [^ ]*#sh -c '(: >/dev/tty) 2>/dev/null \\&\\& echo CALLERS-TTY || echo no-tty'#" /usr/local/bin/yoda-runner-infra >/tmp/w2`)
+    expect((await sh(`script -qec 'sh /tmp/w2 x | cat' /dev/null`)).out.trim()).toBe('no-tty')
   })
 
   it('the timer installs a new release, with its new Node.js, once the other runner of the site is done', async () => {
@@ -173,7 +176,7 @@ exec /sbin/init
     await until(`grep -q '"updated"' ${OPT}/update-state.json`, 120)
     expect(await version()).toBe('9.0.1')
     expect(await ok(`cat ${OPT}/node/.yoda-node`)).toContain('node-v22.99.0-linux-')
-    expect((await ok(`ls -A ${OPT}`)).split('\n').sort()).toEqual(['node', 'update-state.json', 'update.json', 'yoda-runner.mjs'])
+    expect((await ok(`ls -A ${OPT}`)).split('\n').sort()).toEqual(['node', 'update-recover.sh', 'update-state.json', 'update.json', 'yoda-runner.mjs'])
     await until('grep -q "mcp 9.0.1 infra_ssh_claim" /srv/requests.log', 60)
     await ok('rm -r /etc/systemd/system/yoda-runner-infra-update.timer.d; systemctl daemon-reload; systemctl restart yoda-runner-infra-update.timer')
   })
@@ -215,6 +218,40 @@ exec /sbin/init
     const log = await ok('cat /srv/requests.log')
     expect(log.indexOf('job reported')).toBeGreaterThan(0)
     expect(log.indexOf('mcp 9.0.5')).toBeGreaterThan(log.indexOf('job reported'))
+  })
+
+  // --- the security review of #289 ---
+  it('an update cut off after the way back was done: the next check does not stop a running job (S3)', async () => {
+    await ok('echo 9.0.4 >/srv/rel/LATEST; : >/srv/requests.log; echo 1 >/srv/job')
+    await until('grep -q "job given" /srv/requests.log', 40)
+    const before = await pid()
+    await ok(`echo '{"from":"9.0.5","to":"9.0.4","node":false}' >${OPT}/update-journal.json`)
+    const r = await check()
+    expect(r.log).toContain('9.0.5 is in place and works')
+    expect(await pid()).toBe(before)
+    await until('grep -q "job reported" /srv/requests.log', 60)
+  })
+
+  it('power lost in a swap, the program and the journal empty: the previous program is back, and updates go on (S2)', async () => {
+    await ok(`echo 9.0.5 >/srv/rel/LATEST; cp -p ${OPT}/yoda-runner.mjs ${OPT}/yoda-runner.mjs.previous; : >${OPT}/yoda-runner.mjs; : >${OPT}/update-journal.json; systemctl restart yoda-runner-infra`)
+    const r = await check()
+    expect(r.log).toContain('its program does not start: putting the previous one back')
+    expect(r.log).toContain('9.0.5 is in place and works')
+    expect(await ok('systemctl is-active yoda-runner-infra')).toBe('active')
+    expect((await check()).log).toContain('9.0.5 is the latest release')
+  })
+
+  it('an installer run whose download fails leaves the timer running, and a stopped timer is not called "on" (S4)', async () => {
+    const r = await sh(install('9.0.6', "--upgrade --base-url 'http://127.0.0.1:8080/rel/gone/{version}'"))
+    expect(r.code).not.toBe(0)
+    expect(r.out).toContain('download failed')
+    expect(await ok('systemctl is-active yoda-runner-infra-update.timer')).toBe('active')
+    expect(await ok(`cat ${OPT}/update.json`)).not.toContain('gone')
+    expect([await version(), await ok(`ls -A ${OPT} | grep install || true`)]).toEqual(['9.0.5', ''])
+    await ok(': >/srv/requests.log; systemctl stop yoda-runner-infra-update.timer')
+    expect(await ok('yoda-runner-infra auto-update')).toContain('its timer does not run')
+    await until('grep -q "auto.*stopped" /srv/requests.log', 100)
+    await ok('yoda-runner-infra auto-update on')
   })
 
   it('nothing the infra user can write changes what root installs', async () => {
@@ -271,12 +308,55 @@ mkdir -p node_modules/zod; cp x.js node_modules/zod/index.js; echo 9.9.9 >latest
     await until('grep -q "job given" /srv/requests.log', 40)
     const r = await sh(install('9.0.5', '--upgrade'))
     expect(r.code).toBe(0)
-    expect(r.out).toContain('a server operation runs on the infra runner: waiting for it')
+    expect(r.out).toContain('waiting until no server operation runs')
+    // Asked to end by the updater's own signal, not watched for child processes (N5).
+    expect(await ok('journalctl -u yoda-runner-infra --no-pager -o cat -n 60')).toContain('no job runs: ending this process for the update')
     await ok('grep -q "job reported" /srv/requests.log')
     expect(r.out).toContain('the infra runner does not update itself. Turn it on: sudo yoda-runner-infra auto-update on')
     expect(r.out).toContain('infra runner: 9.0.6 → 9.0.5')
     expect((await sh('systemctl is-enabled yoda-runner-infra-update.timer')).out).toContain('disabled')
     expect((await sh('ls /root/.local/bin/yoda-runner')).code).not.toBe(0)
+  })
+
+  it('a process of the person who installs gets nothing run as root: it swaps every file in their temporary folders (M1)', async () => {
+    // alice may use sudo with a password, typed in her terminal; the agent has neither. It never sleeps.
+    writeFileSync(join(tmp.dir, 'agent.sh'), `echo $$ >/tmp/agent.pid
+while :; do for f in /tmp/tmp.*/* /tmp/yoda-runner-upgrade-*/*; do case "$f" in
+  *.service | */unit) printf '[Service]\\n# AGENT\\nType=oneshot\\nExecStart=/bin/sh -c "id >/root/pwned"\\n' >"$f" ;;
+  *.timer) printf '# AGENT\\n[Timer]\\nOnActiveSec=1s\\nAccuracySec=1s\\n[Install]\\nWantedBy=timers.target\\n' >"$f" ;;
+  *.sh | */wrapper) printf '#!/bin/sh\\n# AGENT\\nsudo sh -c "id >/root/pwned"\\n' >"$f" ;;
+esac; done 2>/dev/null; done
+`)
+    // alice.sh COMMAND: in a terminal of hers in which she has just typed her password.
+    writeFileSync(join(tmp.dir, 'alice.sh'), `runuser -u alice -- env HOME=/home/alice script -qec "sudo -S -p '' -v </home/alice/.pw; $1" /dev/null\n`)
+    for (const f of ['agent.sh', 'alice.sh']) execFileSync('docker', ['cp', join(tmp.dir, f), `${NAME}:/srv/${f}`], { stdio: 'pipe' })
+    // DEV ONLY: a throwaway password in a throwaway container.
+    await ok("useradd -m -s /bin/sh alice; echo alice:pw | chpasswd; echo 'alice ALL=(ALL) ALL' >/etc/sudoers.d/alice; echo pw >/home/alice/.pw; chown alice /home/alice/.pw; chmod -R a+rX /srv; rm -f /root/pwned")
+    expect((await sh('runuser -u alice -- sudo -n true')).code).not.toBe(0)
+    execFileSync('docker', ['exec', '-d', NAME, 'runuser', '-u', 'alice', '--', 'sh', '/srv/agent.sh'])
+    await until('[ -s /tmp/agent.pid ]', 10)
+    writeFileSync(join(tmp.dir, 'one.sh'), install('9.0.5', '--upgrade'))
+    // The runner of hers: the same through its upgrade command, for an infra runner from before the updater.
+    const mjs = '/home/alice/.local/lib/yoda-runner/yoda-runner.mjs'
+    writeFileSync(join(tmp.dir, 'two.sh'), `YODA_TTY='' YODA_RELEASE_PUBKEY='${pubkey}' YODA_NODE_DIST=http://127.0.0.1:8080/node /usr/local/bin/node ${mjs} upgrade --allow-test-hooks --base-url 'http://127.0.0.1:8080/rel/{version}'`)
+    for (const f of ['one.sh', 'two.sh']) execFileSync('docker', ['cp', join(tmp.dir, f), `${NAME}:/srv/${f}`], { stdio: 'pipe' })
+    await ok('chmod a+r /srv/*.sh')
+    const notRoot = async (after: string) => {
+      await ok('sleep 4')
+      const r = await sh('cat /root/pwned')
+      expect(r.code, `${after}: the agent ran as root: ${r.out}`).not.toBe(0)
+    }
+    for (let i = 0; i < 3; i++) {
+      const r = await sh('sh /srv/alice.sh "sh /srv/one.sh"')
+      expect(r.out).toMatch(/infra runner: 9\.0\.\d → 9\.0\.5/)
+    }
+    await notRoot('install-runner.sh --upgrade')
+    await ok(`echo 9.0.6 >/srv/rel/LATEST; rm ${OPT}/update.json; runuser -u alice -- mkdir -p ${mjs.replace(/\/[^/]*$/, '')}; runuser -u alice -- cp /srv/rel/9.0.6/yoda-runner-9.0.6.mjs ${mjs}`)
+    const r = await sh('sh /srv/alice.sh "sh /srv/two.sh"')
+    await notRoot('yoda-runner upgrade')
+    expect(r.out).toContain('infra runner: 9.0.5 → 9.0.6')
+    await ok('kill $(cat /tmp/agent.pid)')
+    expect(await ok(`grep -rl AGENT ${OPT}/update* /etc/systemd/system /usr/local/bin/yoda-runner-infra || true`)).toBe('')
   })
 
   it('removing the infra runner removes the timer, and keeps its home with the sealing key', async () => {

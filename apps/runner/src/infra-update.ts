@@ -1,8 +1,9 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { olderVersion, type InfraUpdateResult } from '@yoda/shared'
+import { z } from 'zod'
 import type { Fetch } from './api.js'
 import {
   INFRA_SERVICE,
@@ -32,7 +33,12 @@ import { download, findLatest, LATEST_URL, RELEASE_PUBKEY, releaseBase, Untruste
  *   reached Yoda. A false "no" brings the previous version back, never another one; a false "yes" keeps the new one.
  *
  * One file is replaced by one rename (and Node.js's binary by another when the release needs a newer one), and a journal
- * tells the next run to put the previous files back if this one is cut off between them.
+ * tells the next run to put the previous files back if this one is cut off between them. Every file is on the disk (fsync)
+ * before the rename that puts it in place, so a power cut leaves the old one or the new one, never an empty one; if
+ * the program does not start all the same, update-recover.sh (install-runner.sh) puts the previous one back first.
+ *
+ * Two trade-offs: Yoda can hold updates up (it gives the turns), and the infra user can lie about contact (a good release is
+ * then rolled back). Neither can choose what is installed, and both show in this updater's own log and state.
  */
 
 const MINUTE = 60_000
@@ -44,6 +50,9 @@ export const STEADY_MS = 15_000
 /** A version that did not come up is not tried again by the timer for this long. */
 export const BAD_VERSION_MS = 24 * 60 * MINUTE
 const SIGNAL_AGAIN_MS = 10 * MINUTE
+/** An installer run by a person waits this long for the running job, and this long for a service that says nothing. */
+export const PERSON_LIMIT_MS = 60 * MINUTE
+export const SILENT_MS = 2 * MINUTE
 
 export const INFRA_UPDATE_USAGE = 'usage: sudo yoda-runner-infra update | sudo yoda-runner-infra auto-update [status|on|off]'
 
@@ -100,7 +109,24 @@ export function assertRootOnly(path: string, uid = 0): void {
 /** The settings that decide what is installed, when they come from the environment (never taken from there). */
 const TEST_SETTINGS = ['YODA_RELEASE_PUBKEY', 'YODA_RELEASE_BASE_URL', 'YODA_LATEST_URL', 'YODA_NODE_DIST', 'YODA_INFRA_ROOT', 'YODA_VERSION', 'NODE_OPTIONS']
 
-type Journal = { from: string; to: string; node: boolean }
+const Journal = z.object({ from: z.string(), to: z.string(), node: z.boolean() })
+type Journal = z.infer<typeof Journal>
+
+/** Waits until what was written to `path` (a file, or a folder's names) is on the disk. */
+function flush(path: string) {
+  const fd = openSync(path, 'r')
+  try {
+    fsyncSync(fd)
+  } finally {
+    closeSync(fd)
+  }
+}
+/** `to` becomes `from`, which is on the disk by then, and so is the new name when this returns. */
+function replace(from: string, to: string) {
+  flush(from)
+  renameSync(from, to)
+  flush(dirname(to))
+}
 
 /** Ends a run with what to record. */
 class Outcome extends Error {
@@ -154,7 +180,7 @@ export class InfraUpdater {
     rmSync(`${path}.new`, { force: true })
     writeFileSync(`${path}.new`, `${text}\n`, { mode: 0o644, flag: 'wx' })
     chmodSync(`${path}.new`, 0o644)
-    renameSync(`${path}.new`, path)
+    replace(`${path}.new`, path)
   }
 
   // --- systemd ---------------------------------------------------------------------------------------------------------
@@ -179,8 +205,9 @@ export class InfraUpdater {
    * with a failure code, so systemd would start it again after 30 s if this updater were gone). Only a process known to be
    * this version and in contact with Yoda is asked: an older one would not know the signal and be cut off by it.
    */
-  private async drain(cfg: InfraUpdateConfig, version: string, limitMs: number, wanted = () => true): Promise<'idle' | 'busy' | 'unwanted' | 'stopped'> {
-    const until = this.now() + limitMs
+  private async drain(cfg: InfraUpdateConfig, version: string, limitMs: number, wanted = () => true, silentMs = limitMs): Promise<'idle' | 'busy' | 'unwanted' | 'stopped' | 'silent'> {
+    const began = this.now()
+    const until = began + limitMs
     let asked = { pid: 0, at: 0 }
     for (;;) {
       if (!wanted()) return 'unwanted'
@@ -188,6 +215,7 @@ export class InfraUpdater {
       // Ended by the signal it waits for its restart; inactive, a person stopped it meanwhile.
       if (pid === 0) return active === 'inactive' ? 'stopped' : 'idle'
       if (this.now() >= until) return 'busy'
+      if (asked.pid === 0 && this.now() - began >= silentMs) return 'silent'
       if (pid !== asked.pid || this.now() - asked.at >= SIGNAL_AGAIN_MS) {
         if (this.inContact(cfg, pid, version)) {
           this.exec('systemctl', ['kill', '--kill-who=main', '--signal=SIGUSR2', INFRA_SERVICE])
@@ -220,34 +248,55 @@ export class InfraUpdater {
   private keep(path: string) {
     rmSync(`${path}.previous`, { force: true })
     linkSync(path, `${path}.previous`)
+    flush(dirname(path))
   }
-  private swapIn(j: Journal, nodeMark: string | null) {
-    this.write(this.journal, JSON.stringify(j))
-    if (j.node) {
-      renameSync(`${this.node}.new`, this.node)
-      this.write(this.nodeMark, nodeMark!)
+  /** Nothing to put back: no previous file, or it is the one in place (kept, and cut off before the swap). */
+  private filesBack(): boolean {
+    return [this.mjs, this.node, this.nodeMark].every((p) => !existsSync(`${p}.previous`) || (existsSync(p) && statSync(p).ino === statSync(`${p}.previous`).ino))
+  }
+  private swapIn(nodeMark: string | null) {
+    if (nodeMark !== null) {
+      replace(`${this.node}.new`, this.node)
+      this.write(this.nodeMark, nodeMark)
     }
-    renameSync(this.staged, this.mjs)
+    replace(this.staged, this.mjs)
   }
-  private putBack(j: Journal) {
-    for (const p of [this.mjs, ...(j.node ? [this.node, this.nodeMark] : [])]) if (existsSync(`${p}.previous`)) renameSync(`${p}.previous`, p)
+  private putBack() {
+    // There was no note of which Node.js this is: the new one's must not stay with the old binary.
+    if (existsSync(`${this.node}.previous`) && !existsSync(`${this.nodeMark}.previous`)) rmSync(this.nodeMark, { force: true })
+    for (const p of [this.mjs, this.node, this.nodeMark]) if (existsSync(`${p}.previous`)) replace(`${p}.previous`, p)
   }
   private clean() {
     // The journal first: without it, a leftover is only a leftover.
-    rmSync(this.journal, { force: true })
+    if (existsSync(this.journal)) {
+      rmSync(this.journal)
+      flush(this.d.dir)
+    }
     rmSync(this.stage, { recursive: true, force: true })
     for (const p of [this.mjs, this.node, this.nodeMark]) for (const s of ['.new', '.previous']) rmSync(`${p}${s}`, { force: true })
   }
 
-  /** Stops the new version and brings the previous one back. A new version that did reach Yoda is first let finish its job. */
+  /** The version of the program in place, as the infra user runs it. */
+  private versionInPlace(cfg: InfraUpdateConfig): string {
+    return this.exec(this.node, [this.mjs, 'version'], { user: cfg, timeoutMs: 30_000 }).stdout.trim()
+  }
+
+  /**
+   * Brings the previous version back; false when it does not reach Yoda. Whatever runs and did reach Yoda, the new version or
+   * the previous one again, may have a job: it is let finish first, and while it does not end nothing is stopped or changed
+   * (the journal stays, so the next check goes on from here).
+   */
   private async rollBack(cfg: InfraUpdateConfig, j: Journal): Promise<boolean> {
-    const u = this.unit()
-    if (u.pid > 0 && this.inContact(cfg, u.pid, j.to)) await this.drain(cfg, j.to, IDLE_LIMIT_MS)
+    const { pid } = this.unit()
+    const runs = [j.to, j.from].find((v) => v && pid > 0 && this.inContact(cfg, pid, v))
+    if (runs && (await this.drain(cfg, runs, IDLE_LIMIT_MS)) === 'busy') {
+      throw new Outcome('busy', `the update to ${j.to || 'a new version'} was not finished; the previous version is put back once ${runs} is free: in ${IDLE_LIMIT_MS / MINUTE / 60} h it was not (a long job?). It is tried again at the next check`)
+    }
     this.systemctl('stop', INFRA_SERVICE)
-    this.putBack(j)
+    this.putBack()
     this.exec('systemctl', ['reset-failed', INFRA_SERVICE])
     this.exec('systemctl', ['start', INFRA_SERVICE])
-    const ok = await this.healthy(cfg, j.from)
+    const ok = await this.healthy(cfg, j.from || this.versionInPlace(cfg))
     this.clean()
     return ok
   }
@@ -255,14 +304,34 @@ export class InfraUpdater {
   /** An update that was cut off (a reboot, a kill) between two files or before the check: the previous version again. */
   private async recover(cfg: InfraUpdateConfig): Promise<void> {
     if (!existsSync(this.journal)) return
-    const j = JSON.parse(readFileSync(this.journal, 'utf8')) as Journal
-    if (this.d.current === j.to && (await this.healthy(cfg, j.to))) {
+    let j: Journal = { from: '', to: '', node: false }
+    try {
+      j = Journal.parse(JSON.parse(readFileSync(this.journal, 'utf8')))
+    } catch {
+      // Cut off while it was written (it is flushed before the swap, so this should not be): the files say enough.
+      this.log('the journal of an update that was cut off does not read')
+    }
+    const { current } = this.d
+    if (this.filesBack()) {
+      // The swap did not begin, or the previous version is back already: nothing to stop, only the service to look at.
+      if (this.unit().pid === 0) {
+        this.exec('systemctl', ['reset-failed', INFRA_SERVICE])
+        this.exec('systemctl', ['start', INFRA_SERVICE])
+      }
+      const ok = await this.healthy(cfg, current)
+      this.clean()
+      throw new Outcome(ok ? 'rolled_back' : 'broken', `an update was cut off (a restart?); ${ok ? `${current} is in place and works` : `${current} is in place but does not reach Yoda: sudo journalctl -u yoda-runner-infra`}`)
+    }
+    if (current === j.to && (await this.healthy(cfg, j.to))) {
       this.clean()
       throw new Outcome('updated', `updated from ${j.from} to ${j.to}`)
     }
-    this.log(`the update from ${j.from} to ${j.to} was cut off: putting ${j.from} back`)
+    // Without a readable journal the running program is taken for the new one.
+    if (!j.to) j = { ...j, to: current }
+    const from = j.from || 'the previous version'
+    this.log(`the update from ${from} to ${j.to} was cut off: putting ${from} back`)
     const ok = await this.rollBack(cfg, j)
-    throw new Outcome(ok ? 'rolled_back' : 'broken', `the update to ${j.to} was cut off (a restart?); ${ok ? `${j.from} is back and works` : `${j.from} is back but does not reach Yoda: sudo journalctl -u yoda-runner-infra`}`)
+    throw new Outcome(ok ? 'rolled_back' : 'broken', `the update to ${j.to} was cut off (a restart?); ${ok ? `${from} is back and works` : `${from} is back but does not reach Yoda: sudo journalctl -u yoda-runner-infra`}`)
   }
 
   /** The Node.js the release was made for, when it is not the one here: its pinned checksum is in the signed installer. */
@@ -306,7 +375,7 @@ export class InfraUpdater {
     const to = this.latest
     if (to === current) return new Outcome('current', `${current} is the latest release`)
     if (!VERSION_RE.test(current)) return new Outcome('refused', `this is a build without a release number (${current}): install a release with install-runner.sh`)
-    if (olderVersion(to, current)) return new Outcome('current', `the latest release (${to}) is older than this one (${current}): an update never goes back`)
+    if (olderVersion(to, current)) return new Outcome('current', `the latest release (${to}) is older than this one (${current}): an update never goes back${baseUrl ? `; the mirror ${baseUrl} is behind` : ''}`)
     if (to.includes('-')) return new Outcome('current', `${to} is a pre-release: not installed by itself`)
     if (!byHand && before?.bad?.version === to && this.now() - Date.parse(before.bad.at) < BAD_VERSION_MS) {
       return new Outcome(before.result === 'failed' ? 'failed' : 'rolled_back', `${to} did not work here at ${before.bad.at.slice(0, 16).replace('T', ' ')} UTC and is tried again a day later (or now: sudo yoda-runner-infra update); still ${current}`)
@@ -336,8 +405,10 @@ export class InfraUpdater {
     if (idle === 'busy') {
       return new Outcome('busy', `${to} was not installed: in ${IDLE_LIMIT_MS / MINUTE / 60} h the runner did not become free (a long job, another runner of the site updating, or no contact with Yoda). It is tried again at the next check; if this stays, look at sudo journalctl -u yoda-runner-infra`)
     }
-    this.systemctl('stop', INFRA_SERVICE)
+    // The journal first: cut off from here on, the next check sees to it that the service runs.
     const j: Journal = { from: current, to, node: nodeMark !== null }
+    this.write(this.journal, JSON.stringify(j))
+    this.systemctl('stop', INFRA_SERVICE)
     this.keep(this.mjs)
     if (j.node) {
       this.keep(this.node)
@@ -346,7 +417,7 @@ export class InfraUpdater {
     this.log(`installing ${to}`)
     let why = 'did not stay up and reach Yoda'
     try {
-      this.swapIn(j, nodeMark)
+      this.swapIn(nodeMark)
       this.exec('systemctl', ['reset-failed', INFRA_SERVICE])
       this.exec('systemctl', ['start', INFRA_SERVICE])
       if (await this.healthy(cfg, to)) {
@@ -400,11 +471,23 @@ export class InfraUpdater {
     return ['current', 'updated', 'waiting', 'stopped'].includes(out.result) ? 0 : 1
   }
 
+  /**
+   * `infra-update drain VERSION`, for install-runner.sh: the service, which runs VERSION, finishes its job, takes no other and
+   * ends. 0: it has; 3: still busy after an hour (it ends by itself when the job does); 4: it cannot be asked.
+   */
+  async drained(version: string): Promise<number> {
+    const cfg = readUpdateConfig(this.d.dir)
+    if (!cfg || !VERSION_RE.test(version)) return 4
+    this.log('waiting until no server operation runs, an hour at most (a running one is never interrupted)')
+    const r = await this.drain(cfg, version, PERSON_LIMIT_MS, undefined, SILENT_MS)
+    return r === 'busy' ? 3 : r === 'silent' ? 4 : 0
+  }
+
   /** `sudo yoda-runner-infra update`: asks the update service to run now, and follows it until it is done. */
   async runNow(): Promise<number> {
     const { dir } = this.d
     if (!existsSync(updateConfigPath(dir))) {
-      this.log('this install has no updater: run install-runner.sh again on this machine, as your own user')
+      this.log('this install has no updater: run install-runner.sh again on this machine')
       return 1
     }
     const busy = () => /^ActiveState=(activating|active|deactivating)$/m.test(this.exec('systemctl', ['show', INFRA_UPDATE_SERVICE, '-p', 'ActiveState']).stdout)
@@ -438,7 +521,7 @@ export class InfraUpdater {
   /** `sudo yoda-runner-infra auto-update on|off`: the timer is the setting. */
   auto(on: boolean): number {
     if (!existsSync(updateConfigPath(this.d.dir))) {
-      this.log('this install has no update timer: run install-runner.sh again on this machine, as your own user')
+      this.log('this install has no update timer: run install-runner.sh again on this machine')
       return 1
     }
     if (this.exec('systemctl', [on ? 'enable' : 'disable', '--now', INFRA_UPDATE_TIMER]).status !== 0) {
@@ -450,11 +533,11 @@ export class InfraUpdater {
   }
 }
 
-/** `yoda-runner infra-update run|now|on|off`, as root (the timer's service, and the yoda-runner-infra command). */
+/** `yoda-runner infra-update run|now|on|off|drain VERSION`, as root (the timer's service, the yoda-runner-infra command, the installer). */
 export async function runInfraUpdate(args: string[], d: Omit<InfraUpdateDeps, 'dir'> & { dir?: string }): Promise<number> {
   const u = new InfraUpdater({ ...d, dir: d.dir ?? dirname(realpathSync(process.argv[1] ?? '')) })
   const [action, ...extra] = args
-  if (extra.length || !['run', 'now', 'on', 'off'].includes(action ?? '')) {
+  if (extra.length !== (action === 'drain' ? 1 : 0) || !['run', 'now', 'on', 'off', 'drain'].includes(action ?? '')) {
     d.say(INFRA_UPDATE_USAGE)
     return 1
   }
@@ -463,6 +546,7 @@ export async function runInfraUpdate(args: string[], d: Omit<InfraUpdateDeps, 'd
     return 1
   }
   try {
+    if (action === 'drain') return await u.drained(extra[0]!)
     return action === 'run' ? await u.run() : action === 'now' ? await u.runNow() : u.auto(action === 'on')
   } catch (err) {
     d.say(`yoda-runner-infra: ${oneLine(err)}`)

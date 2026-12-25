@@ -1,8 +1,9 @@
 import { emitKeypressEvents } from 'node:readline'
 import type { Fetch } from './api.js'
 import { defaultRun, formatChecks, type DoctorDeps } from './doctor.js'
-import { abilities, ago, gatherInfra, infraChecks, newerRelease, plain, updateHint, type InfraFacts, type InfraFactsDeps } from './infra-doctor.js'
+import { abilities, ago, gatherInfra, infraChecks, newerRelease, updateHint, type InfraFacts, type InfraFactsDeps } from './infra-doctor.js'
 import { readInfraStatus, infraStatusPath } from './infra-status.js'
+import { plain } from './plain.js'
 import { doctorSummaryLines } from './tui.js'
 import type { TuiKey } from './tui.js'
 
@@ -30,7 +31,7 @@ export type InfraEffect = { type: 'quit' } | { type: 'run'; id: InfraMenuId } | 
 
 const label = (id: InfraMenuId, text: string, f: InfraFacts): string => {
   if (id === 'update') return newerRelease(f) ? `${text} (${newerRelease(f)} is available)` : text
-  if (id === 'auto') return `${text}: ${f.auto === 'on' ? 'on (turn off)' : f.auto === 'off' ? 'off (turn on)' : 'not set up'}`
+  if (id === 'auto') return `${text}: ${f.auto === 'on' ? 'on (turn off)' : f.auto === 'stopped' ? 'on, but not running (start it)' : f.auto === 'off' ? 'off (turn on)' : 'not set up'}`
   return text
 }
 
@@ -41,7 +42,7 @@ export function rootLines(id: 'update' | 'auto' | 'restart', f: InfraFacts): str
     return root('Restarting the service', 'sudo yoda-runner-infra restart', `A job that runs longer than a minute is cut off by a restart${f.core?.infra ? `; now ${f.core.infra.jobs.running} running` : ''}.`)
   }
   if (!f.placed) return ['This runner was set up by hand, not in /opt/yoda-runner:', '', `  ${id === 'update' ? 'yoda-runner upgrade' : `yoda-runner auto-update ${f.cfg?.autoUpdate ? 'off' : 'on'}`}`]
-  if (f.auto === 'none') return ['This install has no updater yet. Run the installer once on this machine, as your own user (it asks for sudo, upgrades', 'this runner, and asks whether to update it automatically from then on):', '', `  ${updateHint(f).split(': ').at(-1)}`]
+  if (f.auto === 'none') return ['This install has no updater yet. Run the installer once on this machine, from an admin account that runs no AI', 'agent (it asks for sudo, upgrades this runner, and asks whether to update it automatically from then on):', '', `  ${updateHint(f).split(': ').at(-1)}`]
   if (id === 'auto') return root(f.auto === 'on' ? 'Turning automatic updates off' : 'Turning automatic updates on', `sudo yoda-runner-infra auto-update ${f.auto === 'on' ? 'off' : 'on'}`)
   return root('Installing a release', 'sudo yoda-runner-infra update', 'It checks the signature, waits until no job runs, and puts the old version back if the new one does not work.')
 }
@@ -184,8 +185,8 @@ export async function runInfraTui(d: InfraTuiDeps): Promise<number> {
       for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.off(sig, close)
       input.setRawMode?.(false)
       input.pause()
-      // An invite may be on the screen.
-      output.write(s.screen === 'result' ? '\u001b[2J\u001b[H\u001b[?25h' : '\u001b[?25h\n')
+      // An invite may be on the screen: cleared, and the alternate screen it was on leaves nothing to scroll back to.
+      output.write(`${s.screen === 'result' ? '\u001b[2J\u001b[H' : ''}\u001b[?1049l\u001b[?25h\n`)
       resolve(0)
     }
     const onKey = (str: string | undefined, key: { name?: string; ctrl?: boolean } = {}) => {
@@ -210,7 +211,7 @@ export async function runInfraTui(d: InfraTuiDeps): Promise<number> {
     input.resume()
     input.on('keypress', onKey).on('end', close)
     for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(sig, close)
-    output.write('\u001b[?25l')
+    output.write('\u001b[?1049h\u001b[?25l')
     draw()
   })
 }

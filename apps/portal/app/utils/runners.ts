@@ -1,4 +1,4 @@
-import { olderVersion, RUNNER_CAPABILITY_NEEDS, RunnerCapability, type Runner, type RunnerKind, type Task, type TaskRunSummary, type WorkingHours } from '@yoda/shared'
+import { olderVersion, RUNNER_CAPABILITY_NEEDS, RunnerCapability, type Runner, type RunnerKind, type Task, type TaskRunSummary, type WorkingHours, UPDATE_CHECK_OVERDUE_MS } from '@yoda/shared'
 
 /** Bangkok has no daylight saving: UTC+7 all year. */
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000
@@ -109,7 +109,17 @@ export const RUNNER_UPGRADE_COMMAND = 'yoda-runner upgrade'
 export function upgradeCommand(r: Pick<Runner, 'kind' | 'updateState'>): string {
   if (r.kind !== 'infra') return RUNNER_UPGRADE_COMMAND
   const auto = r.updateState?.auto
-  return auto === 'on' || auto === 'off' ? 'sudo yoda-runner-infra update' : `curl -fsSL ${RUNNER_INSTALL_URL} | sh`
+  return auto && auto !== 'none' ? 'sudo yoda-runner-infra update' : `curl -fsSL ${RUNNER_INSTALL_URL} | sh`
+}
+
+/**
+ * What an infra runner's update report leaves to look at although it says "on" (1.124.0): its timer does not run or its last
+ * check is over a day old (`overdue`), or the newest release it knows is older than Yoda (`behind`: a mirror nobody updates).
+ */
+export function autoUpdateProblem(s: Runner['updateState'], coreVersion: string, now: Date): 'overdue' | 'behind' | null {
+  if (!s || s.auto === 'none' || s.auto === 'off') return null
+  if (s.auto === 'stopped' || (s.checkedAt && now.getTime() - Date.parse(s.checkedAt) > UPDATE_CHECK_OVERDUE_MS)) return 'overdue'
+  return s.result === 'current' && s.latest && /^\d+\.\d+\.\d+$/.test(coreVersion) && olderVersion(s.latest, coreVersion) ? 'behind' : null
 }
 
 /** The release a runner is compared with: core's, or a newer one an infra runner's own check found (1.124.0). */
