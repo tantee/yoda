@@ -16,6 +16,11 @@ export const WaitReasonCode = z.enum([
   'ai_budget',
   'parked',
   'ai_gave_up',
+  // 1.128.1: what holds a workflow task from every runner: its phase, another project, or an earlier repository.
+  'phase_on_hold',
+  'phase_taken_over',
+  'waiting_on_project',
+  'repos_waiting',
   // D8: a follow-up waits for the runner that holds its agent session (with `runner` and `until`).
   'waiting_for_home_runner',
   // The runners

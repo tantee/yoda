@@ -43,6 +43,8 @@ the runner had only the default branch: core never named the merge request, and 
 - **When it can not be read.** The task ends at once with `code_gone`, `code_no_access`, `code_too_big` or
   `code_unreadable`; no open merge request is `no_mr`, and runners that are all too old are `runner_old`. With a deep
   model the diff is tried first. The assignee can ask again.
+- **Asked for by name** (1.128.1). The review page has **ให้ runner ตรวจโค้ด**, which asks for the draft again, and says first what would stop
+  a runner: no runner online, too old, the repository not set up, the runner minutes (`runner_minutes`), the daily limit.
 - **What was read** is kept in `task_ai_drafts.code` and is the draft's first line. `outdated` is set when a merge request
   has another head commit now, was closed, or another one was opened. Merging changes nothing.
 - **Other tasks of the item** (`explore`, `investigate`, `custom`, `analysis`) get the same checkout, but go on without it

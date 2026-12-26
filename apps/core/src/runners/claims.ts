@@ -76,6 +76,9 @@ const aiGaveUp = sql`coalesce((
   order by e.seq desc limit 1
 ), false)`
 
+/** The task is not marked to be done outside Yoda. */
+export const notMarkedOutside = sql`not jsonb_exists(${workItems.outsideTasks}, ${tasks.templateTaskKey})`
+
 function templateTaskOf(def: WorkflowTemplateDef, task: TaskRow): TemplateTask | undefined {
   return def.steps.find((s) => s.key === task.stepKey)?.tasks.find((t) => t.key === task.templateTaskKey)
 }
@@ -152,6 +155,8 @@ async function listAvailableWorkflowTasks(deps: RunnerDeps, rc: RunnerCtx, input
         notWaitingOnProject,
         // ... and a phase a person took over is theirs.
         notManualPhase,
+        // 1.85.0: so is work marked to be done outside Yoda (a claim refuses it).
+        notMarkedOutside,
         // 1.67.0: the AI is deciding which repositories the change needs: wait for it (not past the hold).
         notDecidingRepos(nowOf(deps)),
         // D8: a follow-up waits for the runner holding its session while that one is online, for the window.
@@ -328,7 +333,7 @@ export async function claimTask(deps: RunnerDeps, rc: RunnerCtx, taskId: string,
   })
 }
 
-async function gaveUp(tx: Tx, taskId: string): Promise<boolean> {
+export async function gaveUp(tx: Db | Tx, taskId: string): Promise<boolean> {
   const [row] = await tx.select({ v: sql<boolean>`${aiGaveUp}` }).from(tasks).where(eq(tasks.id, taskId))
   return !!row?.v
 }

@@ -26,6 +26,7 @@ import { projectContextBlock } from '../ai/project-context.js'
 import { invalidState, notFound } from '../auth/plugin.js'
 import type { Tx } from '../db/client.js'
 import {
+  mergeRequests,
   agentRuns,
   aiCalls,
   codeHostConnections,
@@ -57,6 +58,7 @@ import { asOwner, lockRunTask, nowOf, requireLiveRun, workable, type RunnerCtx, 
 
 export { workable }
 import { endRun } from './records.js'
+import { runnerBranchPattern } from './merge-requests.js'
 import { contactAt, liveAt } from './hold.js'
 import { previousAttempts } from './handover.js'
 import { aiTitleOf, sensitiveDefectIds } from '../defects/ai-view.js'
@@ -179,12 +181,27 @@ export async function runCode(
   return {
     repos,
     ...(upstream.length ? { upstream } : {}),
-    branch: useImport?.branch ?? branchFor(item.id, await aiTitleOf(db, item, 'en')),
+    branch: useImport?.branch ?? (await openBranch(db, item.id, working)) ?? branchFor(item.id, await aiTitleOf(db, item, 'en')),
     ...(useImport ? { imported: { repoId: useImport.repoId, branch: useImport.branch } } : {}),
     ...(item.featureFlag ? { featureFlag: item.featureFlag } : {}),
     checks: { allowUnsandboxed: settings?.allow ?? false, previewHosts: previewHost ? [previewHost] : [] },
     autoMode: project?.runnerAutoMode ?? true,
   }
+}
+
+/**
+ * 1.128.1: the runner branch of the item's open merge request in the repository a run works (the newest), so the next
+ * round goes on there. The name is made from the title, which may have changed since; null before the first merge request.
+ */
+async function openBranch(db: RunnerDeps['db'] | Tx, workItemId: string, repoId: string | null): Promise<string | null> {
+  if (!repoId) return null
+  const rows = await db
+    .select({ branch: mergeRequests.sourceBranch })
+    .from(mergeRequests)
+    .where(and(eq(mergeRequests.workItemId, workItemId), eq(mergeRequests.repoId, repoId), eq(mergeRequests.state, 'opened')))
+    .orderBy(desc(mergeRequests.createdAt))
+  const pattern = runnerBranchPattern(workItemId)
+  return rows.find((r) => pattern.test(r.branch))?.branch ?? null
 }
 
 function hostnameOf(url: string): string | null {

@@ -1,4 +1,4 @@
-import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OutsideBriefInput, OutsideLinkResultInput, OutsideMarkInput, OutsideProposalAction, OutsideResultInput } from '@yoda/shared'
+import { HandBackInput, HandoffIssueInput, HandoffRedeemInput, OutsideBriefInput, OutsideLinkResultInput, OutsideMarkInput, OutsideProposalAction, OutsideResultInput, ToRunnerInput } from '@yoda/shared'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { readUpload } from '../attachments/upload.js'
@@ -26,6 +26,7 @@ import {
   revokeHandoff,
   type HandoffCtx,
 } from '../handoffs/service.js'
+import { sendToRunner } from '../handoffs/to-runner.js'
 import { outsideLinkTokenHash } from '../handoffs/tokens.js'
 import { takeLimit } from '../local/http.js'
 import { RateLimiter } from '../settings/rate-limit.js'
@@ -94,6 +95,14 @@ export function handoffRoutes(
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return clearOutside(deps(), request.me, id)
+  })
+
+  /** 1.128.1: send a task a person holds to a runner, in any round; a code review: have a runner read its code. */
+  app.post('/tasks/:id/to-runner', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    await sendToRunner(app.deps, request.me, id, ToRunnerInput.parse(request.body ?? {}).drop)
+    return outsideView(deps(), request.me, id)
   })
 
   /** 1.86: the brief to work a task outside Yoda (§14.5); built on request, never stored. */

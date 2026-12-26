@@ -4,7 +4,7 @@ import { workspaceErrorKey } from '~/utils/workspace'
 import { localized } from '~/utils/localized'
 import { requesterTaskKind, taskViewFor } from '~/utils/requests'
 import { shownTaskState, waitingFor, workingRunner } from '~/utils/runners'
-import { waitSummary } from '~/utils/runnerQueue'
+import { closestReason, waitFix, waitSummary } from '~/utils/runnerQueue'
 import { errorKind, lostAccess } from '~/utils/stateView'
 import { taskCrumbs } from '~/utils/todo'
 import { pickedStep, reviewSteps } from '~/utils/stepReview'
@@ -112,6 +112,12 @@ const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const canManage = computed(() => staff.value && (!!me.value?.isAdmin || isPm.value))
 const active = computed(() => ['proposed', 'open', 'in_progress', 'submitted'].includes(task.value?.state ?? ''))
 const workable = computed(() => task.value?.state === 'open' || task.value?.state === 'in_progress')
+/** What to do about the closest runner's reason to wait (1.128.1): a runner set to work by hand needs its command. */
+const runnerFix = computed(() => {
+  const reasons = task.value?.waitReasons ?? []
+  const r = reasons.some(x => x.code === 'ready') ? null : closestReason(reasons)
+  return r && task.value ? waitFix(r, t, task.value.id) : null
+})
 const designApproval = computed(() => staff.value && !!task.value && isDesignApproval({ ...task.value, key: task.value.templateTaskKey }))
 const isDecision = computed(() => task.value?.type === 'review' || task.value?.type === 'approval')
 /**
@@ -446,6 +452,10 @@ function undoAiDraft() {
   beforeAi.value = null
 }
 let firstAnswer = true // only the answer the page opened with may fill the form: nothing appears under the person's hands later
+// A runner's reading of the code ended (or began): the card that offers it follows (1.128.1).
+watch(() => aiDraft.data.value?.state, (_, before) => {
+  if (before && task.value?.type === 'review') void outsidePanel.value?.refresh()
+})
 watch([() => aiDraft.data.value, workReady], ([d, ready]) => {
   if (!d || !ready || !firstAnswer) return
   firstAnswer = false
@@ -729,7 +739,9 @@ useLiveEvents((e) => {
               <RunnerRunChip v-if="task.run" :run="task.run" />
               <StatusChip v-if="waitingFor(task) === 'runner'" kind="waiting" value="runner" data-testid="waiting-runner" />
               <StatusChip v-else-if="waitingFor(task) === 'result'" kind="waiting" value="result" data-testid="waiting-result" />
-              <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-body-2 text-medium-emphasis" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}</span>
+              <span v-if="waitingFor(task) === 'runner' && task.waitReasons?.length" class="text-body-2 text-medium-emphasis" data-testid="waiting-reason">{{ waitSummary({ reasons: task.waitReasons, state: 'queued' }, t) }}
+                <span v-if="runnerFix" data-testid="waiting-fix">{{ runnerFix.text }} <code v-if="runnerFix.command">{{ runnerFix.command }}</code></span>
+              </span>
             </div>
           </div>
           </PanelBoundary>

@@ -1,3 +1,4 @@
+import type { OutsideTasks } from '@yoda/shared'
 import { and, eq, sql } from 'drizzle-orm'
 import type { Db, Tx } from '../db/client.js'
 import { coordinatorLog, coordinatorStates, departmentSettings, projects, workItemPhases, workItems } from '../db/schema.js'
@@ -18,8 +19,8 @@ import type { WorkCtx } from '../work/context.js'
  */
 
 type Conn = Db | Tx
-type ItemLike = { id: string; projectId: string; parentId: string | null }
-type CodeAttempt = { id: string; state: string; executor: string }
+type ItemLike = { id: string; projectId: string; parentId: string | null; outsideTasks: OutsideTasks }
+type CodeAttempt = { id: string; state: string; executor: string; templateTaskKey: string }
 
 /** Why the coordinator would not hold a gate for the parent item now (null: it watches and may hold). */
 async function notWatching(db: Conn, parentId: string, projectId: string, childId?: string): Promise<'off' | 'no_ai' | null> {
@@ -41,7 +42,8 @@ async function notWatching(db: Conn, parentId: string, projectId: string, childI
  * True: the review task waits. A new code attempt closes the gate again (each attempt is reviewed before people).
  */
 export async function reviewGateHolds(ctx: WorkCtx, item: ItemLike, code: CodeAttempt): Promise<boolean> {
-  if (!item.parentId || code.state !== 'accepted' || code.executor !== 'ai') return false
+  // Code handed back from a code agent is reviewed as a runner's is (code-agent-handoff.md §4.7); other people's code is not.
+  if (!item.parentId || code.state !== 'accepted' || (code.executor !== 'ai' && !item.outsideTasks[code.templateTaskKey])) return false
   const [phase] = await ctx.tx.select().from(workItemPhases).where(eq(workItemPhases.childItemId, item.id))
   if (!phase || phase.state !== 'running' || phase.manualAt) return false
   if (phase.reviewGateTaskId === code.id) return !!phase.reviewGateHeldAt && !phase.reviewGateOpenedAt

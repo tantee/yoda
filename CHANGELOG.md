@@ -4,6 +4,19 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.128.1 — 2026-12-26
+
+**A task that a review sent back can always go to a runner in its next round, also when the first round was done in your own code agent.** No migration, and nothing to repair: tasks that already wait in a second round get the button after the upgrade.
+
+- **What was wrong:** a new round kept whoever did the round before. Work done once in a code agent, or taken over by a person, therefore never reached a runner again. The only way back was a small **กลับไปทำใน Yoda** button that did not mention runners, and after the
+  task had been opened it did not work: the task stayed "in progress", which no runner takes.
+- **Now the task page asks who does this round.** Under the reviewer's comments, **ส่งให้ runner ทำ** (Send to a runner) stands beside **ทำในโค้ดเอเจนต์** (Do in a code agent). It is there for code, investigations, analyses and drafts by the AI, in any round. Work a person chose to do outside Yoda
+  never starts on a runner by itself; work a runner did goes on by itself as before.
+- **The runner continues the same work:** the reviewer's comments, the same branch and the same open merge request, with the commits handed back from outside. Commits a person pushed stay. Changing the task's title no longer makes a second branch.
+- **Code reviews** have **ให้ runner ตรวจโค้ด** (Have a runner read the code): a runner reads the merge request again and lists what it finds. A person still approves.
+- **If something stops it, the page says what and what to do:** runner minutes, the AI budget, attempts used up, a decision that waits for a PM, a phase a person took over, no runner online or one set to work by hand (with its command), and more.
+- **"Send to AI to fix"** on a merge request now also works for code that a person or a code agent wrote. When the work has phases, code handed back from a code agent gets the independent AI review too.
+
 ## 1.128.0 — 2026-12-26
 
 **After the AI has found why a disk is full, it can write a cleanup plan for that server. You see exactly what goes and how much space comes back before you approve.** One migration

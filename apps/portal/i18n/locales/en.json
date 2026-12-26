@@ -1051,6 +1051,7 @@
       "agent_cancelled": "someone cancelled the runner's task",
       "agent_discarded": "the runner's result was discarded",
       "project_archived": "the project is archived",
+      "sent_to_runner": "sent to a runner",
       "automatic_check": "now checked automatically by the AI or a runner",
       "sensitive_data": "this work holds sensitive data, so it is not sent to AI",
       "no_deep_ai_no_repo": "the project has no deep AI model, and no linked repository for a runner to read",
@@ -5846,6 +5847,11 @@
         "runner_paused": "Its owner or an admin resumes it on the Runners page",
         "all_paused": "An admin resumes the runners on the Runners page (settings)",
         "runner_no_capability": "Turn on the \"{capability}\" capability for the runner on the Runners page",
+        "ai_budget": "An admin raises the AI budget of the project",
+        "minutes_budget": "An admin raises the monthly runner minutes on the Runners page",
+        "ai_gave_up": "A PM decides on the task page: another try by a runner, or a person",
+        "phase_on_hold": "Answer the question or resume the phase on the main work item",
+        "phase_taken_over": "A planner gives the phase back to the AI coordinator on the main work item",
         "runner_personal": "An admin allows personal subscriptions to work unattended on the Runners page (settings)"
       }
     }
@@ -8586,6 +8592,10 @@
       "minutes_budget": "This month's runner minutes are used up (project or department). It starts by itself once the limit is raised.",
       "ai_budget": "The project's AI budget for this month is spent",
       "parked": "Waiting for an answer to the runner's question",
+      "phase_on_hold": "This phase is on hold",
+      "phase_taken_over": "A person took this phase over",
+      "waiting_on_project": "The work waits on another project; it starts by itself when that is ready",
+      "repos_waiting": "Waiting for an earlier repository's merge request to be ready",
       "ai_gave_up": "The AI failed several times; the task waits for people",
       "no_runner": "No runner is registered",
       "no_runner_online": "No runner is online",
@@ -9889,6 +9899,7 @@
         "unavailable": "The AI could not prepare a draft: its model is not available for this project.",
         "failed": "The AI could not prepare a draft this time.",
         "runner_failed": "The runner could not finish a draft.",
+        "runner_minutes": "The AI could not prepare a draft: this month's runner minutes are used up. Ask an admin to raise the limit.",
         "runner_old": "The AI could not prepare a review: the runners online are too old to check out a merge request (they need 1.122.2 or later). Update a runner, then ask again.",
         "no_mr": "The AI has no code to review: this work has no open merge request in Yoda. Open or link one, then ask again.",
         "code_gone": "The AI could not read the merge request's code: its branch or commit is no longer on the code host. Check the merge request, then ask again.",
@@ -13185,6 +13196,53 @@
     }
   },
   "outside": {
+    "runner": {
+      "notSaved": "What you typed could not be saved, so the task was not sent. Try again.",
+      "chooseReview": "Help with this review",
+      "choose": "Who does this round?",
+      "last": {
+        "outside": "Round {n}: round {before} was done in a code agent or outside Yoda and was sent back. The comments are above. Choose who does this one.",
+        "person": "Round {n}: a person did round {before} and it was sent back. The comments are above. Choose who does this one.",
+        "runner": "Round {n}: the AI did round {before} and it was sent back. The comments are above. Choose who does this one."
+      },
+      "title": {
+        "do": "On a runner",
+        "draft": "Drafted by the AI",
+        "review": "Code read by a runner"
+      },
+      "hint": {
+        "do": "A runner takes this task instead of you and hands its result back through the usual steps.",
+        "again": "The runner gets the review comments and continues from the work already pushed. An open merge request is kept and continued.",
+        "draft": "Yoda's AI drafts this again with the comments it got.",
+        "review": "A runner reads the merge request's latest code and lists what it finds for the reviewer. Approving stays with a person."
+      },
+      "send": {
+        "do": "Send to a runner",
+        "draft": "Send to the AI",
+        "review": "Have a runner read the code"
+      },
+      "running": "The AI or a runner is reading the code now. What it finds shows on this task.",
+      "live": "This task is open in a code agent. Sending it to a runner ends the agent's access: push your work first, so the runner can continue from it.",
+      "waits": "You can send it, but it will not start yet: {why}",
+      "block": {
+        "no_ai": "This project does not send data to AI, so no runner can take it. Do this task in Yoda yourself.",
+        "project_archived": "This project is archived. Ask an admin to open it first.",
+        "not_yours": "The person this task is assigned to, or a PM, can send it to a runner.",
+        "attempts": "The runners have used up their attempts at this task. Ask a PM to send it to a runner again.",
+        "needs_pm": "This task was sent back several times, so a PM decides who does this round.",
+        "phase_taken_over": "A person took this phase over. A planner gives it back to the AI coordinator on the main work item first.",
+        "no_repo": "This project has no linked repository. Ask a PM to link one on the project page first.",
+        "no_agent_runner": "No runner takes agent tasks for this project. Turn on the agent capability on the Runners page first.",
+        "needs_assignee": "This review has no reviewer yet. Assign one first, then a runner can read the code for them.",
+        "withheld": "This item holds sensitive data, so it is not sent to AI. Review the code yourself.",
+        "no_mr": "This work has no open merge request in Yoda. Open or link one, then try again.",
+        "review_limit": "The AI has read this task as often as it may today. Ask again tomorrow, or review it yourself.",
+        "minutes_budget": "This month's runner minutes are used up. Ask an admin to raise the limit.",
+        "no_runner_online": "No runner that takes agent tasks is online. Start one, then try again.",
+        "runner_old": "The runners online are too old to read a merge request's code. Update one (yoda-runner upgrade), then try again.",
+        "runner_repo": "No runner online has this work's repositories set up. Add them on a runner machine (yoda-runner setup), then try again."
+      }
+    },
     "brief": "Brief for working outside Yoda",
     "briefHow": "Copy or download the brief (the context, the expected result and the result template), do the work outside Yoda, then paste the result back here.",
     "download": "Download .md",
@@ -13269,6 +13327,7 @@
       "expired": "Expired"
     },
     "reason": {
+      "needs_pm": "This task was sent back several times, so a PM decides who does this round.",
       "no_ai": "This project does not use AI, so its code cannot go to a code agent",
       "sensitive": "This item holds sensitive data, so it cannot go to a code agent",
       "not_active": "This task is not open",

@@ -147,7 +147,12 @@ export async function createTaskAttempt(
   const { tx } = ctx
   // A check that runs by itself (work/auto-check.ts) starts by itself on every new attempt, whoever did the last one; in
   // a "no AI" project a person does it, and the task says why.
-  const check = !!input.task.runBy
+  // 1.128.1: work a person chose to do outside Yoda stays theirs in every round, whatever opens the attempt (a review, a
+  // reopen, a redone phase): runners refuse a marked task, so an AI attempt of it would wait for ever.
+  const [marked] = await tx.select({ outside: workItems.outsideTasks }).from(workItems).where(eq(workItems.id, input.workItemId))
+  const mark = marked?.outside?.[input.task.key]
+  if (mark) input = { ...input, executor: 'human', assigneeHint: input.assigneeHint ?? mark.assigneeId }
+  const check = !!input.task.runBy && !mark
   const byHand = check && (await noAiProject(tx, input.projectId))
   if (check) input = { ...input, executor: byHand ? 'human' : 'ai' }
   const chosen = await chooseAssignee(ctx, input)

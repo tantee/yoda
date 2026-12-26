@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { AgentKind, Attachment, HandoffIssued, OutsideLinkView, OutsideView, TaskViewData } from '@yoda/shared'
+import type { AgentKind, Attachment, HandoffIssued, OutsideLinkView, OutsideView, TaskViewData, WaitingDraft } from '@yoda/shared'
+import { waitingDraftOf } from '~/utils/waitingDraft'
 
 /**
  * Work outside Yoda (docs/design/code-agent-handoff.md §6, §14): mark a step as done outside, show what it must
  * deliver, and for a code step open it in the developer's own code agent with a one-time code. The code is shown
- * once; the token it becomes never reaches the portal.
+ * once; the token it becomes never reaches the portal. 1.128.1: beside it, sending the task to a runner (any round).
  */
 const props = defineProps<{ taskId: string; seed?: TaskViewData | null; /** Saves what is being typed; false when it could not. */ flush?: () => Promise<boolean> }>()
 const emit = defineEmits<{ changed: []; pasted: []; files: [Attachment[]] }>()
@@ -23,11 +24,15 @@ const AGENTS: AgentKind[] = ['claude-code', 'codex', 'opencode', 'cursor', 'orca
 const th = computed(() => locale.value === 'th')
 const isCode = computed(() => view.value?.expected.kind === 'code')
 const live = computed(() => !!view.value?.handoff && ['issued', 'open'].includes(view.value.handoff.state))
-const show = computed(() => !!view.value && (!!view.value.mark || view.value.canMark || !!view.value.handoff || ['no_ai', 'sensitive'].includes(view.value.blocked ?? '')))
+const offer = computed(() => view.value?.runner ?? null)
+/** An AI step a person holds: the card is the choice of who does this round. */
+const choice = computed(() => !!offer.value && offer.value.kind !== 'review')
+const show = computed(() => !!view.value && (!!offer.value || !!view.value.mark || view.value.canMark || !!view.value.handoff || ['no_ai', 'sensitive', 'needs_pm'].includes(view.value.blocked ?? '')))
 
-function fail(e: unknown) {
+function fail(e: unknown, first = 'outside.reason') {
   const r = (e as { data?: { reason?: string } })?.data?.reason
-  error.value = r && te(`outside.reason.${r}`) ? t(`outside.reason.${r}`) : t(errorKey(e))
+  const key = [first, 'outside.reason', 'outside.runner.block'].map((k) => `${k}.${r}`).find((k) => r && te(k))
+  error.value = key ? t(key) : t(errorKey(e))
 }
 
 async function load() {
@@ -67,6 +72,28 @@ const clear = () =>
     issued.value = null
     await api(`/tasks/${props.taskId}/outside`, { method: 'DELETE' })
   })
+const waiting = ref<WaitingDraft | null>(null)
+/** `drop`: the person's own unsent files they agreed to lose. What is being typed is saved first, so nothing goes unseen. */
+async function toRunner(drop?: string[]) {
+  busy.value = 'runner'
+  error.value = ''
+  try {
+    if (offer.value?.kind !== 'review' && props.flush && !(await props.flush())) {
+      error.value = t('outside.runner.notSaved')
+      return
+    }
+    await api(`/tasks/${props.taskId}/to-runner`, { method: 'POST', body: drop ? { drop } : {} })
+    waiting.value = null
+    issued.value = null
+    await load()
+    emit('changed')
+  } catch (e) {
+    waiting.value = waitingDraftOf(e)
+    if (!waiting.value) fail(e, 'outside.runner.block')
+  } finally {
+    busy.value = ''
+  }
+}
 const issue = () =>
   act(
     'issue',
@@ -141,19 +168,34 @@ function onFiles(files: Attachment[]) {
 defineExpose({ refresh: pollLink })
 onMounted(load)
 onBeforeUnmount(stopPoll)
-watch(() => props.taskId, load)
+watch(() => props.taskId, () => {
+  waiting.value = null
+  void load()
+})
 </script>
 
 <template>
   <v-card v-if="show && view" class="mb-4" data-testid="outside-work">
     <div class="card-head">
       <h2 class="text-subtitle-1">
-        <v-icon :icon="isCode ? 'mdi-console' : 'mdi-open-in-new'" size="18" class="me-1" aria-hidden="true" />
-        {{ isCode ? t('outside.titleCode') : t('outside.title') }}
+        <template v-if="offer">{{ t(choice ? 'outside.runner.choose' : 'outside.runner.chooseReview') }}</template>
+        <template v-else>
+          <v-icon :icon="isCode ? 'mdi-console' : 'mdi-open-in-new'" size="18" class="me-1" aria-hidden="true" />
+          {{ isCode ? t('outside.titleCode') : t('outside.title') }}
+        </template>
       </h2>
     </div>
     <div class="card-body">
       <v-alert v-if="error" type="error" density="compact" class="mb-3" closable data-testid="outside-error" @click:close="error = ''">{{ error }}</v-alert>
+
+      <template v-if="offer">
+        <p v-if="choice && offer.last" class="text-body-2 text-medium-emphasis mb-3" data-testid="runner-offer-last">{{ t(`outside.runner.last.${offer.last}`, { n: offer.round, before: offer.round - 1 }) }}</p>
+        <TaskRunnerOffer :offer="offer" :task-id="taskId" :live="live" :busy="busy === 'runner'" :waiting="waiting" @send="toRunner" />
+        <v-divider class="my-4" />
+        <h3 class="text-subtitle-2 mb-1">
+          <v-icon :icon="isCode ? 'mdi-console' : 'mdi-open-in-new'" size="18" class="me-1" aria-hidden="true" />{{ isCode ? t('outside.titleCode') : t('outside.title') }}
+        </h3>
+      </template>
 
       <!-- Not marked: why this step can go outside, and the button. -->
       <template v-if="!view.mark">
@@ -171,10 +213,11 @@ watch(() => props.taskId, load)
           {{ t(view.mark.mode === 'code_agent' ? 'outside.markedCode' : 'outside.marked', { by: view.mark.byName ?? '—', who: view.mark.assigneeName ?? t('outside.nobody') }) }}
           <span v-if="view.mark.reason" class="text-medium-emphasis">— {{ view.mark.reason }}</span>
         </p>
+        <p v-if="view.blocked === 'needs_pm'" class="text-body-2 text-medium-emphasis mb-2" data-testid="outside-needs-pm">{{ t('outside.reason.needs_pm') }}</p>
         <p v-if="view.canTake" class="text-body-2 text-medium-emphasis mb-2" data-testid="outside-take-hint">{{ t('outside.takeHint') }}</p>
         <div class="d-flex flex-wrap ga-2 mb-3">
           <v-btn v-if="view.canTake" color="primary" size="small" :loading="busy === 'take'" data-testid="outside-take" @click="take">{{ t('outside.take') }}</v-btn>
-          <v-btn v-if="view.canMark" size="small" variant="text" :loading="busy === 'clear'" data-testid="outside-clear" @click="clear">{{ t('outside.clear') }}</v-btn>
+          <v-btn v-if="view.canMark && !choice" size="small" variant="text" :loading="busy === 'clear'" data-testid="outside-clear" @click="clear">{{ t('outside.clear') }}</v-btn>
         </div>
       </template>
 

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { OutsideView } from '@yoda/shared'
+import type { OutsideView, RunnerOffer as RunnerOfferView } from '@yoda/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -7,6 +7,8 @@ import { createVuetify } from 'vuetify'
 import * as components from 'vuetify/components'
 import * as directives from 'vuetify/directives'
 import OutsideResult from '../app/components/task/OutsideResult.vue'
+import RunnerOffer from '../app/components/task/RunnerOffer.vue'
+import WaitingDraft from '../app/components/task/WaitingDraft.vue'
 import OutsideWork from '../app/components/task/OutsideWork.vue'
 import { useI18n } from './support/imports'
 
@@ -44,6 +46,7 @@ const view = (o: Partial<OutsideView> = {}): OutsideView => ({
   link: null,
   draftFiles: [],
   handoff: null,
+  runner: null,
   ...o,
 })
 
@@ -60,7 +63,7 @@ function mountWith(responses: Record<string, unknown>) {
   vi.stubGlobal('useUpload', () => ({ uploadDraftFile: vi.fn(), removeDraftFile: vi.fn() }))
   const w = mount(OutsideWork as never, {
     props: { taskId: 't1' },
-    global: { plugins: [createVuetify({ components, directives })], components: { TaskOutsideResult: OutsideResult as never } },
+    global: { plugins: [createVuetify({ components, directives })], components: { TaskOutsideResult: OutsideResult as never, TaskRunnerOffer: RunnerOffer as never, TaskWaitingDraft: WaitingDraft as never }, stubs: { RouterLink: true } },
     attachTo: document.body,
   })
   return { w, api }
@@ -217,5 +220,78 @@ describe('OutsideWork', () => {
     const hidden = mountWith({ 'GET /tasks/t1/outside': view({ blocked: 'not_active', canMark: false }) })
     await flushPromises()
     expect(hidden.w.find('[data-testid="outside-work"]').exists()).toBe(false)
+  })
+
+  describe('1.128.1: sending the task to a runner', () => {
+    const mark = { mode: 'code_agent' as const, by: 'p1', at: '2026-12-14T10:00:00Z', reason: null, source: 'portal' as const, assigneeId: 'p1', byName: 'Dev One', assigneeName: 'Dev One' }
+    const offer = (o: Partial<RunnerOfferView> = {}): RunnerOfferView => ({ kind: 'do', round: 2, last: 'outside', can: true, blocked: null, waits: [], running: false, ...o })
+
+    it('offers both choices in a second round done outside, and sends the task', async () => {
+      let current = view({ mark, canIssue: true, runner: offer() })
+      const { w, api } = mountWith({
+        'GET /tasks/t1/outside': () => current,
+        'POST /tasks/t1/to-runner': () => (current = view({ canMark: false })),
+      })
+      await flushPromises()
+      expect(w.text()).toContain('outside.runner.choose')
+      expect(w.get('[data-testid="runner-offer-last"]').text()).toBe('outside.runner.last.outside(n=2,before=1)')
+      expect(w.text()).toContain('outside.runner.hint.again')
+      // The code agent stays a choice; the old "back to Yoda" button is what the new one replaces.
+      expect(w.find('[data-testid="outside-issue"]').exists()).toBe(true)
+      expect(w.find('[data-testid="outside-clear"]').exists()).toBe(false)
+      await w.get('[data-testid="runner-offer-send"]').trigger('click')
+      await flushPromises()
+      expect(api).toHaveBeenCalledWith('/tasks/t1/to-runner', { method: 'POST', body: {} })
+      expect(w.emitted('changed')).toHaveLength(1)
+      expect(w.find('[data-testid="runner-offer"]').exists()).toBe(false)
+    })
+
+    it('says which limit stops it and what to do, or what the runner will wait for', async () => {
+      const stopped = mountWith({ 'GET /tasks/t1/outside': view({ blocked: 'needs_pm', canMark: false, runner: offer({ can: false, blocked: 'needs_pm' }) }) })
+      await flushPromises()
+      expect(stopped.w.get('[data-testid="runner-offer-blocked"]').text()).toContain('outside.runner.block.needs_pm')
+      expect(stopped.w.find('[data-testid="runner-offer-send"]').exists()).toBe(false)
+      stopped.w.unmount()
+
+      const waits = mountWith({ 'GET /tasks/t1/outside': view({ mark, runner: offer({ waits: [{ code: 'minutes_budget' }] }) }) })
+      await flushPromises()
+      expect(waits.w.get('[data-testid="runner-offer-waits"]').text()).toContain('agentTasks.wait.fix.minutes_budget')
+      expect(waits.w.find('[data-testid="runner-offer-send"]').exists()).toBe(true)
+    })
+
+    it('a review of code asks a runner to read it, and shows the reason when that is refused', async () => {
+      const { w } = mountWith({
+        'GET /tasks/t1/outside': view({ blocked: 'not_active', canMark: false, runner: offer({ kind: 'review', last: null }) }),
+        'POST /tasks/t1/to-runner': () => {
+          throw Object.assign(new Error('409'), { data: { reason: 'runner_old' } })
+        },
+      })
+      await flushPromises()
+      expect(w.text()).toContain('outside.runner.chooseReview')
+      await w.get('[data-testid="runner-offer-send"]').trigger('click')
+      await flushPromises()
+      expect(w.get('[data-testid="outside-error"]').text()).toContain('runner_old')
+      expect(w.emitted('changed')).toBeUndefined()
+    })
+
+    it('asks before deleting the files the person has not sent', async () => {
+      let sent: unknown = null
+      const { w, api } = mountWith({
+        'GET /tasks/t1/outside': view({ mark, runner: offer() }),
+        'POST /tasks/t1/to-runner': () => {
+          if (api.mock.calls.at(-1)?.[1] && 'drop' in ((api.mock.calls.at(-1)![1] as { body: object }).body)) return (sent = true)
+          throw Object.assign(new Error('409'), { data: { reason: 'draft_changed', waiting: { taskId: 't1', files: [{ id: 'f1', fileName: 'notes.md' }], proposalId: null, typedId: null } } })
+        },
+      })
+      await flushPromises()
+      await w.get('[data-testid="runner-offer-send"]').trigger('click')
+      await flushPromises()
+      expect(sent).toBeNull()
+      expect(w.get('[data-testid="waiting-draft"]').text()).toContain('notes.md')
+      await w.get('[data-testid="waiting-draft-drop"]').trigger('click')
+      await flushPromises()
+      expect(api).toHaveBeenCalledWith('/tasks/t1/to-runner', { method: 'POST', body: { drop: ['f1'] } })
+      expect(sent).toBe(true)
+    })
   })
 })

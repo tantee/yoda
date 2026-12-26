@@ -1005,8 +1005,15 @@ runner, and handed back to Yoda with the same result: a branch, a merge request 
 
 - **Mark the step.** On the task page, the card **ทำในโค้ดเอเจนต์** (*Do in a code agent*) marks the code step,
   with an optional reason. Runners then skip it, and it is yours (or **รับงานนี้** takes it when nobody holds it).
-  **กลับไปทำใน Yoda** removes the mark and gives the step back to the runners. A project that does not use AI, or an
+  A project that does not use AI, or an
   item with sensitive data, cannot go to a code agent; the card says so.
+- **Or send it to a runner, in any round** (1.128.1). When a review sends the work back, the card asks **รอบนี้ให้ใครทำ** (*Who does this
+  round?*). **ส่งให้ runner ทำ** (*Send to a runner*) gives the task to a runner with the review comments; it continues on the same
+  branch and merge request. Push your own work first: a runner sees only what is pushed. Or do it in your code agent again. A runner
+  never starts by itself on work you chose to do outside. The assignee or a PM can press it. If a limit stops it, the card says
+  which one and what to do.
+- **On a code review,** **ให้ runner ตรวจโค้ด** (*Have a runner read the code*) lets a runner read the merge request, also again after
+  a fix. What it finds shows as the AI's draft on the review; you decide.
 - **Open it in your agent.** Pick the agent and press **เปิดในโค้ดเอเจนต์**. The card shows a command with a one-time
   code once (15 minutes):
   `yoda-runner take ABCD-2345 --url https://yoda.example.org/api --agent claude`. Run it in your terminal: it makes a

@@ -9,6 +9,7 @@ import type { SyncDeps } from '../gitlab/sync.js'
 import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx } from './context.js'
 import { definitionOf, isPmOrLead, lockItem, memberRoles, progressWorkItem, type WorkItemRow } from './engine.js'
+import { isManualPhase } from '../coordinator/hold.js'
 import { createTaskAttempt } from './tasks.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { commentsFeedback, markSent, openReviewComments } from './review-comments.js'
@@ -31,7 +32,7 @@ export type CodeReview = { def: WorkflowTemplateDef; code: TemplateTask; latest:
  * item is active on a step with an AI code-change task whose latest attempt is accepted (its merge request opened)
  * and a review of it is still open: that review is what the follow-up answers.
  */
-export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow, opts: { /** Coordinator phase C: the review may still wait behind its gate. */ allowNoReview?: boolean } = {}): Promise<CodeReview | FollowUpRefusal> {
+export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow, opts: { /** Coordinator phase C: the review may still wait behind its gate. */ allowNoReview?: boolean; /** 1.128.1: a person asks for the fix, so code a person made counts too. */ byPerson?: boolean } = {}): Promise<CodeReview | FollowUpRefusal> {
   if (item.state !== 'active' || !item.currentStepKey) return 'no_code_task'
   const def = await definitionOf(tx as Tx, item)
   const step = def.steps.find((s) => s.key === item.currentStepKey)
@@ -45,7 +46,8 @@ export async function codeReviewOf(tx: Db | Tx, item: WorkItemRow, opts: { /** C
   const latest = latestOf(code.key)
   if (!latest) return 'no_code_task'
   if (latest.state !== 'accepted') return 'code_task_busy'
-  if (latest.executor !== 'ai') return 'code_task_not_ai'
+  // Nothing starts a runner on a person's code by itself; the independent review reads what a code agent handed back.
+  if (latest.executor !== 'ai' && !opts.byPerson && !(opts.allowNoReview && item.outsideTasks[code.key])) return 'code_task_not_ai'
   const reviews = step.tasks
     .filter((t) => t.dependsOn.includes(code.key))
     .map((t) => latestOf(t.key))
@@ -69,6 +71,11 @@ export async function reworkCode(ctx: WorkCtx, item: WorkItemRow, cr: CodeReview
     await dropTaskDrafts(tx, [r.id])
     await recordEvent(ctx, { type: 'task.rejected', projectId: item.projectId, workItemId: item.id, taskId: r.id, reason: [...feedback].slice(0, 2000).join(''), payload: { via } })
   }
+  // A person sent these comments to the AI: that is their choice for this round, whoever made the last one.
+  if (via === 'review_comments' && item.outsideTasks[cr.code.key]) {
+    await tx.update(workItems).set({ outsideTasks: sql`${workItems.outsideTasks} - ${cr.code.key}::text`, updatedAt: sql`now()` }).where(eq(workItems.id, item.id))
+    await recordEvent(ctx, { type: 'task.outside_cleared', projectId: item.projectId, workItemId: item.id, taskId: cr.latest.id, payload: { mode: item.outsideTasks[cr.code.key]!.mode, toAi: true, templateTaskKey: cr.code.key } })
+  }
   const taskId = await createTaskAttempt(ctx, {
     workItemId: item.id,
     projectId: item.projectId,
@@ -81,6 +88,11 @@ export async function reworkCode(ctx: WorkCtx, item: WorkItemRow, cr: CodeReview
   })
   await progressWorkItem(ctx, item.id)
   return taskId
+}
+
+/** The code review whose comments may go to the AI; a phase a person took over keeps its code with them. */
+async function commentsTarget(tx: Db | Tx, item: WorkItemRow): Promise<CodeReview | FollowUpRefusal> {
+  return codeReviewOf(tx, item, { byPerson: !(await isManualPhase(tx, item.id)) })
 }
 
 /** May `me` send review comments of the item to the AI: a DEV of the project, a PM or admin, or the open review's assignee. */
@@ -101,7 +113,7 @@ export async function maySendComments(tx: Db | Tx, me: Me, item: WorkItemRow, cr
 export async function sendReviewComments(ctx: WorkCtx, me: Me, workItemId: string, input: SendReviewCommentsInput): Promise<{ taskId: string; sent: number }> {
   const { tx } = ctx
   const item = await lockItem(tx, workItemId)
-  const cr = await codeReviewOf(tx, item)
+  const cr = await commentsTarget(tx, item)
   if (!(await maySendComments(tx, me, item, typeof cr === 'string' ? null : cr))) throw forbidden()
   if (typeof cr === 'string') throw new HttpError(409, { error: 'invalid_state', reason: cr })
   const seen = new Map(input.comments.map((c) => [c.id, c.version]))
@@ -331,7 +343,7 @@ export async function autoFixPipeline(deps: SyncDeps, run: Pick<JobRun, 'id'>): 
 export async function sendState(db: Db, me: Me, workItemId: string): Promise<{ canSend: boolean; why: string | null }> {
   const [item] = await db.select().from(workItems).where(eq(workItems.id, workItemId))
   if (!item) return { canSend: false, why: 'no_code_task' }
-  const cr = await codeReviewOf(db, item)
+  const cr = await commentsTarget(db, item)
   const allowed = await maySendComments(db, me, item, typeof cr === 'string' ? null : cr)
   if (!allowed) return { canSend: false, why: 'not_allowed' }
   if (typeof cr === 'string') return { canSend: false, why: cr }
