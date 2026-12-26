@@ -20,7 +20,9 @@ import { requireDecider } from '../agent-tasks/service.js'
 import { ownerMayWrite } from '../agent-tasks/write.js'
 import { runWork, type WorkDeps } from '../work/context.js'
 import { isPmOrAdmin } from '../work/engine.js'
-import { lockRunTask } from './claims.js'
+import { isHeldPhase, isManualPhase, isWaitingOnProject } from '../coordinator/hold.js'
+import { upstreamWait } from '../work/repo-order.js'
+import { lockRunTask, notMarkedOutside } from './claims.js'
 import { endRun, meFromPerson } from './records.js'
 import { withinWorkingHours } from './safeguards.js'
 import { taskHasStepFiles } from './step-files.js'
@@ -122,6 +124,39 @@ async function runnerReasons(
 }
 
 /**
+ * 1.128.1: what keeps a workflow task of the item from every runner (as `claimTask` refuses it): its phase is held or a
+ * person's, the item waits on another project, or its code waits for an earlier repository. `codeTaskId`: a code task.
+ */
+export async function heldReason(db: Db | Tx, item: typeof workItems.$inferSelect, codeTaskId: string | null, now = new Date()): Promise<WaitReason | null> {
+  if (await isManualPhase(db, item.id)) return { code: 'phase_taken_over' }
+  if (await isHeldPhase(db, item.id)) return { code: 'phase_on_hold' }
+  if (await isWaitingOnProject(db, item)) return { code: 'waiting_on_project' }
+  if (codeTaskId && (await upstreamWait(db, item, now, { codeTaskId }))) return { code: 'repos_waiting' }
+  return null
+}
+
+/** Why no runner could take a workflow task a person still holds, were it sent now; empty when one could. */
+export async function runnerOutlook(db: Db, me: Me, t: { taskId: string; projectId: string; capability: string }, now = new Date()): Promise<WaitReason[]> {
+  if (t.capability === 'agent' && overBudget(await minutesUse(db, t.projectId))) return [{ code: 'minutes_budget' }]
+  const rows = await db.select({ r: runners, p: people }).from(runners).innerJoin(people, eq(people.id, runners.ownerId)).where(isNull(runners.revokedAt))
+  const active = new Map(
+    (await db.select({ id: agentRuns.runnerId, n: sql<number>`count(*)::int` }).from(agentRuns).where(eq(agentRuns.state, 'running')).groupBy(agentRuns.runnerId)).map((a) => [a.id, Number(a.n)]),
+  )
+  const members = new Set((await db.select({ id: projectMembers.personId }).from(projectMembers).where(eq(projectMembers.projectId, t.projectId))).map((m) => m.id))
+  const list = rows.map(({ r, p }) => ({ row: r, owner: meFromPerson(p), ownerName: p.displayName, online: isOnline(r.lastSeenAt, now), active: active.get(r.id) ?? 0 }))
+  const [settings] = await db.select().from(runnerSettings).where(eq(runnerSettings.id, 1))
+  const reasons = await runnerReasons(list, settings?.paused ?? false, settings?.allowPersonalUnattended ?? false, now, async (r) => {
+    if (!r.row.capabilities.includes(t.capability)) return { code: 'runner_no_capability', capability: t.capability }
+    if (!r.owner.isAdmin && !members.has(r.owner.id)) return { code: 'runner_not_member' }
+    return null
+  })
+  // A busy runner takes it next. As the queue does, a runner whose owner is outside the project is not named.
+  if (reasons.some((r) => r.code === 'ready' || r.code === 'runner_busy')) return []
+  const named = new Set(list.filter((r) => me.isAdmin || r.owner.id === me.id || r.owner.isAdmin || members.has(r.owner.id)).map((r) => r.row.id))
+  return reasons.map((r) => (!r.runnerId || named.has(r.runnerId) ? r : { code: r.code, ...(r.capability ? { capability: r.capability } : {}) }))
+}
+
+/**
  * `GET /runner-queue`: staff. `only` (1.99.0, the agent task cards): just these agent tasks (no workflow tasks), still
  * only those in projects `me` may see here.
  */
@@ -182,6 +217,7 @@ export async function runnerQueue(db: Db, me: Me, now = new Date(), only?: { age
   const flowRows = await db
     .select({
       t: tasks,
+      w: workItems,
       projectName: projects.name,
       noAi: projects.noAi,
       definition: workflowTemplates.definition,
@@ -200,6 +236,8 @@ export async function runnerQueue(db: Db, me: Me, now = new Date(), only?: { age
         inArray(tasks.state, ['open', 'in_progress']),
         eq(workItems.state, 'active'),
         eq(tasks.stepKey, workItems.currentStepKey),
+        // Work marked to be done outside Yoda is a person's.
+        notMarkedOutside,
         // The agent task cards ask about their own tasks only.
         only ? sql`false` : undefined,
       ),
@@ -342,7 +380,7 @@ export async function runnerQueue(db: Db, me: Me, now = new Date(), only?: { age
             ? { code: 'ai_gave_up' as const }
             : (await spentAi(t.projectId))
               ? { code: 'ai_budget' as const }
-              : null
+              : await heldReason(db, row.w, cap === 'code-change' ? t.id : null, now)
       // D8: a follow-up waits for the runner that holds its agent session (online, within the window).
       const home = own ? null : await waitsForHome(db, t, null, now)
       const files = !t.textOnly && (await taskHasStepFiles(db, t.id))

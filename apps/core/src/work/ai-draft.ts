@@ -17,6 +17,8 @@ import {
   type AiDraftView,
   type CodeUnread,
   type LanguageSettings,
+  type RunnerOffer,
+  type RunnerOfferBlock,
   type Me,
   type TaskAiDraftCode,
   type TaskAiDraftResponse,
@@ -29,7 +31,7 @@ import { mergeMaterial, mergeRunner, openMergeRows, readMerges, type MergeRef } 
 import { reaches } from '../agent-tasks/runs.js'
 import { cancelAgentTaskBySystem, insertAgentTask, taskRepos } from '../agent-tasks/service.js'
 import type { AppDeps } from '../app.js'
-import { HttpError, invalidState } from '../auth/plugin.js'
+import { forbidden, HttpError, invalidState } from '../auth/plugin.js'
 import { DRAFT_MAX_OUTPUT_TOKENS, parseDraftMeta } from '../ai/drafter.js'
 import { AiFailed, AiRefused, errorSummary } from '../ai/gateway.js'
 import { projectLanguages } from '../ai/language.js'
@@ -41,7 +43,7 @@ import { buildContextPack, renderContextPack } from '../knowledge/context-pack.j
 import { lockProject } from '../projects/access.js'
 import { bangkokDay, briefingMaterial, DATA_RULES } from './briefing.js'
 import { onRecordedEvent, runWork } from './context.js'
-import { taskDefinition } from './engine.js'
+import { isPmOrLead, taskDefinition } from './engine.js'
 import { tasksWithContext } from './queries.js'
 
 /**
@@ -216,18 +218,86 @@ async function runnerWorks(db: Db | Tx, row: Row): Promise<boolean> {
   return !!a && (LIVE_AGENT_TASK_STATES as readonly string[]).includes(a.state)
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// 1.128.1: a runner for a code review, on request and in any round (handoffs/to-runner.ts)
+
+type RunnerFit = { why: 'minutes_budget' | 'no_runner_online' | 'no_repo' | 'runner_old' | 'runner_repo' } | { repoIds: string[] }
+
+/**
+ * Can a runner make the draft now? `merges`: a review of code, for a runner that checks out merge requests and has every
+ * one of their repositories.
+ */
+async function runnerFit(db: Db | Tx, projectId: string, workItemId: string, merges: readonly { repoId: string }[] | null): Promise<RunnerFit> {
+  if (overBudget(await minutesUse(db, projectId))) return { why: 'minutes_budget' }
+  const online = await agentRunnersOnline(db, projectId)
+  if (!online.length) return { why: 'no_runner_online' }
+  const own = await taskRepos(db as Tx, projectId, workItemId)
+  // Every repository with an open merge request, whichever the item lists.
+  const repoIds = merges ? [...new Set([...merges.map((m) => m.repoId), ...own])] : own
+  if (!repoIds.length) return { why: 'no_repo' }
+  if (merges) {
+    const fit = online.filter((r) => mergeRunner(r))
+    if (!fit.length) return { why: 'runner_old' }
+    const repos = await db.select({ path: projectRepos.pathWithNamespace, webUrl: projectRepos.webUrl }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
+    const has = (r: (typeof fit)[number]) => {
+      const keys = new Set((r.lastPoll?.repos ?? []).map((k) => k.toLowerCase()))
+      return repos.every((repo) => reaches(keys, repo))
+    }
+    if (!fit.some(has)) return { why: 'runner_repo' }
+  }
+  return { repoIds }
+}
+
+const usedToday = (row: Row | null) => (row && row.day === bangkokDay() ? row.runs : 0)
+const onIt = (row: Row | null) => row?.state === 'pending' || row?.state === 'runner'
+
+/** Why a runner cannot read the code for this review now, or null. */
+async function reviewBlock(db: Db, me: Me, task: TaskRow, planner: boolean, row: Row | null): Promise<RunnerOfferBlock | null> {
+  const [p] = await db.select({ noAi: projects.noAi, status: projects.status }).from(projects).where(eq(projects.id, task.projectId))
+  if (!p || p.status !== 'active') return 'project_archived'
+  if (p.noAi) return 'no_ai'
+  if (task.state === 'proposed') return 'needs_pm'
+  if (!task.assigneeId) return 'needs_assignee'
+  if (!planner && task.assigneeId !== me.id) return 'not_yours'
+  if (await withheld(db, task.id)) return 'withheld'
+  if (usedToday(row) >= TASK_AI_DRAFT_DAILY_RUNS) return 'review_limit'
+  const open = await openMergeRows(db, task.workItemId)
+  if (!open.length) return 'no_mr'
+  const fit = await runnerFit(db, task.projectId, task.workItemId, open.map((o) => ({ repoId: o.repo.id })))
+  return 'why' in fit ? fit.why : null
+}
+
+/** A review of code still to be decided: may a runner read the merge requests for it? Null for any other task. */
+export async function reviewOffer(db: Db, me: Me, task: TaskRow, planner: boolean): Promise<RunnerOffer | null> {
+  if (task.type !== 'review' || task.supersededAt || !['proposed', ...ACTIVE].includes(task.state) || !(await taskReadsCode(db, task))) return null
+  const row = await load(db, task.id)
+  const running = onIt(row)
+  const blocked = running ? null : await reviewBlock(db, me, task, planner, row)
+  return { kind: 'review', round: task.attempt, last: null, can: !running && !blocked, blocked, waits: [], running }
+}
+
+/** Has a runner read the review's merge requests as they are now: the review's AI draft, asked for again. */
+export async function askReviewRunner(deps: TaskAiDraftDeps, me: Me, task: TaskRow): Promise<void> {
+  const { db } = deps
+  const [item] = await db.select().from(workItems).where(eq(workItems.id, task.workItemId))
+  const offer = item ? await reviewOffer(db, me, task, await isPmOrLead(db, me, item)) : null
+  if (!offer) throw invalidState('not_for_runner')
+  if (offer.running) return
+  if (offer.blocked === 'not_yours') throw forbidden()
+  if (offer.blocked) throw invalidState(offer.blocked)
+  if (!(await mayDraft(db, task))) throw invalidState('not_for_runner')
+  if (await askAgain(db, task.id)) await deps.jobs.send('task-ai-draft', { id: task.id })
+}
+
 async function requireMine(db: Db | Tx, me: Me, taskId: string): Promise<TaskRow> {
   const task = await taskRow(db, taskId)
   if (!task || task.assigneeId !== me.id || !(await mayDraft(db, task))) throw invalidState()
   return task
 }
 
-/** "ร่างใหม่": the assignee asks for another draft, within the day's limit. The last one stays until it is ready. */
-export async function redraftTask(deps: TaskAiDraftDeps, me: Me, taskId: string): Promise<TaskAiDraftResponse> {
-  const { db } = deps
-  const task = await requireMine(db, me, taskId)
-  if (task.role === 'REQUESTER' || (await withheld(db, taskId))) throw invalidState('ai_draft_unavailable')
-  const send = await db.transaction(async (tx) => {
+/** Asks for the (next) draft, within the day's limit; false when one is being made. */
+async function askAgain(db: Db, taskId: string): Promise<boolean> {
+  return db.transaction(async (tx) => {
     if (await askFirst(tx, taskId)) return true
     const [row] = await tx.select().from(taskAiDrafts).where(eq(taskAiDrafts.taskId, taskId)).for('update')
     if (!row) throw invalidState()
@@ -238,6 +308,14 @@ export async function redraftTask(deps: TaskAiDraftDeps, me: Me, taskId: string)
     await tx.update(taskAiDrafts).set({ state: 'pending', reason: null, agentTaskId: null, day, runs: used + 1, requestedAt: new Date() }).where(eq(taskAiDrafts.taskId, taskId))
     return true
   })
+}
+
+/** "ร่างใหม่": the assignee asks for another draft, within the day's limit. The last one stays until it is ready. */
+export async function redraftTask(deps: TaskAiDraftDeps, me: Me, taskId: string): Promise<TaskAiDraftResponse> {
+  const { db } = deps
+  const task = await requireMine(db, me, taskId)
+  if (task.role === 'REQUESTER' || (await withheld(db, taskId))) throw invalidState('ai_draft_unavailable')
+  const send = await askAgain(db, taskId)
   if (send) await deps.jobs.send('task-ai-draft', { id: taskId })
   return respond(db, await load(db, taskId), task, me)
 }
@@ -468,6 +546,7 @@ export async function runTaskAiDraft(deps: TaskAiDraftDeps, taskId: string, run:
     const asked = await askRunner(deps, row, t, langs, code ? open.merges : null)
     if (asked === 'asked') return
     if (!deep && asked === 'old') return void (await end(db, row, 'skipped', 'runner_old'))
+    if (!deep && asked === 'minutes') return void (await end(db, row, 'skipped', 'runner_minutes'))
   }
   if (!deep && unread) return void (await end(db, row, 'failed', unread))
   if (!deep) return void (await end(db, row, row.state === 'runner' ? 'failed' : 'skipped', row.state === 'runner' ? 'runner_failed' : 'no_helper'))
@@ -535,9 +614,10 @@ async function takeReport(db: Db, row: Row, t: TaskWithContext, l: LanguageSetti
 /**
  * Hands the draft to a read-only runner (`explore`): staff tasks only, with a repository to read, a runner online and
  * runner minutes left. `merges`: a review of code, for a runner that checks out merge requests and has every one of
- * their repositories; `old` when the runners online are all too old for that, `none` when none can take it.
+ * their repositories; `old` when the runners online are all too old for that, `minutes` when this month's are used up,
+ * `none` when none can take it.
  */
-async function askRunner(deps: TaskAiDraftDeps, row: Row, t: TaskWithContext, langs: LanguageSettings, merges: MergeRef[] | null): Promise<'asked' | 'none' | 'old'> {
+async function askRunner(deps: TaskAiDraftDeps, row: Row, t: TaskWithContext, langs: LanguageSettings, merges: MergeRef[] | null): Promise<'asked' | 'none' | 'old' | 'minutes'> {
   if (t.role === 'REQUESTER') return 'none'
   return runWork(deps, { id: null, kind: 'ai' }, async (ctx) => {
     const { tx } = ctx
@@ -545,30 +625,15 @@ async function askRunner(deps: TaskAiDraftDeps, row: Row, t: TaskWithContext, la
     const [now] = await tx.select({ state: taskAiDrafts.state }).from(taskAiDrafts).where(thisRun(row)).for('update')
     // Discarded or asked again meanwhile: whoever did it goes on from there.
     if (!now) return 'asked'
-    if (overBudget(await minutesUse(tx, t.projectId))) return 'none'
-    const online = await agentRunnersOnline(tx, t.projectId)
-    if (!online.length) return 'none'
-    const own = await taskRepos(tx, t.projectId, t.workItemId)
-    // Every repository with an open merge request, whichever the item lists.
-    const repoIds = merges ? [...new Set([...merges.map((m) => m.repoId), ...own])] : own
-    if (!repoIds.length) return 'none'
-    if (merges) {
-      const fit = online.filter((r) => mergeRunner(r))
-      if (!fit.length) return 'old'
-      const repos = await tx.select({ path: projectRepos.pathWithNamespace, webUrl: projectRepos.webUrl }).from(projectRepos).where(inArray(projectRepos.id, repoIds))
-      const has = (r: (typeof fit)[number]) => {
-        const keys = new Set((r.lastPoll?.repos ?? []).map((k) => k.toLowerCase()))
-        return repos.every((repo) => reaches(keys, repo))
-      }
-      if (!fit.some(has)) return 'none'
-    }
+    const fit = await runnerFit(tx, t.projectId, t.workItemId, merges)
+    if ('why' in fit) return fit.why === 'runner_old' ? 'old' : fit.why === 'minutes_budget' ? 'minutes' : 'none'
     const id = await insertAgentTask(ctx, {
       projectId: t.projectId,
       workItemId: t.workItemId,
       taskId: t.id,
       preset: builtIn('explore'),
       goal: aiDraftGoal(t, langs),
-      repoIds,
+      repoIds: fit.repoIds,
       web: false,
       createdBy: null,
       origin: 'step',

@@ -23,6 +23,8 @@ export const TASK_AI_DRAFT_REASONS = [
   'unavailable',
   'failed',
   'runner_failed',
+  // 1.128.1: no deep model, and this month's runner minutes are used up.
+  'runner_minutes',
   // 1.122.2, a review of code: no runner new enough to read the merge request, or why its code could not be read.
   'runner_old',
   'no_mr',

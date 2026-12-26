@@ -82,7 +82,7 @@ describe('why a queued agent task waits, on its card (1.99.0)', () => {
     expect(waitAdvice([], tEn, task)).toBeNull()
     expect(waitAdvice(undefined, tEn, task)).toBeNull()
     expect(waitAdvice([{ code: 'no_runner_online' }], tEn, task)).toEqual({ why: 'No runner is online', fix: { text: expect.any(String), command: 'yoda-runner service start' }, more: 0 })
-    expect(waitAdvice([{ code: 'minutes_budget' }], tEn, task)).toEqual({ why: expect.stringContaining('runner minutes'), fix: null, more: 0 })
+    expect(waitAdvice([{ code: 'minutes_budget' }], tEn, task)).toEqual({ why: expect.stringContaining('runner minutes'), fix: { text: expect.stringContaining('admin'), command: null }, more: 0 })
   })
 
   it('all runners too old: the version and the upgrade; a custom tag: set it in config.json; on demand: work it by hand', () => {
@@ -92,7 +92,7 @@ describe('why a queued agent task waits, on its card (1.99.0)', () => {
   })
 
   it('every fix has words in Thai and English', () => {
-    const codes = ['runner_tool', 'runner_version', 'runner_repo', 'runner_on_demand', 'no_runner_online', 'no_runner', 'runner_no_write', 'runner_owner_cannot_write', 'runner_not_member', 'runner_paused', 'all_paused', 'runner_no_capability', 'runner_personal'] as const
+    const codes = ['runner_tool', 'runner_version', 'runner_repo', 'runner_on_demand', 'no_runner_online', 'no_runner', 'runner_no_write', 'runner_owner_cannot_write', 'runner_not_member', 'runner_paused', 'all_paused', 'runner_no_capability', 'runner_personal', 'ai_budget', 'minutes_budget', 'ai_gave_up', 'phase_on_hold', 'phase_taken_over'] as const
     for (const code of codes) {
       for (const tool of ['browser', 'office', 'python', 'node', 'x']) {
         for (const tt of [t, tEn]) expect(waitFix({ code, runner: 'r', tool, capability: 'agent', repo: 'g/r' }, tt, 'a1')!.text).not.toContain('agentTasks.')

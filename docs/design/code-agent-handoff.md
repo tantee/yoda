@@ -849,3 +849,16 @@ every review from outside needed a reason, whatever it held.
   A result that still has the fields is accepted and they are cleared.
 - **A result already waiting** is read through the same rule (`settleProposal`) each time it is shown or used, so nothing
   is migrated or posted again.
+
+### 15.4 As built in 1.128.1 (a sent-back task, and the way to a runner)
+
+- **The cause.** A new attempt inherits the executor of the one before, and a mark covers every attempt of its step. So work
+  done outside once stayed a person's for good. Giving it back left the task `in_progress`, which `runners/claims.ts` never lists.
+- **`POST /api/tasks/:id/to-runner`** (assignee, PM or lead; `handoffs/to-runner.ts`) clears the mark, ends a live handoff and
+  makes the task `open`, unassigned and the AI's, through the same `giveToAi` as removing the mark. The caller's own unsent
+  draft is asked about first (`409 draft_changed`). A review task asks a runner for its AI draft instead.
+- **`OutsideView.runner`** says what the button does, who did the last round, and what blocks it or what it would wait for.
+  It is worked out from the task as it stands, so nothing is stored and older tasks have it.
+- **No automatic start on marked work.** A new attempt of a marked step is a person's, also when an earlier step is redone.
+- **One branch.** `get_code` names the source branch of the item's open merge request when it is a runner branch, before it
+  derives one from the title. The runner still refuses to drop a person's commits (`agentPush`).

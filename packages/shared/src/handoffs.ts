@@ -1,3 +1,4 @@
+import type { WaitReason } from './runner-queue.js'
 import { z } from 'zod'
 import type { Attachment } from './knowledge.js'
 import type { OutsideProposal } from './outside-results.js'
@@ -336,6 +337,52 @@ export type OutsideLinkStatus = {
 }
 
 /** The task page's outside-work panel (GET /tasks/:id/outside). */
+/**
+ * 1.128.1: sending a task a person holds to a runner, in any round. `do`: the runner does the task (its workflow gives it
+ * to the AI); `draft`: Yoda's own AI drafts it; `review`: a runner reads the merge request for the person's code review
+ * (their AI draft), and the person still decides.
+ */
+export const RUNNER_OFFER_BLOCKS = [
+  'no_ai',
+  'project_archived',
+  // Who may start it: the assignee or a planner; only a planner once the runners gave up or the assignment waits for one.
+  'not_yours',
+  'attempts',
+  'needs_pm',
+  'phase_taken_over',
+  'no_repo',
+  'no_agent_runner',
+  // A review of code.
+  'needs_assignee',
+  'withheld',
+  'no_mr',
+  'review_limit',
+  'minutes_budget',
+  'no_runner_online',
+  'runner_old',
+  'runner_repo',
+] as const
+export type RunnerOfferBlock = (typeof RUNNER_OFFER_BLOCKS)[number]
+export type RunnerOffer = {
+  kind: 'do' | 'draft' | 'review'
+  /** The task's round (its attempt), and how the round before it was done. */
+  round: number
+  last: 'runner' | 'outside' | 'person' | null
+  can: boolean
+  /** Why it cannot be sent now, by the viewer or by anyone. */
+  blocked: RunnerOfferBlock | null
+  /** What a runner would wait for once it is sent (the runner queue's reasons); empty when nothing is in the way. */
+  waits: WaitReason[]
+  /** `review`: a runner (or the AI) is on it now. */
+  running: boolean
+}
+
+export const ToRunnerInput = z.object({
+  /** What the caller agreed to lose from their own draft (409 `draft_changed` lists it). */
+  drop: z.array(z.string().uuid()).max(100).optional(),
+})
+export type ToRunnerInput = z.infer<typeof ToRunnerInput>
+
 export type OutsideView = {
   taskId: string
   templateTaskKey: string
@@ -365,6 +412,8 @@ export type OutsideView = {
   /** 1.117.11: files already added to the caller's draft for this task. */
   draftFiles: Attachment[]
   handoff: HandoffView | null
+  /** 1.128.1: sending this task to a runner; null when it does not apply (a person's own task, or a runner has it). */
+  runner: RunnerOffer | null
 }
 
 // ---------------------------------------------------------------------------------------------------------------

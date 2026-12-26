@@ -27,13 +27,14 @@ import {
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { forbidden, HttpError, invalidState, notFound, notMember } from '../auth/plugin.js'
 import type { Db, Tx } from '../db/client.js'
-import { agentRuns, mergeRequests, outsideLinks, people, projectRepos, projects, tasks, taskHandoffs, workItems, workSessions } from '../db/schema.js'
+import { agentRuns, agentTasks, mergeRequests, outsideLinks, people, projectRepos, projects, tasks, taskHandoffs, workItems, workSessions } from '../db/schema.js'
 import { sensitiveDefectIds } from '../defects/ai-view.js'
 import { createEntry } from '../knowledge/service.js'
 import { notify } from '../notifications/service.js'
-import { lockRunTask } from '../runners/claims.js'
+import { gaveUp, lockRunTask } from '../runners/claims.js'
 import { meFromPerson, endRun } from '../runners/records.js'
-import { redactDigest } from '../runners/sessions.js'
+import { redactDigest, setHomeRunner } from '../runners/sessions.js'
+import { queueWorkflowAgentTask } from '../agent-tasks/workflow.js'
 import { openMrFromRead, readMrTarget, runnerBranchPattern, type MrDeps } from '../runners/merge-requests.js'
 import { hostForRepo, repoRef } from '../code-hosts/connections.js'
 import { recordEvent, runWork, type WorkCtx } from '../work/context.js'
@@ -42,6 +43,7 @@ import { draftFilesOf, dropTaskDrafts, outsideDraftOf } from '../work/drafts.js'
 import { canSeeProject } from '../work/queries.js'
 import { itemRepoLinks, mrListText, putRepoScope } from '../work/repo-plan.js'
 import { revokePersonOutsideLinks, revokeTaskOutsideLinks } from './revoke.js'
+import { runnerOffer } from './to-runner.js'
 import { codeHash, newHandoffCode, newHandoffToken, sha256 } from './tokens.js'
 
 export type HandoffDeps = MrDeps
@@ -77,9 +79,15 @@ const isDecision = (p: Place) => p.task.type === 'review' || p.task.type === 'ap
 /** Is the task still the current work of its item? */
 export const current = (p: Place) => p.item.state === 'active' && !p.task.supersededAt && p.task.stepKey === p.item.currentStepKey && ACTIVE.has(p.task.state)
 
-/** Why the task cannot be taken out in `mode` (null: it can). D10/D18: code to an agent never for no_ai or sensitive work. */
-function blockedFor(p: Place, mode: OutsideMark['mode']): string | null {
-  if (!current(p)) return 'not_active'
+/** 1.128.1: the current work of its item, its assignment waiting for a planner (sent back again and again, G2). */
+export const awaitsPlanner = (p: Place) => p.task.state === 'proposed' && current({ ...p, task: { ...p.task, state: 'open' } })
+
+/**
+ * Why the task cannot be taken out in `mode` (null: it can). D10/D18: code to an agent never for no_ai or sensitive work.
+ * A proposed task is a planner's to give out, outside as well.
+ */
+function blockedFor(p: Place, mode: OutsideMark['mode'], planner = false): string | null {
+  if (awaitsPlanner(p) ? !planner : !current(p)) return awaitsPlanner(p) ? 'needs_pm' : 'not_active'
   if (mode === 'code_agent') {
     if (!isCode(p)) return 'not_code'
     if (p.noAi) return 'no_ai'
@@ -222,9 +230,9 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
       if (input.assigneeId && input.assigneeId !== me.id) throw forbidden()
       if (p.task.assigneeId !== me.id && !mayPickUp(p, roles)) throw forbidden()
     }
-    const blocked = blockedFor(p, input.mode)
+    const blocked = blockedFor(p, input.mode, planner)
     if (blocked) throw invalidState(blocked)
-    const assigneeId = input.take ? me.id : input.assigneeId ?? p.task.assigneeId ?? (planner ? null : me.id)
+    const assigneeId = input.take ? me.id : input.assigneeId ?? p.task.assigneeId ?? p.task.proposedAssigneeId ?? (planner ? null : me.id)
     if (assigneeId) {
       const theirs = await memberRoles(ctx.tx, p.task.projectId, assigneeId)
       if (!theirs) throw notMember()
@@ -280,9 +288,58 @@ export async function markOutside(deps: HandoffDeps, me: Me, taskId: string, inp
   return outsideView(deps, me, taskId)
 }
 
+/** Takes the task's mark off (when it has one): its live handoff and hand-back links end with it. */
+async function dropMark(ctx: WorkCtx, p: Place, by: string, toAi: boolean): Promise<void> {
+  const mark = markOf(p.item, p.task.templateTaskKey)
+  await revokeLive(ctx, p.task.id, 'given_back', by)
+  await revokeTaskOutsideLinks(ctx, p.task.id, 'given_back', by)
+  if (!mark) return
+  await ctx.tx
+    .update(workItems)
+    .set({ outsideTasks: sql`${workItems.outsideTasks} - ${p.task.templateTaskKey}::text`, updatedAt: sql`now()` })
+    .where(eq(workItems.id, p.item.id))
+  await recordEvent(ctx, {
+    type: 'task.outside_cleared',
+    projectId: p.task.projectId,
+    workItemId: p.item.id,
+    taskId: p.task.id,
+    payload: { mode: mark.mode, toAi, templateTaskKey: p.task.templateTaskKey },
+  })
+}
+
+/**
+ * 1.128.1: a current AI task a person holds goes (back) to the AI, whatever its state: unassigned, open (runners take
+ * only an open task, and a code agent had started it), on the runner that has its session first, and its work asked for
+ * again: a draft, or the step's runner task. A runner that takes code tasks finds it by itself. The caller holds the
+ * locks and has checked who asks and that no run is live.
+ */
+export async function giveToAi(ctx: WorkCtx, p: Place, by: string): Promise<void> {
+  const { tx } = ctx
+  const marked = !!markOf(p.item, p.task.templateTaskKey)
+  const failed = await gaveUp(tx, p.task.id)
+  await dropMark(ctx, p, by, true)
+  await tx
+    .update(tasks)
+    .set({ executor: 'ai', assigneeId: null, proposedAssigneeId: null, state: 'open', homeRunnerId: null, homeUntil: null, updatedAt: sql`now()` })
+    .where(eq(tasks.id, p.task.id))
+  await setHomeRunner(tx, p.task.id, p.item.id, p.task.templateTaskKey)
+  const base = { projectId: p.task.projectId, workItemId: p.item.id, taskId: p.task.id }
+  if (!marked) await recordEvent(ctx, { type: 'task.unassigned', ...base, reason: 'sent_to_runner', payload: { personId: p.task.assigneeId ?? p.task.proposedAssigneeId } })
+  // The runners gave up on it before a person took it: they may try again.
+  if (failed) await recordEvent(ctx, { type: 'ai.retried', ...base })
+  if (p.noAi || !p.tt) return
+  if (p.tt.capability === 'draft-text' || p.tt.runBy) ctx.jobs.push({ name: 'draft-task', id: p.task.id })
+  else if (p.tt.capability === 'agent') {
+    const [live] = await tx.select({ id: agentTasks.id }).from(agentTasks).where(and(eq(agentTasks.taskId, p.task.id), eq(agentTasks.origin, 'workflow'), inArray(agentTasks.state, ['queued', 'running', 'submitted']))).limit(1)
+    const skipped = live ? null : await queueWorkflowAgentTask(ctx, { taskId: p.task.id, workItemId: p.item.id, projectId: p.task.projectId, task: p.tt, feedback: p.task.feedback })
+    // Nothing is handed over that no runner can take (the step would be passed over as skipped).
+    if (skipped) throw invalidState(skipped)
+  }
+}
+
 /**
  * DELETE /tasks/:id/outside: give the task back (คืนให้ runner). The mark goes; a live handoff is revoked; an AI task
- * goes back to the runner queue (unassigned), any other task stays with its person.
+ * goes back to the runner queue (`giveToAi`), any other task stays with its person.
  */
 export async function clearOutside(deps: HandoffDeps, me: Me, taskId: string): Promise<OutsideView> {
   await runWork(deps, { id: me.id, kind: 'person' }, async (ctx) => {
@@ -291,21 +348,9 @@ export async function clearOutside(deps: HandoffDeps, me: Me, taskId: string): P
     const mark = markOf(p.item, p.task.templateTaskKey)
     if (!mark) throw invalidState('not_outside')
     if (!(await isPmOrLead(ctx.tx, me, p.item)) && p.task.assigneeId !== me.id) throw forbidden()
-    await ctx.tx
-      .update(workItems)
-      .set({ outsideTasks: sql`${workItems.outsideTasks} - ${p.task.templateTaskKey}::text`, updatedAt: sql`now()` })
-      .where(eq(workItems.id, p.item.id))
-    await revokeLive(ctx, p.task.id, 'given_back', me.id)
-    await revokeTaskOutsideLinks(ctx, p.task.id, 'given_back', me.id)
-    const toAi = p.task.type === 'ai' && ACTIVE.has(p.task.state) && !p.task.supersededAt
-    if (toAi) await ctx.tx.update(tasks).set({ executor: 'ai', assigneeId: null, updatedAt: sql`now()` }).where(eq(tasks.id, p.task.id))
-    await recordEvent(ctx, {
-      type: 'task.outside_cleared',
-      projectId: p.task.projectId,
-      workItemId: p.item.id,
-      taskId: p.task.id,
-      payload: { mode: mark.mode, toAi, templateTaskKey: p.task.templateTaskKey },
-    })
+    const toAi = p.task.type === 'ai' && (current(p) || awaitsPlanner(p))
+    if (toAi) return giveToAi(ctx, p, me.id)
+    await dropMark(ctx, p, me.id, false)
   })
   return outsideView(deps, me, taskId)
 }
@@ -349,7 +394,7 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
   const now = nowOf(deps)
   const shown = latest && expiredAt(latest, now) ? { ...latest, state: 'expired' } : latest
   const mode = mark?.mode ?? (isCode(p) ? 'code_agent' : 'outside')
-  const blocked = blockedFor(p, mode)
+  const blocked = blockedFor(p, mode, planner)
   const canPaste = mark?.mode === 'outside' && current(p) && task.assigneeId === me.id && !isCode(p)
   const mine = task.assigneeId === me.id ? await outsideDraftOf(db, task.id, me.id) : null
   const [linkRow] = await db.select().from(outsideLinks).where(eq(outsideLinks.taskId, task.id)).orderBy(desc(outsideLinks.createdAt)).limit(1)
@@ -372,6 +417,7 @@ export async function outsideView(deps: HandoffDeps, me: Me, taskId: string): Pr
     canRestore: canPaste && !!mine?.canRestore,
     draftFiles: task.assigneeId === me.id ? await draftFilesOf(db, task.id, me.id) : [],
     handoff: shown ? handoffView(shown as HandoffRow, await personName(db, shown.personId)) : null,
+    runner: await runnerOffer(deps, me, p, planner),
   }
 }
 

@@ -108,6 +108,13 @@ export function waitFix(r: WaitReason, t: T, taskId: string): WaitFix | null {
     case 'runner_no_capability':
     case 'runner_personal':
       return { text: k(r.code, { capability: r.capability ? t(`runners.capability.${r.capability}`) : '' }), command: null }
+    // The limits of the project and its phase (1.128.1).
+    case 'ai_budget':
+    case 'minutes_budget':
+    case 'ai_gave_up':
+    case 'phase_on_hold':
+    case 'phase_taken_over':
+      return { text: k(r.code), command: null }
     default:
       return null
   }
