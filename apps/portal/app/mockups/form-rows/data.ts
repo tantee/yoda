@@ -75,6 +75,18 @@ const agenda = {
   reminderMinutes: [15], myResponse: 'pending', canEdit: false, limited: false, series: null, occurrenceDate: null, items: [],
 } as unknown as Agenda
 
+/** Rows with a chip on the title's line and buttons beside it (/_mockups/form-rows/lines, 1.128.3). */
+const LONG = 'แบบฟอร์มสรุปผลการทดสอบระบบนัดหมายผู้ป่วยนอกสำหรับคณะกรรมการเทคโนโลยีสารสนเทศ'
+const template = (n: number, name: string, noAi: boolean) => ({ id: id(n), projectId: PROJECT, scope: 'project', key: `form-${n}`, name, description: '', format: 'docx', fileName: 'form.docx', sizeBytes: 48_000, version: 2, noAi, updatedByName: 'วิภา ทองดี', updatedAt: AT })
+const templates = { canEdit: true, templates: [template(90, 'รายงานผลทดสอบ', true), template(91, LONG, true), template(92, 'แบบคำขอ', false)] }
+const train = (n: number, name: string, active: boolean) => ({ id: id(n), projectId: PROJECT, streamId: null, streamName: null, name, cadence: 'weekly', day: 3, time: '10:00', leadDays: 2, active, nextDeparture: active ? '2026-12-30T03:00:00.000Z' : null, openRelease: null })
+const trains = [train(93, 'รุ่นประจำสัปดาห์', true), train(94, 'รุ่นใหญ่ปลายเดือนของระบบนัดหมายผู้ป่วยนอก', false)]
+const phase = (n: number, title: string, state: string) => ({ id: id(n), number: n - 94, title, scope: 'หน้าเลือกวันและเวลานัด', acceptance: '', testCases: '', dependsOn: [], shipsSeparately: false, featureFlag: null, branchMode: null, repos: [], state, wait: null, cancelReason: null, child: null, mrs: [] })
+const phases = {
+  stepKey: 'develop', stepName: { th: 'พัฒนา', en: 'Develop' }, stepStarted: true, canPlan: true, repos: [], phases: [phase(95, 'เลือกวันนัด', 'planned'), phase(96, 'เลื่อนนัดและแจ้งเตือนผู้ป่วยผ่าน LINE พร้อมบันทึกเหตุผลของการเลื่อน', 'planned')],
+  plan: { state: 'confirmed', branchMode: 'after-merge', reason: null, confirmedByName: 'วิภา ทองดี' },
+}
+
 /** Answers the pages' API calls. An unknown call gets an empty list and is named in the console. */
 export async function mockApi(path: string, opts?: { method?: string; body?: Record<string, unknown> }): Promise<unknown> {
   const p = path.split('?')[0]!
@@ -84,6 +96,10 @@ export async function mockApi(path: string, opts?: { method?: string; body?: Rec
     const v = opts.body?.runnerMinutesBudget
     return Object.assign(minutesProject, v === 'default' ? { runnerMinutesSource: 'default', runnerMinutesBudget: 3000 } : { runnerMinutesSource: v === null ? 'none' : 'own', runnerMinutesBudget: v })
   }
+  if (p.endsWith('/file-templates')) return templates
+  if (p.endsWith('/release-trains')) return trains
+  if (p.endsWith('/phases')) return phases
+  if (/\/(step-run|step-runs|work-log)/.test(p)) return null
   if (p === '/hr/planning') return context
   if (p === '/hr/portfolio/settings') return { evidenceRetentionYears: 3 }
   if (p === '/hr/portfolio/mine') return portfolio

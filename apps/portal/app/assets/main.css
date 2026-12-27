@@ -57,6 +57,13 @@ b, strong, .font-weight-bold { font-weight: 600 !important; }
 .card-head > .v-switch .v-selection-control { min-height: 30px; }
 .card-head .v-btn-toggle.v-btn-group { height: 28px; }
 .card-head > :is(h2, h3):has(+ .v-btn--icon:last-child) { flex: 1 1 0; min-width: 0; }
+/* The first line of a top-aligned row, with its chips, as tall as the buttons beside it, so they share one centre line
+   (1.128.3, owner report: a chip sat above the buttons of its row). The line is a small button's 28px; .action-line--default is a
+   default button's 36px. The chip's own margin keeps it centred when a long title wraps under it. A row or table cell
+   whose whole height is one line only needs align-items: center (vertical-align: middle). test/actionLine.test.ts. */
+.action-line { --action-line: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: var(--action-line); }
+.action-line--default { --action-line: 36px; }
+.action-line > :is(.v-chip--size-x-small, .status-chip--x-small) { margin-block: calc((var(--action-line) - 20px) / 2); }
 .card-body { padding: 16px; min-width: 0; overflow-wrap: anywhere; }
 .count-pill {
   display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px;

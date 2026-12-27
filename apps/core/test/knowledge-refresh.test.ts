@@ -348,11 +348,12 @@ describe('runner minutes budget', () => {
     return createAgentTask(deps, dev, w!.id, { presetKey: 'explore', goal: 'Where is the report?' })
   }
 
-  /** Spends `minutes` of the project's runner time this month (an ended run). */
+  /** Spends exactly `minutes` of the project's runner time this month (an ended run). One clock read: minutes round up, so a 1 ms tick between start and end made 31 minutes 32. */
   async function spend(minutes: number): Promise<void> {
     const id = await queued()
-    const start = new Date(Date.now() - minutes * 60_000)
-    await deps.db.insert(agentRuns).values({ agentTaskId: id, runnerId: rc.runner.id, ownerId: dev.id, state: 'succeeded', startedAt: start, heartbeatAt: new Date(), endedAt: new Date(), leaseExpiresAt: new Date() })
+    const now = new Date()
+    const start = new Date(now.getTime() - minutes * 60_000)
+    await deps.db.insert(agentRuns).values({ agentTaskId: id, runnerId: rc.runner.id, ownerId: dev.id, state: 'succeeded', startedAt: start, heartbeatAt: now, endedAt: now, leaseExpiresAt: now })
     await deps.db.update(agentTasks).set({ state: 'accepted' }).where(eq(agentTasks.id, id))
   }
 

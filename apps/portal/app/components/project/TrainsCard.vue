@@ -104,7 +104,7 @@ onMounted(load)
       <p v-else-if="trains && !trains.length" class="text-caption text-medium-emphasis mb-0" data-testid="trains-empty">{{ t('trains.empty') }}</p>
       <div v-for="tr in trains ?? []" :key="tr.id" class="train-row" data-testid="train-row">
         <div class="min-w-0">
-          <div class="d-flex align-center flex-wrap ga-2">
+          <div class="action-line">
             <span class="font-weight-medium">{{ tr.name }}</span>
             <v-chip size="x-small" variant="outlined" :prepend-icon="tr.streamId ? 'mdi-source-branch' : 'mdi-folder-outline'">{{ tr.streamName ?? t('trains.wholeProject') }}</v-chip>
             <v-chip v-if="!tr.active" size="x-small" variant="tonal">{{ t('trains.paused') }}</v-chip>
@@ -116,7 +116,7 @@ onMounted(load)
             {{ t('trains.open', { version: tr.openRelease.version, n: tr.openRelease.itemCount }) }}
           </NuxtLink>
         </div>
-        <div v-if="canManage" class="d-flex ga-1">
+        <div v-if="canManage" class="action-line">
           <v-btn size="x-small" variant="text" prepend-icon="mdi-pencil-outline" @click="startEdit(tr)">{{ t('trains.edit') }}</v-btn>
           <v-btn size="x-small" variant="text" :prepend-icon="tr.active ? 'mdi-pause' : 'mdi-play'" data-testid="train-toggle" @click="setActive(tr, !tr.active)">
             {{ tr.active ? t('trains.pause') : t('trains.resume') }}

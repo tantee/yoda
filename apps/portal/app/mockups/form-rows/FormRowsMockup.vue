@@ -47,6 +47,12 @@ useHead({ title: `form rows ${view.value} · mockup` })
     <div v-else-if="view === 'minutes-used'" class="d-flex flex-column ga-4">
       <AgentTaskCard v-for="x in minutesTasks" :key="x.id" :task="x" :can-decide="true" />
     </div>
+    <!-- 1.128.3: a chip on a title's line with buttons beside it, one line. -->
+    <div v-else-if="view === 'lines'" class="card-stack">
+      <v-card><div class="card-body"><AgentFileTemplates :project-id="PROJECT" /></div></v-card>
+      <ProjectTrainsCard :project-id="PROJECT" can-manage />
+      <WorkItemPhasePanel :work-item-id="PROJECT" :project-id="PROJECT" active />
+    </div>
     <v-card v-else><div class="card-body">
       <TaskDeployForm v-if="view === 'deploy'" v-model="steps" />
       <TaskOutsideResult v-else-if="view === 'outside'" task-id="sample" :can-brief="false" can-paste />

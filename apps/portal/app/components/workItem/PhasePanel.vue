@@ -215,7 +215,7 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
             <li v-for="p in view.phases" :key="p.id" class="ph-item" :class="`ph-item--${p.state}`" data-testid="phase-row" :data-state="p.state">
               <span class="ph-node" aria-hidden="true">{{ p.state === 'cancelled' ? '–' : numberOf(p) }}</span>
               <div class="ph-content">
-                <div class="d-flex align-center flex-wrap ga-2">
+                <div class="action-line">
                   <span class="ph-label">{{ p.state === 'cancelled' ? t('phases.cancelledLabel') : t('phases.label', { n: numberOf(p), total: live.length }) }}</span>
                   <span class="font-weight-medium">{{ p.title }}</span>
                   <StatusChip kind="phase" :value="p.state" size="x-small" />
