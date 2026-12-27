@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { decisionDetail } from '@yoda/shared'
 import type { AgendaItem, Discussion, DiscussionResponse, ProjectDetail, RelatedDecision } from '@yoda/shared'
 import { votersByOption } from '~/utils/discussions'
 
@@ -43,7 +44,8 @@ const undecided = computed(() => d.value?.state === 'open' || d.value?.state ===
 const canDecide = computed(() => undecided.value && (isAdmin.value || (!!d.value?.projectId && isPm.value)))
 const canEdit = computed(() => undecided.value && (isAdmin.value || isPm.value || d.value?.raisedById === me.value?.id))
 const { dateTime: fmt, date } = useDateFormat()
-const decidedTitle = computed(() => d.value?.brief?.options.find(o => o.key === d.value?.decidedOptionKey)?.title ?? '')
+const decidedOption = computed(() => d.value?.brief?.options.find(o => o.key === d.value?.decidedOptionKey) ?? null)
+const decidedDetail = computed(() => decisionDetail(decidedOption.value, d.value?.decision ?? ''))
 const hasOptions = computed(() => !!d.value?.brief?.options.length && d.value.brief.status !== 'pending')
 
 let seq = 0
@@ -209,8 +211,8 @@ async function saved() {
           <v-card v-if="d.state === 'decided'" class="disc-decision mb-4" data-testid="decision">
             <div class="card-head"><h2><v-icon icon="mdi-check-decagram-outline" color="success" size="20" class="mr-1" aria-hidden="true" />{{ t('discussions.decision.title') }}</h2></div>
             <div class="card-body">
-              <div v-if="d.decidedOptionKey" class="font-weight-medium mb-1">{{ decidedTitle }}</div>
-              <div class="pre">{{ d.decision }}</div>
+              <div v-if="decidedOption" class="font-weight-medium" data-testid="decision-option">{{ decidedOption.title }}</div>
+              <div v-if="decidedDetail" class="pre" :class="{ 'mt-1': decidedOption }" data-testid="decision-detail">{{ decidedDetail }}</div>
               <div class="text-caption text-medium-emphasis mt-2">{{ t('discussions.decision.by', { name: d.decidedByName ?? '', date: d.decidedAt ? fmt(d.decidedAt) : '' }) }}</div>
             </div>
           </v-card>

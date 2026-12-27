@@ -22,7 +22,7 @@ const decision = computed(() => {
     <div v-if="p.options.length" class="text-body-2 mt-1">
       <span class="text-caption text-medium-emphasis">{{ t('discussions.proposal.options') }}</span>
       <ul class="pl-5" data-testid="raise-preview-options">
-        <li v-for="o in p.options" :key="o.key">{{ o.title }}</li>
+        <li v-for="o in p.options" :key="o.key">{{ o.title }}<span v-if="o.needsDetail" class="text-caption text-medium-emphasis"> · {{ t('discussions.decide.needsDetail') }}</span></li>
       </ul>
     </div>
   </div>

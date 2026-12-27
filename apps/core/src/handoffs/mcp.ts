@@ -1,4 +1,5 @@
 import {
+  askedOptions,
   HANDOFF_KNOWLEDGE_MAX,
   HANDOFF_PROGRESS_MAX,
   HANDOFF_QUESTIONS_MAX,
@@ -7,7 +8,6 @@ import {
   HandoffKnowledgeInput,
   HandoffProgressInput,
   HandoffSearchInput,
-  type DiscussionOption,
 } from '@yoda/shared'
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { and, desc, eq, sql } from 'drizzle-orm'
@@ -128,16 +128,13 @@ export function handoffTools(deps: HandoffDeps & { ai?: Pick<AiGateway, 'embed'>
     }),
     ask_human: defineTool({
       description:
-        "Ask the team a question only they can answer (requirements, a design choice): a discussion on the task. Ask the developer you work with directly for anything else. The answer comes back in get_handoff's questions. Returns { discussionId }.",
+        "Ask the team a question only they can answer (requirements, a design choice): a discussion on the task. Ask the developer you work with directly for anything else. Give an option as { title, needsDetail: true } when choosing it is useless without more words. The answer comes back in get_handoff's questions. Returns { discussionId }.",
       input: HandoffAskInput,
       run: async (i) =>
         onTask(deps, hc, async (ctx, task) => {
           await underCap(ctx, h.id, 'handoff.asked', HANDOFF_QUESTIONS_MAX)
           const [item] = await ctx.tx.select({ priority: workItems.priority }).from(workItems).where(eq(workItems.id, task.workItemId))
-          const options: DiscussionOption[] = (i.options ?? [])
-            .map((o) => o.trim().slice(0, 200))
-            .filter(Boolean)
-            .map((title, n) => ({ key: String.fromCharCode(97 + n), title, pros: '', cons: '' }))
+          const options = askedOptions(i.options)
           const discussionId = await raiseFromRunnerTask(ctx, hc.me, task.id, {
             question: i.question,
             details: i.details,

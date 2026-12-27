@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { AskOption } from './discussion-options.js'
 import { KnowledgeDueReason, KnowledgeSources, KnowledgeStatus, KnowledgeType } from './knowledge.js'
 import { AgentResult, ArtifactFormat, RunnerToolTag } from './agent-tasks.js'
 import { RunTests } from './run-tests.js'
@@ -737,7 +738,7 @@ export type SubmitInput = z.infer<typeof SubmitInput>
 export const AskHumanInput = RunRef.extend({
   question: z.string().min(1).max(500),
   details: z.string().max(4000),
-  options: z.array(z.string()).max(5).optional(),
+  options: z.array(AskOption).max(5).optional(),
   /**
    * 1.47.0: the runner itself asks because it held back a push: someone else pushed to the branch after it fetched
    * (`expected` is what it fetched, `found` what the remote has now). Core records `code.push_held`.

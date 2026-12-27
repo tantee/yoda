@@ -22,6 +22,9 @@ const CODES: Record<string, string> = {
 
 /** Some errors are told apart by their `reason` (a 409 `invalid_state`, a 400 `bad_request`). */
 const REASONS: Record<string, string> = {
+  // 1.128.4: a decision with no text, without an option or with one that needs a detail.
+  decision_text_required: 'discussions.decide.textMissing',
+  decision_detail_required: 'discussions.decide.detailMissing',
   // 1.108.0: the owning unit picked is closed, or no longer exists.
   unit_closed: 'units.errors.closed',
   unknown_unit: 'units.errors.unknown',

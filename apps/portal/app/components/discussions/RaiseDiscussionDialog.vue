@@ -10,7 +10,7 @@ const api = useApi()
 const question = ref('')
 const details = ref('')
 const priority = ref<Priority>('normal')
-const options = ref<{ key: string; title: string }[]>([])
+const options = ref<{ key: string; title: string; needsDetail: boolean }[]>([])
 const requestBrief = ref(true)
 const busy = ref(false)
 const error = ref('')
@@ -30,8 +30,8 @@ watch(() => props.modelValue, (open) => {
 })
 
 const priorities = computed(() => (['low', 'normal', 'high', 'urgent'] as const).map(p => ({ value: p, title: t(`priority.${p}`) })))
-const addOption = () => options.value.push({ key: `opt-${++counter}-${Date.now().toString(36)}`, title: '' })
-const filled = computed(() => options.value.filter(o => o.title.trim()).map(o => ({ key: o.key, title: o.title.trim(), pros: '', cons: '' })))
+const addOption = () => options.value.push({ key: `opt-${++counter}-${Date.now().toString(36)}`, title: '', needsDetail: false })
+const filled = computed(() => options.value.filter(o => o.title.trim()).map(o => ({ key: o.key, title: o.title.trim(), pros: '', cons: '', ...(o.needsDetail ? { needsDetail: true } : {}) })))
 
 async function submit() {
   tried.value = true
@@ -94,6 +94,7 @@ async function submit() {
         <span class="raise-option__n tabular-nums" aria-hidden="true">{{ i + 1 }}</span>
         <v-text-field v-model="o.title" :label="t('discussions.optionTitleN', { n: i + 1 })" maxlength="200" data-testid="raise-option" />
         <v-btn icon="mdi-close" variant="text" size="small" :aria-label="t('discussions.removeOption')" :title="t('discussions.removeOption')" @click="options.splice(i, 1)" />
+        <v-checkbox v-model="o.needsDetail" :label="t('discussions.needsDetail')" density="compact" hide-details class="raise-option__detail" data-testid="raise-option-needs-detail" />
       </div>
       <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-plus" :disabled="options.length >= 8" data-testid="raise-add-option" @click="addOption">
         {{ t('discussions.addOption') }}
@@ -118,6 +119,7 @@ async function submit() {
 <style scoped>
 .raise-priority { max-width: 240px; }
 .raise-options { border: 0; padding: 0; margin: 0; }
-.raise-option { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.raise-option__n { flex: none; width: 20px; text-align: center; font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+.raise-option { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 0 8px; margin-bottom: 8px; }
+.raise-option__detail { grid-column: 2 / -1; }
+.raise-option__n { text-align: center; font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 </style>

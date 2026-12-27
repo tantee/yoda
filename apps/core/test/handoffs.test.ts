@@ -1,8 +1,8 @@
-import type { Me } from '@yoda/shared'
+import type { DiscussionBrief, Me } from '@yoda/shared'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { AppDeps } from '../src/app.js'
-import { agentRuns, attachments, events, taskDrafts, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, runners, taskHandoffs, tasks, workItemRepos, workItems, workSessions } from '../src/db/schema.js'
+import { agentRuns, attachments, discussions, events, taskDrafts, knowledgeEntries, mergeRequests, people, projectMembers, projectRepos, projects, runners, taskHandoffs, tasks, workItemRepos, workItems, workSessions } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { HANDOFF_PROMPT, handoffBundle } from '../src/handoffs/bundle.js'
 import { handoffTools } from '../src/handoffs/mcp.js'
@@ -263,8 +263,13 @@ describe('the bundle and the agent tools', () => {
     const { hc, handoffId } = await started()
     const tools = handoffTools(deps, hc)
     await tools.post_progress.run({ note: 'Parser rewritten; tests next.' })
-    const q = (await tools.ask_human.run({ question: 'Round half up or half even?', details: 'The lab rounds results.', options: ['half up', 'half even'] })) as { discussionId: string }
+    const q = (await tools.ask_human.run({ question: 'Round half up or half even?', details: 'The lab rounds results.', options: ['half up', { title: 'another way', needsDetail: true }] })) as { discussionId: string }
     expect(q.discussionId).toBeTruthy()
+    const [asked] = await (await testDb()).select().from(discussions).where(eq(discussions.id, q.discussionId))
+    expect((asked!.brief as DiscussionBrief).options).toEqual([
+      { key: 'a', title: 'half up', pros: '', cons: '', by: 'ai' },
+      { key: 'b', title: 'another way', pros: '', cons: '', needsDetail: true, by: 'ai' },
+    ])
     for (let i = 0; i < 10; i++) await tools.write_knowledge.run({ type: 'fact', title: `Fact ${i}`, body: 'The parser reads HL7 v2.' })
     await rejects(tools.write_knowledge.run({ type: 'fact', title: 'One too many', body: 'x' }), 409, 'invalid_state', 'knowledge_limit')
     await tools.draft_hand_back.run({ summary: 'Rewrote the parser and added tests.', digest: { decided: 'half up', tried: '', open: '' } })

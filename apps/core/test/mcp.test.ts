@@ -15,7 +15,7 @@ import { newRunnerToken } from '../src/runners/tokens.js'
 import { latestTemplate } from '../src/workflow/seed.js'
 import { mockModels, resetDb, testDb, testDeps } from './helpers.js'
 import { thaiTranslator } from './ai-mocks.js'
-import { needsTranslation, translatedMarkId, withoutTranslatedMark } from '@yoda/shared'
+import { type DiscussionBrief, needsTranslation, translatedMarkId, withoutTranslatedMark } from '@yoda/shared'
 import { originalsForModel, toTeamLanguage } from '../src/ai/language.js'
 import { AiGateway } from '../src/ai/gateway.js'
 import { login, makeApp } from './support.js'
@@ -261,7 +261,7 @@ describe('MCP server', () => {
     const asked = {
       question: 'Should a bed waiting for cleaning count as free?',
       details: 'The requirement does not say what happens to a bed that housekeeping has not released yet.',
-      options: ['Count it as free', 'Wait for housekeeping'],
+      options: ['Count it as free', { title: 'Some other rule (say which)', needsDetail: true }],
     }
     const { discussionId } = (await ok(client, 'ask_human', { runId, ...asked })) as { discussionId: string }
     const db = await testDb()
@@ -271,7 +271,8 @@ describe('MCP server', () => {
     for (const text of [d!.question, withoutTranslatedMark(d!.details)]) expect(needsTranslation(text, 'th')).toBe(false)
     // Security review of PR #166, finding 4: the runner's own question and options are in view in the details; the
     // details' kept original is the runner's details alone (re-review A: nothing else becomes an original).
-    for (const words of [asked.question, ...asked.options]) expect(d!.details).toContain(words)
+    expect((d!.brief as DiscussionBrief).options.map((o) => [o.title, o.needsDetail])).toEqual([[thai, undefined], [thai, true]])
+    for (const words of [asked.question, 'Count it as free', 'Some other rule (say which)']) expect(d!.details).toContain(words)
     expect(await originalsForModel(db, projectId, [d!.details])).toEqual([asked.details])
   })
 

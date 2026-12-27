@@ -152,6 +152,16 @@ describe('AI discussion briefs', () => {
     await app.close()
   })
 
+  it('1.128.4: the AI marks an option that needs a detail, and deciding on it asks for one', async () => {
+    const m = briefModel({ ...GOOD, options: [{ ...GOOD.options[0]!, needsDetail: false }, { ...GOOD.options[1]!, needsDetail: true }] })
+    await boot(mockModels({ draft: m.model }))
+    const d = await raise(dev, { projectId: await project(), question: 'เลือกแนวทาง' })
+    await queue.drain()
+    expect((await get(d.id)).brief!.options).toEqual([{ ...GOOD.options[0]!, by: 'ai' }, { ...GOOD.options[1]!, by: 'ai', needsDetail: true }])
+    expect((await call(pm, 'POST', `/discussions/${d.id}/decide`, { optionKey: 'b' })).statusCode).toBe(422)
+    expect((await call(pm, 'POST', `/discussions/${d.id}/decide`, { optionKey: 'a' })).json()).toMatchObject({ decision: 'ใช้ระบบเดิม' })
+  })
+
   it('prepares a brief from the work item context; a vote on an AI option works', async () => {
     const m = briefModel()
     await boot(mockModels({ draft: m.model }))
@@ -495,7 +505,7 @@ describe('AI discussion briefs', () => {
     // The decision cites the chosen option's title, the AI's or a person's.
     expect((await call(pm, 'POST', `/discussions/${d.id}/decide`, { decision: 'ตกลงตามนี้', optionKey: 'ai-a' })).statusCode).toBe(200)
     const [record] = await db.select().from(knowledgeEntries).where(and(eq(knowledgeEntries.type, 'decision'), eq(knowledgeEntries.discussionId, d.id)))
-    expect(record!.body).toContain('ทางเลือกที่เลือก: ทำทีละเฟส')
+    expect(record!.body).toContain('ข้อสรุป: ทำทีละเฟส: ตกลงตามนี้')
     expect(record!.body).toContain('- ใช้ระบบเดิม\n')
     expect(record!.body).toContain('- ทำทีละเฟส (AI เสนอ)')
   })

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import type { Discussion } from '@yoda/shared'
+import { decisionNeedsText, type Discussion } from '@yoda/shared'
 import { voteShares } from '~/utils/discussions'
 
 /**
  * Record the decision (proposal §8.5): the options as cards with their pros / cons and votes to pick from (or
- * none), and the decision text (required, checked on submit).
+ * none), and the text. With an option chosen the text is an extra detail that may be left out (1.128.4), unless the
+ * option is marked as needing one; without an option it is the decision and is required. Core checks the same rule.
  */
 const props = defineProps<{
   modelValue: boolean
@@ -24,6 +25,15 @@ const error = ref('')
 const tried = ref(false)
 const inMeeting = ref(true)
 const shares = computed(() => voteShares(props.discussion))
+const chosen = computed(() => props.discussion.brief?.options.find(o => o.key === optionKey.value) ?? null)
+const needsText = computed(() => decisionNeedsText(chosen.value))
+/** What the text field says for the choice made: the decision itself, a required detail, or an optional one. */
+const field = computed(() => {
+  if (!chosen.value) return { label: 'textRequired', hint: 'textHint', missing: 'textMissing' }
+  if (needsText.value) return { label: 'detailRequired', hint: 'detailRequiredHint', missing: 'detailMissing' }
+  return { label: 'detailOptional', hint: 'detailHint', missing: '' }
+})
+const missing = computed(() => needsText.value && !decision.value.trim())
 const dirty = computed(() => !!decision.value.trim() || !!optionKey.value)
 
 watch(() => props.modelValue, (open) => {
@@ -34,17 +44,21 @@ watch(() => props.modelValue, (open) => {
   error.value = ''
   tried.value = false
 })
+// Another choice asks for something else: nothing is marked missing until the person tries to save it.
+watch(optionKey, () => {
+  tried.value = false
+})
 
 async function submit() {
   tried.value = true
-  if (!decision.value.trim()) return
+  if (missing.value) return
   busy.value = true
   error.value = ''
   try {
     await api(`/discussions/${props.discussion.id}/decide`, {
       method: 'POST',
       body: {
-        decision: decision.value.trim(),
+        ...(decision.value.trim() ? { decision: decision.value.trim() } : {}),
         ...(optionKey.value ? { optionKey: optionKey.value } : {}),
         ...(inMeeting.value && props.agendaItemId ? { agendaItemId: props.agendaItemId } : {}),
       },
@@ -86,6 +100,7 @@ async function submit() {
           <span class="decide-card__body">
             <span class="decide-card__title">
               {{ o.title }}
+              <span v-if="o.needsDetail" class="decide-card__detail" data-testid="decide-needs-detail">{{ t('discussions.decide.needsDetail') }}</span>
               <span v-if="o.recommended" class="decide-card__ai">{{ discussion.brief?.source === 'ai' ? t('discussions.brief.aiRecommended') : t('discussions.brief.recommended') }}</span>
             </span>
             <span v-if="o.pros" class="decide-card__pc"><strong>{{ t('discussions.brief.pros') }}:</strong> {{ o.pros }}</span>
@@ -101,14 +116,14 @@ async function submit() {
     </fieldset>
     <v-textarea
       v-model="decision"
-      autofocus
-      :label="t('discussions.decide.textRequired')"
-      :hint="t('discussions.decide.textHint')"
+      :autofocus="!shares.options.length"
+      :label="t(`discussions.decide.${field.label}`)"
+      :hint="t(`discussions.decide.${field.hint}`)"
       persistent-hint
       rows="3"
       auto-grow
       class="mt-4"
-      :error-messages="tried && !decision.trim() ? [t('discussions.decide.textMissing')] : []"
+      :error-messages="tried && missing ? [t(`discussions.decide.${field.missing}`)] : []"
       data-testid="decide-text"
     />
     <v-checkbox v-if="agendaItemId" v-model="inMeeting" :label="t('topicAgenda.decidedIn', { title: meetingTitle ?? '' })" density="compact" hide-details class="mt-2" data-testid="decide-in-meeting" />
@@ -131,6 +146,7 @@ async function submit() {
 .decide-card__body { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 6px; overflow-wrap: anywhere; }
 .decide-card__title { font-weight: 600; }
 .decide-card__ai { margin-left: 6px; font-size: .75rem; font-weight: 600; color: rgb(var(--v-theme-ai)); }
+.decide-card__detail { margin-left: 6px; font-size: .75rem; font-weight: 500; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .decide-card__pc { font-size: .875rem; white-space: pre-wrap; }
 .decide-card__votes { font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 .decide-card :deep(.v-radio) { flex: none; width: auto; }
