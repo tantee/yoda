@@ -5,7 +5,7 @@ import CoordinatorCard from '~/components/settings/CoordinatorCard.vue'
 import CoordinatorAsk from '~/components/workItem/CoordinatorAsk.vue'
 import CodeReviewForm from '~/components/task/CodeReviewForm.vue'
 import type { CodeReviewData } from '@yoda/shared'
-import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView } from './sample'
+import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView, sampleWaitingView } from './sample'
 
 /**
  * Phase A and B screenshots of the phase coordinator as built (docs/design/phase-coordinator-proposal.md §11): the real
@@ -13,7 +13,7 @@ import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampl
  * /_mockups/coordinator-built/<view>, where the view is `panel`, `paused`, `stopped`, `project`, `department`, and for
  * phase B `act` (it acts and asks), `budget` (a cap reached), `rules` (a noAi project) or `todo` (To-do), and for phase C
  * `review` (the independent review on the panel), `review-noai` (a noAi project: no AI review) or `code-review` (the
- * person's code-review task with the review above it), and for phase D `release` (a proposed re-plan, the merge order
+ * person's code-review task with the review above it), `waiting` (1.128.2: phases that wait for people), and for phase D `release` (a proposed re-plan, the merge order
  * and the release plan) or `release-auto` (an auto-assign project: it updates branches itself).
  */
 const route = useRoute()
@@ -24,6 +24,8 @@ const data = computed(() =>
     ? sampleView(now, { state: 'paused', paused: { byName: 'วิภา ทองดี', at: new Date(now.getTime() - 25 * 60_000).toISOString(), reason: 'รอคุยขอบเขตเฟส 3 กับผู้ขอ' } })
     : view.value === 'stopped'
       ? sampleView(now, { state: 'stopped', canControl: false, acting: 'stopped' })
+      : view.value === 'waiting'
+        ? sampleWaitingView(now)
       : view.value === 'act'
         ? sampleActView(now)
         : view.value === 'budget'

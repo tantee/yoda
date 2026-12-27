@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { PipelineStatus } from './gitlab.js'
-import { PhaseShownState } from './phases.js'
+import { PhaseShownState, PhaseWait } from './phases.js'
+import { LocalizedText } from './work.js'
 
 /**
  * The phase coordinator (ผู้ประสานงาน AI, docs/design/phase-coordinator-proposal.md). Phase A ("watch", D1/D4/D6/D8/
@@ -479,6 +480,25 @@ export type CoordinatorPhaseHold = z.infer<typeof CoordinatorPhaseHold>
 export const CoordinatorHoldInput = z.object({ reason: z.string().trim().max(500).default('') })
 export type CoordinatorHoldInput = z.infer<typeof CoordinatorHoldInput>
 
+/** What a phase under way needs people for (1.128.2); the discussion points are those the engine holds the step for. */
+export const CoordinatorWaiting = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('discussions'), discussions: z.array(z.object({ id: uuid, question: z.string() })) }),
+  /** The coordinator's own question, answered on the panel. */
+  z.object({ kind: z.literal('question'), person: z.string() }),
+  z.object({ kind: z.literal('proposal'), proposalKind: z.string(), workItemId: uuid }),
+  /** A runner asks to run a command. */
+  z.object({ kind: z.literal('approval'), taskId: uuid, title: LocalizedText }),
+  /** A person's task (a code review, …); `person` null: nobody has it yet. */
+  z.object({ kind: z.literal('task'), taskId: uuid, title: LocalizedText, person: z.string().nullable() }),
+])
+export type CoordinatorWaiting = z.infer<typeof CoordinatorWaiting>
+
+/** A piece of a phase's time: AI or a runner worked, it waited for people, or neither (in the queue). */
+export const CoordinatorPeriodKind = z.enum(['work', 'people', 'idle'])
+export type CoordinatorPeriodKind = z.infer<typeof CoordinatorPeriodKind>
+export const CoordinatorPeriod = z.object({ kind: CoordinatorPeriodKind, from: z.string(), to: z.string() })
+export type CoordinatorPeriod = z.infer<typeof CoordinatorPeriod>
+
 /** A live phase card. */
 export const CoordinatorPhase = z.object({
   id: uuid,
@@ -503,6 +523,14 @@ export const CoordinatorPhase = z.object({
   reviewOff: ReviewOff.nullable().default(null),
   /** D3: the gate before the person's code review (held while the independent review runs), or null. */
   reviewGate: ReviewGate.nullable().default(null),
+  /** 1.128.2: what it needs people for, and whether nothing goes on until they act. */
+  waiting: z.array(CoordinatorWaiting).default([]),
+  waitsForPeople: z.boolean().default(false),
+  /** Why a planned phase has not started, and the numbers of the phases it waits for (as on the phases card). */
+  wait: PhaseWait.nullable().default(null),
+  dependsOn: z.array(z.number().int()).default([]),
+  /** How its time went, from its start to its end (or now). */
+  periods: z.array(CoordinatorPeriod).default([]),
 })
 export type CoordinatorPhase = z.infer<typeof CoordinatorPhase>
 

@@ -1,4 +1,4 @@
-import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorReview, CoordinatorView } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorPeriod, CoordinatorReview, CoordinatorView } from '@yoda/shared'
 
 /**
  * Sample coordinator views for the phase A, B, C and D screenshots (/_mockups/coordinator-built/*) and the portal tests. Times are
@@ -22,7 +22,9 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
     reason: null,
     ...e,
   })
-  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 }, review: null, reviewOff: null, reviewGate: null }
+  const extras = { hold: null, manual: false, counters: { retriesToday: 0, moves: 0 }, review: null, reviewOff: null, reviewGate: null, waiting: [], waitsForPeople: false, wait: null, dependsOn: [], periods: [] }
+  /** Periods from minutes ago: [kind, from], each up to the next one, the last up to `end`. */
+  const time = (end: number, ...l: [CoordinatorPeriod['kind'], number][]): CoordinatorPeriod[] => l.map(([kind, from], i) => ({ kind, from: ago(from), to: ago(l[i + 1]?.[1] ?? end) }))
   return {
     mode: 'propose',
     acting: 'yes',
@@ -45,6 +47,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         id: id(1), number: 1, title: 'ตารางนัดและ API วันว่าง', state: 'done', childId: id(11),
         runner: { name: 'lab-mac-02', online: true, running: false }, progress: { done: 3, total: 3 },
         lastActivityAt: ago(18 * 60), startedAt: ago(30 * 60), endedAt: ago(18 * 60),
+        periods: time(18 * 60, ['work', 30 * 60], ['people', 27 * 60], ['work', 21 * 60], ['people', 20 * 60]),
         mr: { iid: 412, url: 'https://git.example.invalid/opd/line/-/merge_requests/412', pipeline: 'success' }, signals: [],
       },
       {
@@ -52,6 +55,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         id: id(2), number: 2, title: 'หน้าเลือกวันนัดใน LINE (LIFF)', state: 'running', childId: id(12),
         runner: { name: 'lab-mac-02', online: true, running: true }, progress: { done: 1, total: 3 },
         lastActivityAt: ago(4), startedAt: ago(20 * 60), endedAt: null,
+        periods: time(0, ['idle', 20 * 60], ['work', 17 * 60], ['people', 12 * 60], ['work', 2 * 60]),
         mr: { iid: 418, url: 'https://git.example.invalid/opd/line/-/merge_requests/418', pipeline: 'running' }, signals: [],
       },
       {
@@ -59,6 +63,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         id: id(3), number: 3, title: 'ข้อความเตือนก่อนวันนัด', state: 'running', childId: id(13),
         runner: { name: 'build-linux-01', online: false, running: true }, progress: { done: 1, total: 3 },
         lastActivityAt: ago(52), startedAt: ago(16 * 60), endedAt: null,
+        periods: time(0, ['work', 16 * 60], ['idle', 9 * 60], ['work', 3 * 60]),
         mr: { iid: 419, url: 'https://git.example.invalid/opd/line/-/merge_requests/419', pipeline: 'failed' },
         signals: [
           { signal: 'run_held', level: 'warning', since: ago(31), params: { runner: 'build-linux-01', holdUntil: new Date(now.getTime() + 23 * 3600_000).toISOString() } },
@@ -68,7 +73,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
       {
         ...extras,
         id: id(4), number: 4, title: 'รายงานการเลื่อนนัดสำหรับคลินิก', state: 'planned', childId: null,
-        runner: null, progress: { done: 0, total: 3 }, lastActivityAt: null, startedAt: null, endedAt: null, mr: null, signals: [],
+        runner: null, progress: { done: 0, total: 3 }, lastActivityAt: null, startedAt: null, endedAt: null, mr: null, signals: [], wait: 'depends_on', dependsOn: [2, 3],
       },
     ],
     questions: [
@@ -82,6 +87,42 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
       log(5, 19 * 60, { code: 'signal_cleared', phaseId: id(1), phaseNumber: 1, signal: 'no_progress', params: { runner: 'lab-mac-02', minutes: 35 } }),
       log(6, 22 * 60, { code: 'digest_sent', kind: 'system', params: { recipients: 4 } }),
       log(7, 30 * 60, { code: 'watch_started', kind: 'system', params: { phases: 4 } }),
+    ],
+    ...over,
+  }
+}
+
+/** 1.128.2: every task of phase 1 is done, and only people can move it on (three discussion points); phase 2 waits for its merge. */
+export function sampleWaitingView(now: Date, over: Partial<CoordinatorView> = {}): CoordinatorView {
+  const base = sampleView(now)
+  const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString()
+  const [p1, p2, , p4] = base.phases
+  const h = 60
+  return {
+    ...base,
+    questions: [],
+    phases: [
+      {
+        ...p1!, title: 'Backend: payer model, encounter APIs and cashier split', state: 'running', startedAt: ago(74 * h), endedAt: null, lastActivityAt: ago(2 * h),
+        waitsForPeople: true,
+        waiting: [
+          { kind: 'discussions', discussions: [
+            { id: id(81), question: 'ทีมบัญชี: ใบแจ้งหนี้หนึ่งใบที่มีผู้จ่ายหลายราย ระบบบัญชีแยกลูกหนี้ให้แต่ละรายหรือไม่?' },
+            { id: id(82), question: 'ทีมบัญชี: รับฟิลด์ส่วนลดเฉพาะผู้จ่ายในข้อความใบแจ้งหนี้ได้หรือไม่?' },
+            { id: id(83), question: 'ขอให้ผู้ขอยืนยันกฎ 3 ข้อที่ผู้ตรวจโค้ดถามไว้' },
+          ] },
+        ],
+        review: { ...sampleReview(now, { round: 1, sentBack: false }), state: 'cancelled', verdict: null, findings: [], summary: '', reviewerRunner: null, reviewerModel: null, writerModel: null, endedAt: ago(45) },
+        periods: [
+          { kind: 'idle', from: ago(74 * h), to: ago(72 * h) },
+          { kind: 'work', from: ago(72 * h), to: ago(69 * h) },
+          { kind: 'people', from: ago(69 * h), to: ago(46 * h) },
+          { kind: 'work', from: ago(46 * h), to: ago(44 * h) },
+          { kind: 'people', from: ago(44 * h), to: ago(0) },
+        ],
+      },
+      { ...p4!, number: 2, title: 'UI: payer list, cashier charges per payer and shift report', wait: 'merge', dependsOn: [1] },
+      { ...p2!, id: id(5), number: 3, title: 'รายงานปิดกะ', waitsForPeople: true, waiting: [{ kind: 'task', taskId: id(90), title: { th: 'ตรวจโค้ด', en: 'Code review' }, person: 'สมชาย ใจดี' }, { kind: 'question', person: 'วิภา ทองดี' }] },
     ],
     ...over,
   }

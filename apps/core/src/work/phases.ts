@@ -1269,6 +1269,17 @@ export async function replanForRepos(ctx: WorkCtx, change: NonNullable<ScopeChan
 
 // --- Views ----------------------------------------------------------------------------------------------------
 
+/** Why a planned phase has not started (null: it may, or it is past that). The phases card and the coordinator show it. */
+export async function phaseWait(db: Conn, item: WorkItemRow, def: WorkflowTemplateDef, step: TemplateStep, plan: PlanRow | null, p: PhaseRow, byId: Map<string, PhaseRow>): Promise<PhaseWait | null> {
+  if (p.state !== 'planned') return null
+  if (plan?.state !== 'confirmed') return 'plan_unconfirmed'
+  if (item.currentStepKey !== step.key) {
+    const at = (key: string | null) => def.steps.findIndex((s) => s.key === key)
+    return at(item.currentStepKey) < at(step.key) ? 'step_not_reached' : 'parent_away'
+  }
+  return startWait(db, p, byId, plan, item)
+}
+
 export async function getPhasePlan(db: Db, me: Me, itemId: string): Promise<PhasePlanView> {
   if (!me.isStaff) throw forbidden()
   const [item] = await db.select().from(workItems).where(eq(workItems.id, itemId))
@@ -1284,7 +1295,6 @@ export async function getPhasePlan(db: Db, me: Me, itemId: string): Promise<Phas
     .from(tasks)
     .where(and(eq(tasks.workItemId, item.id), eq(tasks.stepKey, step.key), isNull(tasks.supersededAt)))
   const stepStarted = own.some((t) => step.tasks.some((x) => x.key === t.key))
-  const atStep = item.currentStepKey === step.key
   const byId = new Map(rows.map((p) => [p.id, p]))
   const childIds = rows.map((p) => p.childItemId).filter((x): x is string => !!x)
   const children = childIds.length ? await db.select().from(workItems).where(inArray(workItems.id, childIds)) : []
@@ -1308,11 +1318,8 @@ export async function getPhasePlan(db: Db, me: Me, itemId: string): Promise<Phas
   for (const p of rows) {
     const child = children.find((c) => c.id === p.childItemId) ?? null
     let state: PhaseShownState = p.state as PhaseShownState
-    let wait: PhaseWait | null = null
-    if (p.state === 'planned') {
-      wait = plan?.state !== 'confirmed' ? 'plan_unconfirmed' : !atStep ? (def.steps.findIndex((s) => s.key === item.currentStepKey) < def.steps.findIndex((s) => s.key === step.key) ? 'step_not_reached' : 'parent_away') : await startWait(db, p, byId, plan, item)
-      if (wait) state = 'waiting'
-    }
+    const wait = await phaseWait(db, item, def, step, plan, p, byId)
+    if (wait) state = 'waiting'
     const latest = new Map<string, { key: string; state: string; attempt: number }>()
     for (const t of childTasks.filter((x) => x.workItemId === p.childItemId)) if ((latest.get(t.key)?.attempt ?? 0) < t.attempt) latest.set(t.key, t)
     phases.push({

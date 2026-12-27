@@ -13,6 +13,7 @@ import {
   type CoordinatorSignal,
   type Me,
   type PhaseShownState,
+  type PhaseWait,
   type PipelineStatus,
   type ProjectCoordinator,
 } from '@yoda/shared'
@@ -46,13 +47,14 @@ import { notify, projectPms } from '../notifications/service.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { itemRepoLinks, pendingRepos } from '../work/repo-plan.js'
 import { definitionOf, type WorkItemRow } from '../work/engine.js'
-import { mayPlan, phasesOf, planOf, repeatStepOf } from '../work/phases.js'
+import { mayPlan, phasesOf, phaseWait, planOf, repeatStepOf } from '../work/phases.js'
 import { canSeeProject, staffSeesProject } from '../work/queries.js'
 import { PERSONAL_CARDS, personAsMe } from '../proposals/service.js'
 import { mergeOrderOf, releasePlanOf } from './merge.js'
 import { actOn, asksOf, assigneesOf, capped, itemsToTidy, phaseExtras, standDown, type ActDeps } from './act.js'
 import { gateView, itemsWithLiveRounds, latestReviews, limitOf, reviewOffOf } from './review.js'
 import { itemsWithHeldGates } from './gate.js'
+import { periodsOf, phaseTimes } from './waiting.js'
 import { bkkDate, diffObservation, observe, planNotifications, signalText, type BudgetFact, type LogDraft, type PhaseFact } from './observe.js'
 
 /**
@@ -553,11 +555,30 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
   const planner = await mayPlan(db, me, item)
   const gates = new Map<string, Awaited<ReturnType<typeof gateView>>>()
   for (const p of facts.rows) if (p.childItemId && p.state !== 'cancelled') gates.set(p.id, await gateView(db, p, planner && watched))
+  const asks = await asksOf(db, me, item, numbers)
+  const questions = await pendingQuestions(db, item.id, facts)
+  const times = await phaseTimes(
+    db,
+    facts.rows.flatMap((p) => {
+      const child = p.childItemId ? facts.children.get(p.childItemId) : undefined
+      return child ? [{ child, phaseId: p.id, running: p.state === 'running', held: !!p.holdAt, gateHeld: gates.get(p.id)?.state === 'held' }] : []
+    }),
+    asks,
+    questions,
+    now,
+  )
+  const def = await definitionOf(db as unknown as Tx, item)
+  const step = repeatStepOf(def)
+  const byId = new Map(facts.rows.map((p) => [p.id, p]))
+  const waits = new Map<string, PhaseWait | null>()
+  if (step && watched) for (const p of facts.rows) waits.set(p.id, await phaseWait(db, item, def, step, plan, p, byId))
   const phases: CoordinatorPhase[] = facts.rows.map((p) => {
     const fact = facts.phases.find((f) => f.id === p.id)!
     const child = p.childItemId ? facts.children.get(p.childItemId) : undefined
     const r = facts.runner.get(p.id)
     const last = [fact.lastEventAt, r?.lastStepAt ?? null].filter((d): d is Date => !!d).sort((a, b) => b.getTime() - a.getTime())[0] ?? null
+    const time = child ? times.get(child.id) : undefined
+    const endedAt = p.state === 'done' || p.state === 'cancelled' ? p.updatedAt : null
     return {
       id: p.id,
       number: numbers.get(p.id)!,
@@ -568,7 +589,7 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
       progress: fact.progress,
       lastActivityAt: last?.toISOString() ?? null,
       startedAt: child?.createdAt.toISOString() ?? null,
-      endedAt: p.state === 'done' || p.state === 'cancelled' ? p.updatedAt.toISOString() : null,
+      endedAt: endedAt?.toISOString() ?? null,
       mr: facts.mrs.get(p.id) ?? null,
       signals: signalsOf(p.id),
       hold: p.holdAt ? { at: p.holdAt.toISOString(), byName: extras.holders.get(p.id) ?? null, reason: p.holdReason } : null,
@@ -580,6 +601,11 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
           ? reviewOffOf({ noAi: !!autonomy?.noAi, capped: capped(facts.budget), used: reviews.used.get(p.id) ?? 0, latest: reviews.latest.get(p.id) ?? null, max: limitOf(p) })
           : null,
       reviewGate: gates.get(p.id) ?? null,
+      waiting: watched ? (time?.waiting ?? []) : [],
+      waitsForPeople: watched && !!time?.waitsForPeople,
+      wait: waits.get(p.id) ?? null,
+      dependsOn: p.dependsOn.filter((id) => byId.has(id) && byId.get(id)!.state !== 'cancelled').map((id) => numbers.get(id)!),
+      periods: child && time ? periodsOf(child.createdAt, endedAt ?? now, time.intervals) : [],
     }
   })
   const log = await db
@@ -605,12 +631,12 @@ export async function getCoordinatorView(db: Db, me: Me, itemId: string, now = n
     budget: { usd: Math.round(facts.budget.usd * 100) / 100, capUsd: facts.budget.capUsd, minutes: facts.budget.minutes, capMinutes: facts.budget.capMinutes },
     signals: signalsOf(null),
     phases,
-    questions: await pendingQuestions(db, item.id, facts),
+    questions,
     mode: autonomy?.autonomy === 'auto-assign' ? 'auto-assign' : 'propose',
     acting: shownState === 'watching' ? (capped(facts.budget) ? 'budget' : 'yes') : shownState,
     rulesOnly: !!autonomy?.noAi,
     replans: extras.replans,
-    asks: await asksOf(db, me, item, numbers),
+    asks,
     assignees: watched && (await mayPlan(db, me, item)) ? await assigneesOf(db, item.projectId) : [],
     mergeOrder,
     releasePlan: await releasePlanOf(db, item, mergeOrder),

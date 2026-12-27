@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n } from '#imports'
 import type { CoordinatorChoice, CoordinatorLogEntry, CoordinatorPhase, CoordinatorView } from '@yoda/shared'
-import { LEVEL_COLOR, LOG_ICON, logText, percent, SIGNAL_ICON, signalText, STATE_COLOR, timelineBars, worstLevel } from '~/utils/coordinator'
+import { LEVEL_COLOR, LOG_ICON, logText, percent, phaseStatus, SIGNAL_ICON, signalText, STATE_COLOR, worstLevel } from '~/utils/coordinator'
 
 /**
  * The phase coordinator's board (ผู้ประสานงาน AI, phases A and B): state, mode and spend, a timeline of the phases, a
@@ -24,7 +24,6 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { dateTime, relative } = useDateFormat()
 const now = computed(() => props.now ?? new Date())
-const timeline = computed(() => timelineBars(props.view.phases, now.value))
 const live = computed(() => props.view.phases.filter((p) => p.state !== 'cancelled'))
 const total = computed(() => live.value.length)
 const showAll = ref(false)
@@ -44,6 +43,7 @@ function entry(e: CoordinatorLogEntry): string {
   }
   return t(x.key, params)
 }
+const ASKS_ID = 'coordinator-asks'
 const LIMITS = { retries: 2, moves: 2 }
 const openAsks = computed(() => props.view.asks.filter((a) => a.state === 'open' || a.state === 'queued'))
 const doneAsks = computed(() => props.view.asks.filter((a) => a.state === 'answered'))
@@ -102,17 +102,7 @@ const stateChip = computed(() =>
     </v-alert>
 
     <!-- Timeline -->
-    <div v-if="timeline.bars.length" class="co-timeline mx-4 mb-4" role="img" :aria-label="t('coordinator.timelineAria')" data-testid="coordinator-timeline">
-      <div class="co-axis text-caption text-medium-emphasis">
-        <span>{{ dateTime(timeline.from) }}</span>
-        <span>{{ t('coordinator.now') }}</span>
-      </div>
-      <div v-for="b in timeline.bars" :key="b.id" class="co-row">
-        <div class="co-barline" :class="[`bg-${STATE_COLOR[b.state]}`, { 'co-barline--open': b.open }]" :style="{ left: `${b.left}%`, width: `${b.width}%` }">
-          {{ t('coordinator.phaseOf', { n: b.number, total }) }}
-        </div>
-      </div>
-    </div>
+    <WorkItemCoordinatorTimeline :phases="view.phases" :now="now" class="mx-4 mb-4" />
 
     <!-- Live phase cards -->
     <div class="co-phases mx-4 mb-4">
@@ -126,12 +116,13 @@ const stateChip = computed(() =>
       >
         <div class="co-row-between mb-1">
           <span class="text-caption text-medium-emphasis">{{ p.state === 'cancelled' ? t('coordinator.cancelled') : t('coordinator.phaseOf', { n: p.number, total }) }}</span>
-          <v-chip size="x-small" :color="STATE_COLOR[p.state]" variant="tonal">{{ t(`coordinator.phaseState.${p.state}`) }}</v-chip>
+          <v-chip size="x-small" :color="phaseStatus(p).color" variant="tonal" data-testid="coordinator-phase-state">{{ t(phaseStatus(p).key) }}</v-chip>
         </div>
         <div class="text-subtitle-2 mb-2 co-phase__title">
           <NuxtLink v-if="p.childId" :to="`/work-items/${p.childId}`">{{ p.title }}</NuxtLink>
           <span v-else>{{ p.title }}</span>
         </div>
+        <WorkItemCoordinatorWaiting :phase="p" :phases="view.phases" :asks-id="ASKS_ID" class="mb-2" />
         <v-progress-linear :model-value="percent(p.progress.done, p.progress.total)" :color="STATE_COLOR[p.state]" height="6" rounded class="mb-1" :aria-label="t('coordinator.progressAria')" />
         <div class="text-caption mb-1 tabular-nums">{{ t('coordinator.progress', { done: p.progress.done, total: p.progress.total }) }}</div>
         <div class="co-phase__meta text-caption">
@@ -175,7 +166,7 @@ const stateChip = computed(() =>
     <div class="co-split mx-4 mb-4">
       <!-- Its questions (phase B), then the other decisions waiting for people -->
       <div>
-        <div class="text-subtitle-2 mb-2">{{ t('coordinator.asks', { n: openAsks.length }) }}</div>
+        <div :id="ASKS_ID" class="text-subtitle-2 mb-2">{{ t('coordinator.asks', { n: openAsks.length }) }}</div>
         <p v-if="!openAsks.length" class="text-body-2 text-medium-emphasis mb-3">{{ t('coordinator.noAsks') }}</p>
         <div class="co-asks mb-3">
           <WorkItemCoordinatorAsk v-for="a in openAsks" :key="a.id" :ask="a" :busy="busy" :now="now" :assignees="view.assignees" @answer="(id, c, n, to) => emit('answer', id, c, n, to)" @forward="(id) => emit('forward', id)" />
@@ -217,11 +208,6 @@ const stateChip = computed(() =>
 .co-meta { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; padding: 0 16px 12px; color: rgba(var(--v-theme-on-surface), .72); }
 .co-bar { max-width: 140px; }
 .co-h { margin: 0; }
-.co-timeline { position: relative; }
-.co-axis { display: flex; justify-content: space-between; margin-bottom: 4px; }
-.co-row { position: relative; height: 24px; margin: 4px 0; background: rgba(var(--v-theme-on-surface), .04); border-radius: 4px; }
-.co-barline { position: absolute; top: 0; bottom: 0; border-radius: 4px; font-size: .75rem; padding: 3px 8px; white-space: nowrap; overflow: hidden; }
-.co-barline--open { border-right: 3px dashed rgba(255, 255, 255, .8); }
 .co-phases { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
 .co-phase { padding: 12px; }
 .co-phase--warning { border-color: rgb(var(--v-theme-warning)); }

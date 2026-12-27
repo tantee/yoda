@@ -16,10 +16,14 @@ export function agentErrorText(e: unknown, t: T, te: Te): string {
   return r && te(`agentTasks.reason.${r}`) ? t(`agentTasks.reason.${r}`) : t(errorKey(e))
 }
 
-/** A stored reason (failed, expired, cancelled) in words; unknown codes and runner errors show as they are. */
+/** A code of ours (`some_reason`), as opposed to words a runner wrote. */
+const CODE = /^[a-z][a-z0-9]*(_[a-z0-9]+)+$/
+
+/** A stored reason (failed, expired, cancelled) in words. A runner's own words show as they are; a code without a text gets a plain sentence, the code after it. */
 export function agentReasonText(reason: string | null, t: T, te: Te): string {
   if (!reason) return ''
-  return te(`agentTasks.reason.${reason}`) ? t(`agentTasks.reason.${reason}`) : reason
+  if (te(`agentTasks.reason.${reason}`)) return t(`agentTasks.reason.${reason}`)
+  return CODE.test(reason) ? t('agentTasks.unknownReason', { code: reason }) : reason
 }
 
 /** The person who asked, a PM or an admin may cancel a live task and keep or discard a result (the server checks too). */
