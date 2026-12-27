@@ -22,6 +22,7 @@ import { listReleases, releaseView } from '../releases/view.js'
 import { createTrain, getTrain, listTrains, patchTrain } from '../releases/trains.js'
 import { confirmResolution, markManual, recheckResolution, rejectResolution, requestResolution, resolutionView } from '../conflicts/service.js'
 import { updateBranch } from '../streams/health.js'
+import { checkMrNow } from '../streams/mr-check.js'
 import { createStream, createStreamBranch, getStream, listStreams, patchStream } from '../streams/service.js'
 import { runWork } from '../work/context.js'
 
@@ -71,6 +72,13 @@ export function streamReleaseRoutes(app: FastifyInstance): void {
     requireStaff(request)
     const { id } = IdParams.parse(request.params)
     return updateBranch(app.deps, request.me, id)
+  })
+
+  /** 1.128.5: asks the host about the merge request now (its merge may have reached no webhook). */
+  app.post('/merge-requests/:id/check', async (request) => {
+    requireStaff(request)
+    const { id } = IdParams.parse(request.params)
+    return checkMrNow(app.deps, request.me, id)
   })
 
   /* ------------------------------------------- conflict resolutions (phase D) */

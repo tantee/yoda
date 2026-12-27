@@ -18,7 +18,7 @@ import { templateById } from '../workflow/seed.js'
 import { upsertDeployment } from './environments.js'
 import { queueSweepForRepos } from '../test-env/service.js'
 import { inScope, type RepoScope } from '../code-hosts/connections.js'
-import { PIPELINE_STATES } from '../code-hosts/host.js'
+import { PIPELINE_STATES, type HostChangeRequest } from '../code-hosts/host.js'
 import { queueHealth, queueTargetHealth } from '../streams/health.js'
 import { afterMrChange } from '../work/repo-order.js'
 
@@ -305,7 +305,7 @@ const MR_EVENT = { opened: 'code.mr_opened', merged: 'code.mr_merged', closed: '
 
 async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope: RepoScope): Promise<WebhookResult> {
   const a = hook.object_attributes
-  const linked = await upsertMergeRequest(ctx, {
+  const linked = await recordMergeRequest(ctx, {
     externalId: hook.project.id,
     iid: a.iid,
     title: a.title,
@@ -323,11 +323,6 @@ async function onMergeRequest(ctx: WorkCtx, hook: z.infer<typeof MrHook>, scope:
     // GitLab's hook names the author only as the actor of the `open` event.
     author: a.action === 'open' ? (hook.user?.username ?? null) : null,
   })
-  // An infra change as code was merged: its pipeline now applies it; the merge must land the approved head (§6.1).
-  if (a.state === 'merged') {
-    const shas = { head: a.last_commit?.id ?? null, merge: a.merge_commit_sha ?? a.squash_commit_sha ?? a.last_commit?.id ?? null }
-    for (const repo of await reposOf(ctx.tx, hook.project.id, scope)) await infraMrMerged(ctx, repo.id, a.iid, shas)
-  }
   return linked === null ? IGNORED : OK
 }
 
@@ -352,12 +347,49 @@ export type MergeRequestInput = {
   headSha?: string | null
   /** The commit that landed on the target branch, once merged (test environments). */
   mergeCommitSha?: string | null
+  /**
+   * 1.128.5: when it merged, for a merge Yoda read from the host some time after (kept in its event): it accepts no task
+   * created since (`mergedAfter`, effects.ts). Absent from a webhook, which comes as it merges.
+   */
+  mergedAt?: string | null
   draft?: boolean
   /** The author's login on the host, when it said; kept once known (never overwritten). */
   author?: string | null
   /** The work item the MR belongs to in this repo, when the caller knows it (core opened the MR for a run). */
   linkTo?: { repoId: string; workItemId: string }
 }
+
+/**
+ * What an MR's state on the host does in Yoda, whoever reported it: a webhook, or Yoda asking the host because no
+ * webhook came (1.128.5, `code-mr-health`). Records it (`upsertMergeRequest`), and once merged moves the infra change
+ * as code it carries: its pipeline now applies it, and the merge must land the approved head (§6.1).
+ */
+export async function recordMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Promise<string[] | null> {
+  const rows = await upsertMergeRequest(ctx, a)
+  if (a.state === 'merged') {
+    const shas = { head: a.headSha ?? null, merge: a.mergeCommitSha ?? null }
+    for (const repo of await reposOf(ctx.tx, a.externalId, a.scope)) await infraMrMerged(ctx, repo.id, a.iid, shas)
+  }
+  return rows
+}
+
+/** A change request as an adapter read it, as `recordMergeRequest` takes it. */
+export const changeRequestInput = (cr: HostChangeRequest, scope: RepoScope): MergeRequestInput => ({
+  scope,
+  externalId: cr.repoExternalId,
+  iid: cr.number,
+  title: cr.title,
+  url: cr.url,
+  state: cr.state,
+  sourceBranch: cr.sourceBranch,
+  description: cr.body,
+  sourceProjectId: cr.sourceRepoExternalId,
+  headSha: cr.headSha,
+  mergeCommitSha: cr.state === 'merged' ? (cr.mergeCommitSha ?? null) : null,
+  mergedAt: cr.state === 'merged' ? (cr.mergedAt ?? null) : null,
+  draft: cr.draft,
+  author: cr.author ?? null,
+})
 
 /**
  * Records an MR's current state, from a webhook or from reconciling with GitLab: upserts its row for every
@@ -431,7 +463,7 @@ export async function upsertMergeRequest(ctx: WorkCtx, a: MergeRequestInput): Pr
       projectId: repo.projectId,
       workItemId: mr.workItemId,
       taskId: null,
-      payload: { mergeRequestId: mr.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.mrIid, url: mr.url, state: mr.state },
+      payload: { mergeRequestId: mr.id, repoId: repo.id, path: repo.pathWithNamespace, mrIid: mr.mrIid, url: mr.url, state: mr.state, ...(mr.state === 'merged' && a.mergedAt ? { mergedAt: a.mergedAt } : {}) },
     })
     if (!ctx.jobs.some((j) => j.name === 'gitlab-mr-effect' && j.id === mr.id)) ctx.jobs.push({ name: 'gitlab-mr-effect', id: mr.id })
   }

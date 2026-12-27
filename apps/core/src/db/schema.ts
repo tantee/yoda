@@ -2351,6 +2351,8 @@ export const mergeRequests = pgTable(
     hasConflicts: boolean('has_conflicts').notNull().default(false),
     changedFiles: text('changed_files').array().notNull().default(sql`'{}'::text[]`),
     healthCheckedAt: timestamp('health_checked_at', { withTimezone: true }),
+    /** 1.128.5: when Yoda last asked the host about it, answered or not (the back-off of the sweep, the limit of "check again"). */
+    hostAskedAt: timestamp('host_asked_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

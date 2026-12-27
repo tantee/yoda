@@ -59,12 +59,14 @@ export type GitLabMergeRequest = {
   description: string
   merge_commit_sha?: string | null
   squash_commit_sha?: string | null
+  /** The head commit. */
+  sha?: string | null
+  merged_at?: string | null
 }
 
 /** A merge request as `GET …/merge_requests/:iid` returns it (the fields imports read). */
 export type GitLabMergeRequestFull = GitLabMergeRequest & {
   target_branch: string
-  sha?: string | null
   draft?: boolean
   work_in_progress?: boolean
   author?: { id?: number | null; username?: string | null } | null

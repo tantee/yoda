@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useDateFormat, useI18n } from '#imports'
-import type { CoordinatorChoice, CoordinatorLogEntry, CoordinatorPhase, CoordinatorView } from '@yoda/shared'
+import type { CoordinatorChoice, CoordinatorLogEntry, CoordinatorPhase, CoordinatorView, MergeRequestState } from '@yoda/shared'
 import { LEVEL_COLOR, LOG_ICON, logText, percent, phaseStatus, SIGNAL_ICON, signalText, STATE_COLOR, worstLevel } from '~/utils/coordinator'
 
 /**
@@ -19,6 +19,8 @@ const emit = defineEmits<{
   skipGate: [phaseId: string]
   answer: [id: string, choice: CoordinatorChoice, note: string, assignTo: string | null]
   forward: [id: string]
+  /** The host was asked about a merge request: load again. */
+  checked: [state: MergeRequestState, iid: number]
 }>()
 
 const { t } = useI18n()
@@ -122,7 +124,7 @@ const stateChip = computed(() =>
           <NuxtLink v-if="p.childId" :to="`/work-items/${p.childId}`">{{ p.title }}</NuxtLink>
           <span v-else>{{ p.title }}</span>
         </div>
-        <WorkItemCoordinatorWaiting :phase="p" :phases="view.phases" :asks-id="ASKS_ID" class="mb-2" />
+        <WorkItemCoordinatorWaiting :phase="p" :phases="view.phases" :asks-id="ASKS_ID" :can-check="view.canControl" class="mb-2" @checked="(s, n) => emit('checked', s, n)" />
         <v-progress-linear :model-value="percent(p.progress.done, p.progress.total)" :color="STATE_COLOR[p.state]" height="6" rounded class="mb-1" :aria-label="t('coordinator.progressAria')" />
         <div class="text-caption mb-1 tabular-nums">{{ t('coordinator.progress', { done: p.progress.done, total: p.progress.total }) }}</div>
         <div class="co-phase__meta text-caption">
@@ -161,7 +163,7 @@ const stateChip = computed(() =>
     </div>
 
     <!-- Phase D: the merge order and the release plan (people merge and tag) -->
-    <WorkItemCoordinatorRelease v-if="view.mergeOrder?.steps.length || view.releasePlan?.groups.length" :order="view.mergeOrder" :plan="view.releasePlan" class="mx-4 mb-4" />
+    <WorkItemCoordinatorRelease v-if="view.mergeOrder?.steps.length || view.releasePlan?.groups.length" :order="view.mergeOrder" :plan="view.releasePlan" :can-check="view.canControl" class="mx-4 mb-4" @checked="(s, n) => emit('checked', s, n)" />
 
     <div class="co-split mx-4 mb-4">
       <!-- Its questions (phase B), then the other decisions waiting for people -->

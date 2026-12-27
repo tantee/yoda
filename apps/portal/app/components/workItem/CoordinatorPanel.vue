@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useApi, useI18n, watch } from '#imports'
+import { useMrChecked } from '~/composables/useMrChecked'
 import { errorKey } from '~/utils/errors'
 import type { CoordinatorAnswerResult, CoordinatorChoice, CoordinatorView } from '@yoda/shared'
 
@@ -10,6 +11,8 @@ import type { CoordinatorAnswerResult, CoordinatorChoice, CoordinatorView } from
  * answers its questions or hands them to the PM. Reloads every minute while open.
  */
 const props = defineProps<{ workItemId: string }>()
+/** A merge was found on the host: the phases (and the item) moved on. */
+const emit = defineEmits<{ changed: [] }>()
 
 const { t } = useI18n()
 const api = useApi()
@@ -38,6 +41,7 @@ onMounted(() => {
   timer = setInterval(load, 60_000)
 })
 onBeforeUnmount(() => clearInterval(timer))
+const { notice: mrNotice, checked } = useMrChecked(load, () => emit('changed'))
 watch(() => props.workItemId, load)
 
 const pauseOpen = ref(false)
@@ -120,9 +124,10 @@ function openPause() {
 </script>
 
 <template>
-  <section v-if="view?.applies || error || notice" class="mb-6" :aria-label="t('coordinator.title')" data-testid="coordinator-panel">
+  <section v-if="view?.applies || error || notice || mrNotice" class="mb-6" :aria-label="t('coordinator.title')" data-testid="coordinator-panel">
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable @click:close="error = ''">{{ error }}</v-alert>
     <v-alert v-if="notice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="coordinator-notice" @click:close="notice = ''">{{ notice }}</v-alert>
+    <v-alert v-if="mrNotice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="mr-check-notice" @click:close="mrNotice = ''">{{ mrNotice }}</v-alert>
     <WorkItemCoordinatorBoard
       v-if="view?.applies"
       :view="view"
@@ -135,6 +140,7 @@ function openPause() {
       @skip-gate="openSkip"
       @answer="answer"
       @forward="forward"
+      @checked="checked"
     />
     <!-- The coordinator's re-plan as it works step by step (1.65.0); a planner may stop it. -->
     <AiWorkLog v-if="view?.applies" :work-item-id="workItemId" kind="replan" :can-stop="view.canControl" class="mt-3" @ended="load" />

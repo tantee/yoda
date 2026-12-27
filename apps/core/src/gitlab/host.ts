@@ -10,6 +10,10 @@ import { PIPELINE_STATES, type BranchUpdate, type HostBranch, type HostReviewNot
 /** Issues per page of the bulk import's list. */
 const ISSUES_PER_PAGE = 20
 
+/** The commit that reached the target branch: the merge or squash commit, or (a fast-forward merge) the head. */
+const landedCommit = (m: { state: string; sha?: string | null; merge_commit_sha?: string | null; squash_commit_sha?: string | null }): string | null =>
+  m.merge_commit_sha ?? m.squash_commit_sha ?? (m.state === 'merged' ? (m.sha ?? null) : null)
+
 export class GitLabHost implements CodeHost {
   readonly type = 'gitlab' as const
 
@@ -79,8 +83,10 @@ export class GitLabHost implements CodeHost {
       sourceBranch: m.source_branch,
       body: m.description,
       sourceRepoExternalId: m.source_project_id ?? null,
-      headSha: null,
-      mergeCommitSha: m.merge_commit_sha ?? m.squash_commit_sha ?? null,
+      // The final head of a merged one; an open one's may move while this is read (its webhook and health check say it).
+      headSha: m.state === 'merged' ? (m.sha ?? null) : null,
+      mergeCommitSha: landedCommit(m),
+      mergedAt: m.merged_at ?? null,
       draft: false,
     }))
   }
@@ -205,7 +211,8 @@ export class GitLabHost implements CodeHost {
       body: m.description ?? '',
       sourceRepoExternalId: m.source_project_id ?? null,
       headSha: m.sha ?? null,
-      mergeCommitSha: m.merge_commit_sha ?? m.squash_commit_sha ?? null,
+      mergeCommitSha: landedCommit(m),
+      mergedAt: m.merged_at ?? null,
       draft: !!(m.draft ?? m.work_in_progress),
       author: m.author?.username ?? null,
       authorId: m.author?.id ?? null,

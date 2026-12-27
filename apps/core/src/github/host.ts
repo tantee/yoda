@@ -68,6 +68,7 @@ export function changeRequestOf(p: GhPull): HostChangeRequest {
     headSha: p.head.sha ?? null,
     // Before the merge GitHub's merge_commit_sha is a test merge that never lands: only a merged one counts.
     mergeCommitSha: p.merged_at || p.merged ? (p.merge_commit_sha ?? null) : null,
+    mergedAt: p.merged_at ?? null,
     draft: !!p.draft,
     author: p.user?.login ?? null,
     authorId: p.user?.id ?? null,

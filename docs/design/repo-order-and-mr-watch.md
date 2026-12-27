@@ -83,6 +83,26 @@ request with three red pipelines, whose webhooks came before the server ran 1.79
 web UI's work did not wait for it. Since 1.79.2 such a merge request is `pipeline_checking` until its head pipeline is
 read. The pipeline sweep at start reads every such merge request.
 
+### Merges without a webhook (1.128.5)
+
+The health check read the host's state of a merge request and threw it away, so without a webhook a merged one stayed
+`opened` here and a phase that waits for the merge (`startWait`) never started. Now an answer that says merged or closed
+is recorded through `recordMergeRequest`, the path the webhooks use, with the same events and jobs. Merged is final;
+`closed` is skipped when a webhook changed the row after the read began. A merge request the webhook would not accept
+(from a fork) is not accepted here either.
+
+`sweepAwaitedMrs` runs with the pipeline sweep, whose own list leaves out merge requests with a settled pipeline. It asks
+only about open merge requests that something waits for, at most 200 a run. `merge_requests.host_asked_at` is written
+before the host is asked, so a host that does not answer backs off too.
+
+| Waits for it | Asked about |
+| --- | --- |
+| A planned phase, behind a phase that is done | every 10 minutes for a day, hourly for a week, then every 6 hours |
+| An active item with an active task at its step | hourly for a day, then every 6 hours |
+
+`POST /merge-requests/:id/check` asks at once, whatever the back-off says, once every 10 seconds per merge request. It runs
+the effects before it answers; the queued jobs then find nothing left to do.
+
 ## Dependencies
 
 `work_item_repos.scope_after` holds the repositories a planned repository waits for:

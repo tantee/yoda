@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PipelineStatus } from './gitlab.js'
+import { MergeRequestState, PipelineStatus } from './gitlab.js'
 import { PhaseShownState, PhaseWait } from './phases.js'
 import { LocalizedText } from './work.js'
 
@@ -386,7 +386,7 @@ export const MergeStep = z.object({
   phaseNumber: z.number().int(),
   title: z.string(),
   position: z.number().int(),
-  mr: z.object({ iid: z.number().int(), url: z.string(), pipeline: PipelineStatus, state: z.enum(['opened', 'merged']) }),
+  mr: z.object({ id: uuid, iid: z.number().int(), url: z.string(), pipeline: PipelineStatus, state: z.enum(['opened', 'merged']) }),
   /** Nothing in the way: a person may merge it now (through the release view and its gates). */
   ready: z.boolean(),
   needs: z.array(z.object({ code: MergeNeed, params: CoordinatorParams })),
@@ -512,7 +512,8 @@ export const CoordinatorPhase = z.object({
   lastActivityAt: z.string().nullable(),
   startedAt: z.string().nullable(),
   endedAt: z.string().nullable(),
-  mr: z.object({ iid: z.number().int(), url: z.string(), pipeline: PipelineStatus }).nullable(),
+  /** `id` (Yoda's own) and `state`: since 1.128.5, for "check again" while the next phase waits for its merge. */
+  mr: z.object({ id: uuid, state: MergeRequestState, iid: z.number().int(), url: z.string(), pipeline: PipelineStatus }).nullable(),
   signals: z.array(CoordinatorPhaseSignal),
   /** Phase B: held (no runner takes it), handed to a person (the coordinator leaves it alone), its loop counters. */
   hold: CoordinatorPhaseHold.nullable().default(null),

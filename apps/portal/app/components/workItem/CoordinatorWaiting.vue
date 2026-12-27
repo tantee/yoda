@@ -1,18 +1,19 @@
 <script setup lang="ts">
 import { computed, useI18n } from '#imports'
-import type { CoordinatorPhase } from '@yoda/shared'
+import type { CoordinatorPhase, MergeRequestState } from '@yoda/shared'
 import { localized } from '~/utils/localized'
 
 /**
  * What a phase waits for, on its card (1.128.2): the discussion points that hold it, people's tasks, questions and
  * decisions, each with its link; or why a phase has not started. Texts from people are shown as text, never HTML.
  */
-const props = defineProps<{ phase: CoordinatorPhase; /** The item's phases, for the merge request a phase waits for. */ phases: CoordinatorPhase[]; asksId: string }>()
+const props = defineProps<{ phase: CoordinatorPhase; /** The item's phases, for the merge request a phase waits for. */ phases: CoordinatorPhase[]; asksId: string; /** May have the host asked about that merge request (1.128.5). */ canCheck?: boolean }>()
+const emit = defineEmits<{ checked: [state: MergeRequestState, iid: number] }>()
 const { t, te, locale } = useI18n()
 const SHOWN = 3
 const names = computed(() => props.phase.dependsOn.map((n) => t('coordinator.phaseN', { n })).join(', '))
 const mrs = computed(() =>
-  props.phase.wait === 'merge' || props.phase.wait === 'upstream' ? props.phases.filter((p) => p.state !== 'cancelled' && props.phase.dependsOn.includes(p.number)).flatMap((p) => (p.mr ? [p.mr] : [])) : [],
+  props.phase.wait === 'merge' || props.phase.wait === 'upstream' ? props.phases.filter((p) => p.state !== 'cancelled' && props.phase.dependsOn.includes(p.number)).flatMap((p) => (p.mr?.state === 'opened' ? [p.mr] : [])) : [],
 )
 const proposal = (kind: string) => t(`coordinator.proposalKind.${te(`coordinator.proposalKind.${kind}`) ? kind : 'other'}`)
 </script>
@@ -22,7 +23,10 @@ const proposal = (kind: string) => t(`coordinator.proposalKind.${te(`coordinator
     <v-icon icon="mdi-timer-sand" size="16" aria-hidden="true" />
     <div>
       {{ t(`phases.wait.${phase.wait}`, { phases: names }) }}
-      <a v-for="m in mrs" :key="m.url" :href="m.url" target="_blank" rel="noopener noreferrer" class="cw-mr">!{{ m.iid }}</a>
+      <span v-for="m in mrs" :key="m.url" class="cw-mr">
+        <a :href="m.url" target="_blank" rel="noopener noreferrer">!{{ m.iid }}</a>
+        <WorkItemMrCheck v-if="canCheck" :merge-request-id="m.id" :iid="m.iid" @checked="(s, n) => emit('checked', s, n)" />
+      </span>
     </div>
   </div>
   <div v-else-if="phase.waiting.length" class="cw cw--people text-caption" data-testid="coordinator-waiting">
@@ -61,5 +65,5 @@ const proposal = (kind: string) => t(`coordinator.proposalKind.${te(`coordinator
 .cw--people { padding: 8px; border-radius: 6px; background: rgba(var(--v-theme-primary), .08); }
 .cw-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
 .cw-points { padding-left: 16px; margin: 4px 0 0; display: grid; gap: 4px; }
-.cw-mr { margin-left: 4px; }
+.cw-mr { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 0 4px; }
 </style>

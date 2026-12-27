@@ -7,10 +7,10 @@ import { codeHostConnections, codeHostInstallations, gitlabDeliveries, mergeRequ
 import { upsertDeployment } from '../gitlab/environments.js'
 import { markSourcesChanged, pushedFiles } from '../knowledge/due.js'
 import { RELATIONS_SCAN_DEBOUNCE_SECONDS, touchesRelationFiles } from '../relations/detect.js'
-import { infraMrMerged, infraPipelineResult } from '../infra/changes.js'
+import { infraPipelineResult } from '../infra/changes.js'
 import { markInfraSourcesChanged } from '../infra/collect.js'
 import { queueSweepForRepos } from '../test-env/service.js'
-import { recordIssueNote, recordMrNote, upsertMergeRequest, type WebhookResult } from '../gitlab/webhook.js'
+import { changeRequestInput, recordIssueNote, recordMergeRequest, recordMrNote, type WebhookResult } from '../gitlab/webhook.js'
 import { runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { changeRequestOf } from './host.js'
 
@@ -148,27 +148,9 @@ async function followRename(tx: Tx, repo: z.infer<typeof Repo>, scope: RepoScope
 async function onPullRequest(ctx: WorkCtx, e: z.infer<typeof PullEvent>, scope: RepoScope): Promise<WebhookResult> {
   await followRename(ctx.tx, e.repository, scope)
   const cr = changeRequestOf({ ...e.pull_request, body: e.pull_request.body ?? '', draft: e.pull_request.draft ?? false, merged: e.pull_request.merged ?? false })
-  const rows = await upsertMergeRequest(ctx, {
-    scope,
-    externalId: e.repository.id,
-    iid: cr.number,
-    title: cr.title,
-    url: cr.url,
-    state: cr.state,
-    sourceBranch: cr.sourceBranch,
-    description: cr.body,
-    // A pull request from a fork is never linked (head repo ≠ base repo), as a GitLab fork MR.
-    sourceProjectId: cr.sourceRepoExternalId,
-    headSha: cr.headSha,
-    mergeCommitSha: cr.mergeCommitSha ?? null,
-    draft: cr.draft,
-    author: cr.author ?? null,
-  })
-  // An infra change as code was merged: its workflows now apply it; the merge must land the approved head (§6.1).
-  if (cr.state === 'merged') {
-    const shas = { head: cr.headSha, merge: cr.mergeCommitSha ?? null }
-    for (const repo of await reposOf(ctx.tx, e.repository.id, scope)) await infraMrMerged(ctx, repo.id, cr.number, shas)
-  }
+  // A pull request from a fork is never linked (head repo ≠ base repo), as a GitLab fork MR.
+  // Reported as it happens: the time of the event is the merge's (`mergedAt` is for one read later).
+  const rows = await recordMergeRequest(ctx, { ...changeRequestInput(cr, scope), externalId: e.repository.id, mergedAt: null })
   if (rows === null) return IGNORED
   // New commits: the earlier checks no longer apply until the new ones report.
   if (e.action === 'synchronize') ctx.jobs.push(...rows.map((id) => ({ name: 'code-checks-refresh' as const, id })))

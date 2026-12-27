@@ -48,7 +48,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         runner: { name: 'lab-mac-02', online: true, running: false }, progress: { done: 3, total: 3 },
         lastActivityAt: ago(18 * 60), startedAt: ago(30 * 60), endedAt: ago(18 * 60),
         periods: time(18 * 60, ['work', 30 * 60], ['people', 27 * 60], ['work', 21 * 60], ['people', 20 * 60]),
-        mr: { iid: 412, url: 'https://git.example.invalid/opd/line/-/merge_requests/412', pipeline: 'success' }, signals: [],
+        mr: { id: id(412), state: 'opened', iid: 412, url: 'https://git.example.invalid/opd/line/-/merge_requests/412', pipeline: 'success' }, signals: [],
       },
       {
         ...extras,
@@ -56,7 +56,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         runner: { name: 'lab-mac-02', online: true, running: true }, progress: { done: 1, total: 3 },
         lastActivityAt: ago(4), startedAt: ago(20 * 60), endedAt: null,
         periods: time(0, ['idle', 20 * 60], ['work', 17 * 60], ['people', 12 * 60], ['work', 2 * 60]),
-        mr: { iid: 418, url: 'https://git.example.invalid/opd/line/-/merge_requests/418', pipeline: 'running' }, signals: [],
+        mr: { id: id(418), state: 'opened', iid: 418, url: 'https://git.example.invalid/opd/line/-/merge_requests/418', pipeline: 'running' }, signals: [],
       },
       {
         ...extras,
@@ -64,7 +64,7 @@ export function sampleView(now: Date, over: Partial<CoordinatorView> = {}): Coor
         runner: { name: 'build-linux-01', online: false, running: true }, progress: { done: 1, total: 3 },
         lastActivityAt: ago(52), startedAt: ago(16 * 60), endedAt: null,
         periods: time(0, ['work', 16 * 60], ['idle', 9 * 60], ['work', 3 * 60]),
-        mr: { iid: 419, url: 'https://git.example.invalid/opd/line/-/merge_requests/419', pipeline: 'failed' },
+        mr: { id: id(419), state: 'opened', iid: 419, url: 'https://git.example.invalid/opd/line/-/merge_requests/419', pipeline: 'failed' },
         signals: [
           { signal: 'run_held', level: 'warning', since: ago(31), params: { runner: 'build-linux-01', holdUntil: new Date(now.getTime() + 23 * 3600_000).toISOString() } },
           { signal: 'checks_failed', level: 'error', since: ago(55), params: { mrIid: 419 } },
@@ -124,6 +124,19 @@ export function sampleWaitingView(now: Date, over: Partial<CoordinatorView> = {}
       { ...p4!, number: 2, title: 'UI: payer list, cashier charges per payer and shift report', wait: 'merge', dependsOn: [1] },
       { ...p2!, id: id(5), number: 3, title: 'รายงานปิดกะ', waitsForPeople: true, waiting: [{ kind: 'task', taskId: id(90), title: { th: 'ตรวจโค้ด', en: 'Code review' }, person: 'สมชาย ใจดี' }, { kind: 'question', person: 'วิภา ทองดี' }] },
     ],
+    ...over,
+  }
+}
+
+/** 1.128.5: phase 1 is done and phase 2 waits for its merge request to merge. */
+export function sampleMergeWaitView(now: Date, over: Partial<CoordinatorView> = {}): CoordinatorView {
+  const base = sampleWaitingView(now)
+  const [p1, p2] = base.phases
+  return {
+    ...base,
+    signals: [],
+    phases: [{ ...p1!, state: 'done', progress: { done: 3, total: 3 }, endedAt: new Date(now.getTime() - 60 * 60_000).toISOString(), waitsForPeople: false, waiting: [], signals: [] }, p2!],
+    mergeOrder: { updatesBranches: false, steps: [{ phaseId: p1!.id, phaseNumber: 1, title: p1!.title, position: 1, mr: { id: id(412), iid: 412, url: p1!.mr!.url, pipeline: 'success', state: 'opened' }, ready: true, needs: [], why: ['ready'] }] },
     ...over,
   }
 }
@@ -309,9 +322,9 @@ export function sampleReleaseView(now: Date, over: Partial<CoordinatorView> = {}
     mergeOrder: {
       updatesBranches: false,
       steps: [
-        { phaseId: id(1), phaseNumber: 1, title: 'ตารางนัดและ API วันว่าง', position: 1, mr: { iid: 412, url: mr(412), pipeline: 'success', state: 'opened' }, ready: true, needs: [], why: ['depends', 'ready'] },
-        { phaseId: id(2), phaseNumber: 2, title: 'หน้าเลือกวันนัดใน LINE (LIFF)', position: 2, mr: { iid: 418, url: mr(418), pipeline: 'running', state: 'opened' }, ready: false, needs: [{ code: 'after_phase', params: { phase: 1 } }, { code: 'review_open', params: {} }, { code: 'checks_running', params: {} }], why: ['depends'] },
-        { phaseId: id(3), phaseNumber: 3, title: 'ข้อความเตือนก่อนวันนัด', position: 3, mr: { iid: 419, url: mr(419), pipeline: 'failed', state: 'opened' }, ready: false, needs: [{ code: 'stacked_on', params: { phase: 2 } }, { code: 'checks_failing', params: {} }, { code: 'behind', params: { by: 4 } }, { code: 'migration_collision', params: { number: '0031', phase: 1 } }], why: ['stacked', 'migration'] },
+        { phaseId: id(1), phaseNumber: 1, title: 'ตารางนัดและ API วันว่าง', position: 1, mr: { id: id(412), iid: 412, url: mr(412), pipeline: 'success', state: 'opened' }, ready: true, needs: [], why: ['depends', 'ready'] },
+        { phaseId: id(2), phaseNumber: 2, title: 'หน้าเลือกวันนัดใน LINE (LIFF)', position: 2, mr: { id: id(418), iid: 418, url: mr(418), pipeline: 'running', state: 'opened' }, ready: false, needs: [{ code: 'after_phase', params: { phase: 1 } }, { code: 'review_open', params: {} }, { code: 'checks_running', params: {} }], why: ['depends'] },
+        { phaseId: id(3), phaseNumber: 3, title: 'ข้อความเตือนก่อนวันนัด', position: 3, mr: { id: id(419), iid: 419, url: mr(419), pipeline: 'failed', state: 'opened' }, ready: false, needs: [{ code: 'stacked_on', params: { phase: 2 } }, { code: 'checks_failing', params: {} }, { code: 'behind', params: { by: 4 } }, { code: 'migration_collision', params: { number: '0031', phase: 1 } }], why: ['stacked', 'migration'] },
       ],
     },
     releasePlan: {

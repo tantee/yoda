@@ -1,0 +1,1 @@
+ALTER TABLE "merge_requests" ADD COLUMN "host_asked_at" timestamp with time zone;
