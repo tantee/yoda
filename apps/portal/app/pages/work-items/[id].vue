@@ -40,6 +40,7 @@ const raiseOpen = ref(false)
 const discussions = ref<Discussion[]>([])
 const codePanel = ref<{ reload: () => Promise<void> } | null>(null)
 const repoWork = ref<{ reload: () => Promise<void> } | null>(null)
+const coordinatorPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const phasePanel = ref<{ reload: () => Promise<void> } | null>(null)
 const agentPanel = ref<{ reload: () => Promise<void> } | null>(null)
 const expanded = ref<Record<string, boolean>>({})
@@ -166,6 +167,7 @@ async function load() {
     notFound.value = false
     void codePanel.value?.reload()
     void repoWork.value?.reload()
+    void coordinatorPanel.value?.reload()
     void phasePanel.value?.reload()
     void agentPanel.value?.reload()
     try {
@@ -461,7 +463,7 @@ useLiveEvents((e) => {
       <div class="wi-layout">
         <div class="wi-main">
           <WorkItemDefectCard v-if="item.defect" :work-item-id="item.id" :project-id="item.projectId" :defect="item.defect" :me-id="me?.id ?? ''" :can-manage="canManage" />
-          <WorkItemCoordinatorPanel v-if="me?.isStaff && item.repeatStepKey && !item.parentId" :work-item-id="item.id" />
+          <WorkItemCoordinatorPanel v-if="me?.isStaff && item.repeatStepKey && !item.parentId" ref="coordinatorPanel" :work-item-id="item.id" @changed="load" />
           <WorkItemPhasePanel v-if="me?.isStaff && item.repeatStepKey" ref="phasePanel" :work-item-id="item.id" :active="isActive" :project-id="item.projectId" :item-title="item.title" @changed="load" />
           <section class="mb-6" :aria-labelledby="'wi-tasks-title'">
             <h2 id="wi-tasks-title" class="text-subtitle-1 wi-section-title">

@@ -152,6 +152,8 @@ the portal was down or answered with an error, open the webhook's **Recent event
 a delivery that was already processed is harmless: MR states, notes and pipelines are recorded once. As a safety net, core also pulls the
 merge requests related to each portal issue when a code-change task starts and on every secretary sweep
 (every 15 minutes) for work items whose code is in progress or under review.
+That covers items with a portal issue only; since 1.128.5 `code-mr-pipeline-sweep` also asks the host about open merge
+requests that something waits for ([design](design/repo-order-and-mr-watch.md#merges-without-a-webhook-11285)).
 
 The admin GitLab page shows whether core is configured, whether GitLab is reachable, the bot user and
 the time of the last webhook.

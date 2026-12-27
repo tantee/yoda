@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { PhaseBranchMode, PhaseInput, PhasePlanView, PhaseView } from '@yoda/shared'
 import { FEATURE_FLAG } from '@yoda/shared'
+import { useMrChecked } from '~/composables/useMrChecked'
 import { localized } from '~/utils/localized'
 import { moveRow, removeRow, splitRow } from '~/utils/phases'
 
@@ -33,6 +34,7 @@ async function load() {
 }
 defineExpose({ reload: load })
 onMounted(load)
+const { notice: mrNotice, checked } = useMrChecked(load, () => emit('changed'))
 
 const plan = computed(() => view.value?.plan ?? null)
 const live = computed(() => (view.value?.phases ?? []).filter(p => p.state !== 'cancelled'))
@@ -183,6 +185,7 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
       <div class="ph-body">
         <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" closable data-testid="phase-error" @click:close="error = ''">{{ error }}</v-alert>
 
+        <v-alert v-if="mrNotice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="mr-check-notice" @click:close="mrNotice = ''">{{ mrNotice }}</v-alert>
         <template v-if="view">
           <!-- 1.64.0: how the AI plans the phases step by step (live while it works); whoever may plan may stop it. -->
           <AiWorkLog v-if="plan" :work-item-id="workItemId" :can-stop="canPlan" class="mb-3" @ended="load" />
@@ -248,6 +251,7 @@ const phaseBranchItems = computed(() => [{ value: null, title: t('phases.branch.
                   <StatusChip kind="mr" :value="m.state" size="x-small" />
                   <StatusChip v-if="m.pipeline !== 'none'" kind="pipeline" :value="m.pipeline" size="x-small" />
                   <code class="text-caption">{{ m.sourceBranch }}</code>
+                  <WorkItemMrCheck v-if="canPlan && m.state === 'opened'" :merge-request-id="m.id" :iid="m.mrIid" @checked="checked" />
                 </div>
               </div>
               <div v-if="canPlan && confirmed && p.state !== 'done' && p.state !== 'cancelled'" class="ph-actions">

@@ -5349,6 +5349,7 @@
     "repos": "{n} repositories",
     "lastWebhook": "last webhook {when}",
     "noWebhook": "no webhook received yet",
+    "noWebhookHint": "No webhook has arrived, so merges can show late: Yoda asks the host itself, every 10 minutes to 6 hours, only where work waits. Set it up with the Webhook button to see them at once.",
     "test": "Test",
     "webhook": "Webhook",
     "edit": "Edit",
@@ -10235,6 +10236,16 @@
         "how": "Every failed test case has evidence or a defect"
       }
     }
+  },
+  "mrCheck": {
+    "button": "Check MR status again",
+    "aria": "Check MR status again: ask the code host now whether !{iid} has merged",
+    "opened": "Still open, not merged yet",
+    "mergedNotice": "!{iid} is merged. Work that waited for it goes on by itself",
+    "closedNotice": "!{iid} was closed without merging",
+    "recently": "Checked a moment ago. Try again in about 10 seconds",
+    "hostDown": "The code host could not be reached, so its latest state is not known. Try again later",
+    "notFound": "This MR is not on the code host"
   },
   "coordinator": {
     "title": "AI coordinator",

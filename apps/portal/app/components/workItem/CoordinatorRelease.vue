@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, useI18n } from '#imports'
-import type { CoordinatorMergeOrder, CoordinatorReleasePlan } from '@yoda/shared'
+import type { CoordinatorMergeOrder, CoordinatorReleasePlan, MergeRequestState } from '@yoda/shared'
 import { blockerText, NEED_ICON, needText } from '~/utils/coordinator'
 
 /**
@@ -9,7 +9,8 @@ import { blockerText, NEED_ICON, needText } from '~/utils/coordinator'
  * draft notes). It prepares and recommends; people merge, tag and release (D2). Text only, never HTML: titles and the
  * draft notes come from runners and plans.
  */
-const props = defineProps<{ order: CoordinatorMergeOrder | null; plan: CoordinatorReleasePlan | null }>()
+const props = defineProps<{ order: CoordinatorMergeOrder | null; plan: CoordinatorReleasePlan | null; /** May have the host asked about a merge request (1.128.5). */ canCheck?: boolean }>()
+const emit = defineEmits<{ checked: [state: MergeRequestState, iid: number] }>()
 const { t, locale } = useI18n()
 const tx = (x: { key: string; params: Record<string, string | number> }) => t(x.key, x.params)
 const notes = computed(() => (props.plan ? (locale.value === 'th' ? props.plan.notes.th : props.plan.notes.en) : ''))
@@ -26,6 +27,7 @@ const notes = computed(() => (props.plan ? (locale.value === 'th' ? props.plan.n
             <v-chip size="x-small" :color="s.ready ? 'success' : 'grey'" variant="tonal" :prepend-icon="s.ready ? 'mdi-check' : 'mdi-timer-sand'">{{ s.ready ? t('coordinator.merge.ready') : t('coordinator.merge.waiting') }}</v-chip>
             <span class="text-body-2 font-weight-medium co-rel__title">{{ t('coordinator.phaseN', { n: s.phaseNumber }) }} · {{ s.title }}</span>
             <a :href="s.mr.url" target="_blank" rel="noopener noreferrer" class="text-caption"><v-icon icon="mdi-source-pull" size="14" /> !{{ s.mr.iid }}</a>
+            <WorkItemMrCheck v-if="canCheck" :merge-request-id="s.mr.id" :iid="s.mr.iid" @checked="(st, n) => emit('checked', st, n)" />
           </div>
           <div v-for="(n, i) in s.needs" :key="i" class="co-rel__need text-caption" data-testid="coordinator-merge-need">
             <v-icon :icon="NEED_ICON[n.code]" size="14" /> {{ tx(needText(n)) }}

@@ -4,7 +4,7 @@ import type { JobRun } from '../jobs/queue.js'
 import { runWork, type WorkCtx } from '../work/context.js'
 import { HostError, type HostChangeRequest } from '../code-hosts/host.js'
 import type { SyncDeps } from './sync.js'
-import { upsertMergeRequest } from './webhook.js'
+import { changeRequestInput, recordMergeRequest, upsertMergeRequest } from './webhook.js'
 import { anyConnected, hostForRepo, repoRef, repoScope, type RepoScope } from '../code-hosts/connections.js'
 
 /** Queues `gitlab-mr-reconcile` for the work item after commit (once per transaction). */
@@ -64,21 +64,8 @@ export async function reconcileMergeRequests(deps: SyncDeps, run: Pick<JobRun, '
   }
   await runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
     for (const { cr, scope } of found.values()) {
-      await upsertMergeRequest(ctx, {
-        scope,
-        externalId: cr.repoExternalId,
-        iid: cr.number,
-        title: cr.title,
-        url: cr.url,
-        state: cr.state,
-        sourceBranch: cr.sourceBranch,
-        description: cr.body,
-        sourceProjectId: cr.sourceRepoExternalId,
-        headSha: cr.headSha,
-        mergeCommitSha: cr.state === 'merged' ? (cr.mergeCommitSha ?? null) : null,
-        draft: cr.draft,
-        author: cr.author ?? null,
-      })
+      // Without the merged head an infra change could not be checked against the approved commit: only recorded then.
+      await (cr.headSha ? recordMergeRequest : upsertMergeRequest)(ctx, changeRequestInput(cr, scope))
     }
     // An MR opened before the code-change attempt existed: nothing changed, so nothing queued its effect. Only
     // until an MR first accepted the code (afterwards rework waits for a new MR or the merge, as with webhooks).

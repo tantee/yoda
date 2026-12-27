@@ -14,6 +14,7 @@ import {
   type Me,
   type PhaseShownState,
   type PhaseWait,
+  type MergeRequestState,
   type PipelineStatus,
   type ProjectCoordinator,
 } from '@yoda/shared'
@@ -137,7 +138,7 @@ type Facts = {
   children: Map<string, typeof workItems.$inferSelect>
   /** Per phase: the runner of its running run (or its latest run), and the newest step of a running run. */
   runner: Map<string, { name: string; online: boolean; running: boolean; lastStepAt: Date | null }>
-  mrs: Map<string, { iid: number; url: string; pipeline: PipelineStatus }>
+  mrs: Map<string, NonNullable<CoordinatorPhase['mr']>>
   /** 1.67.0: every phase finished, these repositories (paths) the work needs still have no merge request. */
   uncovered: string[]
   budget: BudgetFact
@@ -183,7 +184,7 @@ async function gather(db: Conn, item: WorkItemRow, caps: { capUsd: number; capMi
     : []
   const lastStep = new Map(steps.map((s) => [s.runId, s.at ? new Date(s.at) : null]))
   const failed = childIds.length
-    ? await db.select({ workItemId: mergeRequests.workItemId, repoId: mergeRequests.repoId, iid: mergeRequests.mrIid, url: mergeRequests.url, pipeline: mergeRequests.pipeline, state: mergeRequests.state }).from(mergeRequests).where(inArray(mergeRequests.workItemId, childIds)).orderBy(asc(mergeRequests.createdAt))
+    ? await db.select({ id: mergeRequests.id, workItemId: mergeRequests.workItemId, repoId: mergeRequests.repoId, iid: mergeRequests.mrIid, url: mergeRequests.url, pipeline: mergeRequests.pipeline, state: mergeRequests.state }).from(mergeRequests).where(inArray(mergeRequests.workItemId, childIds)).orderBy(asc(mergeRequests.createdAt))
     : []
   // 1.67.0: the item's repositories by id (a done phase that left its repository untouched), and those still waiting.
   const links = await itemRepoLinks(db, item.id)
@@ -244,7 +245,7 @@ async function gather(db: Conn, item: WorkItemRow, caps: { capUsd: number; capMi
       runner.set(p.id, { name: pick.runnerName, online, running: pick.run.state === 'running', lastStepAt: running[0] ? (lastStep.get(running[0].run.id) ?? null) : null })
     }
     const mr = ownMrs.find((m) => m.state === 'opened') ?? ownMrs.at(-1)
-    if (mr) mrs.set(p.id, { iid: mr.iid, url: mr.url, pipeline: mr.pipeline as PipelineStatus })
+    if (mr) mrs.set(p.id, { id: mr.id, state: mr.state as MergeRequestState, iid: mr.iid, url: mr.url, pipeline: mr.pipeline as PipelineStatus })
   }
   return { rows, phases, children, runner, mrs, uncovered, budget: { ...(await spend(db, [item.id, ...childIds])), capUsd: caps.capUsd, capMinutes: caps.capMinutes } }
 }

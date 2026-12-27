@@ -1,13 +1,14 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import type { FastifyInstance } from 'fastify'
 import type { CodeHostConnection, Repo, SettingsTestResult, Task, WorkItemDetail } from '@yoda/shared'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ensureLegacyConnection } from '../src/code-hosts/connections.js'
 import { codeHostConnections, codeHostInstallations, deployEnvironments, events, knowledgeEntries, mergeRequests, notifications, reviewComments, workItemRepos } from '../src/db/schema.js'
 import { GitLabClient } from '../src/gitlab/client.js'
 import { PORTAL_NOTE_MARKER } from '../src/gitlab/issue-section.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
+import { refreshMrHealth, sweepAwaitedMrs } from '../src/streams/health.js'
 import { masterKey, type MasterKeyLoad } from '../src/settings/crypto.js'
 import { SettingsStore } from '../src/settings/store.js'
 import { startFakeGitHub, type FakeGitHub } from './fake-github.js'
@@ -230,6 +231,54 @@ describe('pull requests drive the steps like merge requests', () => {
       [7, 'merged', 'a'.repeat(40)],
     ])
     expect((await app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged')))).length).toBe(2)
+  })
+
+  it('1.128.5: a pull request merged on GitHub is recorded without its webhook, with the same effects', async () => {
+    const id = await itemInDev()
+    const branch = `yoda/${id.slice(0, 8)}-fix`
+    await ghHook('pull_request', { action: 'opened', repository, pull_request: pull({ number: 7, branch }) })
+    const [mr] = await app.deps.db.select().from(mergeRequests)
+    const onGitHub = gh.addPull(REPO_ID, { number: 7, title: 'Fix 7', body: '', state: 'open', merged: false, draft: false, head: branch, sha: 'a'.repeat(40), headRepo: REPO_ID })
+    // The review of its code is a task under way: hourly, so a merge there is found too.
+    await app.deps.db.update(mergeRequests).set({ hostAskedAt: new Date(Date.now() - 61 * 60_000) })
+    const queued: string[] = []
+    await sweepAwaitedMrs({ db: app.deps.db, jobs: { send: async (_n, d) => void queued.push(d.id) } })
+    expect(queued).toEqual([mr!.id])
+    await refreshMrHealth(app.deps, { id: mr!.id })
+    expect((await app.deps.db.select().from(mergeRequests))[0]!.state).toBe('opened')
+    Object.assign(onGitHub, { state: 'closed', merged: true, mergeSha: 'e'.repeat(40), mergedAt: new Date().toISOString() })
+    await refreshMrHealth(app.deps, { id: mr!.id })
+    await jobs.drain()
+    const merges = () => app.deps.db.select().from(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged')))
+    expect((await app.deps.db.select().from(mergeRequests))[0]).toMatchObject({ state: 'merged', mergeCommitSha: 'e'.repeat(40) })
+    expect(await merges()).toHaveLength(1)
+    await ghHook('pull_request', { action: 'closed', repository, pull_request: pull({ number: 7, branch, state: 'closed', merged: true }) })
+    expect(await merges()).toHaveLength(1)
+  })
+
+  it('1.128.5: a merge seen late accepts no code review opened after it merged; one opened before it is approved', async () => {
+    // The one repository of the item, so its merge alone may approve the review.
+    const id = await itemInDev()
+    const gitlabRepo = (await app.deps.db.select().from(workItemRepos).where(eq(workItemRepos.workItemId, id)))
+    const branch = `yoda/${id.slice(0, 8)}-fix`
+    await ghHook('pull_request', { action: 'opened', repository, pull_request: pull({ number: 7, branch }) })
+    const [mr] = await app.deps.db.select().from(mergeRequests)
+    await app.deps.db.delete(workItemRepos).where(and(eq(workItemRepos.workItemId, id), ne(workItemRepos.repoId, mr!.repoId)))
+    expect(gitlabRepo).toHaveLength(2)
+    const review = (await latest(id, 'review-code'))!
+    const onGitHub = gh.addPull(REPO_ID, { number: 7, title: 'Fix 7', body: '', state: 'closed', merged: true, mergedAt: new Date(Date.now() - 60 * 60_000).toISOString(), draft: false, head: branch, sha: 'a'.repeat(40), headRepo: REPO_ID })
+    await refreshMrHealth(app.deps, { id: mr!.id })
+    await jobs.drain()
+    // Merged an hour before this review existed: recorded, but the review stays for a person.
+    expect((await app.deps.db.select().from(mergeRequests))[0]!.state).toBe('merged')
+    expect((await latest(id, 'review-code'))!.state).toBe(review.state)
+    // The same, merged after the review opened.
+    await app.deps.db.delete(events).where(and(eq(events.workItemId, id), eq(events.type, 'code.mr_merged')))
+    await app.deps.db.update(mergeRequests).set({ state: 'opened' })
+    onGitHub.mergedAt = new Date().toISOString()
+    await refreshMrHealth(app.deps, { id: mr!.id })
+    await jobs.drain()
+    expect((await latest(id, 'review-code'))!.state).toBe('accepted')
   })
 
   it('never links a pull request from a fork; a draft does not accept the code task until it is ready (1.42)', async () => {

@@ -57,6 +57,8 @@ export type HostChangeRequest = {
   headSha: string | null
   /** The commit that landed on the target branch (merge or squash commit), once merged; null when unknown. */
   mergeCommitSha?: string | null
+  /** 1.128.5: when it merged, by the host's clock (ISO), when the host says. */
+  mergedAt?: string | null
   draft: boolean
   /** 1.47.0 (imports): who opened it, the branch it merges into, and its CI state when the host gives them. */
   author?: string | null

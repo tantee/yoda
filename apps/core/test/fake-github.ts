@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net'
 
 export type FakeRepo = { id: number; full_name: string; default_branch: string; size: number; pushed_at: string; installation?: number }
 export type FakeIssue = { number: number; title: string; body: string; login: string; pull?: boolean }
-export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[]; base?: string }
+export type FakePull = { number: number; title: string; body: string; state: 'open' | 'closed'; merged: boolean; draft: boolean; head: string; sha: string; headRepo: number | null; files?: string[]; base?: string; mergeSha?: string; mergedAt?: string }
 
 export class FakeGitHub {
   url = ''
@@ -116,7 +116,8 @@ export class FakeGitHub {
       body: p.body,
       state: p.state,
       merged: p.merged,
-      merged_at: p.merged ? '2026-12-01T00:00:00Z' : null,
+      merged_at: p.merged ? (p.mergedAt ?? '2026-12-01T00:00:00Z') : null,
+      ...(p.mergeSha ? { merge_commit_sha: p.mergeSha } : {}),
       draft: p.draft,
       head: { ref: p.head, sha: p.sha, repo: p.headRepo === null ? null : { id: p.headRepo } },
       base: { ref: p.base ?? repo.default_branch, repo: { id: repo.id } },

@@ -107,6 +107,9 @@ describe('System settings › Code hosts', () => {
     expect(first.text()).toContain('codeHosts.legacy')
     expect(first.get('[data-testid="code-host-state"]').text()).toBe('codeHosts.state.connected')
     expect(w.get('[data-testid="code-host-cloud"] [data-testid="code-host-state"]').text()).toBe('codeHosts.state.untested')
+    // 1.128.5: repositories linked and no webhook ever: merges show late, and the page says so.
+    const silent = HOSTS.filter((c) => c.enabled && !c.lastWebhookAt && c.repoCount > 0).map((c) => c.slug)
+    for (const c of HOSTS) expect(w.find(`[data-testid="code-host-no-webhook-${c.slug}"]`).exists(), c.slug).toBe(silent.includes(c.slug))
     // The first GitLab is edited in the settings card below, never deleted.
     expect(w.find('[data-testid="code-host-edit-gitlab"]').exists()).toBe(false)
     expect(w.find('[data-testid="code-host-edit-cloud"]').exists()).toBe(true)

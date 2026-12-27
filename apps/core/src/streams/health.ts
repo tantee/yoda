@@ -1,12 +1,13 @@
 import { recordYodaBranchUpdate } from '../work/cleanup.js'
 import { ownsBranch, withBranchUpdateLock } from './branch-update.js'
-import { PIPELINE_GRACE_MS, type Me, type MrHealth, type PipelineStatus } from '@yoda/shared'
+import { ACTIVE_TASK_STATES, PIPELINE_GRACE_MS, type Me, type MrHealth, type PipelineStatus } from '@yoda/shared'
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm'
 import { forbidden, invalidState, notFound } from '../auth/plugin.js'
-import { type CodeHostDeps, hostForRepo, repoRef } from '../code-hosts/connections.js'
-import { HostError, type BranchUpdate } from '../code-hosts/host.js'
+import { type CodeHostDeps, hostForRepo, repoRef, repoScope } from '../code-hosts/connections.js'
+import { CHANGE_REQUEST_STATES, HostError, type BranchUpdate, type CodeHost } from '../code-hosts/host.js'
 import type { Db, Tx } from '../db/client.js'
 import { conflictResolutions, mergeRequests, projectRepos, workItems } from '../db/schema.js'
+import { changeRequestInput, recordMergeRequest } from '../gitlab/webhook.js'
 import type { JobRun } from '../jobs/queue.js'
 import { recordEvent, runWork, type WorkCtx, type WorkDeps } from '../work/context.js'
 import { isPmOrLead, memberRoles } from '../work/engine.js'
@@ -23,16 +24,26 @@ export const HEALTH_FILES = 300
  * behind its target, whether it conflicts, and which files it changes; stores it on the row. Queued by merge request
  * events, after Yoda updates or merges a branch, and nightly for every open one. Overlaps are worked out on read.
  * 1.79.2: also the pipeline of its head, which the order of work across repositories waits for (repo-order.ts).
+ * 1.128.5: also whether it merged or closed meanwhile (its webhook may never come): recorded as that webhook would.
  */
 export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'>): Promise<void> {
+  await askHost(deps, run.id)
+}
+
+/** What asking the host about an open merge request came to. `not_open`: Yoda knows it as merged or closed already. */
+export type HostAsked = 'open' | 'ended' | 'not_open' | 'not_found' | 'no_host'
+
+export async function askHost(deps: CodeHostDeps, id: string): Promise<HostAsked> {
   const [row] = await deps.db
     .select({ mr: mergeRequests, repo: projectRepos })
     .from(mergeRequests)
     .innerJoin(projectRepos, eq(projectRepos.id, mergeRequests.repoId))
-    .where(eq(mergeRequests.id, run.id))
-  if (!row || row.mr.state !== 'opened') return
+    .where(eq(mergeRequests.id, id))
+  if (!row || row.mr.state !== 'opened') return 'not_open'
+  // Before asking, so one the host never answers for backs off too (`sweepAwaitedMrs`).
+  await deps.db.update(mergeRequests).set({ hostAskedAt: sql`now()` }).where(eq(mergeRequests.id, id))
   const host = await hostForRepo(deps, row.repo)
-  if (!host?.changeRequestHealth) return
+  if (!host?.changeRequestHealth) return 'no_host'
   const ref = repoRef(row.repo)
   // What a webhook writes after this moment is newer than this read (security review L2). The database's clock, the one
   // every pipeline_checked_at is written with (security re-review L2), not this process's.
@@ -43,9 +54,11 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
     h = await host.changeRequestHealth(ref, row.mr.mrIid)
   } catch (err) {
     // Gone from the host (deleted, or the repo moved): nothing to check; its webhook or the sweep says the rest.
-    if (err instanceof HostError && err.code === 'not_found') return
+    if (err instanceof HostError && err.code === 'not_found') return 'not_found'
     throw err
   }
+  // 1.128.5: no longer open on the host. Nothing else of its health matters then.
+  if (ENDED.has(CHANGE_REQUEST_STATES[h.state])) return (await recordEnded(deps, host, row, startedAt)) ? 'ended' : 'open'
   let files: string[] | null = null
   if (host.changeRequestFiles) {
     try {
@@ -76,7 +89,7 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       ...(files ? { changedFiles: files.slice(0, HEALTH_FILES) } : {}),
       healthCheckedAt: sql`now()`,
     })
-    .where(eq(mergeRequests.id, run.id))
+    .where(eq(mergeRequests.id, id))
   // 1.79.2: the head and its pipeline as the host reports them now (security review L4: a stored head a missed webhook
   // left behind would never match a pipeline read). Written only when nothing newer came meanwhile (L2): the head is
   // still the one read before asking, and no pipeline state was recorded after this read started. A webhook that did
@@ -91,7 +104,7 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
       })
       .where(
         and(
-          eq(mergeRequests.id, run.id),
+          eq(mergeRequests.id, id),
           sql`${mergeRequests.headSha} is not distinct from ${row.mr.headSha}`,
           sql`(${mergeRequests.pipelineCheckedAt} is null or ${mergeRequests.pipelineCheckedAt} <= ${startedAt}::timestamptz)`,
         ),
@@ -101,13 +114,42 @@ export async function refreshMrHealth(deps: CodeHostDeps, run: Pick<JobRun, 'id'
     // The host did not say (GitLab: no `head_pipeline` in the answer, e.g. a token without read access to pipelines).
     console.warn(`code-mr-health: ${row.repo.pathWithNamespace}!${row.mr.mrIid}: the host did not report the head pipeline; the work that waits for it stays "checking"`)
   }
-  const [after] = await deps.db.select().from(mergeRequests).where(eq(mergeRequests.id, run.id))
+  const [after] = await deps.db.select().from(mergeRequests).where(eq(mergeRequests.id, id))
   // 1.79.0: a conflict that appeared (or went away) changes what waits for this merge request (repo-order.ts); 1.79.2:
   // so does its pipeline read from the host (a webhook that never came, a merge request recorded before 1.79.2).
   const changed = after && mrReadiness(after) !== mrReadiness(row.mr)
   if ((changed || (h.conflicts !== null && h.conflicts !== row.mr.hasConflicts)) && row.mr.workItemId && isWorkDeps(deps)) {
-    await runWork(deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, run.id))
+    await runWork(deps, { id: null, kind: 'system' }, (ctx) => afterMrChange(ctx, id))
   }
+  return 'open'
+}
+
+const ENDED: ReadonlySet<string | undefined> = new Set(['merged', 'closed'])
+
+/**
+ * 1.128.5: the host says an open merge request of ours merged or closed, and no webhook told Yoda. Reads it whole and
+ * records it through the webhook's own path (`recordMergeRequest`: the event, `gitlab-mr-effect`, the phases, the infra
+ * change, the others on its target). What a webhook recorded meanwhile wins: one it merged is final, and a closed one it
+ * reopened after `startedAt` stays open. False: nothing recorded (it reopened, or something newer came).
+ */
+async function recordEnded(deps: CodeHostDeps, host: CodeHost, row: { mr: MrRow; repo: typeof projectRepos.$inferSelect }, startedAt: string): Promise<boolean> {
+  const read = (host.getChangeRequest ?? host.readChangeRequest)?.bind(host)
+  if (!read || !isWorkDeps(deps)) return false
+  const cr = await read(repoRef(row.repo), row.mr.mrIid)
+  const state = CHANGE_REQUEST_STATES[cr.state]
+  if (!ENDED.has(state)) return false
+  const scope = await repoScope(deps, row.repo.connectionId)
+  return runWork(deps, { id: null, kind: 'system' }, async (ctx) => {
+    const [cur] = await ctx.tx
+      .select({ state: mergeRequests.state, newer: sql<boolean>`${mergeRequests.updatedAt} > ${startedAt}::timestamptz` })
+      .from(mergeRequests)
+      .where(eq(mergeRequests.id, row.mr.id))
+      .for('update')
+    if (!cur) return false
+    if (cur.state === 'merged' || cur.state === state) return true
+    if (state === 'closed' && cur.newer) return false
+    return (await recordMergeRequest(ctx, changeRequestInput(cr, scope))) !== null
+  })
 }
 
 const isWorkDeps = (d: CodeHostDeps): d is CodeHostDeps & WorkDeps => 'jobs' in d && 'bus' in d
@@ -166,6 +208,51 @@ export async function sweepMrPipelines(deps: { db: Db; jobs: { send: (n: 'code-m
     )
     .orderBy(sql`${mergeRequests.healthCheckedAt} asc nulls first`)
     .limit(PIPELINE_SWEEP_MAX)
+  for (const r of rows) await deps.jobs.send('code-mr-health', { id: r.id })
+  return rows.length
+}
+
+/**
+ * 1.128.5: open merge requests that work waits for, asked about by themselves: their merge may have reached no webhook
+ * (none set up, or one lost). Two kinds, most urgent first:
+ * - a done phase's, while a phase planned after it has not started: every 10 minutes for a day after the phase was done
+ *   or the merge request last changed, hourly for a week, then every 6 hours;
+ * - one of an item with a task under way at its current step (the merge accepts its code task or code review): hourly
+ *   for a day, then every 6 hours.
+ * Others are left to webhooks and the nightly sweep. One never asked about (recorded before 1.128.5) is due at once, so
+ * the run at start picks up what was missed before the upgrade. At most `PIPELINE_SWEEP_MAX` a run, the longest unasked
+ * first within each kind.
+ */
+export async function sweepAwaitedMrs(deps: { db: Db; jobs: { send: (n: 'code-mr-health', d: { id: string }) => Promise<unknown> } }): Promise<number> {
+  const rows = await deps.db.execute<{ id: string }>(sql`
+    select id from (
+      select m.id, m.host_asked_at, h.done_at is not null as holds, now() - greatest(m.updated_at, h.done_at) as quiet
+      from merge_requests m
+      join work_items w on w.id = m.work_item_id
+      left join lateral (
+        select max(p.updated_at) as done_at
+        from work_item_phases p
+        join work_item_phases n on n.work_item_id = p.work_item_id and n.state = 'planned' and p.id = any(n.depends_on)
+        join work_items parent on parent.id = p.work_item_id and parent.state = 'active'
+        where p.child_item_id = w.id and p.state = 'done'
+      ) h on true
+      where m.state = 'opened'
+        and (
+          h.done_at is not null
+          or (w.state = 'active' and exists (
+            select 1 from tasks t
+            where t.work_item_id = w.id and t.step_key = w.current_step_key and t.superseded_at is null
+              and t.state in (${sql.join(ACTIVE_TASK_STATES.map((s) => sql`${s}`), sql`, `)})
+          ))
+        )
+    ) x
+    where host_asked_at is null or host_asked_at < now() - (case
+      when holds and quiet < interval '1 day' then interval '9 minutes'
+      when (holds and quiet < interval '7 days') or quiet < interval '1 day' then interval '59 minutes'
+      else interval '359 minutes' end)
+    order by holds desc, host_asked_at asc nulls first
+    limit ${PIPELINE_SWEEP_MAX}
+  `)
   for (const r of rows) await deps.jobs.send('code-mr-health', { id: r.id })
   return rows.length
 }

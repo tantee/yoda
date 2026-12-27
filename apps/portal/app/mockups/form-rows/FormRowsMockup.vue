@@ -12,12 +12,13 @@ import TimesheetPage from '~/pages/timesheet/index.vue'
 import { hrMeFor } from '../staff/data'
 import MockShell from '../task-views/MockShell.vue'
 import { PROJECT, deploy, examGroup, marks, me, minutesProject, minutesSettings, minutesTasks, mockApi, project, proposal, templateTask } from './data'
+import { mrCheckApi } from './mrCheck'
 
 /**
  * The screens with a button beside a field that no other mockup shows, with sample data: /_mockups/form-rows/<view>,
  * `nuxt dev` only (nuxt.config.ts). Used to measure that a control is as tall as the field beside it (1.121.2).
  */
-;(window as { __yodaMockApi?: unknown }).__yodaMockApi = mockApi
+;(window as { __yodaMockApi?: unknown }).__yodaMockApi = String(useRoute().params.view).startsWith('mr-check') ? mrCheckApi : mockApi
 useMe().me.value = me
 useHr().hr.value = { ...hrMeFor('directory'), isSupervisor: true }
 useState('hrMeFor').value = me.id
@@ -25,6 +26,7 @@ const PAGES = { agenda: AgendaPage, plans: PlansPage, portfolio: PortfolioPage, 
 const view = computed(() => String(useRoute().params.view))
 const page = computed(() => PAGES[view.value as keyof typeof PAGES])
 const open = ref(true)
+const phaseCard = ref<{ reload: () => Promise<void> } | null>(null)
 const steps = ref(deploy)
 const checks = ref(marks)
 const task = ref(templateTask)
@@ -52,6 +54,15 @@ useHead({ title: `form rows ${view.value} · mockup` })
       <v-card><div class="card-body"><AgentFileTemplates :project-id="PROJECT" /></div></v-card>
       <ProjectTrainsCard :project-id="PROJECT" can-manage />
       <WorkItemPhasePanel :work-item-id="PROJECT" :project-id="PROJECT" active />
+    </div>
+    <!-- 1.128.5: "check MR status again" on every card that shows an open merge request. -->
+    <div v-else-if="view === 'mr-check'" class="card-stack">
+      <WorkItemCoordinatorPanel :work-item-id="PROJECT" @changed="phaseCard?.reload()" />
+      <WorkItemPhasePanel ref="phaseCard" :work-item-id="PROJECT" :project-id="PROJECT" active />
+    </div>
+    <div v-else-if="view === 'mr-check-code'" class="card-stack">
+      <WorkItemRepoWorkPanel :work-item-id="PROJECT" active />
+      <WorkItemCodePanel :work-item-id="PROJECT" :project-id="PROJECT" can-manage active can-update-branch />
     </div>
     <v-card v-else><div class="card-body">
       <TaskDeployForm v-if="view === 'deploy'" v-model="steps" />

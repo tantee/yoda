@@ -242,6 +242,7 @@ export class FakeGitLab {
         // A merge request opened through the fake (no head set by a test): read back as GitLab answers it.
         const mr = this.mergeRequests.get(project.id)?.find((m) => String(m.iid) === parts[3])
         if (mr && parts.length === 4 && method === 'GET') return send(200, { ...mr, diff_refs: { head_sha: mr.sha }, ...(this.mrPipelines.has(k) ? { head_pipeline: this.mrPipelines.get(k) } : {}) })
+        if (mr && parts.length === 5 && parts[4] === 'diffs' && method === 'GET') return send(200, [])
         return send(404, { message: '404 Not found' })
       }
       if (parts.length === 4 && method === 'GET') return send(200, { iid: Number(parts[3]), sha: head.sha, diff_refs: { head_sha: head.sha }, ...(this.mrPipelines.has(k) ? { head_pipeline: this.mrPipelines.get(k) } : {}) })

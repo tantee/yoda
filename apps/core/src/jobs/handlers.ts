@@ -67,7 +67,7 @@ import { startDueRuns } from '../infra/ssh/ops.js'
 import { maintainConversation } from '../secretary/memory.js'
 import { postAgentResult } from '../secretary/agent-result.js'
 import { suggestSteps } from '../workflow/adaptive.js'
-import { refreshMrHealth, sweepMrHealth, sweepMrPipelines } from '../streams/health.js'
+import { refreshMrHealth, sweepAwaitedMrs, sweepMrHealth, sweepMrPipelines } from '../streams/health.js'
 import { runReleaseMerge } from '../releases/service.js'
 import { runTrainTick } from '../releases/trains.js'
 import { runResolutionApply } from '../conflicts/service.js'
@@ -242,6 +242,8 @@ export async function registerJobHandlers(deps: Pick<AppDeps, 'db' | 'ai' | 'bus
   await deps.jobs.work('code-mr-pipeline-sweep', async () => {
     const n = await sweepMrPipelines(deps)
     if (n) console.info(`code-mr-pipeline-sweep: queued ${n} merge request pipeline checks`)
+    const awaited = await sweepAwaitedMrs(deps)
+    if (awaited) console.info(`code-mr-pipeline-sweep: queued ${awaited} checks of merge requests that work waits for`)
   })
   await deps.jobs.work('release-merge', (run) => runReleaseMerge(deps, run))
   await deps.jobs.work('conflict-resolution-apply', (run) => runResolutionApply(deps, run))

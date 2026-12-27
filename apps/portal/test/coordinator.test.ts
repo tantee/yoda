@@ -13,8 +13,9 @@ import CodeReviewForm from '../app/components/task/CodeReviewForm.vue'
 import CoordinatorTimeline from '../app/components/workItem/CoordinatorTimeline.vue'
 import CoordinatorWaiting from '../app/components/workItem/CoordinatorWaiting.vue'
 import CoordinatorRelease from '../app/components/workItem/CoordinatorRelease.vue'
+import MrCheck from '../app/components/workItem/MrCheck.vue'
 import { askText, blockerText, changeText, durationParts, logText, needText, percent, phaseStatus, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
-import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView, sampleWaitingView } from '../app/mockups/coordinator/sample'
+import { sampleActView, sampleMergeWaitView, sampleReleaseView, sampleReview, sampleReviewView, sampleView, sampleWaitingView } from '../app/mockups/coordinator/sample'
 import { render } from './support/render'
 
 // The phase coordinator panel (phases A and B): docs/design/phase-coordinator-proposal.md.
@@ -24,7 +25,7 @@ const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f
 const LOCALES = { th: load('th.json'), en: load('en.json') }
 const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o)
 const NuxtLink = defineComponent({ props: { to: String }, setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
-const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk, WorkItemCoordinatorReview: CoordinatorReview, WorkItemCoordinatorRelease: CoordinatorRelease, WorkItemCoordinatorTimeline: CoordinatorTimeline, WorkItemCoordinatorWaiting: CoordinatorWaiting } } })
+const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk, WorkItemCoordinatorReview: CoordinatorReview, WorkItemCoordinatorRelease: CoordinatorRelease, WorkItemCoordinatorTimeline: CoordinatorTimeline, WorkItemCoordinatorWaiting: CoordinatorWaiting, WorkItemMrCheck: MrCheck } } })
 
 describe('coordinator helpers', () => {
   it('the timeline spans the first start to now; phases not started have no bar', () => {
@@ -133,6 +134,19 @@ describe('a phase that waits for people (1.128.2)', () => {
     expect(html).toContain('data-testid="coordinator-review-stopped"')
     expect(phaseStatus({ state: 'running', waitsForPeople: false }).key).toBe('coordinator.phaseState.running')
     expect(phaseStatus({ state: 'done', waitsForPeople: true }).key).toBe('coordinator.phaseState.done')
+  })
+
+  it('1.128.5: a phase that waits for a merge names the open merge request, with "check again" for whoever controls the item', async () => {
+    const v = sampleMergeWaitView(now)
+    const html = await board({ view: v })
+    expect(html).toContain('phases.wait.merge(phases=coordinator.phaseN(n=1))')
+    // On the waiting phase's card and in the merge order.
+    expect(html.split('data-testid="mr-check"').length - 1).toBe(2)
+    expect(html).toContain('mrCheck.button')
+    expect(await board({ view: { ...v, canControl: false } })).not.toContain('data-testid="mr-check"')
+    // Merged already: nothing to ask about.
+    const merged = { ...v, phases: [{ ...v.phases[0]!, mr: { ...v.phases[0]!.mr!, state: 'merged' as const } }, v.phases[1]!], mergeOrder: null }
+    expect(await board({ view: merged })).not.toContain('data-testid="mr-check"')
   })
 
   it('more than three points: the rest is one link; a question is text, never HTML', async () => {

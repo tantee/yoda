@@ -557,6 +557,9 @@ admin checks:
 - **Branch health** is refreshed from webhooks and by a nightly sweep (04:45, `code-mr-health-sweep`); without
   webhooks it is at most a day old. Since 1.79.2 a sweep every 10 minutes (`code-mr-pipeline-sweep`) also reads the
   head pipeline of work items' open merge requests whose pipeline is not known or not settled.
+  Since 1.128.5 the same sweep also asks whether a merge request that something waits for has merged or closed, so work
+  goes on without webhooks: about every 10 minutes while it holds the next phase (hourly after a day, every 6 hours after
+  a week), hourly for other work in progress (every 6 hours after a day), at most 200 a run.
 
 ### Conflict resolution and release trains (1.46)
 
@@ -901,6 +904,9 @@ In GitLab, add a webhook on each group (or project) with the connection's **Webh
 events, 1.21, mark knowledge that cites a changed file "may be out of date"). Projects link
 their repositories on their **Repository** tab: pick the connection, then search, type a path or paste the
 repository's URL.
+
+A connection that has linked repositories and has never received a webhook says so on its row (1.128.5). Yoda then finds
+merges only by asking the host, which is later than a webhook, and comments and deployments do not arrive at all.
 
 **GitHub** (1.14): **Add code host → GitHub App** creates an App on GitHub for an organisation (you confirm on
 GitHub, then **Install the App** and choose its repositories; one App can be installed on several organisations),

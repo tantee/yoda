@@ -4,6 +4,18 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.128.5 — 2026-12-27
+
+**A merge that no webhook reported is noticed, so the next phase starts.** One migration (`0146_mr_host_asked`; one empty column, quick). Nothing to repair: phases held by such a merge start by themselves after the upgrade.
+
+- **What was wrong:** Yoda learned that a merge request had merged only from the code host's webhook. When none came (none set up, or the delivery failed), the merge request stayed "ready to merge" in Yoda for ever, and a phase that waited for the merge never started. Yoda did ask the host about merge requests, but read only their health.
+- **Now every answer of the host counts.** When Yoda asks about an open merge request and it has merged or closed, that is recorded just as its webhook would: the code review step, the timeline, the next phase and an infrastructure change kept as code all move on. A webhook that comes late changes nothing.
+- **Yoda asks by itself** right after the server starts and then every 10 minutes, about merge requests that something waits for. One that holds the next phase is asked about every 10 minutes for a day, then every hour for a week, then every 6 hours. The merge request of other work in progress is asked about every hour for a day, then every 6 hours.
+- **ตรวจสถานะ MR อีกครั้ง** (Check MR status again) asks at once. The button is beside each open merge request: on the phase card, in the coordinator's waiting card and merge order, on the **โค้ด** (Code) card and in the work per repository. It says what it found: merged, still open, closed, or that the host could not be reached. After a merge the next phase
+  starts right away, without reloading the page. The PM, the stream lead, an SA, a DEV or an admin can press it, once every 10 seconds per merge request.
+- **System settings → Code hosts** says when a connection with linked repositories has never received a webhook.
+- GitLab and GitHub both.
+
 ## 1.128.4 — 2026-12-27
 
 **Recording a decision: with an option chosen, the text is optional.** No migration, and nothing to repair.

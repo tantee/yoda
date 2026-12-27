@@ -158,6 +158,8 @@ async function remove() {
               <v-btn size="small" variant="text" :loading="busy === c.id" :data-testid="`code-host-enable-${c.slug}`" @click="setEnabled(c, !c.enabled)">{{ t(c.enabled ? 'codeHosts.disable' : 'codeHosts.enable') }}</v-btn>
               <v-btn v-if="!c.legacy" size="small" variant="text" color="error" prepend-icon="mdi-delete-outline" :disabled="c.repoCount > 0" :title="c.repoCount > 0 ? t('codeHosts.inUse') : undefined" @click="removing = c">{{ t('codeHosts.remove') }}</v-btn>
             </div>
+            <!-- 1.128.5: without a webhook Yoda asks the host by itself, later. -->
+            <p v-if="c.enabled && !c.lastWebhookAt && c.repoCount > 0" class="text-caption text-warning mt-1 mb-0" :data-testid="`code-host-no-webhook-${c.slug}`">{{ t('codeHosts.noWebhookHint') }}</p>
             <p v-if="c.legacy" class="text-caption text-medium-emphasis mt-1 mb-0">{{ t('codeHosts.legacyHint') }}</p>
             <div v-if="c.credentialType === 'app'" class="host__installs" :data-testid="`code-host-installs-${c.slug}`">
               <div v-for="i in c.installations" :key="i.id" class="host__install">

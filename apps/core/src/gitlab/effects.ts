@@ -200,10 +200,17 @@ async function acceptedImplementBefore(tx: Tx, workItemId: string, mergeRequestI
   return !!row
 }
 
-/** The MR's merge (its `code.mr_merged` event on this work item) was recorded after the task was created. */
+/** The host's clock and Yoda's may differ by this much (1.128.5). */
+const CLOCK_SKEW_MS = 5 * 60_000
+
+/**
+ * The MR's merge (its `code.mr_merged` event on this work item) was recorded after the task was created. 1.128.5: and,
+ * for a merge Yoda learned of late (`mergedAt` in the event), it happened after that too: rework asked for between the
+ * merge and the moment Yoda saw it is not what was merged.
+ */
 async function mergedAfter(tx: Tx, workItemId: string, mergeRequestId: string, taskId: string): Promise<boolean> {
   const [mergedAt] = await tx
-    .select({ seq: sql<string>`max(${events.seq})` })
+    .select({ seq: sql<string>`${events.seq}`, mergedAt: sql<string | null>`${events.payload}->>'mergedAt'` })
     .from(events)
     .where(
       and(
@@ -212,11 +219,15 @@ async function mergedAfter(tx: Tx, workItemId: string, mergeRequestId: string, t
         sql`${events.payload}->>'mergeRequestId' = ${mergeRequestId}`,
       ),
     )
+    .orderBy(desc(events.seq))
+    .limit(1)
   const [createdAt] = await tx
-    .select({ seq: sql<string>`min(${events.seq})` })
+    .select({ seq: sql<string>`min(${events.seq})`, at: sql<string | null>`min(${events.createdAt})` })
     .from(events)
     .where(and(eq(events.taskId, taskId), eq(events.type, 'task.created')))
   if (mergedAt?.seq == null || createdAt?.seq == null) return false
+  const onHost = mergedAt.mergedAt ? Date.parse(mergedAt.mergedAt) : NaN
+  if (createdAt.at && onHost + CLOCK_SKEW_MS < new Date(createdAt.at).getTime()) return false
   return BigInt(mergedAt.seq) > BigInt(createdAt.seq)
 }
 

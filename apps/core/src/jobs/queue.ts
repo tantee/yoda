@@ -113,6 +113,7 @@ export const SCHEDULES: Partial<Record<JobName, string>> = {
   // Large projects §4.3: every open merge request's health (behind, conflicts, files), so the chips stay current.
   'code-mr-health-sweep': '45 4 * * *',
   // 1.79.2: merge requests of work items whose head pipeline is not known or not settled (a webhook may never come).
+  // 1.128.5: and those that work waits for (their merge may have reached no webhook).
   'code-mr-pipeline-sweep': '*/10 * * * *',
   // Release trains (phase D): open the next release before a departure, carry over, notify.
   'release-train-tick': '*/15 * * * *',

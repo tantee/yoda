@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { RepoReadiness, RepoScope, RepoWorkStatus, WorkItemRepoView, WorkItemReposView } from '@yoda/shared'
+import { useMrChecked } from '~/composables/useMrChecked'
 
 /**
  * Work across repositories (1.67.0): one row per repository the work item links: its role, whether the change
@@ -44,6 +45,8 @@ async function load() {
     if (mine === seq) error.value = t(errorKey(e))
   }
 }
+
+const { notice: mrNotice, checked } = useMrChecked(load, () => emit('changed'))
 
 const shown = computed(() => (view.value?.repos.length ?? 0) >= 2)
 const canEdit = computed(() => !!view.value?.canEdit && props.active)
@@ -147,6 +150,7 @@ watch(() => props.workItemId, load)
       </v-alert>
       <v-alert v-for="x in view.fixesExhausted" :key="x.mrId" type="warning" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-fixes-exhausted">{{ t('repoWork.fixesExhausted', { path: x.path, mr: x.mrIid, n: x.attempts }) }}</v-alert>
       <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3" data-testid="repo-work-error">{{ error }}</v-alert>
+      <v-alert v-if="mrNotice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="mr-check-notice" @click:close="mrNotice = ''">{{ mrNotice }}</v-alert>
       <div v-for="r in view.repos" :key="r.repoId" class="rw-repo" data-testid="repo-work-row" :data-path="r.path" :data-status="r.status">
         <div class="rw-row">
           <span class="rw-path">
@@ -186,6 +190,7 @@ watch(() => props.workItemId, load)
             <StatusChip v-if="mr.state === 'opened' && !mr.pipelineKnown" kind="pipeline" value="pending" size="x-small" :label="t('repoWork.mrPipelineChecking')" data-testid="repo-work-mr-pipeline" data-pipeline="checking" />
             <StatusChip v-else-if="mr.pipeline !== 'none' || mr.state === 'opened'" kind="pipeline" :value="mr.pipeline" size="x-small" :label="t(`gitlab.pipeline.${mr.pipeline}`)" data-testid="repo-work-mr-pipeline" :data-pipeline="mr.pipeline" />
           </span>
+          <WorkItemMrCheck v-if="view.canEdit && mr.state === 'opened'" :merge-request-id="mr.id" :iid="mr.mrIid" @checked="checked" />
         </div>
         <div v-if="canEdit && !r.mrs.length" class="d-flex justify-end flex-wrap ga-1 mt-1">
           <v-btn v-if="r.scope !== 'change' && canAdd" size="x-small" variant="text" color="primary" prepend-icon="mdi-plus" :loading="busy === r.repoId" data-testid="repo-work-change" @click="setScope(r, 'change')">{{ t('repoWork.markChange') }}</v-btn>

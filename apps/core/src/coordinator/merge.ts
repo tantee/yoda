@@ -112,7 +112,7 @@ export function planMergeOrder(input: MergeInput[]): MergeStep[] {
       phaseNumber: p.number,
       title: p.title,
       position: i + 1,
-      mr: { iid: mr.iid, url: mr.url, pipeline: (['none', 'pending', 'running', 'success', 'failed', 'canceled'].includes(mr.pipeline) ? mr.pipeline : 'none') as MergeStep['mr']['pipeline'], state: 'opened' },
+      mr: { id: mr.id, iid: mr.iid, url: mr.url, pipeline: (['none', 'pending', 'running', 'success', 'failed', 'canceled'].includes(mr.pipeline) ? mr.pipeline : 'none') as MergeStep['mr']['pipeline'], state: 'opened' },
       ready: !needs.length,
       needs,
       why: [...why],

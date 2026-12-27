@@ -912,6 +912,10 @@ screen"), Yoda runs each phase as its own line of development instead of one big
   merge). Phases with nothing to wait for start at once, on any free runner. In a project with release trains, a phase
   waiting for a phase that ships with the item is stacked (its merge waits for the item's release, so waiting for it
   would never end). A phase that ships on its own never builds on a phase that ships with the item.
+  Yoda notices a merge from the code host's webhook, or by asking the host about every 10 minutes (1.128.5). To know at
+  once, press **ตรวจสถานะ MR อีกครั้ง** (Check MR status again) beside the merge request: on the phase card, in the
+  coordinator's panel, or on the Code card for work without phases. It says merged, still open, closed, or that the host
+  could not be reached; after a merge the next phase starts right away. For the PM, stream lead, SA, DEV or an admin.
 - **What a phase's AI gets.** The approved requirements and design of the item, the phase's own scope, acceptance
   criteria and test cases, and the earlier phases' results and merge requests. A phase's code task goes first to the
   runner that worked the phase before it (session affinity), with the digest of that session.

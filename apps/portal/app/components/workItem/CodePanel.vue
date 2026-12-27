@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { Repo, WorkItemCode } from '@yoda/shared'
+import { useMrChecked } from '~/composables/useMrChecked'
 import { closesHint, syncStatusKey } from '~/utils/gitlab'
 import { formatDate } from '~/utils/dates'
 
@@ -109,6 +110,8 @@ async function reloadAll() {
 }
 
 defineExpose({ reload: reloadAll })
+// 1.128.5: also on a finished item (a phase whose merge the next one waits for).
+const { notice: mrNotice, checked } = useMrChecked(load, () => emit('changed'))
 onMounted(load)
 </script>
 
@@ -202,6 +205,7 @@ onMounted(load)
         </div>
 
         <h3 class="code-label mt-3">{{ t('gitlab.code.mergeRequests') }}</h3>
+        <v-alert v-if="mrNotice" type="info" variant="tonal" density="compact" class="mb-3" closable data-testid="mr-check-notice" @click:close="mrNotice = ''">{{ mrNotice }}</v-alert>
         <p v-if="!code.mergeRequests.length" class="text-medium-emphasis text-caption mb-0" data-testid="code-no-mrs">{{ t('gitlab.code.noMrs') }}</p>
         <div v-for="mr in code.mergeRequests" :key="mr.id" class="code-mr" data-testid="code-mr">
           <div class="code-row">
@@ -213,6 +217,7 @@ onMounted(load)
           <div class="text-caption text-medium-emphasis d-flex align-center flex-wrap ga-2">
             {{ repoPath(mr.repoId) }}
             <StatusChip kind="mr" :value="mr.state" size="x-small" data-testid="code-mr-state" :data-state="mr.state" />
+            <WorkItemMrCheck v-if="canUpdateBranch && mr.state === 'opened'" :merge-request-id="mr.id" :iid="mr.mrIid" @checked="checked" />
           </div>
           <WorkItemMrHealth v-if="mr.health" :merge-request-id="mr.id" :health="mr.health" :open="mr.state === 'opened'" :can-update="canUpdateBranch && active" @updated="load" />
         </div>
