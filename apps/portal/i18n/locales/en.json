@@ -5628,7 +5628,12 @@
       "too_many_repos": "One read takes at most 10 repositories.",
       "unknown_repo": "A repository is no longer linked to this project.",
       "target_retired": "The entry was taken out of use meanwhile. Discard the proposal, or restore the entry first.",
-      "design_review_ended": "The design approval was already decided"
+      "design_review_ended": "The design approval was already decided",
+      "coordinator_review_moot": "This review round is no longer needed: for example there is newer code, a person reviewed instead, or no runner took it. The work itself goes on.",
+      "ai_draft_discarded": "Someone stopped or discarded the AI draft that asked for this",
+      "ai_draft_not_needed": "No longer needed: the task has moved on",
+      "runner_failed": "Runners failed at this task several times, so it is not tried again",
+      "failed": "The runner could not finish this task"
     },
     "monthMinutesOf": "Runner time this month: {n} of {budget} min",
     "presets": {
@@ -5854,7 +5859,8 @@
         "phase_taken_over": "A planner gives the phase back to the AI coordinator on the main work item",
         "runner_personal": "An admin allows personal subscriptions to work unattended on the Runners page (settings)"
       }
-    }
+    },
+    "unknownReason": "The system stopped this task (code {code})"
   },
   "testEnv": {
     "title": "Test environment",
@@ -10241,7 +10247,7 @@
     "pausedBy": "Paused by {name} on {when}",
     "pausedHint": "While paused it keeps logging what it sees but tells no one and sends no daily digest.",
     "stoppedHint": "An administrator turned the coordinator off for the whole department (kill switch). Nothing is watched until it is turned back on.",
-    "timelineAria": "Timeline of the phases",
+    "timelineAria": "Time spent on each phase, from its start to now",
     "now": "Now",
     "phaseOf": "Phase {n}/{total}",
     "phaseN": "Phase {n}",
@@ -10252,7 +10258,8 @@
       "running": "In progress",
       "held": "On hold",
       "done": "Done",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "people": "Waiting for people"
     },
     "progress": "{done}/{total} tasks done",
     "progressAria": "Phase progress",
@@ -10596,7 +10603,8 @@
           "unchanged": "Code review opened: the fix changed no code (earlier findings below)",
           "timeout": "Code review opened: it waited 2 hours with no review running"
         }
-      }
+      },
+      "stoppedHint": "This review round was stopped and does not hold the work. The person's code review decides."
     },
     "replan": {
       "trigger": {
@@ -10670,6 +10678,26 @@
         "flag_depends": "Ships alone but depends on phase {phase}, which is not done",
         "flag_dependsPhase": "Phase {n} ships alone but depends on phase {phase}, which is not done"
       }
+    },
+    "timelineTitle": "Time spent on each phase",
+    "period": {
+      "work": "AI or a runner working",
+      "people": "Waiting for people",
+      "idle": "In the queue, or nothing running"
+    },
+    "duration": {
+      "days": "{n} d",
+      "hours": "{n} h",
+      "minutes": "{n} min"
+    },
+    "waiting": {
+      "discussionsHint": "The phase finishes once every point is decided or withdrawn.",
+      "more": "and {n} more",
+      "task": "Waiting for {person}:",
+      "taskNobody": "Waiting for someone to take:",
+      "approval": "Waiting for someone to allow a runner's command:",
+      "proposal": "Waiting for a decision:",
+      "question": "Waiting for {person} to answer the coordinator's question"
     }
   },
   "topicAgenda": {

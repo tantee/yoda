@@ -1317,9 +1317,12 @@ never started, retried, moved or cancelled anything; since 1.59 it also acts wit
     last looked
   - the spend so far against the caps: AI dollars (phase planning included) and runner minutes for the item and its
     phases; a cap of 0 shows as no cap
-  - a timeline of the phases
+  - **the time spent on each phase**: when AI or a runner worked, when it waited for people and when nothing ran, with
+    the totals (1.128.2). It shows time, not progress
   - a card per phase: its runner (and whether the runner is online), progress (tasks accepted out of the step's
-    tasks), merge request and pipeline, last activity, and any warnings
+    tasks), merge request and pipeline, last activity, and any warnings. It says **รอคน** (*Waiting for people*) when
+    nothing goes on until someone acts, with links to what it waits for, such as open discussion points or the code
+    review (1.128.2). When the last point is decided or withdrawn, a phase with every task accepted finishes by itself
   - the decisions waiting on someone: a proposed plan, or a proposal on the item or a phase
   - the decision log: everything the coordinator noticed and who paused or resumed it
 

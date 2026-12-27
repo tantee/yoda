@@ -5,12 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import type { CodeHost } from '../src/code-hosts/host.js'
-import { agentRuns, agentTasks, aiCalls, coordinatorLog, coordinatorQuestions, coordinatorReviews, defectReports, departmentSettings, events, mergeRequests, notifications, projectRepos, projects, runners, tasks, workItemPhases, workItems } from '../src/db/schema.js'
+import { agentRuns, agentTasks, aiCalls, coordinatorLog, coordinatorQuestions, coordinatorReviews, defectReports, departmentSettings, events, mergeRequests, notifications, projectRepos, projects, runners, tasks, toolApprovals, workItemPhases, workItems } from '../src/db/schema.js'
 import { runWork } from '../src/work/context.js'
 import { progressWorkItem } from '../src/work/engine.js'
 import { InlineJobQueue } from '../src/jobs/queue.js'
 import { coordinatorTick } from '../src/coordinator/service.js'
 import { fixFeedback, openReviewGate, reviewGoal } from '../src/coordinator/review.js'
+import { periodsOf } from '../src/coordinator/waiting.js'
 import { agentSubmit, claimAgentTask, getAgentContextPack, listAvailableAgentTasks } from '../src/agent-tasks/runs.js'
 import { personAsMe } from '../src/proposals/service.js'
 import { classicDesignStep, resetDb, seedWorkflow193, testDb } from './helpers.js'
@@ -33,6 +34,22 @@ const DIFF = {
 
 const note = (o: unknown) => `Reviewed.\n\n<!--yoda-result ${JSON.stringify(o)} -->`
 const BLOCK = { severity: 'blocking', file: 'src/pay.ts', line: 2, title: 'SQL injection in the payment lookup', scenario: 'id = "1 or 1=1" returns every payment', fix: 'use a bound parameter' }
+
+describe('how a phase spent its time (pure)', () => {
+  const at = (h: number) => new Date(Date.UTC(2026, 11, 24, h))
+  const short = (l: ReturnType<typeof periodsOf>) => l.map((p) => [p.kind, new Date(p.from).getUTCHours(), new Date(p.to).getUTCHours()])
+
+  it('work wins over waiting for people, the rest is idle, equal neighbours join, nothing leaves the span', () => {
+    expect(short(periodsOf(at(1), at(12), [
+      { kind: 'work', from: at(2), to: at(4) },
+      { kind: 'people', from: at(3), to: at(6) },
+      { kind: 'people', from: at(6), to: at(7) },
+      { kind: 'work', from: at(9), to: at(20) },
+    ]))).toEqual([['idle', 1, 2], ['work', 2, 4], ['people', 4, 7], ['idle', 7, 9], ['work', 9, 12]])
+    expect(short(periodsOf(at(1), at(3), []))).toEqual([['idle', 1, 3]])
+    expect(periodsOf(at(3), at(3), [{ kind: 'work', from: at(1), to: at(5) }])).toEqual([])
+  })
+})
 
 describe('independent review (pure)', () => {
   it('findings: sorted by severity before the cap of 30, so a blocking finding past 30 notes is kept', () => {
@@ -123,7 +140,7 @@ async function drive(id: string, key: string, who: Who, result: Record<string, u
 }
 const approve = { text: '', decision: 'approve' }
 
-async function phased(): Promise<{ id: string; projectId: string; children: string[]; phaseIds: string[] }> {
+async function phased(second: Record<string, unknown> = { dependsOn: [] }): Promise<{ id: string; projectId: string; children: string[]; phaseIds: string[] }> {
   const { id: projectId } = (await call(admin, 'POST', '/projects', { name: 'ระบบการเงิน' })).json() as { id: string }
   for (const [who, roles] of [[pm, ['PM']], [dev, ['DEV']], [dev2, ['DEV']], [qc, ['QC']], [ba, ['BA']], [sa, ['SA']]] as [Who, string[]][]) {
     expect((await call(admin, 'PUT', `/projects/${projectId}/members/${who.id}`, { roles })).statusCode).toBe(200)
@@ -143,13 +160,13 @@ async function phased(): Promise<{ id: string; projectId: string; children: stri
   await drain()
   await acceptStepAdvance(app, pm, id)
   const put = await call(pm, 'PUT', `/work-items/${id}/phases`, {
-    phases: [{ title: 'ข้อมูล', scope: 'ตารางและ API', acceptance: 'AC-1 จ่ายเงินได้', testCases: 'TC-1', dependsOn: [] }, { title: 'หน้าจอ', dependsOn: [] }],
+    phases: [{ title: 'ข้อมูล', scope: 'ตารางและ API', acceptance: 'AC-1 จ่ายเงินได้', testCases: 'TC-1', dependsOn: [] }, { title: 'หน้าจอ', ...second }],
   })
   expect(put.statusCode, put.body).toBe(200)
   const v = put.json() as PhasePlanView
   expect((await call(pm, 'PUT', `/projects/${projectId}/coordinator`, { enabled: true, capUsd: null, capRunnerMinutes: null })).statusCode).toBe(200)
   await drain()
-  return { id, projectId, children: v.phases.map((p) => p.child!.id), phaseIds: v.phases.map((p) => p.id) }
+  return { id, projectId, children: v.phases.flatMap((p) => (p.child ? [p.child.id] : [])), phaseIds: v.phases.map((p) => p.id) }
 }
 
 async function runnerOf(name: string, owner: Who, capabilities: string[]): Promise<typeof runners.$inferSelect> {
@@ -649,5 +666,92 @@ describe('phase coordinator (phase C: independent review)', { timeout: 120_000 }
     await db.update(workItemPhases).set({ manualAt: new Date() }).where(eq(workItemPhases.childItemId, children[0]!))
     await tick(id)
     expect(await rounds(id)).toEqual([])
+  })
+
+  // 1.128.2, the owner's stuck phase: every task accepted, the independent review cancelled as moot, 3 open points.
+  it('open discussion points alone hold a finished phase; the last one closed finishes it, and the next phase starts', async () => {
+    const { id, projectId, children, phaseIds } = await phased({ dependsOn: [0] })
+    const c1 = children[0]!
+    expect(children).toHaveLength(1)
+    // Nobody has to act yet: the code task is in line for a runner. Phase 2 says what it waits for.
+    expect((await view(id)).phases).toMatchObject([{ waiting: [], waitsForPeople: false, wait: null }, { waiting: [], waitsForPeople: false, wait: 'depends_on', dependsOn: [1] }])
+    const writer = await runnerOf('lab-writer', dev, ['code-change', 'agent'])
+    await codeDone(c1, projectId, writer, SHA('a'))
+    expect((await call(pm, 'POST', `/work-items/${id}/coordinator/phases/${phaseIds[0]}/review-gate/skip`, { reason: 'ตรวจเอง' })).statusCode).toBe(200)
+    await drain()
+    const db = await testDb()
+    const [round] = await rounds(id)
+    expect(round).toMatchObject({ state: 'cancelled' })
+    expect((await db.select().from(agentTasks).where(eq(agentTasks.id, round!.agentTaskId!)))[0]).toMatchObject({ state: 'cancelled', reason: 'coordinator_review_moot' })
+    // The person's review is open: the card names it.
+    expect((await view(id)).phases[0]).toMatchObject({ waiting: [{ kind: 'task', title: { en: expect.any(String) } }], waitsForPeople: false })
+    // The test cases accepted after the code was written send it back once: a second code attempt and review.
+    await drive(c1, 'draft-tests', qc)
+    await drain()
+    const ds: string[] = []
+    for (const question of ['ข้อ 1', 'ข้อ 2', 'ข้อ 3']) {
+      const res = await call(dev2, 'POST', '/discussions', { projectId, workItemId: c1, question })
+      expect(res.statusCode, res.body).toBe(201)
+      ds.push((res.json() as { id: string }).id)
+    }
+    expect(await childTasks(c1, 'implement')).toHaveLength(2)
+    await db.update(tasks).set({ executor: 'human' }).where(and(eq(tasks.workItemId, c1), eq(tasks.templateTaskKey, 'implement'), eq(tasks.attempt, 2)))
+    await drive(c1, 'implement', dev)
+    await drain()
+    await drive(c1, 'review-code', dev2, approve)
+    await drain()
+    await tick(id)
+    // Everything of the step is accepted: only the points hold it.
+    let v = await view(id)
+    expect(v.phases[0]).toMatchObject({
+      state: 'running',
+      progress: { done: 3, total: 3 },
+      review: { state: 'cancelled' },
+      waitsForPeople: true,
+      waiting: [{ kind: 'discussions', discussions: ds.map((d, i) => ({ id: d, question: `ข้อ ${i + 1}` })) }],
+    })
+    // Its time so far, without gaps: the runner's work, then people.
+    const periods = v.phases[0]!.periods
+    expect(periods[0]!.from).toBe(v.phases[0]!.startedAt)
+    expect(periods.slice(1).every((p, i) => p.from === periods[i]!.to)).toBe(true)
+    expect(periods.at(-1)!.kind).toBe('people')
+    expect(await detail(c1)).toMatchObject({ state: 'active', openDiscussions: 3 })
+
+    expect((await call(pm, 'POST', `/discussions/${ds[0]}/decide`, { decision: 'แยก' })).statusCode).toBe(200)
+    expect((await call(pm, 'POST', `/discussions/${ds[1]}/decide`, { decision: 'ได้' })).statusCode).toBe(200)
+    await drain()
+    expect((await phaseRow(c1)).state).toBe('running')
+    expect((await view(id)).phases[0]!.waiting).toEqual([{ kind: 'discussions', discussions: [{ id: ds[2], question: 'ข้อ 3' }] }])
+    // The last one (withdrawn here) finishes the phase by itself, with no proposal to confirm.
+    expect((await call(pm, 'POST', `/discussions/${ds[2]}/withdraw`, { reason: 'ไม่ต้องแล้ว' })).statusCode).toBe(200)
+    await drain()
+    expect((await phaseRow(c1)).state).toBe('done')
+    expect((await detail(c1)).state).toBe('done')
+    v = await view(id)
+    expect(v.phases.map((p) => p.state)).toEqual(['done', 'planned'])
+    expect(v.questions).toEqual([])
+    expect(v.phases).toMatchObject([{ waiting: [], waitsForPeople: false }, { wait: 'merge', dependsOn: [1] }])
+    // Phase 2 starts from the default branch: it waits for the phase's merge request to merge, then starts by itself.
+    await db.update(mergeRequests).set({ state: 'merged' }).where(eq(mergeRequests.workItemId, c1))
+    await deps().jobs.send('phase-sync', { id })
+    await drain()
+    expect((await view(id)).phases.map((p) => p.state)).toEqual(['done', 'running'])
+  })
+
+  it('a runner that works does not wait for people; one that asks to run a command does, and so does a held phase', async () => {
+    const { id, children, phaseIds } = await phased()
+    const c1 = children[0]!
+    const db = await testDb()
+    const runner = await runnerOf('lab-writer', dev, ['code-change'])
+    const impl = (await childTasks(c1, 'implement'))[0]!
+    const [run] = await db.insert(agentRuns).values({ taskId: impl.id, runnerId: runner.id, ownerId: dev.id, state: 'running', startedAt: new Date(), heartbeatAt: new Date(), leaseExpiresAt: new Date(Date.now() + 600_000) }).returning()
+    await db.update(tasks).set({ state: 'accepted' }).where(and(eq(tasks.workItemId, c1), eq(tasks.templateTaskKey, 'draft-tests')))
+    expect((await view(id)).phases[0]).toMatchObject({ waiting: [], waitsForPeople: false })
+    await db.insert(toolApprovals).values({ runId: run!.id, taskId: impl.id, projectId: impl.projectId, workItemId: c1, requestKey: 'k', tool: 'Bash', command: 'make', normalized: 'make', normalizedHash: 'h', why: 'build', binding: 'exact' })
+    expect((await view(id)).phases[0]).toMatchObject({ waiting: [{ kind: 'approval', taskId: impl.id }], waitsForPeople: true })
+    // Phase 2 has work in line for a runner until a person holds it.
+    expect((await view(id)).phases[1]).toMatchObject({ waitsForPeople: false })
+    expect((await call(pm, 'POST', `/work-items/${id}/coordinator/phases/${phaseIds[1]}/hold`, { reason: 'รอคุย' })).statusCode).toBe(200)
+    expect((await view(id)).phases[1]).toMatchObject({ waitsForPeople: true, hold: { reason: 'รอคุย' } })
   })
 })

@@ -45,7 +45,6 @@ import {
   attachments,
   agentRuns,
   conversations,
-  discussions,
   projectRepos,
   workItemRepos,
   events,
@@ -69,6 +68,7 @@ import { createProposal, supersedePending } from '../proposals/service.js'
 import { notTaskDraftFile, taskDraftFile } from '../attachments/service.js'
 import { queueScreening } from '../knowledge/screen-queue.js'
 import { confirmEntry, createEntry } from '../knowledge/service.js'
+import { holdingDiscussions } from '../discussions/holding.js'
 import { withdrawItemDiscussions } from '../discussions/service.js'
 import { lockProject, requireActiveProject } from '../projects/access.js'
 import { latestTemplate, templateById } from '../workflow/seed.js'
@@ -424,11 +424,7 @@ export type StepStatus = {
  * withdrawing a linked discussion all hold that lock, so the count cannot change until the caller commits.
  */
 export async function openDiscussionCount(tx: Tx, workItemId: string): Promise<number> {
-  const [row] = await tx
-    .select({ n: sql<number>`count(*)::int` })
-    .from(discussions)
-    .where(and(eq(discussions.workItemId, workItemId), inArray(discussions.state, ['open', 'scheduled'])))
-  return row?.n ?? 0
+  return (await holdingDiscussions(tx, [workItemId])).get(workItemId)?.length ?? 0
 }
 
 /** Where the (locked, active) work item stands on its current step. */

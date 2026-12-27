@@ -54,6 +54,7 @@ import { pendingForDecider } from '../proposals/service.js'
 import { defectView } from '../defects/view.js'
 import { reviewSendBack, sendBackCount } from './send-back.js'
 import { filesState, stepFilesOfTask } from '../runners/step-files.js'
+import { holdingDiscussions } from '../discussions/holding.js'
 import { agentRuns, agentTasks, discussions, events, people, projectMembers, projects, proposals, runners, streams, tasks, toolApprovals, workflowTemplates, workItemPhases, workItemRequesters, workItems, workspaceAsks, workspaces } from '../db/schema.js'
 import { shaped } from '../response-shape.js'
 import { boundWorkspaces, designSupportOf, draftWorkspaceOf, enableKindOf, workspaceKindOf } from '../workspace/enabled.js'
@@ -637,14 +638,7 @@ type AdvanceState = {
 async function advanceState(db: Conn, rows: WorkItemJoined[]): Promise<AdvanceState> {
   const openDiscussions = new Map<string, number>()
   const active = rows.filter((r) => r.w.state === 'active').map((r) => r.w.id)
-  if (active.length) {
-    const counts = await db
-      .select({ workItemId: discussions.workItemId, n: sql<number>`count(*)::int` })
-      .from(discussions)
-      .where(and(inArray(discussions.workItemId, active), inArray(discussions.state, ['open', 'scheduled'])))
-      .groupBy(discussions.workItemId)
-    for (const c of counts) if (c.workItemId) openDiscussions.set(c.workItemId, c.n)
-  }
+  for (const [id, list] of await holdingDiscussions(db, active)) openDiscussions.set(id, list.length)
   const candidates = rows.filter((r) => {
     if (r.w.state !== 'active' || openDiscussions.has(r.w.id)) return false
     const def = adaptDefinition(r.definition as WorkflowTemplateDef, r.w.adaptations)

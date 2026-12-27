@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { renderToString } from '@vue/test-utils'
-import { MergeNeed, MergeWhy, ReleaseBlocker, ReplanTrigger, ReviewGateReason, ReviewOff, ReviewSeverity, ReviewState, CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorSignal, NotificationKind } from '@yoda/shared'
+import { MergeNeed, MergeWhy, ReleaseBlocker, ReplanTrigger, ReviewGateReason, ReviewOff, ReviewSeverity, ReviewState, CoordinatorAction, CoordinatorAskReason, CoordinatorPersonAction, CoordinatorChoice, CoordinatorLogCode, CoordinatorLogKind, CoordinatorPeriodKind, CoordinatorSignal, NotificationKind, PhaseWait } from '@yoda/shared'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { createVuetify } from 'vuetify'
@@ -10,9 +10,11 @@ import CoordinatorCard from '../app/components/settings/CoordinatorCard.vue'
 import CoordinatorAsk from '../app/components/workItem/CoordinatorAsk.vue'
 import CoordinatorReview from '../app/components/workItem/CoordinatorReview.vue'
 import CodeReviewForm from '../app/components/task/CodeReviewForm.vue'
+import CoordinatorTimeline from '../app/components/workItem/CoordinatorTimeline.vue'
+import CoordinatorWaiting from '../app/components/workItem/CoordinatorWaiting.vue'
 import CoordinatorRelease from '../app/components/workItem/CoordinatorRelease.vue'
-import { askText, blockerText, changeText, logText, needText, percent, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
-import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView } from '../app/mockups/coordinator/sample'
+import { askText, blockerText, changeText, durationParts, logText, needText, percent, phaseStatus, signalText, timelineBars, worstLevel } from '../app/utils/coordinator'
+import { sampleActView, sampleReleaseView, sampleReview, sampleReviewView, sampleView, sampleWaitingView } from '../app/mockups/coordinator/sample'
 import { render } from './support/render'
 
 // The phase coordinator panel (phases A and B): docs/design/phase-coordinator-proposal.md.
@@ -22,7 +24,7 @@ const load = (f: string) => JSON.parse(readFileSync(new URL(`../i18n/locales/${f
 const LOCALES = { th: load('th.json'), en: load('en.json') }
 const lookup = (o: unknown, key: string): unknown => key.split('.').reduce<unknown>((a, k) => (a && typeof a === 'object' ? (a as Record<string, unknown>)[k] : undefined), o)
 const NuxtLink = defineComponent({ props: { to: String }, setup: (p, { slots }) => () => h('a', { href: p.to }, slots.default?.()) })
-const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk, WorkItemCoordinatorReview: CoordinatorReview, WorkItemCoordinatorRelease: CoordinatorRelease } } })
+const board = (props: Record<string, unknown>) => renderToString(CoordinatorBoard, { props: { now, ...props }, global: { plugins: [createVuetify({ components })], components: { NuxtLink, WorkItemCoordinatorAsk: CoordinatorAsk, WorkItemCoordinatorReview: CoordinatorReview, WorkItemCoordinatorRelease: CoordinatorRelease, WorkItemCoordinatorTimeline: CoordinatorTimeline, WorkItemCoordinatorWaiting: CoordinatorWaiting } } })
 
 describe('coordinator helpers', () => {
   it('the timeline spans the first start to now; phases not started have no bar', () => {
@@ -30,10 +32,23 @@ describe('coordinator helpers', () => {
     const { bars, from } = timelineBars(v.phases, now)
     expect(bars.map((b) => b.number)).toEqual([1, 2, 3])
     expect(from!.toISOString()).toBe(v.phases[0]!.startedAt)
-    expect(bars[0]).toMatchObject({ left: 0, open: false })
-    expect(bars[1]!.open).toBe(true)
+    expect(bars[0]).toMatchObject({ left: 0 })
+    // The segments fill their bar without gaps, and `spent` adds up to its length.
+    for (const b of bars) {
+      expect(b.segments[0]!.left).toBe(0)
+      expect(b.segments.reduce((n, x) => n + x.width, 0)).toBeCloseTo(100)
+    }
+    expect(bars[0]!.spent).toEqual({ work: 4 * 3600_000, people: 8 * 3600_000, idle: 0 })
     expect(bars.every((b) => b.left + b.width <= 100.0001)).toBe(true)
     expect(timelineBars([], now).bars).toEqual([])
+  })
+
+  it('a length of time reads in its two largest units', () => {
+    const min = 60_000
+    expect(durationParts(5 * min)).toEqual([{ unit: 'minutes', n: 5 }])
+    expect(durationParts(200 * min)).toEqual([{ unit: 'hours', n: 3 }, { unit: 'minutes', n: 20 }])
+    expect(durationParts(27 * 60 * min + 5 * min)).toEqual([{ unit: 'days', n: 1 }, { unit: 'hours', n: 3 }])
+    expect(durationParts(0)).toEqual([{ unit: 'minutes', n: 0 }])
   })
 
   it('texts come from translations with parameters only', () => {
@@ -63,7 +78,10 @@ describe('coordinator helpers', () => {
       ...['phaseOnHold', 'badChoice', 'questionClosed', 'questionMoot', 'plannersOnly', 'replanLimit', 'alreadyHeld', 'notHeld', 'phaseNotOpen', 'noPm', 'stopped', 'phaseTakenOver', 'notTakenOver', 'notMember'].map((k) => `coordinator.errors.${k}`),
       'events.work_item.coordinator_acted', 'events.work_item.coordinator_asked', 'events.work_item.coordinator_answered', 'events.reason.coordinator_retry', 'events.reason.coordinator_move',
       'coordinator.log.raisedPhase', 'coordinator.log.raisedItem', 'coordinator.log.clearedPhase', 'coordinator.log.clearedItem',
-      ...['planned', 'waiting', 'running', 'held', 'done', 'cancelled'].map((s) => `coordinator.phaseState.${s}`),
+      ...['planned', 'waiting', 'running', 'held', 'done', 'cancelled', 'people'].map((s) => `coordinator.phaseState.${s}`),
+      ...CoordinatorPeriodKind.options.map((k) => `coordinator.period.${k}`),
+      ...['days', 'hours', 'minutes'].map((k) => `coordinator.duration.${k}`),
+      ...PhaseWait.options.map((k) => `phases.wait.${k}`),
       ...CoordinatorLogKind.options.map((k) => `coordinator.kind.${k}`),
       ...['notOn', 'alreadyPaused', 'notPaused', 'aboveDepartment'].map((k) => `coordinator.errors.${k}`),
       'events.work_item.coordinator_paused', 'events.work_item.coordinator_resumed', 'events.project.coordinator_changed',
@@ -90,9 +108,48 @@ describe('coordinator helpers', () => {
       ...['with_item', 'alone'].map((k) => `coordinator.release.kind.${k}`),
       'events.code.branch_updated', 'events.code.branch_update_failed',
     ]
-    const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'workItem/CoordinatorReview', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard', 'workItem/CoordinatorRelease'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
+    const src = ['workItem/CoordinatorBoard', 'workItem/CoordinatorPanel', 'workItem/CoordinatorAsk', 'workItem/CoordinatorReview', 'todo/CoordinatorQuestions', 'settings/CoordinatorCard', 'workItem/CoordinatorRelease', 'workItem/CoordinatorTimeline', 'workItem/CoordinatorWaiting'].map((f) => readFileSync(new URL(`../app/components/${f}.vue`, import.meta.url), 'utf8')).join('\n')
     keys.push(...new Set([...src.matchAll(/t\('(coordinator\.[A-Za-z.]+)'/g)].map((m) => m[1]!)))
     for (const [lang, locale] of Object.entries(LOCALES)) for (const key of keys) expect(typeof lookup(locale, key), `${lang} ${key}`).toBe('string')
+  })
+})
+
+describe('a phase that waits for people (1.128.2)', () => {
+  it('says so instead of "in progress", names what it waits for with links, and never when AI still works', async () => {
+    const v = sampleWaitingView(now)
+    const html = await board({ view: v })
+    const state = [...html.matchAll(/data-testid="coordinator-phase-state"[^>]*>.*?(coordinator\.phaseState\.\w+)/g)].map((m) => m[1])
+    expect(state).toEqual(['coordinator.phaseState.people', 'coordinator.phaseState.planned', 'coordinator.phaseState.people'])
+    expect(html).toContain('discussions.blocked(n=3)')
+    for (const n of [81, 82, 83]) expect(html).toContain(`href="/discussions/00000000-0000-4000-8000-0000000000${n}"`)
+    expect(html).toContain('href="/todo/00000000-0000-4000-8000-000000000090"')
+    expect(html).toContain('coordinator.waiting.task(person=สมชาย ใจดี)')
+    expect(html).toContain('href="#coordinator-asks"')
+    expect(html).toContain('id="coordinator-asks"')
+    // The next phase: what it waits for, with that phase's merge request.
+    expect(html).toContain('phases.wait.merge(phases=coordinator.phaseN(n=1))')
+    expect(html.split('href="https://git.example.invalid/opd/line/-/merge_requests/412"').length - 1).toBe(2)
+    // The stopped independent review says it does not hold the work.
+    expect(html).toContain('data-testid="coordinator-review-stopped"')
+    expect(phaseStatus({ state: 'running', waitsForPeople: false }).key).toBe('coordinator.phaseState.running')
+    expect(phaseStatus({ state: 'done', waitsForPeople: true }).key).toBe('coordinator.phaseState.done')
+  })
+
+  it('more than three points: the rest is one link; a question is text, never HTML', async () => {
+    const v = sampleWaitingView(now)
+    const p = v.phases[0]!
+    p.waiting = [{ kind: 'discussions', discussions: Array.from({ length: 5 }, (_, i) => ({ id: `d${i}`, question: '<img src=x onerror=alert(1)>' })) }]
+    const html = await board({ view: v })
+    expect(html).toContain('coordinator.waiting.more(n=2)')
+    expect(html).not.toContain('<img src=x')
+  })
+
+  it('the time line has a legend, a row per started phase with its times in words, and no text inside the bar', async () => {
+    const html = await board({ view: sampleWaitingView(now) })
+    expect(html).toContain('data-testid="coordinator-timeline-legend"')
+    expect(html.split('data-testid="coordinator-timeline-row"').length - 1).toBe(2)
+    expect(html).toContain('coordinator.period.work coordinator.duration.hours(n=5) · coordinator.period.people coordinator.duration.days(n=2) coordinator.duration.hours(n=19)')
+    expect(html).toContain('ct-seg--people')
   })
 })
 

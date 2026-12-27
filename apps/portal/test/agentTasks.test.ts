@@ -24,6 +24,19 @@ describe('agent task helpers', () => {
     expect(agentReasonText('timeout', t, te)).toBe('T:agentTasks.reason.timeout')
     expect(agentReasonText('git clone failed', t, te)).toBe('git clone failed')
     expect(agentReasonText(null, t, te)).toBe('')
+    // A code nobody wrote a text for never shows on its own.
+    expect(agentReasonText('some_new_code', t, (k) => te(k) && !k.endsWith('some_new_code'))).toBe('T:agentTasks.unknownReason')
+  })
+  it('every code core stores as the reason a runner task ended has a text in both languages (1.128.2)', () => {
+    const src = join(__dirname, '../../core/src')
+    const read = (f: string) => readFileSync(join(src, f), 'utf8')
+    const codes = new Set(['timeout', 'runner_failed', 'failed', 'not_confirmed', 'not_approved', 'no_runner', 'no_ai', 'budget_exceeded', 'ai_unavailable', 'ai_failed', 'task_unavailable', 'push_refused', 'lease_expired', 'code_gone', 'code_no_access', 'code_too_big', 'code_unreadable'])
+    for (const f of ['coordinator/review.ts', 'ai/steps.ts', 'work/ai-draft.ts', 'work/design-review.ts', 'routes/steps.ts', 'infra/changes.ts', 'agent-tasks/write.ts', 'agent-tasks/mockups.ts', 'agent-tasks/service.ts', 'agent-tasks/runs.ts']) {
+      for (const m of read(f).matchAll(/cancelAgentTaskBySystem\([^()]*(?:\.[a-zA-Z]+)*, '(\w+)'\)|update\(agentTasks\)\s*\.set\(\{ state: '\w+', reason: '(\w+)'/g)) codes.add((m[1] ?? m[2])!)
+    }
+    // The scan finds what it should (a changed call shape would silently check nothing).
+    for (const c of ['coordinator_review_moot', 'ai_draft_discarded', 'ai_draft_not_needed', 'step_stopped', 'design_review_ended', 'write_declined']) expect(codes, c).toContain(c)
+    for (const [name, l] of Object.entries(LOCALES)) for (const c of codes) expect(typeof lookup(l, `agentTasks.reason.${c}`), `${name}: ${c}`).toBe('string')
   })
   it('lets the starter, a PM or an admin decide', () => {
     const task = { createdById: 'a' }

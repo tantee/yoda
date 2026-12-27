@@ -53,6 +53,7 @@ const stateKey = computed(() => (r.value ? (r.value.verdict ?? r.value.state) : 
     </div>
     <template v-if="r">
       <div v-if="off" class="text-caption text-medium-emphasis mt-1" data-testid="coordinator-review-off">{{ t(`coordinator.review.off.${off}`) }}</div>
+      <div v-if="r.state === 'cancelled'" class="text-caption text-medium-emphasis mt-1" data-testid="coordinator-review-stopped">{{ t('coordinator.review.stoppedHint') }}</div>
       <div v-if="r.findings.length" class="co-review__counts text-caption mt-1">
         <span v-for="s in (['blocking', 'should_fix', 'note'] as const)" :key="s" :class="counts[s] ? `text-${REVIEW_SEVERITY_COLOR[s]}` : 'text-medium-emphasis'">{{ t(`coordinator.review.count.${s}`, { n: counts[s] }) }}</span>
         <v-btn v-if="compact" size="x-small" variant="text" :aria-expanded="open" data-testid="coordinator-review-toggle" @click="open = !open">{{ open ? t('coordinator.review.hide') : t('coordinator.review.show') }}</v-btn>

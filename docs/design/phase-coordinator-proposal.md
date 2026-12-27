@@ -214,6 +214,11 @@ sees.
 
 ![Paused](screenshots/coordinator/paused-desktop.png)
 
+As built in 1.128.2: a phase card says **รอคน** when only people can move the phase on, and lists what it waits for with
+links. The discussion points come from the engine's own gate (`holdingDiscussions`), and why a planned phase has not
+started from the phases card's (`phaseWait`). The timeline shows time, not progress: each phase's work, waiting for
+people and idle periods (`periodsOf`, from its runs, tasks and discussions), with a legend.
+
 ### 6.2 A question
 
 ![Question, desktop](screenshots/coordinator/question-desktop.png)

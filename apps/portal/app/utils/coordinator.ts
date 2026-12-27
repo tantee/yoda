@@ -1,4 +1,4 @@
-import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorReleasePlan, MergeStep, ReplanChange, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState, ReviewSeverity, ReviewState } from '@yoda/shared'
+import type { CoordinatorAsk, CoordinatorLogEntry, CoordinatorReleasePlan, MergeStep, ReplanChange, CoordinatorPeriodKind, CoordinatorPhase, CoordinatorPhaseSignal, CoordinatorSignal, PhaseShownState, ReviewSeverity, ReviewState } from '@yoda/shared'
 
 /**
  * The phase coordinator panel (phase A, docs/design/phase-coordinator-proposal.md): pure helpers for its timeline,
@@ -222,11 +222,13 @@ export function blockerText(b: CoordinatorReleasePlan['groups'][number]['blocker
   return { key: `coordinator.release.blocker.${b.code}${b.phaseNumber ? 'Phase' : ''}`, params: { n: b.phaseNumber ?? 0, phase: Number(b.params.phase ?? 0), by: Number(b.params.by ?? 0) } }
 }
 
-export type Bar = { id: string; number: number; state: PhaseShownState; left: number; width: number; open: boolean }
+export type Segment = { kind: CoordinatorPeriodKind; left: number; width: number; from: string; to: string }
+export type Bar = { id: string; number: number; state: PhaseShownState; left: number; width: number; segments: Segment[]; spent: Record<CoordinatorPeriodKind, number> }
 
 /**
  * The timeline: one bar per phase that started, from its start to its end (or now), scaled over the span from the
- * first start to now. Phases that have not started have no bar. Widths are at least 2% so a short phase shows.
+ * first start to now. Phases that have not started have no bar. Widths are at least 2% so a short phase shows. A bar's
+ * segments (its periods) are placed within the bar; `spent` is the time of each kind in milliseconds.
  */
 export function timelineBars(phases: CoordinatorPhase[], now: Date): { bars: Bar[]; from: Date | null; to: Date } {
   const started = phases.filter((p) => p.startedAt)
@@ -236,12 +238,35 @@ export function timelineBars(phases: CoordinatorPhase[], now: Date): { bars: Bar
   const span = Math.max(1, to.getTime() - from.getTime())
   const bars = started.map((p) => {
     const s = Date.parse(p.startedAt!)
-    const e = p.endedAt ? Date.parse(p.endedAt) : now.getTime()
-    const left = ((s - from.getTime()) / span) * 100
-    const width = Math.max(2, ((Math.max(e, s) - s) / span) * 100)
-    return { id: p.id, number: p.number, state: p.state, left: Math.min(98, left), width: Math.min(width, 100 - Math.min(98, left)), open: !p.endedAt }
+    const e = Math.max(s, p.endedAt ? Date.parse(p.endedAt) : now.getTime())
+    const left = Math.min(98, ((s - from.getTime()) / span) * 100)
+    const width = Math.min(Math.max(2, ((e - s) / span) * 100), 100 - left)
+    const own = Math.max(1, e - s)
+    const spent = { work: 0, people: 0, idle: 0 }
+    const segments = p.periods.map((x): Segment => {
+      const a = Math.min(e, Math.max(s, Date.parse(x.from)))
+      const b = Math.min(e, Math.max(a, Date.parse(x.to)))
+      spent[x.kind] += b - a
+      return { kind: x.kind, left: ((a - s) / own) * 100, width: ((b - a) / own) * 100, from: x.from, to: x.to }
+    })
+    return { id: p.id, number: p.number, state: p.state, left, width, segments, spent }
   })
   return { bars, from, to }
+}
+
+/** A length of time in its two largest units: "1 day 3 hours", "3 hours 20 minutes", "5 minutes". */
+export function durationParts(ms: number): { unit: 'days' | 'hours' | 'minutes'; n: number }[] {
+  const min = Math.floor(ms / 60_000)
+  const [d, h, m] = [Math.floor(min / 1440), Math.floor((min % 1440) / 60), min % 60]
+  const parts = d ? [{ unit: 'days' as const, n: d }, { unit: 'hours' as const, n: h }] : [{ unit: 'hours' as const, n: h }, { unit: 'minutes' as const, n: m }]
+  const shown = parts.filter((x) => x.n > 0)
+  return shown.length ? shown : [{ unit: 'minutes', n: 0 }]
+}
+
+/** A phase card's state in words and colour: one under way that only people can move on does not read as work by the AI. */
+export function phaseStatus(p: Pick<CoordinatorPhase, 'state' | 'waitsForPeople'>): { key: string; color: string } {
+  if (p.state === 'running' && p.waitsForPeople) return { key: 'coordinator.phaseState.people', color: 'secondary' }
+  return { key: `coordinator.phaseState.${p.state}`, color: STATE_COLOR[p.state] }
 }
 
 export function percent(done: number, total: number): number {

@@ -4,6 +4,18 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.128.2 — 2026-12-27
+
+**The AI coordinator's panel says when a phase waits for people, and for what.** No migration, and nothing to repair.
+
+- **What was wrong:** a phase with all its tasks accepted can still wait for open discussion points. Its own page said so, but the panel on the parent work item showed **กำลังพัฒนา** (In progress) and 3/3 done, so the phase looked stuck. The rule itself worked and has not changed: open points
+  hold the phase, and when the last one is decided or withdrawn the phase finishes by itself.
+- **The phase card now shows รอคน** (Waiting for people) when nothing goes on until someone acts, and lists why with links: discussion points, a person's task such as the code review, a question from the coordinator, a decision, or a runner's command to allow.
+  A phase that has not started says what it waits for, for example the merge of phase 1, with the merge request.
+- **The blue bar is now a time line** with a title and a legend: when AI or a runner worked, when the phase waited for people, and when nothing ran, with the totals in words. It looked like a finished progress bar before.
+- **A stopped independent review** says that it does not hold the work.
+- **Runner work** shows a plain sentence instead of `coordinator_review_moot`, and so do four other codes that had no text (stopped or no longer needed AI drafts, and failed runners).
+
 ## 1.128.1 — 2026-12-26
 
 **A task that a review sent back can always go to a runner in its next round, also when the first round was done in your own code agent.** No migration, and nothing to repair: tasks that already wait in a second round get the button after the upgrade.
