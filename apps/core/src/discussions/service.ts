@@ -1,5 +1,7 @@
 import {
   ACTIVE_TASK_STATES,
+  decisionNeedsText,
+  decisionText,
   type DiscussionBrief,
   type DiscussionBriefEdit,
   type DiscussionCreate,
@@ -444,16 +446,15 @@ function knowledgeTitle(question: string): string {
 export const AI_BRIEF_HEADING = 'สรุปจาก AI (ยังไม่ได้ยืนยัน) / AI-prepared, unconfirmed'
 
 /**
- * The confirmed decision entry: question, decision and chosen option are what people confirmed. A person's
+ * The confirmed decision entry: the question and the decision (which names the chosen option) are what people confirmed. A person's
  * brief keeps its context and recommendation; an AI brief's context, options and recommendation go under
  * AI_BRIEF_HEADING so they are not read as confirmed knowledge.
  */
-export function decisionBody(d: Pick<DiscussionRow, 'question' | 'details' | 'brief'>, decision: string, option: DiscussionOption | null): string {
+export function decisionBody(d: Pick<DiscussionRow, 'question' | 'details' | 'brief'>, decision: string): string {
   const brief = d.brief as DiscussionBrief | null
   const parts = [
     `คำถาม: ${d.question}`,
     `ข้อสรุป: ${decision}`,
-    option ? `ทางเลือกที่เลือก: ${option.title}` : '',
     d.details ? `รายละเอียด: ${d.details}` : '',
   ]
   if (brief?.source === 'ai') {
@@ -487,13 +488,18 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     option = briefOptions(d).find((o) => o.key === input.optionKey) ?? null
     if (!option) throw unprocessable()
   }
+  // Every way to decide comes through here: the text may be left out only for an option that says enough (1.128.4).
+  if (!input.decision.trim() && decisionNeedsText(option)) {
+    throw new HttpError(422, { error: 'invalid_state', reason: option ? 'decision_detail_required' : 'decision_text_required' })
+  }
+  const decision = decisionText(option, input.decision)
   // Decided in a meeting (1.58): that agenda item's outcome is `decided` (an item of another topic is 422).
   if (input.agendaItemId && !(await markDecidedInMeeting(tx, d.id, input.agendaItemId))) throw unprocessable()
   await tx
     .update(discussions)
     .set({
       state: 'decided',
-      decision: input.decision,
+      decision,
       decidedOptionKey: option?.key ?? null,
       decidedBy: me.id,
       decidedAt: sql`now()`,
@@ -508,7 +514,7 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     workItemId: d.workItemId ?? undefined,
     type: 'decision',
     title: knowledgeTitle(d.question),
-    body: `${decisionBody(d, input.decision, option)}\n\nตัดสินใจโดย: ${me.displayName} · ${new Date().toISOString().slice(0, 10)}\n\n[ประเด็นหารือ](/discussions/${d.id})`,
+    body: `${decisionBody(d, decision)}\n\nตัดสินใจโดย: ${me.displayName} · ${new Date().toISOString().slice(0, 10)}\n\n[ประเด็นหารือ](/discussions/${d.id})`,
     noAi: false,
     status: 'confirmed',
     sourceKind: 'person',
@@ -523,7 +529,7 @@ export async function decideDiscussion(ctx: WorkCtx, me: Me, id: string, input: 
     projectId: d.projectId,
     question: d.question,
     raisedBy: d.raisedBy,
-    text: input.decision,
+    text: decision,
     responders: await responderIds(tx, id),
   })
   // Decision records (1.58, built on knowledge capture): the AI drafts the topic's ADR-style ข้อตัดสินใจ, which a

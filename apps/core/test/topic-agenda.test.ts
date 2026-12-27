@@ -349,7 +349,7 @@ describe('actions from decisions (1.58)', () => {
     // The raiser heard that proposals wait.
     const db = await testDb()
     expect(await db.select().from(notifications).where(and(eq(notifications.personId, dev.id), eq(notifications.kind, 'action')))).toHaveLength(1)
-    expect(fastState.prompts.join('')).toContain('เลือก PWA และทำต้นแบบ')
+    expect(fastState.prompts.join('')).toContain('PWA + IndexedDB: เลือก PWA และทำต้นแบบ')
 
     // An outsider sees nothing; a manager acts (dev raised the topic: it manages it).
     expect((await call(outsider, 'GET', `/discussions/${d.id}/actions`)).statusCode).toBe(404)

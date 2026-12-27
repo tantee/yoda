@@ -247,7 +247,7 @@ describe('discussions', () => {
     const decided = res.json() as Discussion
     expect(decided).toMatchObject({
       state: 'decided',
-      decision: 'ตัดสินใจใช้ระบบเดิมไปก่อนแล้วค่อยปรับปรุง',
+      decision: 'ใช้ระบบเดิม: ตัดสินใจใช้ระบบเดิมไปก่อนแล้วค่อยปรับปรุง',
       decidedOptionKey: 'a',
       decidedById: pm.id,
       decidedByName: 'สมศรี',
@@ -288,6 +288,45 @@ describe('discussions', () => {
     ).toBe(409)
     expect((await call(pm2, 'POST', `/discussions/${d.id}/decide`, { decision: 'อีกครั้ง' })).statusCode).toBe(409)
     expect((await call(pm2, 'POST', `/discussions/${d.id}/withdraw`, { reason: 'x' })).statusCode).toBe(409)
+  })
+
+  it('1.128.4: with an option chosen the text may be left out; the decision is the option everywhere it is read', async () => {
+    const p = await project()
+    const wi = await createItem(p)
+    const d = await raise(dev, { workItemId: wi.id, question: 'กฎ 3 ข้อถูกต้องไหม?', options: [{ key: 'ok', title: 'ถูกต้องทั้ง 3 ข้อ' }], requestBrief: false })
+    // Without an option the text stays required.
+    for (const body of [{}, { decision: '' }, { decision: '   ' }]) {
+      expect((await call(pm, 'POST', `/discussions/${d.id}/decide`, body)).statusCode).toBe(400)
+    }
+    // Who may decide is unchanged.
+    expect((await call(dev, 'POST', `/discussions/${d.id}/decide`, { optionKey: 'ok' })).statusCode).toBe(403)
+    const res = await call(pm, 'POST', `/discussions/${d.id}/decide`, { optionKey: 'ok' })
+    expect(res.statusCode, res.body).toBe(200)
+    expect(res.json()).toMatchObject({ state: 'decided', decision: 'ถูกต้องทั้ง 3 ข้อ', decidedOptionKey: 'ok' })
+    const [entry] = await (await testDb()).select().from(knowledgeEntries).where(eq(knowledgeEntries.sourceRef, d.id))
+    expect(entry!.body).toContain('ข้อสรุป: ถูกต้องทั้ง 3 ข้อ\n')
+    const note = (await discussionNotes(dev)).find((n) => n.link === `/discussions/${d.id}`)
+    expect(note).toMatchObject({ body: 'ถูกต้องทั้ง 3 ข้อ' })
+  })
+
+  it('1.128.4: an option marked as needing a detail is refused without one, and changes nothing', async () => {
+    const p = await project()
+    const wi = await createItem(p)
+    const options = [{ key: 'ok', title: 'ถูกต้อง' }, { key: 'fix', title: 'มีข้อที่ต้องแก้', needsDetail: true }, { key: 'old', title: 'มีข้ออื่น (ระบุในคำตอบ)' }]
+    const d = await raise(dev, { workItemId: wi.id, question: 'ถูกต้องไหม?', options, requestBrief: false })
+    expect(d.brief!.options.map((o) => o.needsDetail)).toEqual([undefined, true, undefined])
+    const refused = await call(pm, 'POST', `/discussions/${d.id}/decide`, { optionKey: 'fix', decision: ' ' })
+    expect(refused.statusCode).toBe(422)
+    expect(refused.json()).toMatchObject({ reason: 'decision_detail_required' })
+    // Core itself refuses, whoever calls it (the route's schema is not the only guard).
+    const direct = runWork(app.deps, { id: pm.id, kind: 'person' }, (ctx) => decideDiscussion(ctx, asMe(pm, 'pm'), d.id, { decision: ' ' }))
+    await expect(direct).rejects.toMatchObject({ statusCode: 422, body: { reason: 'decision_text_required' } })
+    expect((await call(pm, 'GET', `/discussions/${d.id}`)).json()).toMatchObject({ state: 'open', decision: null })
+    const res = await call(pm, 'POST', `/discussions/${d.id}/decide`, { optionKey: 'fix', decision: 'ข้อ 2 คิดหลังส่วนลด' })
+    expect(res.json()).toMatchObject({ decision: 'มีข้อที่ต้องแก้: ข้อ 2 คิดหลังส่วนลด', decidedOptionKey: 'fix' })
+    // A point without the mark still works whatever its title says.
+    const old = await raise(dev, { workItemId: wi.id, question: 'ประเด็นเดิม', options, requestBrief: false })
+    expect((await call(pm, 'POST', `/discussions/${old.id}/decide`, { optionKey: 'old' })).json()).toMatchObject({ decision: 'มีข้ออื่น (ระบุในคำตอบ)' })
   })
 
   it('two PMs deciding at once: one 200, one 409, one knowledge entry', async () => {
@@ -541,8 +580,7 @@ describe('discussions', () => {
     expect(AI_BRIEF_HEADING).toBe('สรุปจาก AI (ยังไม่ได้ยืนยัน) / AI-prepared, unconfirmed')
     const confirmed = body.slice(0, heading)
     expect(confirmed).toContain('คำถาม: ควรใช้ระบบไหน?')
-    expect(confirmed).toContain('ข้อสรุป: เลือกระบบเดิม')
-    expect(confirmed).toContain('ทางเลือกที่เลือก: ใช้ระบบเดิม')
+    expect(confirmed).toContain('ข้อสรุป: ใช้ระบบเดิม: เลือกระบบเดิม')
     expect(confirmed).not.toContain('AI-CONTEXT')
     expect(confirmed).not.toContain('AI-RECOMMENDATION')
     const unconfirmed = body.slice(heading)

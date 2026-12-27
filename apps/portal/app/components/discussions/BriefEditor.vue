@@ -63,6 +63,7 @@ async function save() {
           <v-textarea v-model="o.pros" :label="t('discussions.brief.pros')" rows="1" auto-grow hide-details />
           <v-textarea v-model="o.cons" :label="t('discussions.brief.cons')" rows="1" auto-grow hide-details />
         </div>
+        <v-checkbox v-model="o.needsDetail" :label="t('discussions.needsDetail')" density="compact" hide-details data-testid="brief-option-needs-detail" />
       </div>
       <v-btn size="small" variant="text" color="primary" prepend-icon="mdi-plus" :disabled="options.length >= 8" data-testid="brief-add-option" @click="addOption">
         {{ t('discussions.addOption') }}

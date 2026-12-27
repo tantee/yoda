@@ -30,6 +30,8 @@ export interface OptionShare {
   decided: boolean
   /** An option the AI brief added (1.62); people's options are kept as they wrote them. */
   byAi: boolean
+  /** Deciding on it needs a detail (1.128.4). */
+  needsDetail: boolean
 }
 
 /** The brief's options with their vote bars: count, share of the votes, and the recommended / my / decided marks. */
@@ -52,6 +54,7 @@ export function voteShares(d: Discussion): { options: OptionShare[]; total: numb
         decided: d.decidedOptionKey === o.key,
         /** Written by the AI brief, next to the options people wrote (1.62). */
         byAi: o.by === 'ai',
+        needsDetail: o.needsDetail === true,
       }
     }),
   }
@@ -88,13 +91,13 @@ export function briefFailKey(reason: string | null): string {
 }
 
 /** The raise_discussion proposal payload, defensively typed (it is data from the server). */
-export function raisePayload(payload: Record<string, unknown>): { question: string; details: string; options: { key: string; title: string }[] } {
+export function raisePayload(payload: Record<string, unknown>): { question: string; details: string; options: { key: string; title: string; needsDetail: boolean }[] } {
   const options = Array.isArray(payload.options) ? payload.options : []
   return {
     question: typeof payload.question === 'string' ? payload.question : '',
     details: typeof payload.details === 'string' ? payload.details : '',
     options: options
       .filter((o): o is { key: string; title: string } => !!o && typeof o === 'object' && typeof (o as { title?: unknown }).title === 'string')
-      .map(o => ({ key: String(o.key), title: o.title })),
+      .map(o => ({ key: String(o.key), title: o.title, needsDetail: (o as { needsDetail?: unknown }).needsDetail === true })),
   }
 }

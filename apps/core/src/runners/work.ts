@@ -3,7 +3,6 @@ import type {
   AskHumanInput,
   AwaitApprovalInput,
   ContextPack,
-  DiscussionOption,
   KnowledgeSearchHit,
   ProgressInput,
   ProjectContextInput,
@@ -18,7 +17,7 @@ import type {
   PackSession,
   RecordConventionInput,
 } from '@yoda/shared'
-import { codegenConvention, runnableDevProfile } from '@yoda/shared'
+import { askedOptions, codegenConvention, runnableDevProfile } from '@yoda/shared'
 import { RUNNER_REPOS_VERSION, runnerReaches } from '@yoda/shared'
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { AiRefused, type AiGateway } from '../ai/gateway.js'
@@ -630,10 +629,7 @@ export async function askHuman(deps: RunnerDeps, rc: RunnerCtx, input: AskHumanI
     const { tx } = ctx
     const { run, task, item } = await lockLiveRun(tx, rc, input.runId, now)
     if (!workable(rc, item, task)) throw invalidState('task_unavailable')
-    const options: DiscussionOption[] = (input.options ?? [])
-      .map((o) => o.trim().slice(0, 200))
-      .filter(Boolean)
-      .map((title, i) => ({ key: String.fromCharCode(97 + i), title, pros: '', cons: '' }))
+    const options = askedOptions(input.options)
     const discussionId = await raiseFromRunnerTask(ctx, rc.owner, task.id, {
       question: input.question,
       details: input.details,

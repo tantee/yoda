@@ -60,7 +60,7 @@ function normalizeBrief(raw: unknown, people: number, max: number): unknown {
   const recPerson = rec && /^p\d+$/.test(rec) && Number(rec.slice(1)) >= 1 && Number(rec.slice(1)) <= people ? rec : null
   return {
     ...v,
-    options: given.map((o, i) => ({ key: KEYS[i], title: str(o.title), pros: str(o.pros), cons: str(o.cons) })),
+    options: given.map((o, i) => ({ key: KEYS[i], title: str(o.title), pros: str(o.pros), cons: str(o.cons), needsDetail: o.needsDetail === true })),
     recommendedKey: recIndex >= 0 ? KEYS[recIndex] : recPerson,
   }
 }
@@ -85,6 +85,7 @@ export function briefOutputFor(people: number) {
               title: z.string(),
               pros: z.string(),
               cons: z.string(),
+              needsDetail: z.boolean().describe('true only when choosing this option is useless without the decider writing more ("Some points are wrong (say which)", "Other"); else false.'),
             }),
           )
           .describe(people ? `Your own options only (${min} to ${max}), keys a, b, c, … in order.` : '2 to 5 options, keys a, b, c, … in order.'),
@@ -256,7 +257,7 @@ function toBrief(o: BriefOutput, people: DiscussionOption[]): DiscussionBrief {
     context: clip(o.context, 20000),
     options: [
       ...people,
-      ...o.options.map((x, i) => ({ key: keyOf(i), title: clip(x.title.trim(), 200), pros: clip(x.pros, 4000), cons: clip(x.cons, 4000), by: 'ai' as const })),
+      ...o.options.map((x, i) => ({ key: keyOf(i), title: clip(x.title.trim(), 200), pros: clip(x.pros, 4000), cons: clip(x.cons, 4000), by: 'ai' as const, ...(x.needsDetail ? { needsDetail: true } : {}) })),
     ],
     recommendation: clip(o.recommendation, 4000),
     recommendedKey: o.recommendedKey === null ? null : (rekey.get(o.recommendedKey) ?? null),

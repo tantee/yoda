@@ -4,6 +4,18 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.128.4 — 2026-12-27
+
+**Recording a decision: with an option chosen, the text is optional.** No migration, and nothing to repair.
+
+- **บันทึกการตัดสินใจ** (Record decision) no longer makes you type when the option says it all. The field becomes **รายละเอียดเพิ่มเติม (ไม่บังคับ)** (Extra detail, optional). Left empty, the option's own text is the decision; with a detail, both are recorded together ("option: detail"),
+  so notices, the work item, GitLab issues, meeting screens, decision knowledge and the AI that proposes follow-up work all read a full decision.
+- **ไม่ระบุตัวเลือก** (No specific option), or a point without options, still needs the text.
+- **An option can be marked as needing a detail**, for choices that say nothing alone ("something must change: say what"). People mark it when they raise a point or edit its brief; the AI marks its own, and so can a runner or code agent that asks a question (`ask_human` takes `{ title, needsDetail }`
+  beside plain titles). Such an option is not saved without the detail. Points raised before this have no mark: their text is optional, with a hint to write what the option asks for.
+- **Core keeps the same rule** for every way to decide (422 `decision_detail_required`, `decision_text_required`). Who may decide, and open points holding a step, have not changed.
+- The red error appears only after you try to save, and goes away when you choose another option.
+
 ## 1.128.3 — 2026-12-27
 
 **A status chip and the buttons of its row stand on one line.** No migration.

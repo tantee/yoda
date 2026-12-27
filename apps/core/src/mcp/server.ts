@@ -3,7 +3,9 @@ import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-sc
 import { CallToolRequestSchema, ListToolsRequestSchema, type CallToolResult, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import {
   ArtifactTemplateInput,
+  askedNeedsDetail,
   AskHumanInput,
+  askOptionTitle,
   AwaitApprovalInput,
   AttachArtifactInput,
   ClaimInput,
@@ -349,20 +351,20 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
     }),
     ask_human: tool({
       description:
-        'Stop and ask a person when you cannot go on without a decision. Give up to 5 options when you have them. Ends the run. Returns { discussionId }.',
+        'Stop and ask a person when you cannot go on without a decision. Give up to 5 options when you have them; give one as { title, needsDetail: true } when choosing it is useless without more words ("some points are wrong", "other"). Ends the run. Returns { discussionId }.',
       input: AskHumanInput,
       run: async (raw) => {
         const place = await textPlace(raw.runId)
-        const [question, options] = await Promise.all([
+        const [question, titles] = await Promise.all([
           teamText(place, raw.question, 'ask-human', { max: 500, keepOriginal: false }),
-          raw.options ? Promise.all(raw.options.map((o) => teamText(place, o, 'ask-human', { max: 200, keepOriginal: false }))) : undefined,
+          raw.options ? Promise.all(raw.options.map((o) => teamText(place, askOptionTitle(o), 'ask-human', { max: 200, keepOriginal: false }))) : undefined,
         ])
         // The question and options are short fields with no room for a toggle: when either was translated, the
         // runner's own question and options are shown in the details, under a rule (security review of PR #166,
         // finding 4). They stay in the discussion's own text, never in core's originals: nothing a runner sends becomes
         // the kept original of another text (security re-review, A). The details' original is the runner's details.
-        const changed = question !== raw.question || (options ?? []).some((o, n) => o !== raw.options?.[n])
-        const head = [`Question: ${raw.question}`, ...(raw.options?.length ? ['Options:', ...raw.options.map((o, n) => `${n + 1}. ${o}`)] : [])].join('\n')
+        const changed = question !== raw.question || (titles ?? []).some((title, n) => title !== askOptionTitle(raw.options![n]!))
+        const head = [`Question: ${raw.question}`, ...(raw.options?.length ? ['Options:', ...raw.options.map((o, n) => `${n + 1}. ${askOptionTitle(o)}`)] : [])].join('\n')
         const translated = await teamText(place, raw.details, 'ask-human', { max: 4000, keepOriginal: false })
         const withHead = (d: string) => (changed ? `${d.trimEnd()}\n\n---\n\n${head}`.trim() : d)
         // A translation that leaves no room for the runner's own question, options and the mark is not used: the
@@ -373,6 +375,7 @@ function runnerTools(deps: AppDeps, rc: RunnerCtx): Record<string, ToolDef<z.Any
           const { working } = await projectLanguages(deps.db, deps.config, place.projectId)
           details = await markTranslated(deps.db, place.projectId, details, raw.details, working)
         }
+        const options = titles?.map((title, n) => ({ title, needsDetail: askedNeedsDetail(raw.options![n]!) }))
         const i = { ...raw, question, details, ...(options ? { options } : {}) }
         return { discussionId: await askHuman(deps, rc, i) }
       },
@@ -572,7 +575,7 @@ function zodReason(err: ZodError): string {
  */
 export function createMcpServer(deps: AppDeps, rc: RunnerCtx, log: FastifyBaseLogger): Server {
   const tools = rc.runner.kind === 'infra' ? infraRunnerTools(deps, rc) : runnerTools(deps, rc)
-  const server = new Server({ name: 'yoda-core', version: '1.128.3' }, { capabilities: { tools: {} } })
+  const server = new Server({ name: 'yoda-core', version: '1.128.4' }, { capabilities: { tools: {} } })
   const listed: Tool[] = Object.entries(tools).map(([name, t]) => ({
     name,
     description: t.description,

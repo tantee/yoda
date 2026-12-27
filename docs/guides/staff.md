@@ -2107,7 +2107,10 @@ requirements.
   them, labelled **Suggested by AI**, and may recommend one of yours. A decision cites the chosen option's title,
   whoever wrote it.
 - Everyone involved can **Vote** for an option and post an opinion.
-- **Record decision** closes it with the chosen option and the decision text; the work item continues.
+- **Record decision** closes it with the chosen option; the work item continues. With an option chosen, the text is an
+  extra detail you may leave out: the option's own text is then the decision (1.128.4). Without an option, write the
+  decision. An option marked **Needs a detail** is not saved without one; tick **Choosing this option needs a detail**
+  when you raise the discussion or edit its brief.
   **Withdraw** (in the ⋯ menu) closes it without a decision, with a reason.
 - The tabs show **Open**, **Scheduled** (on an agenda) and **Decided** discussions.
 

@@ -6,6 +6,7 @@ import {
   MeetingState,
   MeetingVisibility,
 } from './meetings.js'
+import { DiscussionOption } from './discussion-options.js'
 import { MeetingSeriesInfo } from './calendar-planning.js'
 import { Priority } from './work.js'
 
@@ -13,19 +14,6 @@ const uuid = z.string().uuid()
 
 export const DiscussionState = z.enum(['open', 'scheduled', 'decided', 'withdrawn'])
 export type DiscussionState = z.infer<typeof DiscussionState>
-
-export const DiscussionOption = z.object({
-  key: z.string().regex(/^[a-z0-9-]{1,40}$/),
-  title: z.string().trim().min(1).max(200),
-  pros: z.string().max(4000).default(''),
-  cons: z.string().max(4000).default(''),
-  /**
-   * Who wrote the option (1.62). An AI brief keeps the options people wrote verbatim and adds its own after them,
-   * marked `ai`; missing means a person (or, on an older AI brief, the brief's `source`).
-   */
-  by: z.enum(['person', 'ai']).optional(),
-})
-export type DiscussionOption = z.infer<typeof DiscussionOption>
 
 export const DiscussionBrief = z.object({
   context: z.string().max(20000),
@@ -121,12 +109,18 @@ export const DiscussionResponseCreate = z
   })
 export type DiscussionResponseCreate = z.infer<typeof DiscussionResponseCreate>
 
-export const DiscussionDecide = z.object({
-  decision: z.string().trim().min(1).max(10000),
-  optionKey: z.string().optional(),
-  /** Decided in this meeting (1.58): its agenda item's outcome becomes `decided`. */
-  agendaItemId: uuid.optional(),
-})
+/**
+ * `decision` is the decision itself, or with an option chosen a detail that may be left out (1.128.4), unless the
+ * option needs one (`decisionNeedsText`; core checks that against the discussion's own options).
+ */
+export const DiscussionDecide = z
+  .object({
+    decision: z.string().trim().max(10000).default(''),
+    optionKey: z.string().optional(),
+    /** Decided in this meeting (1.58): its agenda item's outcome becomes `decided`. */
+    agendaItemId: uuid.optional(),
+  })
+  .refine((v) => v.optionKey !== undefined || !!v.decision, { message: 'a decision without an option needs text', path: ['decision'] })
 export type DiscussionDecide = z.infer<typeof DiscussionDecide>
 
 export const DiscussionWithdraw = z.object({ reason: z.string().trim().min(1).max(2000) })

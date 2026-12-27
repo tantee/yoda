@@ -2282,6 +2282,7 @@
     "options": "Options",
     "optionTitle": "Option",
     "addOption": "Add option",
+    "needsDetail": "Choosing this option needs a detail",
     "removeOption": "Remove option",
     "requestBrief": "Ask AI to prepare a brief",
     "requestBriefHint": "AI drafts the context and options; you can edit it.",
@@ -2338,7 +2339,13 @@
       "titleNamed": "Record the decision:",
       "textRequired": "Decision (required)",
       "textHint": "What was agreed and why. The team sees this on the work item.",
-      "textMissing": "Enter the decision before saving"
+      "textMissing": "Enter the decision before saving",
+      "detailOptional": "Extra detail (optional)",
+      "detailHint": "Left empty, the option's own text is recorded as the decision. If the option asks you to specify something, write it here.",
+      "detailRequired": "Detail (required)",
+      "detailRequiredHint": "This option needs a detail. The team sees this on the work item.",
+      "detailMissing": "Enter the detail for this option before saving",
+      "needsDetail": "Needs a detail"
     },
     "withdraw": {
       "button": "Withdraw",

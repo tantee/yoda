@@ -1,5 +1,6 @@
 import type { WaitReason } from './runner-queue.js'
 import { z } from 'zod'
+import { AskOption } from './discussion-options.js'
 import type { Attachment } from './knowledge.js'
 import type { OutsideProposal } from './outside-results.js'
 import type { TaskViewKey } from './task-views.js'
@@ -420,7 +421,7 @@ export type OutsideView = {
 // The handoff's MCP tools (§9.3): bound to the handoff, so no run id.
 
 export const HandoffProgressInput = z.object({ note: z.string().min(1).max(4000) })
-export const HandoffAskInput = z.object({ question: z.string().min(1).max(500), details: z.string().max(4000), options: z.array(z.string()).max(5).optional() })
+export const HandoffAskInput = z.object({ question: z.string().min(1).max(500), details: z.string().max(4000), options: z.array(AskOption).max(5).optional() })
 export const HandoffSearchInput = z.object({ query: z.string().min(1).max(500), limit: z.number().int().min(1).max(20).optional() })
 /** Facts and documents only; shared memory waits for the baseline's memory gate (#164). */
 export const HandoffKnowledgeInput = z.object({
