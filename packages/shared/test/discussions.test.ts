@@ -25,7 +25,7 @@ describe('discussion schemas', () => {
 })
 
 describe('the text of a decision (1.128.4)', () => {
-  const ok = { title: 'ถูกต้องทั้ง 3 ข้อ' }
+  const ok: { title: string; needsDetail?: boolean } = { title: 'ถูกต้องทั้ง 3 ข้อ' }
   const fix = { title: 'มีข้อที่ต้องแก้ (ระบุในคำตอบ)', needsDetail: true }
 
   it('may be left out only with an option', () => {
@@ -38,7 +38,7 @@ describe('the text of a decision (1.128.4)', () => {
     expect(decisionNeedsText(null)).toBe(true)
     expect(decisionNeedsText(ok)).toBe(false)
     expect(decisionNeedsText(fix)).toBe(true)
-    expect(decisionNeedsText({ title: fix.title } as object)).toBe(false)
+    expect(decisionNeedsText({ ...fix, needsDetail: undefined })).toBe(false)
   })
   it.each([
     [ok, '', 'ถูกต้องทั้ง 3 ข้อ', ''],

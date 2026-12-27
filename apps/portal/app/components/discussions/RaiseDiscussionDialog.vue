@@ -119,7 +119,7 @@ async function submit() {
 <style scoped>
 .raise-priority { max-width: 240px; }
 .raise-options { border: 0; padding: 0; margin: 0; }
-.raise-option { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 0 8px; margin-bottom: 8px; }
+.raise-option { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; margin-bottom: 8px; }
 .raise-option__detail { grid-column: 2 / -1; }
 .raise-option__n { text-align: center; font-size: .8125rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
 </style>
