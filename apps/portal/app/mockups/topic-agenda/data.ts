@@ -137,8 +137,11 @@ const actions: TopicAction[] = [
   action(3, { kind: 'topic', title: 'กำหนดระยะเวลาเก็บข้อมูลออฟไลน์ในแท็บเล็ต', ownerId: IDS.nurse, ownerName: 'สมหญิง ใจดี', state: 'done', doneAt: '2026-12-16T02:00:00.000Z', followDiscussionId: IDS.topicNew }),
   action(4, { kind: 'task', title: 'ทดสอบการซิงก์ที่อำเภอเมือง 1 เดือน', ownerId: IDS.nurse, ownerName: 'สมหญิง ใจดี', dueDate: '2027-04-30', state: 'proposed', confirmedByName: null, workItemId: '11111111-2222-4333-8444-555555555555', workItemTitle: 'แอปหน่วยตรวจเคลื่อนที่ออฟไลน์' }),
   action(5, { kind: 'knowledge', title: 'บันทึกเหตุผลที่ไม่เลือก 4G ไว้ในคลังความรู้', ownerId: IDS.me, ownerName: 'วิภา ทองดี', state: 'proposed', confirmedByName: null, confidence: 0.64 }),
+  // 1.128.3: no owner and no due date (the dashes), and a title of several lines.
+  action(8, { kind: 'work_item', title: 'สร้างคำขอใน odoo-hospital เพื่อพัฒนาฝั่ง Odoo รองรับ payer_discounts', ownerId: null, ownerName: null, templateKey: 'software-change', agendaTitle: null, state: 'proposed', confirmedByName: null }),
+  action(9, { kind: 'todo', title: 'นัดทีมหน่วยตรวจเคลื่อนที่ เจ้าหน้าที่สารสนเทศของโรงพยาบาลชุมชน และผู้ดูแลระบบ T-HIS มาทดลองบันทึกข้อมูลแบบออฟไลน์แล้วซิงก์กลับพร้อมกันทั้งหกอำเภอ ก่อนเริ่มใช้จริง', ownerId: null, ownerName: null, agendaTitle: null, state: 'proposed', confirmedByName: null }),
 ]
-const followUp: TopicFollowUp = { stage: 'following', open: 2, done: 1, proposed: 2, overdue: 1, closedAt: null, closedReason: null, closedByName: null, proposing: false, canManage: true }
+const followUp: TopicFollowUp = { stage: 'following', open: 2, done: 1, proposed: 4, overdue: 1, closedAt: null, closedReason: null, closedByName: null, proposing: false, canManage: true }
 const earlier = [
   action(6, { title: 'สำรวจสัญญาณ 4G ใน 6 อำเภอ', ownerId: IDS.dev, ownerName: 'ประยุทธ์ ศรีสุข', dueDate: '2026-11-30', state: 'done', doneAt: '2026-11-29T09:00:00.000Z', agendaTitle: 'ประชุมคณะกรรมการเทคโนโลยีสารสนเทศ ครั้งที่ 11/2569', agendaId: '99999999-8888-4777-8666-555555555555' }),
   action(7, { title: 'ขอใบเสนอราคาแท็บเล็ต 20 เครื่อง', dueDate: '2026-12-10', overdue: true, agendaTitle: 'ประชุมคณะกรรมการเทคโนโลยีสารสนเทศ ครั้งที่ 11/2569', agendaId: '99999999-8888-4777-8666-555555555555' }),

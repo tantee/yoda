@@ -159,10 +159,10 @@ function linkOf(a: TopicAction): string | null {
                   </div>
                 </div>
               </td>
-              <td>{{ a.ownerName ?? '—' }}</td>
-              <td :class="{ 'text-error': a.overdue }" class="text-no-wrap">{{ a.dueDate ? date(a.dueDate) : '—' }}</td>
+              <td class="act__owner" :data-label="t('topicActions.cols.owner')">{{ a.ownerName ?? '—' }}</td>
+              <td :class="{ 'text-error': a.overdue }" class="text-no-wrap" :data-label="t('topicActions.cols.due')">{{ a.dueDate ? date(a.dueDate) : '—' }}</td>
               <td><v-chip size="x-small" :color="a.overdue ? 'error' : STATE_COLOR[a.state]" variant="tonal">{{ a.overdue ? t('topicActions.overdueChip') : t(`topicActions.state.${a.state}`) }}</v-chip></td>
-              <td class="text-right text-no-wrap">
+              <td class="act__buttons text-right text-no-wrap">
                 <template v-if="a.state === 'proposed' && canManage">
                   <v-btn size="small" color="primary" variant="tonal" :loading="busy === a.id" data-testid="action-confirm" @click="act(a, `/actions/${a.id}/confirm`)">{{ t('topicActions.confirm') }}</v-btn>
                   <v-btn size="small" variant="text" icon="mdi-pencil-outline" :aria-label="t('topicActions.edit')" @click="openEdit(a)" />
@@ -214,11 +214,26 @@ function linkOf(a: TopicAction): string | null {
 </template>
 
 <style scoped>
-.act-table-wrap { overflow-x: auto; }
+.act-table-wrap { overflow-x: auto; container-type: inline-size; }
 .act-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
 .act-table th { text-align: left; font-weight: 600; font-size: .75rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); padding: 6px 8px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
-.act-table td { padding: 8px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); vertical-align: top; }
-.act--proposed td { background: rgba(var(--v-theme-ai), .04); }
+.act-table td { padding: 8px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); vertical-align: middle; }
+.act__owner { min-width: 96px; overflow-wrap: break-word; }
+/* Narrow (a phone): the title takes the row's width; then the owner and due date, then the chip and buttons on one line. */
+@container (max-width: 559px) {
+  .act-table, .act-table tbody { display: block; }
+  .act-table thead { display: none; }
+  .act-table tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px; border-bottom: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
+  .act-table td { padding: 0; border: 0; }
+  .act-table td:first-child { flex: 1 0 100%; }
+  .act-table td[data-label]::before { content: attr(data-label) ': '; font-size: .75rem; color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity)); }
+  .act-table .act__owner { min-width: 0; }
+  .act-table tr::after { content: ''; order: 1; flex: 0 0 100%; }
+  .act-table td:not([data-label], :first-child) { order: 2; }
+  .act-table .act__buttons { margin-left: auto; }
+  .act-table .act__buttons:empty { display: none; }
+}
+.act--proposed { background: rgba(var(--v-theme-ai), .04); }
 .min-w-0 { min-width: 0; overflow-wrap: anywhere; }
 .text-ai { color: rgb(var(--v-theme-ai)); }
 </style>

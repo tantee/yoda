@@ -124,9 +124,9 @@ onMounted(load)
         <li v-for="x in own" :key="x.id" class="tpl-row" data-testid="file-template-row">
           <v-icon :icon="ICONS[x.format] ?? 'mdi-file-outline'" size="22" class="tpl-row__icon" aria-hidden="true" />
           <div class="tpl-row__main">
-            <div class="font-weight-medium">
-              {{ x.name }} <code class="text-caption">{{ x.key }}</code>
-              <v-chip v-if="x.noAi" size="x-small" variant="tonal" color="warning" class="ml-1" data-testid="file-template-no-ai">{{ t('fileTemplates.noAiChip') }}</v-chip>
+            <div class="action-line font-weight-medium">
+              <span class="tpl-row__desc">{{ x.name }} <code class="text-caption">{{ x.key }}</code></span>
+              <v-chip v-if="x.noAi" size="x-small" variant="tonal" color="warning" data-testid="file-template-no-ai">{{ t('fileTemplates.noAiChip') }}</v-chip>
             </div>
             <div v-if="x.description" class="text-body-2 text-medium-emphasis tpl-row__desc">{{ x.description }}</div>
             <div class="text-caption text-medium-emphasis">
@@ -210,7 +210,7 @@ onMounted(load)
 .tpl-list { list-style: none; padding: 0; margin: 0; }
 .tpl-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 12px; padding: 10px 0; border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .tpl-row:first-child { border-top: 0; }
-.tpl-row__icon { margin-top: 2px; color: rgb(var(--v-theme-primary)); }
+.tpl-row__icon { margin-top: 3px; color: rgb(var(--v-theme-primary)); }
 .tpl-row__main { flex: 1 1 240px; min-width: 0; }
 .tpl-row__desc { overflow-wrap: anywhere; }
 .tpl-row__actions { display: flex; flex-wrap: wrap; gap: 2px; }

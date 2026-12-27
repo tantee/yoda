@@ -4,6 +4,15 @@ Releases follow [semantic versioning](https://semver.org); each is a git tag `v<
 as a GitHub Release, and the version without the `v` is the image tag a host runs. Upgrade steps:
 [docs/operations.md](docs/operations.md#5-upgrade-and-rollback).
 
+## 1.128.3 — 2026-12-27
+
+**A status chip and the buttons of its row stand on one line.** No migration.
+
+- **What was wrong:** in the **งานติดตาม** (Follow-up) table of a discussion point, the cells were aligned to the top, so the small chip sat above the taller buttons beside it.
+- **Now** the owner, the due date, the chip and the buttons share one line, centred on the title however many lines it has. An owner's name no longer breaks in the middle of a word.
+- **On a phone** the title takes the full width, with the owner and due date under it, then the chip and buttons on one line. The title was squeezed into a column about one letter wide before.
+- **The same fault is fixed** in the list of knowledge to review, the project bot's header, file templates, release trains and the phases of a work item.
+
 ## 1.128.2 — 2026-12-27
 
 **The AI coordinator's panel says when a phase waits for people, and for what.** No migration, and nothing to repair.

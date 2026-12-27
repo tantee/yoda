@@ -120,7 +120,7 @@ const sourceText = (s: KnowledgeEntry['sources'][number]) => ('repo' in s ? s.pa
       <li v-for="r in page" :key="r.e.id" class="rl__row" :data-kind="r.kind" data-testid="review-row">
         <v-checkbox-btn v-if="canDecide" v-model="picked" :value="r.e.id" :aria-label="t('knowledge.bulk.pick', { title: r.e.title })" density="compact" class="rl__check" data-testid="review-pick" />
         <div class="rl__main">
-          <div class="rl__line">
+          <div class="action-line">
             <v-chip size="x-small" variant="tonal" :color="r.kind === 'new' ? 'success' : r.kind === 'changed' ? 'ai' : 'warning'" :prepend-icon="PROPOSAL_ICONS[r.kind]">{{ t(`knowledge.bulk.kinds.${r.kind}`) }}</v-chip>
             <a :href="knowledgeHref(projectId, r.e.id)" class="rl__title" @click="openRow($event, r.e.id)">{{ r.e.title }}</a>
           </div>
@@ -177,7 +177,6 @@ const sourceText = (s: KnowledgeEntry['sources'][number]) => ('repo' in s ? s.pa
 .rl__row + .rl__row { border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity)); }
 .rl__check { flex: none; margin-top: -4px; }
 .rl__main { flex: 1 1 auto; min-width: 0; }
-.rl__line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .rl__title { color: inherit; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
 .rl__title:hover { color: rgb(var(--v-theme-primary)); }
 .rl__reason { margin: 4px 0 0; font-size: .875rem; overflow-wrap: anywhere; }

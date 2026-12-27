@@ -164,7 +164,7 @@ const openChat = () => router.push({ path: '/chat', query: { bot: props.projectI
         <div class="bot-head">
           <ProjectBotAvatar :name="view.name" :url="view.avatarUrl" :size="56" />
           <div class="bot-head__text">
-            <div class="d-flex align-center flex-wrap ga-2">
+            <div class="action-line action-line--default">
               <h2 class="text-h6 ma-0" data-testid="bot-name">{{ view.name }}</h2>
               <v-chip size="small" :color="view.enabled ? 'success' : undefined" variant="tonal" :prepend-icon="view.enabled ? 'mdi-check-circle-outline' : 'mdi-pause-circle-outline'" data-testid="bot-state">
                 {{ view.enabled ? t('bot.on') : t('bot.off') }}
